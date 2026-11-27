@@ -58,9 +58,10 @@ function scrollToTop() {
 
 <style scoped>
 .back-to-top {
+  --_edge: if(media(width <= 680px): var(--space-4); else: var(--space-6));
   position: fixed;
-  right: calc(var(--space-6) + env(safe-area-inset-right, 0px));
-  bottom: calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  right: calc(var(--_edge) + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--_edge) + env(safe-area-inset-bottom, 0px));
   z-index: 30;
 }
 
@@ -100,17 +101,8 @@ function scrollToTop() {
   transform: translateY(8px);
 }
 
-@media (max-width: 680px) {
-  .back-to-top {
-    right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
-    bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .back-to-top-btn {
-    transition: none;
-  }
+  .back-to-top-btn,
   .back-to-top-enter-active,
   .back-to-top-leave-active {
     transition: none;

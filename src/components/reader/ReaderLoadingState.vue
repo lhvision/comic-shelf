@@ -65,8 +65,8 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-3-5) var(--space-3);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-0) 8%, var(--reader-page-bg));
-  border: 1px solid color-mix(in oklab, var(--line) 16%, transparent);
+  background: --mix(var(--paper-0), 8%, var(--reader-page-bg));
+  border: 1px solid --mix(var(--line), 16%);
   box-shadow: 0 16px 36px -6px rgb(0 0 0 / 52%);
   contain: layout style;
   max-width: min(88vw, 24rem);
@@ -75,8 +75,10 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
 
 /* 全幅漫画大尺寸模式：与漫画视口等比呼应，展现大尺寸看板插画 */
 .reader-loading-state.is-full-frame .loading-card {
-  max-width: min(92%, 34rem);
-  padding: var(--space-4) var(--space-4) var(--space-3-5);
+  max-width: if(media(width <= 680px): 90vw; else: min(92%, 34rem));
+  padding: if(
+    media(width <= 680px): var(--space-3); else: var(--space-4) var(--space-4) var(--space-3-5)
+  );
   gap: var(--space-3-5);
   border-radius: var(--radius-3);
 }
@@ -99,8 +101,8 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--ink-0) 22%, transparent);
-  border: 1px solid color-mix(in oklab, var(--paper-0) 10%, transparent);
+  background: --mix(var(--ink-0), 22%);
+  border: 1px solid --mix(var(--paper-0), 10%);
 }
 
 .illustration-img {
@@ -128,8 +130,10 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
   height: 0.45rem;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 40%, transparent);
-  animation: pulse-dot 1.8s var(--ease-out) infinite;
+  box-shadow: 0 0 0 0 --mix(var(--accent), 40%);
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: pulse-dot 1.8s var(--ease-out) infinite;
+  );
 }
 
 .loading-text {
@@ -140,23 +144,10 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
 @keyframes pulse-dot {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 35%, transparent);
+    box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
   }
   50% {
-    box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 0%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pulse-indicator {
-    animation: none;
-  }
-}
-
-@media (max-width: 680px) {
-  .reader-loading-state.is-full-frame .loading-card {
-    max-width: 90vw;
-    padding: var(--space-3);
+    box-shadow: 0 0 0 5px --mix(var(--accent), 0%);
   }
 }
 </style>

@@ -127,7 +127,7 @@ function onTagKeyDown(e: KeyboardEvent) {
   padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-1) 40%, transparent);
+  background: --mix(var(--paper-1), 40%);
 }
 
 .tag-chips {

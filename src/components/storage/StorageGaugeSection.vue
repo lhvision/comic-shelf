@@ -179,8 +179,8 @@ defineProps<{
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-2);
   margin-bottom: var(--space-2-5);
-  background: color-mix(in oklab, var(--accent) 8%, var(--paper-1));
-  border: 1px solid color-mix(in oklab, var(--accent) 25%, var(--line));
+  background: --mix(var(--accent), 8%, var(--paper-1));
+  border: 1px solid --mix(var(--accent), 25%, var(--line));
   border-radius: var(--radius-1);
   color: var(--ink-1);
   font-size: var(--text-caption);

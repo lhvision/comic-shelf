@@ -267,21 +267,11 @@ onMounted(() => {
 
 .discovery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--space-5);
-}
-
-@media (min-width: 1200px) {
-  .discovery-grid {
-    grid-template-columns: repeat(5, 1fr);
-  }
-}
-
-@media (max-width: 680px) {
-  .discovery-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: var(--space-3);
-  }
+  grid-template-columns: if(
+    media(width >= 1200px): repeat(5, 1fr); media(width <= 680px): repeat(2, 1fr);
+      else: repeat(auto-fill, minmax(200px, 1fr));
+  );
+  gap: if(media(width <= 680px): var(--space-3); else: var(--space-5));
 }
 
 .state-card {

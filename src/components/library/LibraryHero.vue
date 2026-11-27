@@ -90,7 +90,7 @@ const heroLede = computed(
             v-for="provider in providers"
             :key="provider.key"
             :to="`/?source=${provider.key}`"
-            class="hero-source-pill"
+            class="hero-source-pill touch-target--y-after"
           >
             <AppIcon name="plus" size="xs" />
             <span>{{ provider.short_label || provider.label }}</span>
@@ -226,24 +226,6 @@ const heroLede = computed(
   }
 }
 
-@media (pointer: coarse) {
-  .hero-source-pill {
-    position: relative;
-  }
-
-  /* 触控端无障碍触控靶心扩展（在保持精致紧凑视觉的同时提供 ≥44px 点击判定热区） */
-  .hero-source-pill::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 0;
-    right: 0;
-    transform: translateY(-50%);
-    min-height: var(--target-size);
-    pointer-events: auto;
-  }
-}
-
 .hero-source-breadcrumb {
   margin-bottom: var(--space-3);
 }
@@ -291,13 +273,14 @@ const heroLede = computed(
 }
 
 .hero-source-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2-5);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--paper-0) 70%, var(--paper-1));
+  background: --mix(var(--paper-0), 70%, var(--paper-1));
   color: var(--ink-1);
   text-decoration: none;
   font-size: var(--text-xs);

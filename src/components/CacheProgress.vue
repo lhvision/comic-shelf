@@ -84,8 +84,11 @@ const label = computed(() => {
   height: 0.45rem;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 35%, transparent);
-  animation: pulse var(--duration-2) var(--ease-out) infinite;
+  box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: pulse var(--duration-2) var(--ease-out)
+      infinite;
+  );
 }
 
 .cache-progress__label[data-running] {
@@ -103,16 +106,10 @@ const label = computed(() => {
 @keyframes pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 32%, transparent);
+    box-shadow: 0 0 0 0 --mix(var(--accent), 32%);
   }
   55% {
-    box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 0%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cache-progress__dot {
-    animation: none;
+    box-shadow: 0 0 0 5px --mix(var(--accent), 0%);
   }
 }
 </style>

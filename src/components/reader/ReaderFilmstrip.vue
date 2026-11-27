@@ -396,7 +396,7 @@ function handleThumbLoad(page: number, e: Event) {
     <div
       v-if="open"
       ref="containerEl"
-      class="reader-filmstrip"
+      class="reader-filmstrip reader-glass"
       :data-mode="mode"
       :data-pages="pagesPerView"
       role="region"
@@ -420,7 +420,7 @@ function handleThumbLoad(page: number, e: Event) {
       <header class="filmstrip-header">
         <div class="filmstrip-meta">
           <span class="filmstrip-label">胶片画卷</span>
-          <span v-if="currentChapter" class="filmstrip-chapter-title">
+          <span v-if="currentChapter" class="filmstrip-chapter-title truncate">
             {{ currentChapter.title || `第 ${currentChapter.index + 1} 话` }}
           </span>
           <span class="filmstrip-counter">
@@ -432,7 +432,7 @@ function handleThumbLoad(page: number, e: Event) {
           <button
             v-if="prevChapter"
             type="button"
-            class="filmstrip-chap-btn"
+            class="filmstrip-chap-btn touch-target"
             aria-label="上一话胶卷"
             @click="emit('selectChapter', prevChapter.id)"
           >
@@ -442,7 +442,7 @@ function handleThumbLoad(page: number, e: Event) {
           <button
             v-if="nextChapter"
             type="button"
-            class="filmstrip-chap-btn"
+            class="filmstrip-chap-btn touch-target"
             aria-label="下一话胶卷"
             @click="emit('selectChapter', nextChapter.id)"
           >
@@ -451,7 +451,7 @@ function handleThumbLoad(page: number, e: Event) {
           </button>
           <button
             type="button"
-            class="filmstrip-close-btn"
+            class="filmstrip-close-btn touch-target"
             aria-label="收起胶片轨"
             @click="emit('close')"
           >
@@ -463,7 +463,7 @@ function handleThumbLoad(page: number, e: Event) {
       <!-- 核心胶片横向滚动轨 -->
       <nav
         ref="railEl"
-        class="filmstrip-rail"
+        class="filmstrip-rail scrollbar-thin"
         :dir="rtlHorizontal ? 'rtl' : 'ltr'"
         tabindex="0"
         aria-label="微缩胶片列表"
@@ -536,6 +536,8 @@ function handleThumbLoad(page: number, e: Event) {
 }
 
 .reader-filmstrip {
+  --_glass-bg: var(--reader-scrim-strong);
+  --_glass-blur: 18px;
   position: absolute;
   right: 0;
   bottom: 0;
@@ -543,9 +545,7 @@ function handleThumbLoad(page: number, e: Event) {
   z-index: var(--z-dropdown, 35);
   display: flex;
   flex-direction: column;
-  background: var(--reader-scrim-strong);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  border: 0;
   border-top: 1px solid var(--reader-line-strong);
   box-shadow: 0 -12px 36px var(--reader-backdrop);
   user-select: none;
@@ -578,9 +578,6 @@ function handleThumbLoad(page: number, e: Event) {
 
 .filmstrip-chapter-title {
   max-width: 12.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--reader-text);
 }
 
@@ -641,17 +638,7 @@ function handleThumbLoad(page: number, e: Event) {
     max(var(--space-2), env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--reader-line) transparent;
-}
-
-.filmstrip-rail::-webkit-scrollbar {
-  height: 4px;
-}
-
-.filmstrip-rail::-webkit-scrollbar-thumb {
-  background: var(--reader-line-strong);
-  border-radius: var(--radius-pill);
+  --_scrollbar-thumb: var(--reader-line);
 }
 
 /* 分屏成组与组级光标框 */
@@ -672,7 +659,7 @@ function handleThumbLoad(page: number, e: Event) {
 /* 组级光标：朱砂金色装订线框 */
 .filmstrip-group.group-active {
   border-color: var(--accent);
-  background-color: color-mix(in oklab, var(--accent) 12%, transparent);
+  background-color: --mix(var(--accent), 12%);
 }
 
 /* 单张胶片单元 */
@@ -697,8 +684,10 @@ function handleThumbLoad(page: number, e: Event) {
 }
 
 .filmstrip-tile:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px var(--reader-scrim-strong);
+  transform: if(media(hover: hover): translateY(-2px); else: none);
+  box-shadow: if(
+    media(hover: hover): 0 4px 12px var(--reader-scrim-strong); else: 0 2px 6px var(--reader-scrim)
+  );
 }
 
 .filmstrip-tile[data-page-active='true'] {
@@ -726,7 +715,7 @@ function handleThumbLoad(page: number, e: Event) {
   justify-content: center;
   background: linear-gradient(
     145deg,
-    color-mix(in oklab, var(--reader-page-bg) 90%, var(--reader-ink) 10%),
+    --mix(var(--reader-page-bg), 90%, var(--reader-ink)),
     var(--reader-page-bg)
   );
 }
@@ -768,26 +757,6 @@ function handleThumbLoad(page: number, e: Event) {
 .filmstrip-drawer-leave-to {
   translate: 0 100%;
   opacity: 0;
-}
-
-@media (hover: none) {
-  .filmstrip-tile:hover {
-    transform: none;
-    box-shadow: 0 2px 6px var(--reader-scrim);
-  }
-}
-
-@media (pointer: coarse) {
-  .filmstrip-chap-btn::before,
-  .filmstrip-close-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
 }
 
 @media (max-width: 680px) {

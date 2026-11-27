@@ -95,7 +95,9 @@ const { brandIcon } = useBrandIcon()
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  animation: gateReveal var(--duration-2) var(--ease-out);
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: gateReveal var(--duration-2) var(--ease-out);
+  );
 }
 
 .gate-header,
@@ -187,12 +189,6 @@ const { brandIcon } = useBrandIcon()
   to {
     transform: scale(1);
     opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gate-card {
-    animation: none;
   }
 }
 </style>

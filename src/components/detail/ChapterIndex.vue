@@ -222,7 +222,7 @@ watch(
   padding: var(--space-3) var(--space-5);
   border-radius: var(--radius-2);
   border: 1px dashed var(--line);
-  background: color-mix(in oklab, var(--paper-0) 88%, var(--paper-1));
+  background: --mix(var(--paper-0), 88%, var(--paper-1));
 }
 
 .chapter-sentinel-info {

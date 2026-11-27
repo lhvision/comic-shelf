@@ -328,7 +328,7 @@ function handleRemovePass() {
 }
 
 .pass-card:hover {
-  border-color: color-mix(in oklab, var(--ink-2) 40%, var(--line));
+  border-color: --mix(var(--ink-2), 40%, var(--line));
 }
 
 .pass-card.disabled {
@@ -337,7 +337,7 @@ function handleRemovePass() {
 }
 
 .pass-card.expired {
-  border-color: color-mix(in oklab, var(--ink-2) 30%, var(--line));
+  border-color: --mix(var(--ink-2), 30%, var(--line));
 }
 
 .pass-card-top {
@@ -390,33 +390,29 @@ function handleRemovePass() {
 .status-seal.pending {
   color: var(--ink-1);
   background: var(--paper-1);
-  border-color: color-mix(in oklab, var(--ink-2) 35%, var(--line));
+  border-color: --mix(var(--ink-2), 35%, var(--line));
 }
 
 .status-seal.active {
-  color: var(--success);
-  background: color-mix(in oklab, var(--success) 10%, var(--paper-0));
-  border-color: color-mix(in oklab, var(--success) 30%, transparent);
+  --_seal-tone: var(--success);
 }
 
-.status-seal.full {
-  color: var(--warning);
-  background: color-mix(in oklab, var(--warning) 10%, var(--paper-0));
-  border-color: color-mix(in oklab, var(--warning) 35%, transparent);
+.status-seal.full,
+.status-seal.rate-limited {
+  --_seal-tone: var(--warning);
 }
 
 .status-seal.cooling-locked {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: color-mix(in oklab, var(--accent) 40%, transparent);
-  font-weight: 600;
+  --_seal-tone: var(--accent);
 }
 
+.status-seal.active,
+.status-seal.full,
+.status-seal.cooling-locked,
 .status-seal.rate-limited {
-  color: var(--warning);
-  background: color-mix(in oklab, var(--warning) 12%, var(--paper-0));
-  border-color: color-mix(in oklab, var(--warning) 40%, transparent);
-  font-weight: 600;
+  color: var(--_seal-tone);
+  background: --mix(var(--_seal-tone), 10%, var(--paper-0));
+  border-color: --mix(var(--_seal-tone), 35%);
 }
 
 .status-seal.expired {
@@ -444,14 +440,14 @@ function handleRemovePass() {
 
 .device-abuse-alert.lock {
   color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 8%, var(--paper-0));
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+  background: --mix(var(--accent), 8%, var(--paper-0));
+  border: 1px solid --mix(var(--accent), 30%);
 }
 
 .device-abuse-alert.rate {
   color: var(--warning);
-  background: color-mix(in oklab, var(--warning) 8%, var(--paper-0));
-  border: 1px solid color-mix(in oklab, var(--warning) 30%, transparent);
+  background: --mix(var(--warning), 8%, var(--paper-0));
+  border: 1px solid --mix(var(--warning), 30%);
 }
 
 /* 物理设备与会话托盘 */
@@ -582,21 +578,11 @@ function handleRemovePass() {
 .quota-step-btn::before {
   content: '';
   position: absolute;
-  top: -7px;
-  bottom: -7px;
-  left: -7px;
-  right: -7px;
-}
-
-@media (pointer: coarse) {
-  .quota-step-btn::before {
-    inset: auto;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: if(media(pointer: coarse): var(--target-size); else: 36px);
+  min-height: if(media(pointer: coarse): var(--target-size); else: 36px);
 }
 
 .quota-step-btn:hover:not(:disabled) {

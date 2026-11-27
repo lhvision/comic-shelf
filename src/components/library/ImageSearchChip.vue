@@ -75,7 +75,7 @@ const isModalOpen = ref(false)
 .chip-overlay {
   position: absolute;
   inset: 0;
-  background: color-mix(in oklab, var(--paper-0) 60%, transparent);
+  background: --mix(var(--paper-0), 60%);
   display: grid;
   place-items: center;
 }

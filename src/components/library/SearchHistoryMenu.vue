@@ -57,9 +57,9 @@ function onClickItem(item: SearchHistoryItem) {
 </script>
 
 <template>
-  <Transition name="menu-fade">
-    <div v-if="props.open" class="history-menu-popover" aria-label="搜索历史选单">
-      <div class="menu-header">
+  <Transition name="fade-slide">
+    <div v-if="props.open" class="history-menu-popover search-popover" aria-label="搜索历史选单">
+      <div class="menu-header search-popover-head">
         <div class="header-left">
           <AppIcon name="search" size="xs" class="header-icon" />
           <span class="header-title">最近搜索</span>
@@ -101,7 +101,7 @@ function onClickItem(item: SearchHistoryItem) {
             <span v-if="item.command" class="command-seal">
               {{ getCommandLabel(item.command) }}
             </span>
-            <span class="item-query">{{ item.query }}</span>
+            <span class="item-query truncate">{{ item.query }}</span>
           </div>
 
           <div class="item-actions">
@@ -124,28 +124,7 @@ function onClickItem(item: SearchHistoryItem) {
 
 <style scoped>
 .history-menu-popover {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
-  width: 100%;
-  max-width: min(34rem, 100%);
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-2);
-  box-shadow: var(--shadow-3);
-  z-index: var(--z-dropdown);
-  overflow: hidden;
   user-select: none;
-}
-
-.menu-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-1);
-  border-bottom: 1px solid var(--line);
 }
 
 .header-left {
@@ -189,7 +168,7 @@ function onClickItem(item: SearchHistoryItem) {
 
 .clear-all-btn:hover {
   color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  background: --mix(var(--danger), 10%);
 }
 
 .menu-list {
@@ -230,9 +209,9 @@ function onClickItem(item: SearchHistoryItem) {
   font-size: var(--text-caption);
   font-weight: 600;
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  background: --mix(var(--accent), 12%);
   color: var(--accent-strong);
-  border: 1px solid color-mix(in oklab, var(--accent) 25%, transparent);
+  border: 1px solid --mix(var(--accent), 25%);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -240,9 +219,6 @@ function onClickItem(item: SearchHistoryItem) {
 .item-query {
   font-size: var(--text-sm);
   color: var(--ink-0);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .item-actions {
@@ -286,19 +262,6 @@ function onClickItem(item: SearchHistoryItem) {
 
 .delete-btn:hover {
   color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 10%, transparent);
-}
-
-.menu-fade-enter-active,
-.menu-fade-leave-active {
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    transform var(--duration-1) var(--ease-out);
-}
-
-.menu-fade-enter-from,
-.menu-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+  background: --mix(var(--danger), 10%);
 }
 </style>

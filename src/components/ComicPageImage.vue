@@ -262,7 +262,7 @@ watch(isOnline, (online, wasOnline) => {
   text-align: center;
   padding: var(--space-4);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--reader-bg) 85%, transparent);
+  background: --mix(var(--reader-bg), 85%);
 }
 
 .page-error.is-offline {

@@ -52,10 +52,14 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
 </script>
 
 <template>
-  <div class="reader-hud" :data-hidden="hidden || filmstripOpen" :inert="hidden || filmstripOpen">
+  <div
+    class="reader-hud reader-hideable"
+    :data-hidden="hidden || filmstripOpen"
+    :inert="hidden || filmstripOpen"
+  >
     <button
       v-if="autoTurn && !atLastGroup"
-      class="auto-turn-countdown"
+      class="auto-turn-countdown reader-glass"
       type="button"
       :data-paused="autoTurnPaused || settingsOpen"
       :aria-label="autoTurnCountdownAriaLabel()"
@@ -74,7 +78,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
       <span class="auto-turn-action" aria-hidden="true">{{ autoTurnActionLabel() }}</span>
     </button>
 
-    <div class="reader-page-indicator">
+    <div class="reader-page-indicator reader-glass">
       <button type="button" aria-label="上一屏" @click="emit('prev')" :disabled="!canPrev">
         <AppIcon :name="prevIcon" size="xs" />
       </button>
@@ -86,7 +90,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
 
     <button
       type="button"
-      class="filmstrip-toggle-btn"
+      class="filmstrip-toggle-btn reader-glass"
       :data-active="filmstripOpen"
       :aria-expanded="filmstripOpen"
       aria-label="胶片预览轨"
@@ -100,6 +104,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
 
 <style scoped>
 .reader-hud {
+  --_hide-y: var(--space-2);
   position: absolute;
   right: max(var(--space-4), env(safe-area-inset-right));
   bottom: max(var(--space-5), env(safe-area-inset-bottom));
@@ -107,22 +112,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-2);
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    translate var(--duration-2) var(--ease-out),
-    visibility 0s;
-}
-
-.reader-hud[data-hidden='true'] {
-  opacity: 0;
-  translate: 0 var(--space-2);
-  pointer-events: none;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    translate var(--duration-2) var(--ease-out),
-    visibility 0s var(--duration-2);
+  gap: if(media(height <= 560px): var(--space-1); else: var(--space-2));
 }
 
 .reader-page-indicator {
@@ -130,10 +120,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   justify-items: center;
   gap: var(--space-1);
   padding: var(--space-2);
-  border: 1px solid var(--reader-line-strong);
   border-radius: var(--radius-pill);
-  background: var(--reader-scrim);
-  backdrop-filter: blur(10px);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
@@ -158,10 +145,10 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   border-radius: 50%;
 }
 
-@media (hover: hover) {
-  .reader-page-indicator button:hover:not(:disabled) {
-    background: var(--reader-surface-hover);
-  }
+.reader-page-indicator button:hover:not(:disabled) {
+  background: if(
+    media(hover: hover): var(--reader-surface-hover); else: var(--reader-surface-strong)
+  );
 }
 
 .reader-page-indicator button:disabled {
@@ -176,10 +163,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   display: grid;
   place-items: center;
   padding: 0 var(--space-2);
-  border: 1px solid var(--reader-line-strong);
   border-radius: var(--radius-pill);
-  background: var(--reader-scrim);
-  backdrop-filter: blur(10px);
   color: var(--reader-ink);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -251,11 +235,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   gap: 2px;
   min-height: var(--control-md);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--reader-line-strong);
   border-radius: var(--radius-pill);
-  background: var(--reader-scrim);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   color: var(--reader-ink);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -266,15 +246,13 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
     color var(--duration-1) var(--ease-out);
 }
 
-@media (hover: hover) {
-  .filmstrip-toggle-btn:hover {
-    background: var(--reader-surface-hover);
-    border-color: var(--reader-line);
-  }
+.filmstrip-toggle-btn:hover {
+  background: if(media(hover: hover): var(--reader-surface-hover); else: var(--reader-scrim));
+  border-color: if(media(hover: hover): var(--reader-line); else: var(--reader-line-strong));
 }
 
 .filmstrip-toggle-btn[data-active='true'] {
-  background: color-mix(in oklab, var(--accent) 20%, var(--reader-scrim));
+  background: --mix(var(--accent), 20%, var(--reader-scrim));
   border-color: var(--accent);
   color: var(--reader-accent);
 }
@@ -322,12 +300,6 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
 
   .filmstrip-toggle-tip {
     display: none;
-  }
-}
-
-@media (max-height: 560px) {
-  .reader-hud {
-    gap: var(--space-1);
   }
 }
 </style>

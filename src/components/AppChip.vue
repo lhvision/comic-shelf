@@ -80,7 +80,7 @@ const isInteractive = computed(() => {
 const chipClasses = computed(() => [
   'chip',
   {
-    'chip-button': isInteractive.value,
+    'chip-button touch-target--y': isInteractive.value,
     'chip--sm': props.size === 'sm',
     'chip--removable': props.removable,
     'is-disabled': props.disabled,
@@ -145,7 +145,7 @@ function handleRemove(event: MouseEvent) {
     <button
       v-if="removable"
       type="button"
-      class="chip-del-btn tag-chip__del"
+      class="chip-del-btn tag-chip__del touch-target"
       :aria-label="removeAriaLabel"
       :disabled="disabled"
       @click="handleRemove"
@@ -203,30 +203,8 @@ function handleRemove(event: MouseEvent) {
     background-color var(--duration-1) var(--ease-out);
 }
 
-@media (pointer: coarse) {
-  .chip-button {
-    position: relative;
-  }
-
-  .chip-button::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 0;
-    right: 0;
-    transform: translateY(-50%);
-    min-height: var(--target-size);
-  }
-
-  .chip-del-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
+.chip-button {
+  position: relative;
 }
 
 .chip-del-btn:hover {
@@ -236,7 +214,7 @@ function handleRemove(event: MouseEvent) {
 
 .chip[data-tone='muted'] {
   color: var(--ink-2);
-  background: color-mix(in oklab, var(--paper-1) 40%, transparent);
+  background: --mix(var(--paper-1), 40%);
 }
 
 .is-disabled {

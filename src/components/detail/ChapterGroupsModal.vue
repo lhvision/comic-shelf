@@ -167,7 +167,7 @@ async function handleSave() {
       </div>
 
       <!-- 移除分组时的危险确认提示区 -->
-      <Transition name="fade">
+      <Transition name="fade-slide">
         <div v-if="hasRemoved" class="danger-warning-box">
           <div class="warning-header">
             <AppIcon name="trash" class="warning-icon" />
@@ -208,7 +208,7 @@ async function handleSave() {
 .groups-manager {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4, 1rem);
+  gap: var(--space-4);
 }
 
 .groups-hint {
@@ -254,7 +254,7 @@ async function handleSave() {
 
 .group-item:hover {
   border-color: var(--line-strong);
-  background: color-mix(in oklab, var(--paper-1) 60%, var(--paper-0));
+  background: --mix(var(--paper-1), 60%, var(--paper-0));
 }
 
 .group-item.is-default {
@@ -325,13 +325,14 @@ async function handleSave() {
 
 /* 危险提示区 */
 .danger-warning-box {
+  --_fade-duration: 0.2s;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-2);
   background: var(--danger-soft);
-  border: 1px solid color-mix(in oklab, var(--danger) 30%, transparent);
+  border: 1px solid --mix(var(--danger), 30%);
   margin-top: var(--space-1);
 }
 
@@ -379,18 +380,5 @@ async function handleSave() {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 </style>

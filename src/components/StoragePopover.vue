@@ -106,7 +106,7 @@ async function handleResetAll() {
     <template #default="{ open, targetId }">
       <button
         type="button"
-        class="storage-badge-btn"
+        class="header-badge-btn touch-target storage-badge-btn"
         :class="{ 'has-update': needRefresh }"
         :title="
           needRefresh
@@ -121,7 +121,7 @@ async function handleResetAll() {
         aria-haspopup="dialog"
       >
         <AppIcon name="archive" size="xs" :stroke-width="1.8" />
-        <span class="storage-label">{{ badgeText }}</span>
+        <span class="header-badge-btn__label storage-label">{{ badgeText }}</span>
         <span v-if="needRefresh" class="update-indicator-dot" aria-hidden="true"></span>
       </button>
     </template>
@@ -178,35 +178,11 @@ async function handleResetAll() {
 
 <style scoped>
 .storage-badge-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2);
-  line-height: 1.5;
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.storage-badge-btn:hover {
-  background: var(--paper-2);
-  border-color: var(--line-strong);
-  color: var(--ink-0);
 }
 
 .storage-badge-btn.has-update {
-  border-color: color-mix(in oklab, var(--accent) 60%, var(--line));
+  border-color: --mix(var(--accent), 60%, var(--line));
 }
 
 .update-indicator-dot {
@@ -239,38 +215,5 @@ async function handleResetAll() {
 .storage-resume-checkbox {
   accent-color: var(--accent);
   cursor: pointer;
-}
-
-@media (max-width: 680px) {
-  .storage-label {
-    display: none;
-  }
-
-  .storage-badge-btn {
-    width: var(--control-sm);
-    height: var(--control-sm);
-    min-width: var(--control-sm);
-    min-height: var(--control-sm);
-    padding: 0;
-    justify-content: center;
-  }
-}
-
-@media (pointer: coarse) {
-  .storage-badge-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .storage-badge-btn {
-    transition: none !important;
-  }
 }
 </style>

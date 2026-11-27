@@ -373,7 +373,7 @@ function prefetchReader() {
   padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-1) 55%, transparent);
+  background: --mix(var(--paper-1), 55%);
   font-size: var(--text-sm);
   line-height: 1.55;
 }

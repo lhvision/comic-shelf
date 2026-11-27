@@ -259,6 +259,7 @@ const autoUpdateLabel = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
+  text-fit: if(supports(text-fit: shrink): shrink; else: none);
 }
 
 .custom-pages-badge,
@@ -272,12 +273,6 @@ const autoUpdateLabel = computed(() => {
   background: var(--accent-soft);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-@supports (text-fit: shrink) {
-  .meta-id {
-    text-fit: shrink;
-  }
 }
 
 .meta-grid {
@@ -373,6 +368,8 @@ const autoUpdateLabel = computed(() => {
 }
 
 .desc-toggle-btn {
+  --_focus-offset: 1px;
+  --_focus-radius: var(--radius-1);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -394,13 +391,11 @@ const autoUpdateLabel = computed(() => {
   background-color: var(--accent-soft);
 }
 
-.desc-toggle-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .desc-chevron {
-  transition: transform var(--duration-2) var(--ease-spring);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: transform var(--duration-2)
+      var(--ease-spring);
+  );
 }
 
 .desc-chevron.is-rotated {
@@ -412,7 +407,7 @@ const autoUpdateLabel = computed(() => {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-1) 50%, transparent);
+  background: --mix(var(--paper-1), 50%);
   color: var(--ink-1);
   font-size: var(--text-sm);
   line-height: var(--leading-body);
@@ -432,30 +427,19 @@ const autoUpdateLabel = computed(() => {
   overflow-wrap: anywhere;
   word-break: break-word;
   interpolate-size: allow-keywords;
-  transition: height var(--duration-2) var(--ease-out);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: height var(--duration-2) var(--ease-out);
+  );
 }
 
 .description-content.is-clamped {
-  height: calc(3 * var(--leading-body) * 1em);
   height: 3lh;
-  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent 100%);
   mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent 100%);
 }
 
 .description-content.is-expanded {
   height: auto;
-  -webkit-mask-image: none;
   mask-image: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .description-content {
-    transition: none !important;
-  }
-
-  .desc-chevron {
-    transition: none !important;
-  }
 }
 
 .muted {
@@ -500,8 +484,8 @@ const autoUpdateLabel = computed(() => {
   gap: var(--space-2);
   margin-top: var(--space-2);
   padding: var(--space-1-5) var(--space-2-5);
-  background: color-mix(in oklab, var(--amber) 8%, var(--paper-1));
-  border: 1px solid color-mix(in oklab, var(--amber) 25%, transparent);
+  background: --mix(var(--amber), 8%, var(--paper-1));
+  border: 1px solid --mix(var(--amber), 25%);
   border-radius: var(--radius-2);
   font-size: var(--text-xs);
 }

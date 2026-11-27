@@ -62,7 +62,7 @@ const emit = defineEmits<{
 /* 印发成功实体凭据卡 */
 .issued-voucher-card {
   background: var(--paper-0);
-  border: 1px solid color-mix(in oklab, var(--accent) 35%, var(--line));
+  border: 1px solid --mix(var(--accent), 35%, var(--line));
   border-radius: var(--radius-2);
   padding: var(--space-5);
   display: flex;

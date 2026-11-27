@@ -32,6 +32,7 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
+  mix-blend-mode: if(media(prefers-color-scheme: dark): screen; else: multiply);
   transition: opacity var(--duration-2) var(--ease-out);
 }
 
@@ -42,14 +43,10 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
   width: 100%;
   height: 100dvh;
   /* 极浅纸质墨色融合，绝不干扰文字与看图 */
-  opacity: 0.038;
-  mix-blend-mode: multiply;
-  filter: grayscale(12%) contrast(0.92);
-  -webkit-mask-image: radial-gradient(
-    ellipse at 50% 50%,
-    black 40%,
-    rgb(0 0 0 / 70%) 75%,
-    transparent 100%
+  opacity: if(media(prefers-color-scheme: dark): 0.055; else: 0.038);
+  filter: if(
+    media(prefers-color-scheme: dark): brightness(0.85) contrast(0.92); else: grayscale(12%)
+      contrast(0.92);
   );
   mask-image: radial-gradient(
     ellipse at 50% 50%,
@@ -68,14 +65,10 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
   inset: 0;
   width: 100%;
   height: 100%;
-  opacity: 0.048;
-  mix-blend-mode: multiply;
-  filter: grayscale(10%) contrast(0.92);
-  -webkit-mask-image: radial-gradient(
-    ellipse at 50% 50%,
-    black 50%,
-    rgb(0 0 0 / 60%) 80%,
-    transparent 100%
+  opacity: if(media(prefers-color-scheme: dark): 0.068; else: 0.048);
+  filter: if(
+    media(prefers-color-scheme: dark): brightness(0.85) contrast(0.92); else: grayscale(10%)
+      contrast(0.92);
   );
   mask-image: radial-gradient(
     ellipse at 50% 50%,
@@ -83,19 +76,5 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
     rgb(0 0 0 / 60%) 80%,
     transparent 100%
   );
-}
-
-@media (prefers-color-scheme: dark) {
-  .ambient-watermark.is-page {
-    opacity: 0.055;
-    mix-blend-mode: screen;
-    filter: brightness(0.85) contrast(0.92);
-  }
-
-  .ambient-watermark.is-modal {
-    opacity: 0.068;
-    mix-blend-mode: screen;
-    filter: brightness(0.85) contrast(0.92);
-  }
 }
 </style>

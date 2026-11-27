@@ -547,7 +547,7 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   justify-content: space-between;
   gap: var(--space-2, 0.5rem);
   padding: var(--space-1-5, 0.375rem) var(--space-2-5, 0.625rem);
-  background: color-mix(in oklab, var(--reader-bg, #0d0e0c) 88%, transparent);
+  background: --mix(var(--reader-bg, #0d0e0c), 88%);
 }
 
 .pip-reader-header {
@@ -610,7 +610,7 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
-  padding: var(--space-1, 0.25rem);
+  padding: if(media(display-mode: picture-in-picture): 0; else: var(--space-1, 0.25rem));
   background: var(--reader-page-bg, #11120f);
   overflow: clip;
 }
@@ -825,11 +825,5 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   justify-content: center;
   gap: var(--space-2, 0.5rem);
   flex-wrap: wrap;
-}
-
-@media (display-mode: picture-in-picture) {
-  .pip-reader-stage {
-    padding: 0;
-  }
 }
 </style>

@@ -83,7 +83,7 @@ async function handleConfirmReturn() {
     <template #default="{ open, targetId }">
       <button
         type="button"
-        class="reader-badge-btn"
+        class="header-badge-btn touch-target reader-badge-btn"
         :title="`持证读者：${displayName}（点击查看借阅凭证）`"
         :aria-label="`持证读者：${displayName}，点击展开借阅凭证`"
         :aria-expanded="open"
@@ -93,7 +93,7 @@ async function handleConfirmReturn() {
         aria-haspopup="dialog"
       >
         <AppIcon name="book-open" size="xs" :stroke-width="1.8" />
-        <span class="reader-label">{{ badgeLabel }}</span>
+        <span class="header-badge-btn__label reader-label">{{ badgeLabel }}</span>
       </button>
     </template>
 
@@ -208,38 +208,10 @@ async function handleConfirmReturn() {
 </template>
 
 <style scoped>
-/* 顶栏徽章按钮（严格对齐顶栏响应式规范） */
+/* 顶栏徽章按钮（复用 main.css .header-badge-btn） */
 .reader-badge-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  line-height: 1.5;
-  background: color-mix(in oklab, var(--paper-0) 60%, var(--paper-1));
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.reader-badge-btn:hover {
-  background: var(--paper-2);
-  border-color: var(--line-strong);
-  color: var(--ink-0);
-}
-
-.reader-badge-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  --_focus-offset: 2px;
+  background-color: --mix(var(--paper-0), 60%, var(--paper-1));
 }
 
 .reader-label {
@@ -393,8 +365,8 @@ async function handleConfirmReturn() {
 
 .btn-copy-roam.copied {
   color: var(--success);
-  border-color: color-mix(in oklab, var(--success) 45%, transparent);
-  background: color-mix(in oklab, var(--success) 8%, var(--paper-1));
+  border-color: --mix(var(--success), 45%);
+  background: --mix(var(--success), 8%, var(--paper-1));
 }
 
 /* 底部操作 */
@@ -447,35 +419,5 @@ async function handleConfirmReturn() {
 .confirm-btn {
   justify-content: center;
   min-height: 36px;
-}
-
-/* 移动端响应式规约（统一 <=680px 断点 + pointer: coarse 触控热区） */
-@media (max-width: 680px) {
-  .reader-label {
-    display: none;
-  }
-
-  .reader-badge-btn {
-    width: var(--control-sm);
-    height: var(--control-sm);
-    min-width: var(--control-sm);
-    min-height: var(--control-sm);
-    padding: 0;
-    justify-content: center;
-  }
-}
-
-@media (pointer: coarse) {
-  .reader-badge-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-    width: 100%;
-    height: 100%;
-  }
 }
 </style>

@@ -86,7 +86,7 @@ function onCoverError() {
             variant="ghost"
             size="xs"
             icon="download"
-            class="chapter-cache-btn"
+            class="chapter-cache-btn touch-target"
             :disabled="running || busy"
             :title="
               running ? '本话正在缓存中…' : busy ? '已有后台缓存任务在进行中' : '离线缓存本话'
@@ -106,7 +106,10 @@ function onCoverError() {
 .chapter-card {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(4.6rem, 0.62fr) minmax(0, 1fr);
+  grid-template-columns: if(
+    media(width <= 480px): minmax(4.2rem, 0.7fr) minmax(0, 1fr); else: minmax(4.6rem, 0.62fr)
+      minmax(0, 1fr)
+  );
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3);
@@ -142,9 +145,7 @@ function onCoverError() {
   aspect-ratio: 3 / 4.15;
   border-radius: var(--radius-1);
   overflow: hidden;
-  background:
-    linear-gradient(135deg, var(--paper-1), var(--paper-2)),
-    color-mix(in oklab, var(--paper-2) 70%, transparent);
+  background: linear-gradient(135deg, var(--paper-1), var(--paper-2)), --mix(var(--paper-2), 70%);
 }
 
 .chapter-cover img {
@@ -163,7 +164,7 @@ function onCoverError() {
   bottom: 0;
   width: 3px;
   translate: -50% 0;
-  background: color-mix(in oklab, var(--accent) 28%, transparent);
+  background: --mix(var(--accent), 28%);
 }
 
 .chapter-info {
@@ -219,18 +220,6 @@ function onCoverError() {
     transform var(--duration-1) var(--ease-out);
 }
 
-@media (pointer: coarse) {
-  .chapter-cache-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
-}
-
 .chapter-cache-btn:hover:not(:disabled) {
   border-color: var(--ink-1);
   color: var(--ink-0);
@@ -248,12 +237,6 @@ function onCoverError() {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--space-1);
-  }
-}
-
-@media (max-width: 480px) {
-  .chapter-card {
-    grid-template-columns: minmax(4.2rem, 0.7fr) minmax(0, 1fr);
   }
 }
 </style>

@@ -152,7 +152,7 @@ defineExpose({
   gap: var(--space-1-5);
   padding: var(--space-2);
   background: var(--accent-soft);
-  border: 1px dashed color-mix(in oklab, var(--accent) 40%, var(--line));
+  border: 1px dashed --mix(var(--accent), 40%, var(--line));
   border-radius: var(--radius-1);
   width: 100%;
 }
@@ -200,11 +200,5 @@ defineExpose({
 .confirm-btn.cancel:hover {
   background: var(--paper-2);
   color: var(--ink-0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .confirm-btn {
-    transition: none !important;
-  }
 }
 </style>

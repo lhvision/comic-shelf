@@ -2,6 +2,8 @@
 
 > **用途**：纸间（Paper Room）项目的 CSS 现代特性追踪文档。记录已落地用法、降级方案与尚在草案中的特性，供下一次迭代直接查阅，无需重复读 MDN 或频繁回查张鑫旭老师专栏。
 >
+> **目标浏览器基线**：**Chromium 139+ 与 Safari / iOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；对 Safari 27.3 仍未跟进的 Chrome 前沿特性继续保留渐进增强回退）。
+>
 > **维护约定**：每次引入新 CSS 特性或发现规范升级时，更新对应条目的 **状态** 与 **用法片段**。
 
 ---
@@ -26,6 +28,8 @@
    - [2.14 `CSS Counters` 与网格超出余量指示体系（CSS Counters & Overflow Indicators）](#214-css-counters-与网格超出余量指示体系css-counters--overflow-indicators)
    - [2.15 `@starting-style` 与 Compositor 离散动画（废除 JS FLIP 消除高刷重排）](#215-starting-style-与-compositor-离散动画废除-js-flip-消除高刷重排)
    - [2.16 动静分相栅格化架构与首帧超采样（Render Scale Separation & Instant Supersampling — ADR 0038）](#216-动静分相栅格化架构与首帧超采样render-scale-separation--instant-supersampling--adr-0038)
+   - [2.17 CSS `if()` 行内条件函数](#217-css-if-行内条件函数)
+   - [2.18 CSS `@function` 自定义函数](#218-css-function-自定义函数)
 3. [渐进增强特性（Progressive Enhancement）](#3-渐进增强特性progressive-enhancement)
    - [3.1 `interpolate-size: allow-keywords` 与 CSS Grid 复合轨道](#31-interpolate-size-allow-keywords-与-css-grid-复合轨道)
    - [3.2 `::details-content` — 原生展开内容伪元素](#32-details-content--原生展开内容伪元素)
@@ -40,9 +44,9 @@
    - [3.11 CSS Carousel 原生轮播体系（`::scroll-button()` / `::scroll-marker()` 与 `:target-current`）](#311-css-carousel-原生轮播体系scroll-button--scroll-marker-与-target-current)
    - [3.12 `CSS Gap Decorations`（`column-rule` / `row-rule` / `rule-break` / `rule-visibility-items`）— Flex/Grid 间隙装饰线体系](#312-css-gap-decorationscolumn-rule--row-rule--rule-break--rule-visibility-items-flexgrid-间隙装饰线体系)
    - [3.13 `flex-wrap: balance` — 弹性多行胶囊平衡折行](#313-flex-wrap-balance--弹性多行胶囊平衡折行)
-4. [实验草案特性（Experimental / Stage 1-2）](#4-实验草案特性experimental--stage-1-2)
-   - [4.1 CSS `if()` 行内条件函数](#41-css-if-行内条件函数)
-   - [4.2 CSS `@function` 自定义函数](#42-css-function-自定义函数)
+4. [实验草案与非双引擎特性（Experimental / Reference）](#4-实验草案与非双引擎特性experimental--reference)
+   - [4.1 CSS `if()` 行内条件函数（已晋升落地，见 §2.17）](#41-css-if-行内条件函数已晋升落地见-217)
+   - [4.2 CSS `@function` 自定义函数（已晋升落地，见 §2.18）](#42-css-function-自定义函数已晋升落地见-218)
    - [4.3 `@container style(...)` 样式容器查询（范围语法）](#43-container-style-样式容器查询范围语法)
    - [4.4 CSS `progress()` 数学函数](#44-css-progress-数学函数)
    - [4.5 CSS 动态鼠标跟随锚点（Mouse-Follow Anchor）](#45-css-动态鼠标跟随锚点mouse-follow-anchor)
@@ -56,7 +60,7 @@
 
 ## 1. 兼容性快查表
 
-> 数据来源：MDN BCD + Can I Use，更新于 2026-09。
+> 数据来源：MDN BCD + Can I Use，更新于 2026-11。本项目目标基线：**Chromium 139+ & Safari / iOS 27.3+**（不考虑 Firefox）。
 
 | 特性 / API                                           |             Chrome              |             Firefox              |                Safari                 |                 规范状态 / Baseline                  |                                         本项目落地状态                                          |
 | :--------------------------------------------------- | :-----------------------------: | :------------------------------: | :-----------------------------------: | :--------------------------------------------------: | :---------------------------------------------------------------------------------------------: |
@@ -98,12 +102,12 @@
 | `@container scroll-state(...)`                       |              133+               |                ❌                |                  ❌                   |                   🧪 Experimental                    |                             ⚠️ LightningCSS 解析限制，降级为 VueUse                             |
 | `@container style(...)`                              |              111+               |               151+               |                  18+                  |                     🔶 有限支持                      |                                  — 暂未采用（等范围语法成熟）                                   |
 | `CSSStyleSheet` (Constructable)                      |               73+               |               101+               |                 16.4+                 |                   ✅ Baseline 2023                   |                                ⚠️ 与 Vue SFC scoped CSS 模式冲突                                |
-| CSS `progress()` 数学函数                            |              138+               |               155+               |                  26+                  |               🔶 Newly Available 2026                |                     ✅ 渐进增强（以 `--progress` + `AppProgressBar` 承接）                      |
+| CSS `progress()` 数学函数                            |              138+               |               155+               |                  26+                  |               🔶 Newly Available 2026                |                    ✅ 已落地（`AppProgressBar` 原生直驱，移除 JS 变换回退）                     |
 | CSS 动态鼠标跟随锚点                                 |              144+               |                ⏳                |                  ⏳                   |                      🧪 Stage 2                      |                            📋 路线图（未来漫画阅读器局部高倍放大镜）                            |
 | **`text-fit`**                                       |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                           📋 路线图（未来阅读器顶栏长标题压缩防折行）                           |
 | **`border-shape` / `shape()`**                       |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                   📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                   |
-| CSS `if()` 行内条件                                  |             137+🚩              |                ❌                |                  ❌                   |                      🧪 Stage 1                      |                                    🚫 构建工具限制，暂不采用                                    |
-| CSS `@function`                                      |             139+🚩              |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                                      🚫 过早引入，暂不采用                                      |
+| CSS `if()` 行内条件                                  |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |             ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）              |
+| CSS `@function`                                      |              139+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |       ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）        |
 | **`contrast-color()`**                               |              147+               |               146+               |                  26+                  |               🔶 Newly Available 2026                |              🚫 经 ui.md 评估否决（抽干纸墨暖调致水泥灰，击穿 WCAG AA 且暗室穿透）              |
 
 **图例**：✅ 可用 · 🔶 部分支持 · 🧪 实验旗 · 🚩 需开 Flag · ❌ 未支持 · 🚫 本项目不采用
@@ -442,16 +446,9 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
   position-area: bottom span-left;
   justify-self: start;
 }
-
-/* 锚点定位降级（旧浏览器） */
-@supports not (anchor-name: --test) {
-  .app-popover-panel {
-    position: absolute;
-    top: calc(100% + var(--space-1-5));
-    left: 0;
-  }
-}
 ```
+
+> 注：在 Chromium 139+ & Safari/iOS 27.3+ 双引擎基线下，CSS Anchor Positioning 已全量原生支持，生产代码中已移除 `@supports not (anchor-name: ...)` 绝对定位回退；仅保留 Chrome 独有的 `@container anchored(fallback)` 小三角翻转渐进增强（已在 `main.css` 收敛为 `.anchored-arrow`）。
 
 **纸间生产落地范式 B（`SegmentedTabs.vue` 纯 CSS 滑动胶囊指示器）**：
 
@@ -533,7 +530,7 @@ overflow: hidden;
    - 在 `src/styles/main.css` 提供了 `.line-clamp-1`、`.line-clamp-2`、`.line-clamp-3` 实用类（包含在 `@layer utilities` 中）；
    - 如纯静态 HTML 骨架或片段直接复用该实用类，严禁在业务组件 `<style scoped>` 中重复手写样板代码；
 3. **属性级联顺序与过时前缀清理**：
-   - **级联顺序**：当同一规则中前缀与标准属性并存时，严格遵循“前缀在前、标准在后”（如 `-webkit-backdrop-filter` 在前，`backdrop-filter` 在后；`-webkit-mask-image` 在前，`mask-image` 在后），确保现代标准引擎不会被私有前缀逆向覆盖；
+   - **级联顺序**：在 Chromium 139+ & Safari 27.3+ 基线下，`backdrop-filter`、`mask-image`、`scrollbar-width`/`scrollbar-color` 已全部使用无前缀标准属性（历史 `-webkit-backdrop-filter`、`-webkit-mask-image`、`::-webkit-scrollbar` 已全仓清理）；仅保留仍需前缀的 `-webkit-line-clamp` / `-webkit-text-size-adjust` 与 iOS 触控选择属性。若未来引入实验性前缀与标准属性并存，仍遵循“前缀在前、标准在后”；
    - **过时前缀清理**：彻底剔除 2011 年 iOS 5 遗留的 `-webkit-overflow-scrolling: touch`，自 iOS 13 起该属性已被官方移除并默认为原生惯性平滑滚动，全仓已作为死代码清理。
 
 ---
@@ -823,6 +820,107 @@ overflow: hidden;
   to {
     transform: translate(-50%, -50%) scale(1);
   }
+}
+```
+
+---
+
+### 2.17 CSS `if()` 行内条件函数
+
+**MDN**：[if()](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/if) · `css.types.if`  
+**规范状态**：CSS Values and Units Module Level 5（Standard Track，`experimental: false`）  
+**可用性（MDN BCD 2026-11）**：Chrome / Edge **137+**（2025-05 起免 Flag）、Safari / iOS **27.3+** · Firefox ❌（[bugzil.la/1981485](https://bugzil.la/1981485)）；`style()` 范围语法为 Chrome 142+ / Safari 27.3+  
+**构建工具链实测**：`LightningCSS 1.33.0` minify **0 警告、0 错误**直接透传  
+**参考**：[张鑫旭 CSS if 函数](https://www.zhangxinxu.com/wordpress/2025/07/css-if-function/)  
+**本项目落地状态**：✅ **已落地（基于 Chromium 139+ & Safari 27.3+ 双引擎基线，收敛单属性 `@media` / `@supports` 分支）**
+
+**适用边界与实践准则**：
+
+1. **只收单属性条件分支，不拆多属性成组规则**：
+   - 适合在单个声明内根据 `media(...)`、`supports(...)` 或 `style(...)` 切换取值（例如 `--target-size`、`.grid-2` 列模板、`AmbientWatermark.vue` 暗色混合模式、`AppButton.vue` 窄屏尺寸、`ReaderTopBar.vue` 响应式间距与 `text-fit`、单条 `prefers-reduced-motion` 动效关闭）；
+   - 当同一个媒体/特性查询内需要联动修改多个属性或整组选择器（如 `MetadataPanel.vue` 的 `row-rule` + 去边框重置）时，继续使用块级 `@media` / `@supports`，避免把相关规则拆碎；
+   - `tokens.css` 的 `#hex` + `oklch()` 双层色板与 `@media (prefers-color-scheme: dark)` 主题块继续保持原样稳定运行。
+2. **语法陷阱提醒（MDN 契约）**：
+   - `if(` 之间**严禁空格**；各分支间以分号 `;` 分隔（末尾分号可选），`condition : value` 以冒号分隔；
+   - 必须提供 `else:` 默认分支（未写 `else:` 且条件不满足时返回 `guaranteed-invalid`，会把该属性重置为初始值）。
+
+**纸间生产落地范式**：
+
+```css
+/* tokens.css — 触控输入能力单属性条件令牌 */
+:root {
+  --target-size: if(media(pointer: coarse): 44px; else: 24px);
+}
+
+/* main.css — 双列栅格与实验特性内联检测 */
+.grid-2 {
+  display: grid;
+  grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(2, minmax(0, 1fr)));
+  gap: var(--space-3);
+}
+
+.text-fit-shrink {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
+}
+
+/* AmbientWatermark.vue — 暗室混合模式与滤镜单属性内联切换 */
+.ambient-watermark.is-page {
+  opacity: if(media(prefers-color-scheme: dark): 0.055; else: 0.038);
+  mix-blend-mode: if(media(prefers-color-scheme: dark): screen; else: multiply);
+}
+```
+
+---
+
+### 2.18 CSS `@function` 自定义函数
+
+**MDN**：[@function](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@function) · `css.at-rules.function`  
+**规范状态**：CSS Functions and Mixins Module Level 1（Standard Track，`experimental: false`）  
+**可用性（MDN BCD 2026-11）**：Chrome / Edge **139+**（2025-08 起免 Flag）、Safari / iOS **27.3+** · Firefox ❌  
+**构建工具链实测**：`LightningCSS 1.33.0` minify 完整保留规则与调用，仅输出非致命告警 `Unknown at rule: @function`（与 `CoverCarousel` `::scroll-marker`、`AppTooltip` `:interest-target` 同属可接受提示）  
+**参考**：[张鑫旭 CSS @function at-rules](https://www.zhangxinxu.com/wordpress/2025/09/css-function-at-rules/) · `modern-web-guidance` (`reduce-style-repetition`)  
+**本项目落地状态**：✅ **已落地（全局 `--mix()` 统一 OKLab 混色 + 局部 `--reader-bubble-glow()` 收敛多帧光晕）**
+
+**设计准则（防过度抽象）**：
+
+1. **只封装真实高频重复或参数化复合值**：
+   - 全局在 `src/styles/tokens.css` 声明 `--mix(--color <color>, --pct <percentage>, --base <color>: transparent) returns <color>`，替代全仓近两百处冗长的 `color-mix(in oklab, <color> <pct>, transparent/<base>)`；
+   - 局部高重复复合值（如 `ReaderBubbleOverlay.vue` 呼吸动画 5 个关键帧中的 3 层朱砂发光 `box-shadow`）抽取为局部 `@function --reader-bubble-glow(...)`，并可直接嵌套调用全局 `--mix()`；
+   - **禁止无意义套壳**：对本身已单行自解释的 `clamp()` 间距与字阶令牌，严禁再包一层 `--fluid()` 增加认知跳转（遵循 `modern-web-guidance` `reduce-style-repetition` 准则）。
+2. **特异度与返回语义**：
+   - 函数内部没有早退（early return），`result` 描述符遵循 CSS 级联“后者覆盖前者”；
+   - 若未来需要在未知旧引擎探测支持性，优先使用 `@supports (color: --mix(red, 50%))` 或 JS `globalThis.CSSFunctionRule`（`@supports at-rule(@function)` 目前 Safari 尚不支持）。
+
+**纸间生产落地范式**：
+
+```css
+/* src/styles/tokens.css — 全站单源 OKLab 混色函数 */
+@function --mix(--color <color>, --pct <percentage>, --base <color>: transparent) returns <color> {
+  result: color-mix(in oklab, var(--color) var(--pct), var(--base));
+}
+
+:root {
+  --accent-soft: --mix(var(--accent), 13%);
+  --shadow-1: 0 1px 2px --mix(var(--ink-0), 12%), 0 2px 6px --mix(var(--ink-0), 7%);
+}
+
+/* src/components/ReaderBubbleOverlay.vue — 局部复合阴影函数 */
+@function --reader-bubble-glow(
+  --w <length>,
+  --b1 <length>,
+  --b2 <length>,
+  --a1 <percentage>,
+  --a2 <percentage>,
+  --a3 <percentage>,
+  --ring-base <color>: transparent
+) {
+  result:
+    0 0 0 var(--w) --mix(var(--accent), var(--a1), var(--ring-base)),
+    0 0 var(--b1) --mix(var(--accent), var(--a2)),
+    inset 0 0 var(--b2) --mix(var(--accent), var(--a3));
 }
 ```
 
@@ -1370,28 +1468,24 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 
 ---
 
-## 4. 实验草案特性（Experimental / Stage 1-2）
+## 4. 实验草案与非双引擎特性（Experimental / Reference）
 
-### 4.1 CSS `if()` 行内条件函数
+### 4.1 CSS `if()` 行内条件函数（已晋升落地，见 §2.17）
 
-**规范阶段**：Values and Units Level 5 · Stage 1  
-**Chrome**：137+ 需开 Flag  
-**参考**：[张鑫旭 CSS if 函数](https://www.zhangxinxu.com/wordpress/2025/07/css-if-function/)
+已于 2026-11 脱离 Stage 1/Flag 限制并在双引擎（Chrome 137+ / Safari 27.3+）就绪落地，完整用法与规范见 [2.17 CSS `if()` 行内条件函数](#217-css-if-行内条件函数)。
 
 ---
 
-### 4.2 CSS `@function` 自定义函数
+### 4.2 CSS `@function` 自定义函数（已晋升落地，见 §2.18）
 
-**规范阶段**：CSS Functions Module Level 1 · Stage 2  
-**Chrome**：139+ Canary  
-**参考**：[张鑫旭 CSS @function at-rules](https://www.zhangxinxu.com/wordpress/2025/09/css-function-at-rules/)
+已于 2026-11 在双引擎（Chrome 139+ / Safari 27.3+）就绪落地，完整用法与规范见 [2.18 CSS `@function` 自定义函数](#218-css-function-自定义函数)。
 
 ---
 
 ### 4.3 `@container style(...)` 样式容器查询（范围语法）
 
 **规范阶段**：CSS Containment Level 3 · 部分落地  
-**可用**：Chrome 111+, Firefox 151+, Safari 18+  
+**可用**：Chrome 111+（范围语法 142+）, Firefox 151+, Safari 18+（范围语法 27.3+）  
 **参考**：[张鑫旭 CSS style container range syntax](https://www.zhangxinxu.com/wordpress/2025/12/css-style-container-range-syntax/)
 
 ---
@@ -1400,6 +1494,7 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 
 **规范阶段**：CSS Values and Units Module Level 5 · Standard Track  
 **可用**：Chrome 138+, Firefox 155+, Safari 26+  
+**本项目落地状态**：✅ 已在 `AppProgressBar.vue` 原生直驱（双引擎已就绪，移除 JS `v-bind(scaleTransform)` 回退）  
 **参考**：[张鑫旭 CSS progress() 函数简介](https://www.zhangxinxu.com/wordpress/2025/12/css-progress-function/)
 
 ---
@@ -1595,26 +1690,25 @@ text-fit: <fit-type> <fit-target>;
 - [x] **`AppProgressBar.vue` 统一 CSS 进度条架构**：全站进度条收敛为 CSS 变量 `--progress` + GPU 合成层驱动；
 - [x] **`font-size-adjust` 字形度量规范确立**：确立在 `--text-caption` (11px) 微标与多语言混排中取代 `transform: scale()` 盒模型副作用的渐进增强方案；
 - [x] **`CSS Gap Decorations` 双轨渐进增强**：已在详情页 `MetadataPanel.vue` 双列网格落地 `column-rule` / `row-rule` 与 `rule-visibility-items: between`，彻底消灭奇偶伪类边框修补代码；
-- [x] **`@layer` 顶层级联架构深化**：在 `main.css` 中将高频表单类（`.form-label`, `.field-group`, `.form-item`）与暂存容器（`.drop-zone`）收敛至 `@layer components`，响应式双列栅格（`.grid-2`）收敛至 `@layer utilities`，消除数百行重复 scoped CSS 且不干扰 Vue 组件特异性。
+- [x] **`@layer` 顶层级联架构深化**：在 `main.css` `@layer components` 收敛高频表单/暂存容器（`.form-label`, `.field-group`, `.form-item`, `.drop-zone`）、顶栏按钮（`.header-badge-btn`）、门禁与收录表单（`.gate-form`, `.input-wrap`, `.import-form`, `.import-field`, `.import-submit-btn`, `.upload-progress-card`）、折叠哨兵（`.fold-card`, `.shelf-sentinel`）、搜索浮层与过渡（`.search-popover`, `.fade-slide-*`）、单选卡片（`.radio-card`）、锚点小三角（`.anchored-arrow`）及暗室玻璃基座（`.reader-glass`, `.reader-hideable`）；在 `@layer utilities` 收敛 `.grid-2`、`.touch-target*`、`.scrollbar-none`/`.scrollbar-thin`、`.truncate`/`.line-clamp-*`，消除数百行重复 scoped CSS 且不干扰 Vue 组件特异性。
+- [x] **双引擎过时回退清理与小 `@media` 内联收敛（2026-11）**：移除 Chromium 139+ / Safari 27.3+ 下冗余的 `@supports not (anchor-name / scrollbar-color)`、`-webkit-backdrop-filter`、`-webkit-mask-image`、`::-webkit-scrollbar` 及 `3lh` `calc()` 回退，并将单/双属性 `@media` 块统一内联为 `if()`。
 - [x] **三轴多端与现代视口/无障碍基线治理（2026-11）**：全站统一视口断点为 `480 / 680 / 960` 并扩展 `@container (inline-size)` 至 `MetadataPanel` / `ChapterCard` / `DirectPassModal`；触控热区解耦为纯 `@media (pointer: coarse)` 驱动 `--target-size: 44px`；全面替换 `100vh`/`vh` 为 `100dvh`/`dvh`、补充 `scroll-padding-top` / `overscroll-behavior: contain` / `scrollbar-gutter: stable` 与 `.cluster` `flex-wrap: balance`，废除全局 `0.01ms !important` 减动效反模式，并清剿存量未定义 Token、局部 Hex、死前缀与 `transition: all`。
+- [x] **双引擎基线确立与 `@function` / `if()` / `progress()` 原生收敛（2026-11）**：确立 Chromium 139+ & Safari/iOS 27.3+ 双引擎目标基线（显式排除 Firefox，写入 `AGENTS.md`）；在 `tokens.css` 落地全局 `--mix()` 自定义函数并收敛全仓近两百处 `color-mix(in oklab, ...)`，`ReaderBubbleOverlay.vue` 落地 `--reader-bubble-glow()`；在 `tokens.css` / `main.css` / `AmbientWatermark.vue` / `AppButton.vue` / `ReaderTopBar.vue` / `MetadataPanel.vue` / `BackToTop.vue` / `CacheProgress.vue` / `ReaderLoadingState.vue` / `ReaderFloatingPill.vue` 落地内联 `if()`；`AppProgressBar.vue` 剥离 JS `scaleTransform` 回退改为原生 CSS `progress()` 直驱。
 
-### 短期（预计 2026 Q4，等浏览器 Baseline 达标）
+### 短期（预计 2026 Q4，等 Safari / 双引擎对齐）
 
-- [ ] **`::details-content` 落地 Baseline**（Safari 18.4+ 已支持，等 Firefox 144+ 稳定版）：统一全站原生 `<details>` 折叠展开；
+- [ ] **`::details-content` 全双引擎对齐**（Safari 18.4+ 已支持，Firefox 不再纳入阻塞条件）：统一核验全站原生 `<details>` 折叠展开；
 - [ ] **全量启用原生 `interestfor` 意图触发**：当 Chromium 与 WebKit 正式版稳定支持后，逐步减少 Tooltip 中的 `useTimeout` 定时器；
 - [x] **响应式阶梯封面（Responsive Stepped Covers）**：全站封面全面对齐 `srcset` (`360w`, `720w`) + `sizes="(max-width: 680px) 120px, 240px"` 低估规范，实测验证并规避 `sizes="auto"` 越级拉取大图的性能陷阱。
 
-### 中期（预计 2027，等规范 Stage 3-4）
+### 中期（预计 2027，等 Safari 跟进或规范演进）
 
 - [ ] **漫画阅读器高倍放大镜（Mouse-Follow Loupe）**：基于 CSS 鼠标跟随锚点实现画卷高倍率检字与画质细节放大器；
-- [ ] **CSS `@function`**：当 Vite/LightningCSS 支持且三大内核跟进后，将 `clamp()` 组合与阴影合成提取为命名 CSS 函数；
-- [ ] **`@container style(...)` 范围语法稳定后**：将密度模式从尺寸查询演进为样式查询。
+- [ ] **`@container style(...)` 范围语法全量演进**：Chromium 142+ 与 Safari 27.3+ 均已支持范围语法，后续可按需将离散密度状态模式演进为样式查询。
 
-### 长期（等 CSS `if()`、`progress()` 与 `text-fit` 落地 Baseline）
+### 长期（等 `text-fit` 等 Chrome 独占特性在 Safari 落地）
 
-- [ ] **CSS `if()` 行内条件**：收敛部分类名状态机为纯 CSS 声明；
-- [ ] **原生 CSS `progress()` 数学函数**：将进度换算移交 CSS 引擎就地计算；
-- [ ] **`text-fit` 阅读器顶栏长标题压缩**：当 Firefox 与 Safari 稳定支持后，在沉浸顶栏 HUD 落地 `text-fit: shrink per-line`。
+- [ ] **`text-fit` 阅读器顶栏长标题压缩去 `@supports`**：当前已有 `if(supports(text-fit: shrink): ...)` 渐进增强，待 Safari 稳定支持后可直接无条件启用 `text-fit: shrink consistent`。
 
 ---
 

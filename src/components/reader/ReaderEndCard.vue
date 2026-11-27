@@ -217,9 +217,9 @@ useIntersectionObserver(
   letter-spacing: 0.12em;
   color: var(--reader-accent);
   padding: var(--space-0-5) var(--space-2);
-  border: 1px solid color-mix(in oklab, var(--reader-accent) 45%, transparent);
+  border: 1px solid --mix(var(--reader-accent), 45%);
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  background: --mix(var(--accent), 10%);
 }
 
 .end-title {
@@ -233,7 +233,7 @@ useIntersectionObserver(
 
 .end-sub {
   font-size: var(--text-sm);
-  color: color-mix(in oklab, var(--reader-text) 62%, transparent);
+  color: --mix(var(--reader-text), 62%);
   margin: 0;
 }
 
@@ -249,7 +249,7 @@ useIntersectionObserver(
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: color-mix(in oklab, var(--reader-text) 75%, transparent);
+  color: --mix(var(--reader-text), 75%);
 }
 
 .rec-icon {
@@ -274,8 +274,8 @@ useIntersectionObserver(
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-0) 6%, var(--reader-bg));
-  border: 1px solid color-mix(in oklab, var(--paper-0) 12%, transparent);
+  background: --mix(var(--paper-0), 6%, var(--reader-bg));
+  border: 1px solid --mix(var(--paper-0), 12%);
   box-shadow: var(--shadow-2);
   overflow: hidden;
   transition:
@@ -286,7 +286,7 @@ useIntersectionObserver(
 
 .rec-card:hover {
   transform: translateY(-3px);
-  border-color: color-mix(in oklab, var(--accent) 65%, transparent);
+  border-color: --mix(var(--accent), 65%);
   box-shadow: var(--shadow-3);
 }
 
@@ -343,15 +343,15 @@ useIntersectionObserver(
 }
 
 .rec-status-badge.is-reading {
-  background: color-mix(in oklab, var(--accent) 90%, black 10%);
+  background: --mix(var(--accent), 90%, black);
   color: var(--accent-contrast);
-  border: 1px solid color-mix(in oklab, var(--accent-contrast) 25%, transparent);
+  border: 1px solid --mix(var(--accent-contrast), 25%);
 }
 
 .rec-status-badge.is-unread {
-  background: color-mix(in oklab, var(--paper-0) 10%, var(--reader-bg));
-  color: color-mix(in oklab, var(--reader-text) 85%, transparent);
-  border: 1px solid color-mix(in oklab, var(--paper-0) 18%, transparent);
+  background: --mix(var(--paper-0), 10%, var(--reader-bg));
+  color: --mix(var(--reader-text), 85%);
+  border: 1px solid --mix(var(--paper-0), 18%);
 }
 
 .rec-info {
@@ -359,7 +359,7 @@ useIntersectionObserver(
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-3);
-  background: color-mix(in oklab, var(--paper-0) 4%, var(--reader-bg));
+  background: --mix(var(--paper-0), 4%, var(--reader-bg));
 }
 
 .rec-title {
@@ -372,7 +372,7 @@ useIntersectionObserver(
 .rec-author {
   font-size: var(--text-caption);
   font-size-adjust: ch-width 0.48;
-  color: color-mix(in oklab, var(--reader-text) 55%, transparent);
+  color: --mix(var(--reader-text), 55%);
   margin: 0;
 }
 
@@ -385,8 +385,8 @@ useIntersectionObserver(
 
 .rec-detail-btn:hover {
   color: var(--accent-contrast);
-  background: color-mix(in oklab, var(--accent) 85%, black 15%);
-  border-color: color-mix(in oklab, var(--accent-contrast) 30%, transparent);
+  background: --mix(var(--accent), 85%, black);
+  border-color: --mix(var(--accent-contrast), 30%);
 }
 
 .rec-detail-btn:focus-visible {

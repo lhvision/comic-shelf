@@ -127,6 +127,21 @@ const calloutClasses = computed(() => {
 </template>
 
 <style scoped>
+@function --reader-bubble-glow(
+  --w <length>,
+  --b1 <length>,
+  --b2 <length>,
+  --a1 <percentage>,
+  --a2 <percentage>,
+  --a3 <percentage>,
+  --ring-base <color>: transparent
+) {
+  result:
+    0 0 0 var(--w) --mix(var(--accent), var(--a1), var(--ring-base)),
+    0 0 var(--b1) --mix(var(--accent), var(--a2)),
+    inset 0 0 var(--b2) --mix(var(--accent), var(--a3));
+}
+
 .reader-bubble-overlay {
   position: absolute;
   inset: 0;
@@ -141,18 +156,11 @@ const calloutClasses = computed(() => {
   pointer-events: none;
   border-radius: var(--radius-1);
   /* 温润朱砂金墨色边框：以品牌朱砂主色融合暖金纸色 */
-  border: 2px solid color-mix(in oklab, var(--accent) 84%, var(--warning) 16%);
+  border: 2px solid --mix(var(--accent), 84%, var(--warning));
   /* 宣纸暖琥珀朱砂光晕背景 */
-  background: color-mix(
-    in oklab,
-    var(--accent) 12%,
-    color-mix(in oklab, var(--warning) 8%, transparent)
-  );
+  background: --mix(var(--accent), 12%, --mix(var(--warning), 8%));
   /* 细致朱砂呼吸光晕与微投影 */
-  box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--accent) 50%, transparent),
-    0 0 18px color-mix(in oklab, var(--accent) 35%, transparent),
-    inset 0 0 12px color-mix(in oklab, var(--accent) 15%, transparent);
+  box-shadow: --reader-bubble-glow(1px, 18px, 12px, 50%, 35%, 15%);
   animation: breathing-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
@@ -162,7 +170,7 @@ const calloutClasses = computed(() => {
   position: absolute;
   box-sizing: border-box;
   border-radius: var(--radius-1);
-  border: 1px solid color-mix(in oklab, var(--accent) 70%, transparent);
+  border: 1px solid --mix(var(--accent), 70%);
   /* 内外各一道对比键线：描边压在任意漫画底图上（深色场、密网点、纯白气泡都可能遇到），
      只靠半透明朱砂在暗场几乎不可见。这两道刻意不随主题翻转——它们要对的是图片，不是纸面；
      亮线没有对应的阅读器 token，保留字面量 */
@@ -197,8 +205,8 @@ const calloutClasses = computed(() => {
   left: 0;
   max-width: min(20rem, 80vw);
   padding: var(--space-badge-y) var(--space-badge-x);
-  background: color-mix(in oklab, var(--reader-bg) 92%, var(--accent) 8%);
-  border: 1px solid color-mix(in oklab, var(--accent) 55%, transparent);
+  background: --mix(var(--reader-bg), 92%, var(--accent));
+  border: 1px solid --mix(var(--accent), 55%);
   border-radius: var(--radius-1);
   box-shadow: var(--shadow-2);
   white-space: nowrap;
@@ -229,39 +237,30 @@ const calloutClasses = computed(() => {
     opacity: 0;
     transform: scale(0.96);
     box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--accent) 30%, transparent),
-      0 0 8px color-mix(in oklab, var(--accent) 20%, transparent);
+      0 0 0 1px --mix(var(--accent), 30%),
+      0 0 8px --mix(var(--accent), 20%);
   }
   16% {
     opacity: 1;
     transform: scale(1);
-    box-shadow:
-      0 0 0 2px color-mix(in oklab, var(--accent) 80%, transparent),
-      0 0 22px color-mix(in oklab, var(--accent) 50%, transparent),
-      inset 0 0 14px color-mix(in oklab, var(--accent) 20%, transparent);
+    box-shadow: --reader-bubble-glow(2px, 22px, 14px, 80%, 50%, 20%);
   }
   42% {
     opacity: 0.95;
     transform: scale(1.015);
-    box-shadow:
-      0 0 0 2.5px color-mix(in oklab, var(--accent) 95%, var(--warning) 5%),
-      0 0 26px color-mix(in oklab, var(--accent) 60%, transparent),
-      inset 0 0 18px color-mix(in oklab, var(--accent) 25%, transparent);
+    box-shadow: --reader-bubble-glow(2.5px, 26px, 18px, 95%, 60%, 25%, var(--warning));
   }
   68% {
     opacity: 0.9;
     transform: scale(1);
-    box-shadow:
-      0 0 0 1.5px color-mix(in oklab, var(--accent) 70%, transparent),
-      0 0 16px color-mix(in oklab, var(--accent) 35%, transparent),
-      inset 0 0 10px color-mix(in oklab, var(--accent) 15%, transparent);
+    box-shadow: --reader-bubble-glow(1.5px, 16px, 10px, 70%, 35%, 15%);
   }
   84% {
     opacity: 0.55;
     transform: scale(0.99);
     box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent),
-      0 0 10px color-mix(in oklab, var(--accent) 20%, transparent);
+      0 0 0 1px --mix(var(--accent), 40%),
+      0 0 10px --mix(var(--accent), 20%);
   }
   100% {
     opacity: 0;

@@ -119,7 +119,7 @@ watch(
       />
     </div>
 
-    <div v-if="mode === 'chapters'" class="pip-switcher-list">
+    <div v-if="mode === 'chapters'" class="pip-switcher-list scrollbar-thin">
       <button
         v-for="ch in chapters"
         :key="ch.id"
@@ -148,7 +148,7 @@ watch(
         />
       </label>
 
-      <div class="pip-switcher-list">
+      <div class="pip-switcher-list scrollbar-thin">
         <ReaderPipBookItem
           v-for="item in quickSwitchBooks"
           :key="`${item.source}/${item.source_id}`"
@@ -235,7 +235,6 @@ watch(
   display: grid;
   align-content: start;
   gap: var(--space-1-5, 0.375rem);
-  scrollbar-width: thin;
 }
 
 .pip-chapter-item {

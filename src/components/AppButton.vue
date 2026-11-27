@@ -119,6 +119,11 @@ const btnClasses = computed(() => [
     'is-icon-only': isIconOnly.value,
     [`btn-shape-${props.shape}`]: props.shape !== 'default',
     'is-reader': props.theme === 'reader',
+    'touch-target': props.shape === 'circle' || props.shape === 'square' || isIconOnly.value,
+    'touch-target--y':
+      (props.size === 'xs' || props.size === 'sm') &&
+      props.shape === 'default' &&
+      !isIconOnly.value,
   },
 ])
 
@@ -230,43 +235,43 @@ if (import.meta.env.DEV) {
 }
 
 /* 尺寸与宽高映射 */
+.btn-shape-circle,
+.btn-shape-square,
+.is-icon-only {
+  width: var(--_btn-size, var(--control-md));
+  height: var(--_btn-size, var(--control-md));
+  min-height: var(--_btn-size, var(--control-md));
+}
+
 .btn-shape-circle.btn-xs,
 .btn-shape-square.btn-xs,
 .is-icon-only.btn-xs {
-  width: 1.75rem;
-  height: 1.75rem;
-  min-height: 1.75rem;
+  --_btn-size: 1.75rem;
 }
 
 .btn-shape-circle.btn-sm,
 .btn-shape-square.btn-sm,
 .is-icon-only.btn-sm {
-  width: var(--control-sm);
-  height: var(--control-sm);
-  min-height: var(--control-sm);
+  --_btn-size: var(--control-sm);
 }
 
 .btn-shape-circle.btn-md,
 .btn-shape-square.btn-md,
 .is-icon-only.btn-md {
-  width: var(--control-md);
-  height: var(--control-md);
-  min-height: var(--control-md);
+  --_btn-size: if(media(width <= 680px): var(--control-sm); else: var(--control-md));
 }
 
 .btn-shape-circle.btn-lg,
 .btn-shape-square.btn-lg,
 .is-icon-only.btn-lg {
-  width: var(--control-lg);
-  height: var(--control-lg);
-  min-height: var(--control-lg);
+  --_btn-size: var(--control-lg);
 }
 
 /* 图标按钮 ghost 变体质感（实墨暖纸轻透底，避免长列表全量高频 blur） */
 .btn-shape-circle.btn-ghost,
 .btn-shape-square.btn-ghost {
   border: 1px solid var(--line);
-  background: color-mix(in oklab, var(--paper-0) 92%, transparent);
+  background: --mix(var(--paper-0), 92%);
   color: var(--ink-1);
   box-shadow: var(--shadow-1);
 }
@@ -322,37 +327,5 @@ if (import.meta.env.DEV) {
   background: var(--reader-scrim-soft);
   border-color: var(--reader-line-strong);
   color: var(--reader-ink);
-}
-
-@media (max-width: 680px) {
-  .btn-shape-circle.btn-md,
-  .btn-shape-square.btn-md,
-  .is-icon-only.btn-md {
-    width: var(--control-sm);
-    height: var(--control-sm);
-    min-height: var(--control-sm);
-  }
-}
-
-@media (pointer: coarse) {
-  .btn-xs::before,
-  .btn-sm::before,
-  .btn-shape-circle::before,
-  .btn-shape-square::before,
-  .is-icon-only::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: 100%;
-    min-height: var(--target-size);
-  }
-
-  .btn-shape-circle::before,
-  .btn-shape-square::before,
-  .is-icon-only::before {
-    min-width: var(--target-size);
-  }
 }
 </style>

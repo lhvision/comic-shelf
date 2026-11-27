@@ -52,7 +52,7 @@ function handleBackToSecret() {
       />
     </div>
 
-    <p v-if="errorMessage" class="error-text" role="alert">
+    <p v-if="errorMessage" class="gate-error" role="alert">
       {{ errorMessage }}
     </p>
 
@@ -86,12 +86,6 @@ function handleBackToSecret() {
 </template>
 
 <style scoped>
-.gate-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .claim-info-card {
   display: flex;
   align-items: center;
@@ -103,7 +97,7 @@ function handleBackToSecret() {
 }
 
 .claim-info-card.active {
-  background: color-mix(in oklab, var(--paper-1) 85%, var(--paper-2));
+  background: --mix(var(--paper-1), 85%, var(--paper-2));
   border-color: var(--line-strong);
 }
 
@@ -123,7 +117,7 @@ function handleBackToSecret() {
 .claim-badge.active {
   background: var(--paper-0);
   color: var(--accent-strong);
-  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+  border-color: --mix(var(--accent), 30%);
 }
 
 .claim-meta {
@@ -134,13 +128,6 @@ function handleBackToSecret() {
 .claim-meta strong {
   color: var(--ink-0);
   font-weight: 600;
-}
-
-.error-text {
-  font-size: var(--text-xs);
-  color: var(--accent-strong);
-  margin: 0;
-  padding-left: var(--space-1);
 }
 
 .pin-forgot-hint {
@@ -160,16 +147,5 @@ function handleBackToSecret() {
 .pin-forgot-hint .hint-icon {
   flex-shrink: 0;
   margin-top: 2px;
-}
-
-.gate-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  margin-top: var(--space-1);
-}
-
-.gate-actions.between {
-  justify-content: space-between;
 }
 </style>

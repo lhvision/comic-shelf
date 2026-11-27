@@ -189,27 +189,17 @@ function confirmKick(deviceId: number) {
 .device-kick-btn::before {
   content: '';
   position: absolute;
-  top: -8px;
-  bottom: -8px;
-  left: -8px;
-  right: -8px;
-}
-
-@media (pointer: coarse) {
-  .device-kick-btn::before {
-    inset: auto;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: if(media(pointer: coarse): var(--target-size); else: 40px);
+  min-height: if(media(pointer: coarse): var(--target-size); else: 40px);
 }
 
 .device-kick-btn:hover:not(:disabled) {
   color: var(--accent);
   background: var(--accent-soft);
-  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+  border-color: --mix(var(--accent), 30%);
 }
 
 .device-kick-btn:disabled {

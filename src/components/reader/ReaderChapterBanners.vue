@@ -49,25 +49,25 @@ defineEmits<{
 <template>
   <button
     v-if="prevChapter && atChapterStart"
-    class="reader-chapter-banner reader-chapter-prev"
+    class="reader-chapter-banner reader-chapter-prev reader-glass"
     type="button"
     :disabled="disabled"
     @click="$emit('prevChapter')"
   >
     <IconArrowLeft :size="14" class="reader-chapter-icon" />
-    <span class="reader-chapter-title">上一话：{{ chapterShortLabel(prevChapter) }}</span>
+    <span class="reader-chapter-title truncate">上一话：{{ chapterShortLabel(prevChapter) }}</span>
     <span class="reader-chapter-badge">本话首</span>
   </button>
 
   <button
     v-if="nextChapter && atChapterEnd && mode !== 'vertical-continuous'"
-    class="reader-chapter-banner reader-chapter-next"
+    class="reader-chapter-banner reader-chapter-next reader-glass"
     type="button"
     :disabled="disabled"
     @click="$emit('nextChapter')"
   >
     <span class="reader-chapter-badge">本话完</span>
-    <span class="reader-chapter-title">下一话：{{ chapterShortLabel(nextChapter) }}</span>
+    <span class="reader-chapter-title truncate">下一话：{{ chapterShortLabel(nextChapter) }}</span>
     <IconArrowRight :size="14" class="reader-chapter-icon" />
   </button>
 </template>
@@ -75,6 +75,9 @@ defineEmits<{
 <style scoped>
 /* T08：跨话翻页横幅 —— 呆在话首的「上一话」、话末的「本话完 · 下一话」 */
 .reader-chapter-banner {
+  --_glass-bg: var(--reader-scrim-strong);
+  --_glass-border: var(--accent);
+  --_glass-blur: 12px;
   position: absolute;
   left: 50%;
   bottom: max(var(--space-6), env(safe-area-inset-bottom, 0px));
@@ -88,14 +91,10 @@ defineEmits<{
   max-height: var(--control-md);
   max-width: min(calc(100vw - var(--space-6) * 2), 26rem);
   padding: 0 var(--space-3);
-  border: 1px solid var(--accent);
   border-radius: var(--radius-pill);
-  background: var(--reader-scrim-strong);
   color: var(--reader-ink);
   white-space: nowrap;
   box-sizing: border-box;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   cursor: pointer;
   user-select: none;
   transition:
@@ -132,9 +131,6 @@ defineEmits<{
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   max-width: clamp(5rem, 36vw, 14rem);
 }
 

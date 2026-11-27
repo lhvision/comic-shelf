@@ -134,7 +134,7 @@ function onThumbLoad() {
   left: var(--space-2);
   padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--ink-0) 72%, transparent);
+  background: --mix(var(--ink-0), 72%);
   color: var(--paper-0);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -147,7 +147,7 @@ function onThumbLoad() {
   right: var(--space-2);
   padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--paper-0) 76%, transparent);
+  background: --mix(var(--paper-0), 76%);
   color: var(--ink-1);
   font-size: var(--text-caption);
   font-size-adjust: ic-width 0.6875;

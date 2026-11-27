@@ -386,7 +386,6 @@ dialog:not([open]) {
   position: absolute;
   inset: 0;
   background: var(--reader-scrim-strong);
-  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 
@@ -542,11 +541,6 @@ dialog:not([open]) {
 
 .modal-close {
   flex: 0 0 auto;
-}
-
-.modal-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .modal-body {

@@ -328,7 +328,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
   gap: var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-0) 86%, var(--paper-1));
+  background: --mix(var(--paper-0), 86%, var(--paper-1));
   color: var(--ink-0);
   font-size: var(--text-sm);
   font-family: var(--font-body);

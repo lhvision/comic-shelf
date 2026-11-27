@@ -210,11 +210,12 @@ const effectiveCover = computed(() => {
 }
 
 .card-link {
+  --_focus-offset: 2px;
   display: flex;
   flex-direction: column;
   height: 100%;
   border-radius: var(--radius-3);
-  background: color-mix(in oklab, var(--paper-0) 74%, var(--paper-1));
+  background: --mix(var(--paper-0), 74%, var(--paper-1));
   border: 1px solid var(--line);
   box-shadow: var(--shadow-1);
   overflow: hidden;
@@ -235,11 +236,6 @@ const effectiveCover = computed(() => {
   box-shadow: var(--shadow-2);
 }
 
-.card-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .cover-deck {
   position: relative;
   width: 100%;
@@ -257,9 +253,9 @@ const effectiveCover = computed(() => {
   position: absolute;
   inset: 7% 13% 0;
   border-radius: var(--radius-2);
-  background-color: color-mix(in oklab, var(--paper-2) 88%, var(--ink-2) 12%);
+  background-color: --mix(var(--paper-2), 88%, var(--ink-2));
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--ink-0) 12%, transparent);
+  border: 1px solid --mix(var(--ink-0), 12%);
   transform-origin: center bottom;
   opacity: 0.65;
   transition:
@@ -314,7 +310,7 @@ const effectiveCover = computed(() => {
   inset: 9% 10% 0;
   border-radius: var(--radius-2);
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--ink-0) 14%, transparent);
+  border: 1px solid --mix(var(--ink-0), 14%);
   box-shadow: var(--shadow-2);
   transform-origin: center bottom;
   transition: transform var(--duration-3) var(--ease-out);
@@ -381,9 +377,7 @@ const effectiveCover = computed(() => {
 .cover-placeholder {
   display: grid;
   place-items: center;
-  background:
-    linear-gradient(135deg, var(--paper-1), var(--paper-2)),
-    color-mix(in oklab, var(--paper-2) 70%, transparent);
+  background: linear-gradient(135deg, var(--paper-1), var(--paper-2)), --mix(var(--paper-2), 70%);
   color: var(--ink-0);
   font-family: var(--font-mono);
   position: relative;
@@ -397,7 +391,7 @@ const effectiveCover = computed(() => {
   bottom: 0;
   width: 3px;
   translate: -50% 0;
-  background: color-mix(in oklab, var(--accent) 35%, transparent);
+  background: --mix(var(--accent), 35%);
 }
 
 .id-stamp {
@@ -406,9 +400,9 @@ const effectiveCover = computed(() => {
   bottom: var(--space-2);
   max-width: calc(100% - var(--space-4));
   padding: var(--space-0-5) var(--space-2);
-  background: color-mix(in oklab, var(--ink-0) 88%, transparent);
+  background: --mix(var(--ink-0), 88%);
   color: var(--paper-0);
-  border: 1px solid color-mix(in oklab, var(--paper-0) 24%, transparent);
+  border: 1px solid --mix(var(--paper-0), 24%);
   border-radius: var(--radius-1);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -421,25 +415,29 @@ const effectiveCover = computed(() => {
   z-index: var(--z-card-stamp);
 }
 
-.match-stamp {
+.match-stamp,
+.reading-stamp {
   position: absolute;
-  left: var(--space-2);
   top: var(--space-2);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-0-5) var(--space-2);
-  background: color-mix(in oklab, var(--accent) 92%, black 8%);
-  color: var(--accent-contrast);
-  border: 1px solid color-mix(in oklab, var(--paper-0) 30%, transparent);
   border-radius: var(--radius-1);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   font-size-adjust: ch-width 0.48;
   letter-spacing: 0.04em;
+  box-shadow: var(--shadow-1);
+}
+
+.match-stamp {
+  left: var(--space-2);
+  background: --mix(var(--accent), 92%, black);
+  color: var(--accent-contrast);
+  border: 1px solid --mix(var(--paper-0), 30%);
   font-weight: 600;
   text-decoration: none;
-  box-shadow: var(--shadow-1);
   z-index: 6;
   transition: opacity var(--duration-1) var(--ease-out);
 }
@@ -499,44 +497,32 @@ const effectiveCover = computed(() => {
 }
 
 .reading-stamp {
-  position: absolute;
   right: var(--space-2);
-  top: var(--space-2);
   max-width: 65%;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  font-size-adjust: ch-width 0.48;
-  letter-spacing: 0.04em;
   font-weight: 500;
   z-index: var(--z-card-stamp);
-  box-shadow: var(--shadow-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .reading-stamp.is-new-chapter {
-  background: color-mix(in oklab, var(--accent) 92%, black 8%);
+  background: --mix(var(--accent), 92%, black);
   color: var(--accent-contrast);
-  border: 1px solid color-mix(in oklab, var(--paper-0) 36%, transparent);
+  border: 1px solid --mix(var(--paper-0), 36%);
   font-weight: 600;
-  box-shadow: 0 1px 4px color-mix(in oklab, var(--accent) 45%, transparent);
+  box-shadow: 0 1px 4px --mix(var(--accent), 45%);
 }
 
 .reading-stamp.is-completed {
-  background: color-mix(in oklab, var(--paper-0) 88%, var(--paper-1));
+  background: --mix(var(--paper-0), 88%, var(--paper-1));
   color: var(--ink-1);
-  border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+  border: 1px solid --mix(var(--line), 85%);
 }
 
 .reading-stamp.is-reading {
-  background: color-mix(in oklab, var(--accent) 92%, black 8%);
+  background: --mix(var(--accent), 92%, black);
   color: var(--accent-contrast);
-  border: 1px solid color-mix(in oklab, var(--accent-contrast) 28%, transparent);
+  border: 1px solid --mix(var(--accent-contrast), 28%);
 }
 </style>

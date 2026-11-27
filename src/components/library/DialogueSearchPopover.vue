@@ -153,10 +153,10 @@ function onMouseEnterItem(index: number) {
 </script>
 
 <template>
-  <Transition name="popover-fade">
-    <div v-if="open" class="dialogue-popover">
+  <Transition name="fade-slide">
+    <div v-if="open" class="dialogue-popover search-popover">
       <!-- 头部：命中状态与快捷提示 -->
-      <div class="popover-head">
+      <div class="popover-head search-popover-head">
         <div class="head-title">
           <AppIcon name="search" size="xs" class="head-icon" />
           <span class="head-text">分镜台词检索</span>
@@ -194,7 +194,7 @@ function onMouseEnterItem(index: number) {
         v-else-if="results.length > 0"
         id="dialogue-search-listbox"
         ref="listContainerRef"
-        class="results-list"
+        class="results-list scrollbar-thin"
         :class="{ 'is-refreshing': isSearching }"
         role="listbox"
         aria-label="分镜台词搜索结果"
@@ -231,12 +231,12 @@ function onMouseEnterItem(index: number) {
           <div class="item-body">
             <div class="item-top">
               <span class="source-badge">{{ getSourceLabel(item.source) }}</span>
-              <span class="comic-title" :title="item.title">{{ item.title }}</span>
+              <span class="comic-title truncate" :title="item.title">{{ item.title }}</span>
               <span class="page-tag">P.{{ item.page_index }}</span>
             </div>
 
             <!-- 台词气泡文本片段（朱砂高亮，两行截断） -->
-            <div class="dialogue-bubble">
+            <div class="dialogue-bubble line-clamp-2">
               <template
                 v-for="(token, tIdx) in parseSnippetTokens(item.snippet || item.text)"
                 :key="tIdx"
@@ -304,30 +304,11 @@ function onMouseEnterItem(index: number) {
 
 <style scoped>
 .dialogue-popover {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
-  width: 100%;
-  max-width: min(36rem, 100%);
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-2);
-  box-shadow: var(--shadow-3);
-  z-index: var(--z-popover);
-  overflow: hidden;
+  --_popover-max-w: if(media(width <= 680px): 100%; else: 36rem);
+  --_popover-z: var(--z-popover);
+  --_fade-duration: var(--duration-2);
   display: flex;
   flex-direction: column;
-}
-
-/* 头部 */
-.popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-1);
-  border-bottom: 1px solid var(--line);
 }
 
 .head-title {
@@ -347,7 +328,7 @@ function onMouseEnterItem(index: number) {
   font-size: var(--text-caption);
   font-family: var(--font-mono);
   padding: 0 var(--space-1-5);
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  background: --mix(var(--accent), 14%);
   color: var(--accent);
   border-radius: var(--radius-1);
 }
@@ -373,10 +354,6 @@ function onMouseEnterItem(index: number) {
 }
 
 .kbd-hint {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  background: var(--paper-0);
-  border: 1px solid var(--line);
   padding: 0 4px;
   border-radius: 3px;
 }
@@ -385,7 +362,7 @@ function onMouseEnterItem(index: number) {
 .head-loading-bar {
   width: 100%;
   height: 2px;
-  background: color-mix(in oklab, var(--accent) 25%, transparent);
+  background: --mix(var(--accent), 25%);
   position: relative;
   overflow: hidden;
   flex-shrink: 0;
@@ -423,7 +400,7 @@ function onMouseEnterItem(index: number) {
 .loading-bar {
   width: 50%;
   height: 2px;
-  background: color-mix(in oklab, var(--accent) 25%, transparent);
+  background: --mix(var(--accent), 25%);
   position: relative;
   overflow: hidden;
   border-radius: 1px;
@@ -437,7 +414,8 @@ function onMouseEnterItem(index: number) {
   bottom: 0;
   width: 40%;
   background: var(--accent);
-  animation: bar-pulse 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: bar-pulse if(media(prefers-reduced-motion: reduce): 3.6s; else: 1.2s)
+    cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes bar-pulse {
@@ -446,12 +424,6 @@ function onMouseEnterItem(index: number) {
   }
   100% {
     left: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loading-bar::after {
-    animation-duration: 3.6s;
   }
 }
 
@@ -471,7 +443,7 @@ function onMouseEnterItem(index: number) {
 
 /* 结果列表 */
 .results-list {
-  max-height: min(24rem, 55dvh);
+  max-height: if(media(width <= 680px): min(16rem, 38dvh); else: min(24rem, 55dvh));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -480,19 +452,6 @@ function onMouseEnterItem(index: number) {
   flex-direction: column;
   gap: var(--space-1);
   outline: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-
-@supports not (scrollbar-color: auto) {
-  .results-list::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  .results-list::-webkit-scrollbar-thumb {
-    background: var(--line-strong);
-    border-radius: 3px;
-  }
 }
 
 /* 结果条目 */
@@ -572,9 +531,6 @@ function onMouseEnterItem(index: number) {
 .comic-title {
   font-weight: 600;
   color: var(--ink-0);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   flex: 1;
   min-width: 0;
 }
@@ -583,7 +539,7 @@ function onMouseEnterItem(index: number) {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  background: --mix(var(--accent), 10%);
   padding: 1px var(--space-1);
   border-radius: var(--radius-1);
   font-weight: 600;
@@ -600,14 +556,10 @@ function onMouseEnterItem(index: number) {
   line-height: var(--leading-body);
   color: var(--ink-0);
   word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .dialogue-mark {
-  background: color-mix(in oklab, var(--accent) 22%, transparent);
+  background: --mix(var(--accent), 22%);
   color: var(--accent-strong);
   font-weight: 600;
   padding: 0 2px;
@@ -686,29 +638,5 @@ function onMouseEnterItem(index: number) {
   border-top: 1px solid var(--line);
   font-size: var(--text-caption);
   color: var(--ink-2);
-}
-
-/* 过渡动效 */
-.popover-fade-enter-active,
-.popover-fade-leave-active {
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    transform var(--duration-2) var(--ease-out);
-}
-
-.popover-fade-enter-from,
-.popover-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-@media (max-width: 680px) {
-  .dialogue-popover {
-    max-width: 100%;
-  }
-
-  .results-list {
-    max-height: min(16rem, 38dvh);
-  }
 }
 </style>

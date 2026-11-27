@@ -1,10 +1,14 @@
 /* ============================================================
    Design tokens — “私人阅览室 / 卡片目录”
    禁紫渐变、禁廉价玻璃拟态。纸张暖灰 + 墨色 + 朱砂强调。
-   Native CSS functions used: calc(), clamp(), min(), max(),
-   color-mix(), oklch(). The @function demo below is feature-gated
-   because CSS Functions Level 1 is not shipping in every browser yet.
+   Target baseline: Chromium 139+ & Safari/iOS 27.3+ (no Firefox).
+   Native CSS features used: @function (--mix), if(), calc(), clamp(),
+   min(), max(), color-mix(), oklch().
    ============================================================ */
+@function --mix(--color <color>, --pct <percentage>, --base <color>: transparent) returns <color> {
+  result: color-mix(in oklab, var(--color) var(--pct), var(--base));
+}
+
 :root {
   /* spacing scale (4pt) */
   --space-0: 0;
@@ -63,7 +67,7 @@
   --control-sm: 2.25rem;
   --control-md: 2.75rem;
   --control-lg: 3.25rem;
-  --target-size: 24px;
+  --target-size: if(media(pointer: coarse): 44px; else: 24px);
 
   /* light palette */
   --paper-0: #f7f2e9;
@@ -82,10 +86,10 @@
   --accent: oklch(0.59 0.17 38);
   --accent-strong: #a23a27;
   --accent-strong: oklch(0.48 0.16 36);
-  --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
+  --accent-soft: --mix(var(--accent), 13%);
   --accent-contrast: #fff8f2;
-  --line: color-mix(in oklab, var(--ink-0) 15%, transparent);
-  --line-strong: color-mix(in oklab, var(--ink-0) 28%, transparent);
+  --line: --mix(var(--ink-0), 15%);
+  --line-strong: --mix(var(--ink-0), 28%);
   --success: #3f6d4e;
   --success: oklch(0.52 0.1 145);
   --warning: #9a6b17;
@@ -94,7 +98,7 @@
   --amber: oklch(0.66 0.16 70);
   --danger: #e5484d;
   --danger: oklch(0.55 0.22 25);
-  --danger-soft: color-mix(in oklab, var(--danger) 13%, transparent);
+  --danger-soft: --mix(var(--danger), 13%);
 
   /* reader room — 固定暗室，不随亮/暗主题切换 */
   --reader-bg: #0d0e0c;
@@ -110,13 +114,13 @@
   --reader-accent: oklch(0.71 0.15 38);
   --reader-warning: #e5b24c;
   --reader-warning: oklch(0.78 0.13 78);
-  --reader-line: color-mix(in oklab, var(--reader-ink) 14%, transparent);
-  --reader-line-strong: color-mix(in oklab, var(--reader-ink) 20%, transparent);
-  --reader-line-soft: color-mix(in oklab, var(--reader-ink) 10%, transparent);
-  --reader-surface: color-mix(in oklab, var(--reader-ink) 4%, transparent);
-  --reader-surface-strong: color-mix(in oklab, var(--reader-ink) 8%, transparent);
-  --reader-surface-hover: color-mix(in oklab, var(--reader-ink) 14%, transparent);
-  --reader-glow: color-mix(in oklab, var(--reader-ink) 5%, transparent);
+  --reader-line: --mix(var(--reader-ink), 14%);
+  --reader-line-strong: --mix(var(--reader-ink), 20%);
+  --reader-line-soft: --mix(var(--reader-ink), 10%);
+  --reader-surface: --mix(var(--reader-ink), 4%);
+  --reader-surface-strong: --mix(var(--reader-ink), 8%);
+  --reader-surface-hover: --mix(var(--reader-ink), 14%);
+  --reader-glow: --mix(var(--reader-ink), 5%);
   --reader-scrim: rgb(0 0 0 / 42%);
   --reader-scrim-soft: rgb(0 0 0 / 30%);
   --reader-scrim-strong: rgb(0 0 0 / 72%);
@@ -124,15 +128,9 @@
   --reader-chrome-h: 3.5rem;
 
   /* elevation */
-  --shadow-1:
-    0 1px 2px color-mix(in oklab, var(--ink-0) 12%, transparent),
-    0 2px 6px color-mix(in oklab, var(--ink-0) 7%, transparent);
-  --shadow-2:
-    0 2px 4px color-mix(in oklab, var(--ink-0) 14%, transparent),
-    0 14px 34px color-mix(in oklab, var(--ink-0) 18%, transparent);
-  --shadow-3:
-    0 4px 8px color-mix(in oklab, var(--ink-0) 18%, transparent),
-    0 30px 70px color-mix(in oklab, var(--ink-0) 28%, transparent);
+  --shadow-1: 0 1px 2px --mix(var(--ink-0), 12%), 0 2px 6px --mix(var(--ink-0), 7%);
+  --shadow-2: 0 2px 4px --mix(var(--ink-0), 14%), 0 14px 34px --mix(var(--ink-0), 18%);
+  --shadow-3: 0 4px 8px --mix(var(--ink-0), 18%), 0 30px 70px --mix(var(--ink-0), 28%);
 
   /* z-index scale */
   --z-base: 1;
@@ -163,12 +161,6 @@
   --duration-3: 420ms;
 }
 
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
-}
-
 @media (prefers-color-scheme: dark) {
   :root {
     --paper-0: #191b19;
@@ -187,16 +179,16 @@
     --accent: oklch(0.67 0.16 38);
     --accent-strong: #f08a68;
     --accent-strong: oklch(0.74 0.14 40);
-    --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
-    --line: color-mix(in oklab, var(--ink-0) 13%, transparent);
-    --line-strong: color-mix(in oklab, var(--ink-0) 24%, transparent);
+    --accent-soft: --mix(var(--accent), 18%);
+    --line: --mix(var(--ink-0), 13%);
+    --line-strong: --mix(var(--ink-0), 24%);
     --success: #5ea072;
     --success: oklch(0.67 0.11 145);
     --warning: #e5a93c;
     --warning: oklch(0.76 0.13 78);
     --danger: #ff6b6b;
     --danger: oklch(0.65 0.2 25);
-    --danger-soft: color-mix(in oklab, var(--danger) 18%, transparent);
+    --danger-soft: --mix(var(--danger), 18%);
     --amber: #f59e0b;
     --amber: oklch(0.75 0.16 72);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 35%);

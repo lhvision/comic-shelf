@@ -262,7 +262,7 @@ defineExpose({
       ref="tipElement"
       popover="hint"
       role="tooltip"
-      class="tooltip__tip"
+      class="tooltip__tip anchored-arrow"
       :class="{
         'is-visible': isVisible,
         'has-arrow': arrow,
@@ -275,7 +275,7 @@ defineExpose({
       @mouseleave="onTipLeave"
       @click.stop
     >
-      <div class="tooltip__content">
+      <div class="tooltip__content scrollbar-thin">
         <slot name="content">
           {{ tip }}
         </slot>
@@ -299,6 +299,9 @@ defineExpose({
 }
 
 .tooltip__tip {
+  --_arrow-size: 0.5rem;
+  --_arrow-offset: -0.3rem;
+  --_arrow-inset: 0.85rem;
   /* 原生 Popover 样式重置与防幽灵滚动条 */
   margin: 0;
   inset: auto;
@@ -350,8 +353,6 @@ defineExpose({
   max-height: v-bind('props.maxHeight');
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   border-radius: calc(var(--radius-2) - 1px);
 }
 
@@ -416,106 +417,8 @@ defineExpose({
   }
 }
 
-/* 小三角指示器 */
-.tooltip__tip.has-arrow::before {
-  content: '';
-  position: absolute;
-  width: 0.5rem;
-  height: 0.5rem;
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  transform: rotate(45deg);
-  pointer-events: none;
-}
-
-/* 方位基准偏移（Side） */
-.tooltip__tip.side-top::before {
-  bottom: -0.3rem;
-  border-top: none;
-  border-left: none;
-}
-
-.tooltip__tip.side-bottom::before {
-  top: -0.3rem;
-  border-bottom: none;
-  border-right: none;
-}
-
-.tooltip__tip.side-left::before {
-  right: -0.3rem;
-  border-bottom: none;
-  border-left: none;
-}
-
-.tooltip__tip.side-right::before {
-  left: -0.3rem;
-  border-top: none;
-  border-right: none;
-}
-
-/* 对齐基准偏移（Align）：保证指示小三角永远精准对齐触发源图标 */
-.tooltip__tip.side-top.align-center::before,
-.tooltip__tip.side-bottom.align-center::before {
-  left: 50%;
-  right: auto;
-  translate: -50% 0;
-}
-
-.tooltip__tip.side-top.align-start::before,
-.tooltip__tip.side-bottom.align-start::before {
-  left: 0.85rem;
-  right: auto;
-  translate: 0 0;
-}
-
-.tooltip__tip.side-top.align-end::before,
-.tooltip__tip.side-bottom.align-end::before {
-  left: auto;
-  right: 0.85rem;
-  translate: 0 0;
-}
-
-.tooltip__tip.side-left.align-center::before,
-.tooltip__tip.side-right.align-center::before {
-  top: 50%;
-  bottom: auto;
-  translate: 0 -50%;
-}
-
-.tooltip__tip.side-left.align-start::before,
-.tooltip__tip.side-right.align-start::before {
-  top: 0.85rem;
-  bottom: auto;
-  translate: 0 0;
-}
-
-.tooltip__tip.side-left.align-end::before,
-.tooltip__tip.side-right.align-end::before {
-  top: auto;
-  bottom: 0.85rem;
-  translate: 0 0;
-}
-
-/* 锚点容器查询：视口碰撞翻转时自适应反转小三角指示器与悬停安全桥 */
+/* 锚点容器查询：视口碰撞翻转时自适应反转悬停安全桥（小三角由 .anchored-arrow 统一管理） */
 @container anchored (fallback: flip-block) {
-  .tooltip__tip.side-top::before {
-    bottom: auto;
-    top: -0.3rem;
-    border-bottom: none;
-    border-right: none;
-    border-top: 1px solid var(--line-strong);
-    border-left: 1px solid var(--line-strong);
-  }
-
-  .tooltip__tip.side-bottom::before {
-    top: auto;
-    bottom: -0.3rem;
-    border-top: none;
-    border-left: none;
-    border-bottom: 1px solid var(--line-strong);
-    border-right: 1px solid var(--line-strong);
-  }
-
   .tooltip__tip[data-side='top']::after {
     bottom: auto;
     top: calc(-1 * var(--space-2));
@@ -528,24 +431,6 @@ defineExpose({
 }
 
 @container anchored (fallback: flip-inline) {
-  .tooltip__tip.side-left::before {
-    right: auto;
-    left: -0.3rem;
-    border-top: none;
-    border-right: none;
-    border-bottom: 1px solid var(--line-strong);
-    border-left: 1px solid var(--line-strong);
-  }
-
-  .tooltip__tip.side-right::before {
-    left: auto;
-    right: -0.3rem;
-    border-bottom: none;
-    border-left: none;
-    border-top: 1px solid var(--line-strong);
-    border-right: 1px solid var(--line-strong);
-  }
-
   .tooltip__tip[data-side='left']::after {
     right: auto;
     left: calc(-1 * var(--space-2));
@@ -590,38 +475,6 @@ defineExpose({
   bottom: 0;
   left: calc(-1 * var(--space-2));
   width: var(--space-2);
-}
-
-/* 锚点定位不可用时的优雅降级（传统 absolute 定位） */
-@supports not (anchor-name: --tooltip-anchor-test) {
-  .tooltip__tip {
-    position: absolute;
-    z-index: 50;
-  }
-
-  .tooltip__tip.side-top {
-    bottom: calc(100% + var(--space-1-5));
-    left: 50%;
-    translate: -50% -4px;
-  }
-
-  .tooltip__tip.side-bottom {
-    top: calc(100% + var(--space-1-5));
-    left: 50%;
-    translate: -50% 4px;
-  }
-
-  .tooltip__tip.is-visible.side-top,
-  .tooltip-wrapper:hover .tooltip__tip.side-top,
-  .tooltip-wrapper:focus-within .tooltip__tip.side-top {
-    translate: -50% 0;
-  }
-
-  .tooltip__tip.is-visible.side-bottom,
-  .tooltip-wrapper:hover .tooltip__tip.side-bottom,
-  .tooltip-wrapper:focus-within .tooltip__tip.side-bottom {
-    translate: -50% 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

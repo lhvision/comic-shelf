@@ -129,7 +129,7 @@ function resetFilters() {
     <!-- 状态快捷筛选胶囊 -->
     <div
       v-if="passes.length > 0"
-      class="filter-bar"
+      class="filter-bar scrollbar-none"
       role="radiogroup"
       aria-label="名册激活状态筛选"
     >
@@ -302,11 +302,6 @@ function resetFilters() {
   gap: var(--space-1);
   overflow-x: auto;
   padding: var(--space-0-5) var(--space-1) var(--space-1) var(--space-1);
-  scrollbar-width: none;
-}
-
-.filter-bar::-webkit-scrollbar {
-  display: none;
 }
 
 .filter-tab-btn {
@@ -410,7 +405,7 @@ function resetFilters() {
 }
 
 .spin-icon {
-  animation: spin 1s linear infinite;
+  animation: if(media(prefers-reduced-motion: reduce): none; else: spin 1s linear infinite);
 }
 
 @media (max-width: 680px) {
@@ -434,12 +429,6 @@ function resetFilters() {
 
   .roster-search-input {
     width: 90px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin-icon {
-    animation: none !important;
   }
 }
 </style>

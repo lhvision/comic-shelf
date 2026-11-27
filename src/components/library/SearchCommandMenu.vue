@@ -50,9 +50,13 @@ function onClickItem(cmd: SearchCommandDef) {
 </script>
 
 <template>
-  <Transition name="menu-fade">
-    <div v-if="props.open" class="command-menu-popover" aria-label="搜索框快捷指令选单">
-      <div class="menu-header">
+  <Transition name="fade-slide">
+    <div
+      v-if="props.open"
+      class="command-menu-popover search-popover"
+      aria-label="搜索框快捷指令选单"
+    >
+      <div class="menu-header search-popover-head">
         <div class="header-left">
           <AppIcon name="search" size="xs" class="header-icon" />
           <span class="header-title">快捷指令选单</span>
@@ -107,28 +111,7 @@ function onClickItem(cmd: SearchCommandDef) {
 
 <style scoped>
 .command-menu-popover {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
-  width: 100%;
-  max-width: min(34rem, 100%);
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-2);
-  box-shadow: var(--shadow-3);
-  z-index: var(--z-dropdown);
-  overflow: hidden;
   user-select: none;
-}
-
-.menu-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-1);
-  border-bottom: 1px solid var(--line);
 }
 
 .header-left {
@@ -153,17 +136,6 @@ function onClickItem(cmd: SearchCommandDef) {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-}
-
-.kbd-hint {
-  display: inline-block;
-  padding: var(--space-badge-y) var(--space-badge-x);
-  font-size: var(--text-caption);
-  font-family: monospace;
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  color: var(--ink-2);
 }
 
 .menu-list {
@@ -196,8 +168,8 @@ function onClickItem(cmd: SearchCommandDef) {
 .command-tag {
   display: inline-block;
   padding: var(--space-badge-y) var(--space-badge-x);
-  background: color-mix(in oklab, var(--accent) 12%, var(--paper-1));
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+  background: --mix(var(--accent), 12%, var(--paper-1));
+  border: 1px solid --mix(var(--accent), 30%);
   border-radius: var(--radius-1);
   color: var(--accent);
   font-family: monospace;
@@ -247,18 +219,5 @@ function onClickItem(cmd: SearchCommandDef) {
   text-align: center;
   font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-.menu-fade-enter-active,
-.menu-fade-leave-active {
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    transform var(--duration-1) var(--ease-out);
-}
-
-.menu-fade-enter-from,
-.menu-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-0.4rem);
 }
 </style>

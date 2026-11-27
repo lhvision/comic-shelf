@@ -152,7 +152,7 @@ onAuthSuccess(fetchProviders)
       <nav
         v-if="!isDirectPass"
         ref="navScrollEl"
-        class="site-nav"
+        class="site-nav scrollbar-none"
         :class="{
           'has-scroll-left': hasScrollLeft,
           'has-scroll-right': hasScrollRight,
@@ -190,13 +190,13 @@ onAuthSuccess(fetchProviders)
       <button
         v-if="canWrite"
         type="button"
-        class="guest-roster-btn"
+        class="header-badge-btn touch-target guest-roster-btn"
         title="打开访客簿，管理与印发专属通行证"
         aria-label="打开访客簿"
         @click="handleOpenGuestModal"
       >
         <AppIcon name="users" size="xs" :stroke-width="1.8" />
-        <span class="guest-roster-label">访客簿</span>
+        <span class="header-badge-btn__label guest-roster-label">访客簿</span>
       </button>
 
       <!-- 访客借阅凭证卡（仅持证访客可见，零馆长痕迹） -->
@@ -206,13 +206,13 @@ onAuthSuccess(fetchProviders)
       <button
         v-else-if="authRequired && canWrite"
         type="button"
-        class="auth-badge-btn curator"
+        class="header-badge-btn touch-target auth-badge-btn curator"
         title="馆长管理中（点击退出登录回到门禁）"
         aria-label="馆长已入座，点击退出登录"
         @click="logout"
       >
         <AppIcon name="unlock" size="xs" :stroke-width="2" />
-        <span class="auth-label">馆长已入座</span>
+        <span class="header-badge-btn__label auth-label">馆长已入座</span>
       </button>
     </div>
     <GuestModal v-if="canWrite && guestModalEverOpened" />
@@ -231,8 +231,7 @@ onAuthSuccess(fetchProviders)
   min-height: var(--header-h);
   padding: 0 var(--page-pad);
   border-bottom: 1px solid var(--line);
-  background: color-mix(in oklab, var(--paper-0) 84%, transparent);
-  -webkit-backdrop-filter: blur(12px);
+  background: --mix(var(--paper-0), 84%);
   backdrop-filter: blur(12px);
   contain: layout style;
   isolation: isolate;
@@ -263,7 +262,7 @@ onAuthSuccess(fetchProviders)
   height: 2.25rem;
   object-fit: contain;
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--ink-0) 6%, transparent);
+  background: --mix(var(--ink-0), 6%);
   transition: rotate var(--duration-2) var(--ease-spring);
   flex-shrink: 0;
 }
@@ -307,16 +306,8 @@ onAuthSuccess(fetchProviders)
   align-self: stretch;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;
   padding: 0 var(--space-2);
   /* 优雅的纸卷渐变边缘羽化遮罩，感知与引导横向滑动手势 */
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    black var(--mask-left, 0px),
-    black calc(100% - var(--mask-right, 0px)),
-    transparent 100%
-  );
   mask-image: linear-gradient(
     to right,
     transparent 0,
@@ -335,10 +326,6 @@ onAuthSuccess(fetchProviders)
 
 .site-nav.has-scroll-right {
   --mask-right: 1.5rem;
-}
-
-.site-nav::-webkit-scrollbar {
-  display: none;
 }
 
 .nav-scroll-sentinel {
@@ -418,32 +405,11 @@ onAuthSuccess(fetchProviders)
 }
 
 .header-note {
+  display: if(media(width <= 1024px): none; else: block);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--ink-2);
   white-space: nowrap;
-}
-
-.guest-roster-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  line-height: 1.5;
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
 }
 
 .guest-roster-btn:hover {
@@ -452,47 +418,14 @@ onAuthSuccess(fetchProviders)
   color: var(--accent);
 }
 
-.auth-badge-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  line-height: 1.5;
-  background-color: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.auth-badge-btn:hover {
-  background-color: var(--paper-2);
-  border-color: var(--line-strong);
-}
-
 .auth-badge-btn.curator {
   color: var(--accent-strong);
-  border-color: color-mix(in oklab, var(--accent) 30%, var(--line));
+  border-color: --mix(var(--accent), 30%, var(--line));
   background-color: var(--accent-soft);
 }
 
 .auth-badge-btn.curator:hover {
-  background: color-mix(in oklab, var(--accent) 22%, var(--paper-0));
-}
-
-@media (max-width: 1024px) {
-  .header-note {
-    display: none;
-  }
+  background: --mix(var(--accent), 22%, var(--paper-0));
 }
 
 @media (max-width: 960px) {
@@ -541,34 +474,6 @@ onAuthSuccess(fetchProviders)
   .brand-mark {
     width: 2rem;
     height: 2rem;
-  }
-
-  .guest-roster-label,
-  .auth-label {
-    display: none;
-  }
-
-  .guest-roster-btn,
-  .auth-badge-btn {
-    width: var(--control-sm);
-    height: var(--control-sm);
-    min-width: var(--control-sm);
-    min-height: var(--control-sm);
-    padding: 0;
-    justify-content: center;
-  }
-}
-
-@media (pointer: coarse) {
-  .guest-roster-btn::before,
-  .auth-badge-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
   }
 }
 </style>

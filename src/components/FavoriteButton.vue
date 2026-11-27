@@ -61,7 +61,7 @@ async function toggle() {
 <template>
   <button
     v-if="interactive"
-    class="favorite-button"
+    class="favorite-button touch-target"
     type="button"
     :aria-pressed="localFavorite"
     :aria-label="localFavorite ? '取消喜欢' : '标记喜欢'"
@@ -103,25 +103,7 @@ async function toggle() {
 }
 
 .favorite-button:hover {
-  transform: scale(1.08);
-}
-
-@media (hover: none) {
-  .favorite-button:hover {
-    transform: none;
-  }
-}
-
-@media (pointer: coarse) {
-  .favorite-button::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
+  transform: if(media(hover: hover): scale(1.08); else: none);
 }
 
 .favorite-button svg {
@@ -136,7 +118,7 @@ async function toggle() {
 }
 
 .favorite-button[aria-pressed='true'] {
-  background: color-mix(in oklab, var(--accent) 82%, rgb(0 0 0 / 45%));
+  background: --mix(var(--accent), 82%, rgb(0 0 0 / 45%));
   color: var(--accent-contrast);
   border-color: transparent;
 }
@@ -154,7 +136,7 @@ async function toggle() {
   width: 1.85rem;
   height: 1.85rem;
   border: 1px solid rgb(255 255 255 / 20%);
-  background: color-mix(in oklab, var(--accent) 85%, rgb(0 0 0 / 40%));
+  background: --mix(var(--accent), 85%, rgb(0 0 0 / 40%));
   color: var(--accent-contrast);
   box-shadow: 0 2px 6px rgb(0 0 0 / 30%);
   pointer-events: none;

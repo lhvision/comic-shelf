@@ -159,9 +159,8 @@ watch(
 }
 
 .app-text-clamp {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  --_focus-offset: 2px;
+  --_focus-radius: var(--radius-1);
   word-break: break-word;
   overflow-wrap: anywhere;
   text-wrap: wrap;
@@ -174,30 +173,11 @@ watch(
   width: 100%;
 }
 
-.app-text-clamp.line-clamp-1 {
-  -webkit-line-clamp: 1;
-  text-overflow: ellipsis;
-}
-
-.app-text-clamp.line-clamp-2 {
-  -webkit-line-clamp: 2;
-}
-
-.app-text-clamp.line-clamp-3 {
-  -webkit-line-clamp: 3;
-}
-
 .app-text-clamp.is-mono {
   font-family: var(--font-mono);
 }
 
 .app-text-clamp.is-truncated {
   cursor: help;
-}
-
-.app-text-clamp:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-1);
 }
 </style>

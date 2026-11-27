@@ -145,7 +145,7 @@ async function submit() {
     <div class="append-modal-body">
       <div class="append-type-group">
         <label class="form-label">追加目标位置</label>
-        <div class="radio-cards">
+        <div class="radio-cards grid-2">
           <label class="radio-card" :class="{ 'is-active': appendType === 'current' }">
             <input v-model="appendType" type="radio" value="current" />
             <div>
@@ -276,80 +276,5 @@ async function submit() {
 .append-type-group {
   display: grid;
   gap: var(--space-2);
-}
-
-.radio-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.radio-card {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out);
-}
-
-.radio-card:hover {
-  border-color: var(--accent);
-}
-
-.radio-card.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.radio-card input {
-  margin-top: 0.2rem;
-  accent-color: var(--accent);
-}
-
-.radio-card strong {
-  display: block;
-  font-size: var(--text-xs);
-  color: var(--ink-0);
-}
-
-.radio-desc {
-  margin-top: 0.2rem;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.path-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.5;
-}
-
-.upload-progress-card {
-  display: grid;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-}
-
-.progress-info {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-@media (max-width: 680px) {
-  .radio-cards {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

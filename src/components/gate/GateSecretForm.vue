@@ -34,7 +34,7 @@ async function handleSecretSubmit() {
       :autofocus="true"
     />
 
-    <p v-if="errorMessage" class="error-text" role="alert">
+    <p v-if="errorMessage" class="gate-error" role="alert">
       {{ errorMessage }}
     </p>
 
@@ -52,25 +52,3 @@ async function handleSecretSubmit() {
     </div>
   </form>
 </template>
-
-<style scoped>
-.gate-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.error-text {
-  font-size: var(--text-xs);
-  color: var(--accent-strong);
-  margin: 0;
-  padding-left: var(--space-1);
-}
-
-.gate-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  margin-top: var(--space-1);
-}
-</style>

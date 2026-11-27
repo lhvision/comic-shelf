@@ -134,7 +134,11 @@
 - **全局基础动画集中声明**：`@keyframes spin` 等基础动效由 `main.css` 统一声明，严禁在各个业务 SFC 组件中重复手写私有 keyframes；
 - **原生 CSS 嵌套三层深度定律**：全站 SFC 仅允许最大 3 层嵌套（`Block -> Element -> State/Modifier`），锁死特异度权重；
 - **`:has()` 状态去胶水代码**：优先使用 `:has()` 接管子元素联动（`body:has(dialog[open])` 原生锁屏、`.field:has(input:focus-visible)`、`.card:has(:checked)`），杜绝维护冗余的纯样式响应式状态；
-- **CSS Anchor Positioning 越界自适应翻转**：浮层越界翻转统一采用标准关键字策略（`position-try-fallbacks: flip-block, flip-inline`）；非对称或特殊方位翻转可按需在组件局部通过 `@position-try` 扩展（完整落地范式查阅 `docs/CSS_RADAR.md` §2.8）。
+- **CSS Anchor Positioning 越界自适应翻转**：浮层越界翻转统一采用标准关键字策略（`position-try-fallbacks: flip-block, flip-inline`）；非对称或特殊方位翻转可按需在组件局部通过 `@position-try` 扩展（完整落地范式查阅 `docs/CSS_RADAR.md` §2.8）；
+- **现代双引擎基线与 `@function` / `if()` 规范（Chromium 139+ & Safari/iOS 27.3+，不考虑 Firefox）**：
+  - 全站 OKLab 混色优先使用 `tokens.css` 定义的 `--mix(--color, --pct, --base: transparent)`（内部委托 `color-mix(in oklab, ...)`），禁止为简单 `clamp()` 额外套壳冗余函数；局部复杂重复拼装（如 `ReaderBubbleOverlay.vue` 的 `--reader-bubble-glow()`）可按需定义局部 `@function`；
+  - 单属性响应式、暗色与无障碍减动效分支（如 `--target-size`、`.grid-2`、`AmbientWatermark`、`ReaderTopBar`、`AppButton`、`AppProgressBar`）优先使用内联 `if(media(...))` / `if(supports(...))`，多属性成组条件仍保持标准 `@media` / `@supports` 块；
+  - Safari 27.3 仍未支持的特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`popover="hint"`、`@container anchored`）维持原有渐进增强兜底。
 
 ---
 
@@ -154,8 +158,8 @@
 2. **系统安全门禁（`GateView.vue` & `src/components/gate/`）**：
    - 根级 Zero-DOM 物理隔离大门（未鉴权时应用骨架与阅读器物理 0 挂载），三态表单（口令/首次认领设 PIN/已认领输 PIN）模块化收敛；会话凭据 `sessionStorage` 暂存自愈，移动端切屏误刷 0 掉态；
 3. **轻量浮层与 Popover（`AppPopover.vue` / `AppTooltip.vue`）**：
-   - 基于 HTML Popover API + CSS Anchor Positioning（`anchor-name` / `position-anchor`）构建；
-   - 触发器原生扩展 `commandfor` 与 `command="toggle-popover"`，具备 `@supports not (anchor-name: ...)` 绝对定位回退与 WCAG 1.4.13 悬停安全桥（Hover Bridge）保护。
+   - 基于 HTML Popover API + CSS Anchor Positioning（`anchor-name` / `position-anchor`）构建（Chromium 139+ & Safari 27.3+ 双引擎原生支持，已移除过时 `@supports not (anchor-name: ...)` 绝对定位回退）；
+   - 触发器原生扩展 `commandfor` 与 `command="toggle-popover"`，保留 `@container anchored` 小三角翻转渐进增强与 WCAG 1.4.13 悬停安全桥（Hover Bridge）保护。
 
 ### 3.2 矢量图标单源契约（Unified Iconography）
 
@@ -174,7 +178,7 @@
 ### 3.4 现代进度条与拟真加载体系（Progress Bar System）
 
 - **统一原子组件（`AppProgressBar.vue`）**：收敛全站进度条形态（`track` 3px 药丸槽 / `line` 3px 贴边细线 / `gauge` 6px 标尺槽）；
-- **双轨渲染架构**：以 CSS Custom Property `--progress: 0~1` 与 `--value / --max` 驱动 GPU 合成层 `transform: scaleX(...)`，并在现代浏览器中渐进增强为原生 CSS `progress()` 数学函数，实现零 Reflow 开销；
+- **原生 CSS 驱动（`progress()`）**：以 CSS Custom Property `--progress: 0~1`、`--value` / `--max` 驱动 GPU 合成层 `transform: scaleX(progress(var(--value, 0), 0, var(--max, 100)))`，Chromium 138+ 与 Safari 26+ 双引擎原生就绪，实现零 JS 变换计算与零 Reflow 开销；
 - **高精亚像素截断（Subpixel Truncation）**：向 `--progress` 与 `scaleX()` 注入浮点数时统一截断保留至 4 位小数（0.0001 精度），在 4K 宽屏下亚像素误差低于 0.38px，彻底消除 16 位 IEEE 754 浮点噪点对 DOM 与 CSS 变量的污染；
 - **未达终态不进位法则（Non-terminal Floor Clamp）**：全站进度百分比计算严格收敛于 `@/utils/progress`；当且仅当任务实际就绪（`current >= total`）时才允许返回 100%，进行中（`current < total`）一律封顶 99%，杜绝“显示 100% 却少一页未完成”的认知撕裂；
 - **拟真未定态（Indeterminate Mode）**：结合 `--ease-progress`（`cubic-bezier(.08, .81, .29, .99)`）与关键帧实现先快后慢的心理学非线性进度模拟，彻底替代 JS 定时器伪刷新。
@@ -244,10 +248,10 @@
 
 - **层级声明**：`src/styles/main.css` 顶层确立 `@layer reset, base, components, utilities;` 级联顺序；
 - **组件样式上浮（`@layer components`）**：
-  - 将跨弹窗和页面高频复用的表单控件样式（`.form-label`, `.field-group`, `.form-item`）与画卷投放容器（`.drop-zone`）收敛至 `@layer components`；
-  - 彻底拔除各业务组件中近 200 行重复编写的 scoped CSS 样板；
+  - 将跨弹窗和页面高频复用的表单控件（`.form-label`, `.field-group`, `.form-item`, `.drop-zone`）、顶栏徽章触发器（`.header-badge-btn`）、门禁表单（`.gate-form`, `.input-wrap`, `.gate-actions`, `.gate-error`）、收录表单与进度卡（`.import-form`, `.import-field`, `.import-submit-btn`, `.download-settings__row`, `.tooltip-icon`, `.upload-progress-card`）、画卷折叠卡与哨兵条（`.fold-card`, `.shelf-sentinel`）、搜索浮层与轻量退场过渡（`.search-popover`, `.search-popover-head`, `.kbd-hint`, `.fade-slide-*`）、单选卡片（`.radio-card`, `.path-hint`）、锚点指示小三角（`.anchored-arrow`）以及暗室磨砂显隐基座（`.reader-glass`, `.reader-hideable`）收敛至 `@layer components`；
+  - 彻底拔除各业务组件中数百行重复编写的 scoped CSS 样板；
 - **实用类上浮（`@layer utilities`）**：
-  - 将常用的响应式双列栅格（`.grid-2`，桌面 2 列、移动端 ≤680px 自动单列）收敛至 `@layer utilities`；
+  - 将常用的响应式双列栅格（`.grid-2`，桌面 2 列、移动端 ≤680px 自动单列）、触控热区扩展（`.touch-target` / `.touch-target--y` / `.touch-target--y-after`）、滚动条控制（`.scrollbar-none`, `.scrollbar-thin`）与文本截断（`.truncate`, `.line-clamp-*`）收敛至 `@layer utilities`；
 - **Scoped 样式安全保证**：
   - CSS `@layer` 规范中，未分层的样式优先级天然高于任何 `@layer` 声明。因此，各 Vue 组件中编写的特化 `<style scoped>` 规则在需要微调时可随时无侵入覆写 `@layer` 基线，无需借助 `!important`，兼具代码极简与特异性纯净。
 

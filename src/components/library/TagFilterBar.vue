@@ -359,7 +359,10 @@ function clearAllFilters() {
 }
 
 .more-chevron {
-  transition: transform var(--duration-2) var(--ease-spring);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: transform var(--duration-2)
+      var(--ease-spring)
+  );
 }
 
 .more-chevron.is-rotated {
@@ -423,7 +426,7 @@ function clearAllFilters() {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1-5) var(--space-2);
-  background: color-mix(in oklab, var(--paper-1) 70%, transparent);
+  background: --mix(var(--paper-1), 70%);
   border-radius: var(--radius-1);
 }
 
@@ -447,12 +450,6 @@ function clearAllFilters() {
   padding-block: 2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .more-chevron {
-    transition: none !important;
-  }
-}
-
 .filter-note {
   display: inline-flex;
   align-items: center;
@@ -461,7 +458,7 @@ function clearAllFilters() {
   margin-top: var(--space-3);
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--paper-1) 60%, transparent);
+  background: --mix(var(--paper-1), 60%);
   color: var(--ink-1);
   font-size: var(--text-xs);
   font-family: var(--font-mono);

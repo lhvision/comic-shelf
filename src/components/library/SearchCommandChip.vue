@@ -59,14 +59,16 @@ const commandIcons: Record<SearchCommandType, string> = {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  background: color-mix(in oklab, var(--accent) 10%, var(--paper-1));
-  border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--line));
+  background: --mix(var(--accent), 10%, var(--paper-1));
+  border: 1px solid --mix(var(--accent), 32%, var(--line));
   border-radius: var(--radius-pill);
   padding: 0 var(--space-1) 0 var(--space-2);
   height: 2.4rem;
   flex-shrink: 0;
   user-select: none;
-  animation: chip-enter var(--duration-1) var(--ease-out);
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: chip-enter var(--duration-1) var(--ease-out)
+  );
 }
 
 .chip-badge {
@@ -105,7 +107,7 @@ const commandIcons: Record<SearchCommandType, string> = {
 
 .chip-clear-btn:hover {
   color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  background: --mix(var(--accent), 16%);
 }
 
 @keyframes chip-enter {
@@ -116,12 +118,6 @@ const commandIcons: Record<SearchCommandType, string> = {
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .search-command-chip {
-    animation: none;
   }
 }
 </style>

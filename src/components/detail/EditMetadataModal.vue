@@ -330,18 +330,6 @@ async function save() {
   line-height: 1.4;
 }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-@media (max-width: 680px) {
-  .grid-2 {
-    grid-template-columns: 1fr;
-  }
-}
-
 .auto-update-box {
   padding: var(--space-3);
   border: 1px dashed var(--line);

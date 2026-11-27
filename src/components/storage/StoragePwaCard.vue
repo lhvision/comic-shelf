@@ -48,9 +48,9 @@ const emit = defineEmits<{
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2-5);
-  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  border: 1px solid --mix(var(--accent), 45%, var(--line));
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--accent-soft) 40%, var(--paper-0));
+  background: --mix(var(--accent-soft), 40%, var(--paper-0));
 }
 
 .update-card-left {

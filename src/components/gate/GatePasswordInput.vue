@@ -60,7 +60,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="input-wrap" :class="{ error }">
+  <div class="field input-wrap" :class="{ error }">
     <span class="input-icon" aria-hidden="true">
       <AppIcon :name="icon" size="md" />
     </span>
@@ -80,7 +80,7 @@ defineExpose({
     />
     <button
       type="button"
-      class="btn-toggle-eye"
+      class="btn-toggle-eye touch-target"
       :aria-label="showPassword ? '隐藏口令' : '显示口令'"
       :disabled="disabled"
       @click="showPassword = !showPassword"
@@ -91,34 +91,6 @@ defineExpose({
 </template>
 
 <style scoped>
-.input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    box-shadow var(--duration-1) var(--ease-out);
-}
-
-.input-icon {
-  display: grid;
-  place-items: center;
-  padding-left: var(--space-3);
-  color: var(--ink-2);
-}
-
-.input-wrap:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.input-wrap:focus-within .input-icon {
-  color: var(--accent);
-}
-
 .input-wrap.error,
 .input-wrap:has(.gate-input:user-invalid) {
   border-color: var(--accent-strong);
@@ -128,27 +100,9 @@ defineExpose({
   color: var(--accent-strong);
 }
 
-.gate-input {
-  flex: 1;
-  border: none;
-  background: transparent;
-  padding: var(--space-3) var(--space-3);
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-  outline: none;
-}
-
 .gate-input.is-monospace {
   font-family: var(--font-mono);
   letter-spacing: 0.15em;
-}
-
-.gate-input::placeholder {
-  color: var(--ink-2);
-  opacity: 0.7;
-  font-family: var(--font-body);
-  letter-spacing: normal;
 }
 
 .btn-toggle-eye {
@@ -166,17 +120,5 @@ defineExpose({
 
 .btn-toggle-eye:hover {
   color: var(--ink-0);
-}
-
-@media (pointer: coarse) {
-  .btn-toggle-eye::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
 }
 </style>

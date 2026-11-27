@@ -34,12 +34,14 @@ function handleBackToSecret() {
         <AppIcon name="lock" size="xs" />
         <span>待认领凭证</span>
       </div>
-      <div class="claim-meta">读者初始称呼：<strong>{{ username || '访客读者' }}</strong></div>
+      <div class="claim-meta truncate">
+        读者初始称呼：<strong>{{ username || '访客读者' }}</strong>
+      </div>
     </div>
 
     <div class="form-item">
       <label for="claim-nickname" class="form-label">自定义称呼（可选）</label>
-      <div class="input-wrap">
+      <div class="field input-wrap">
         <span class="input-icon" aria-hidden="true">
           <AppIcon name="users" size="md" />
         </span>
@@ -71,7 +73,7 @@ function handleBackToSecret() {
       />
     </div>
 
-    <p v-if="errorMessage" class="error-text" role="alert">
+    <p v-if="errorMessage" class="gate-error" role="alert">
       {{ errorMessage }}
     </p>
 
@@ -101,12 +103,6 @@ function handleBackToSecret() {
 </template>
 
 <style scoped>
-.gate-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .claim-info-card {
   display: flex;
   align-items: center;
@@ -133,77 +129,10 @@ function handleBackToSecret() {
 
 .claim-meta {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .claim-meta strong {
   color: var(--ink-0);
   font-weight: 600;
-}
-
-.input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    box-shadow var(--duration-1) var(--ease-out);
-}
-
-.input-icon {
-  display: grid;
-  place-items: center;
-  padding-left: var(--space-3);
-  color: var(--ink-2);
-}
-
-.input-wrap:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.input-wrap:focus-within .input-icon {
-  color: var(--accent);
-}
-
-.gate-input {
-  flex: 1;
-  border: none;
-  background: transparent;
-  padding: var(--space-3) var(--space-3);
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-  outline: none;
-}
-
-.gate-input::placeholder {
-  color: var(--ink-2);
-  opacity: 0.7;
-  font-family: var(--font-body);
-  letter-spacing: normal;
-}
-
-.error-text {
-  font-size: var(--text-xs);
-  color: var(--accent-strong);
-  margin: 0;
-  padding-left: var(--space-1);
-}
-
-.gate-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  margin-top: var(--space-1);
-}
-
-.gate-actions.between {
-  justify-content: space-between;
 }
 </style>

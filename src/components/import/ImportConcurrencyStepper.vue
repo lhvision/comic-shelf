@@ -55,7 +55,7 @@ function handleInc() {
         tip="同时下载的页数：调大缓存更快，太高容易被 CDN 限流拖慢服务。"
         side="top"
       >
-        <button class="tooltip-icon" type="button" aria-label="关于下载并发">
+        <button class="tooltip-icon touch-target" type="button" aria-label="关于下载并发">
           <AppIcon name="info" size="xs" />
         </button>
       </AppTooltip>
@@ -101,13 +101,6 @@ function handleInc() {
 .concurrency-wrapper {
   display: flex;
   flex-direction: column;
-}
-
-.download-settings__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 1.8rem;
 }
 
 .download-settings__title {
@@ -188,21 +181,5 @@ function handleInc() {
   background: var(--paper-1);
   padding: 1px var(--space-1);
   border-radius: var(--radius-1);
-}
-
-.tooltip-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  padding: var(--space-0-5);
-  border-radius: var(--radius-1);
-}
-
-.tooltip-icon:hover {
-  color: var(--accent);
 }
 </style>

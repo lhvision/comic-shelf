@@ -455,7 +455,7 @@ const {
 
 .create-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: if(media(width <= 960px): 1fr; else: minmax(0, 1.15fr) minmax(0, 0.85fr););
   gap: var(--space-5);
   align-items: start;
 }
@@ -507,7 +507,7 @@ const {
   padding: var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--paper-1) 40%, transparent);
+  background: --mix(var(--paper-1), 40%);
 }
 
 .chapter-tabs {
@@ -571,15 +571,6 @@ const {
   border-radius: var(--radius-1);
   background: var(--paper-1);
   font-size: var(--text-xs);
-}
-
-.upload-progress-card {
-  display: grid;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
 }
 
 .pdf-inspect-card {
@@ -756,13 +747,6 @@ const {
   margin-bottom: var(--space-2);
 }
 
-.progress-info {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
 .path-flow {
   display: grid;
   gap: var(--space-4);
@@ -831,12 +815,6 @@ const {
 
 .btn-submit {
   padding-inline: var(--space-5);
-}
-
-@media (max-width: 960px) {
-  .create-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 680px) {

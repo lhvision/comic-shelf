@@ -52,8 +52,8 @@ const { toasts, dismiss } = useToast()
 }
 
 .toast-item[data-tone='error'] {
-  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
-  background: color-mix(in oklab, var(--accent-soft) 30%, var(--paper-0));
+  border-color: --mix(var(--accent), 45%);
+  background: --mix(var(--accent-soft), 30%, var(--paper-0));
 }
 
 .toast-item[data-tone='info'] {
@@ -61,8 +61,8 @@ const { toasts, dismiss } = useToast()
 }
 
 .toast-item[data-tone='success'] {
-  border-color: color-mix(in oklab, var(--success) 45%, transparent);
-  background: color-mix(in oklab, var(--success) 8%, var(--paper-0));
+  border-color: --mix(var(--success), 45%);
+  background: --mix(var(--success), 8%, var(--paper-0));
 }
 
 .toast-stamp {

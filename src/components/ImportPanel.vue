@@ -349,7 +349,11 @@ function incConcurrency() {
                 tip="开启后，新收录或导入的漫画初始状态将对访客隐身，防止私人敏感藏书误暴露。馆长审核后可在卡片底部手动公开借阅。"
                 side="top"
               >
-                <button class="tooltip-icon" type="button" aria-label="关于新入库默认对访客隐藏">
+                <button
+                  class="tooltip-icon touch-target"
+                  type="button"
+                  aria-label="关于新入库默认对访客隐藏"
+                >
                   <AppIcon name="info" size="xs" />
                 </button>
               </AppTooltip>
@@ -391,7 +395,7 @@ function incConcurrency() {
   padding: var(--space-6);
   border: 1px solid var(--line);
   border-radius: var(--radius-4);
-  background: color-mix(in oklab, var(--paper-0) 78%, var(--paper-1));
+  background: --mix(var(--paper-0), 78%, var(--paper-1));
   box-shadow: var(--shadow-2);
   transition:
     padding var(--duration-2) var(--ease-out),
@@ -497,14 +501,7 @@ function incConcurrency() {
   gap: var(--space-1-5);
   margin-top: var(--space-1);
   padding-top: var(--space-2);
-  border-top: 1px dashed color-mix(in oklab, var(--line) 70%, transparent);
-}
-
-.download-settings__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 1.8rem;
+  border-top: 1px dashed --mix(var(--line), 70%);
 }
 
 .cache-check {
@@ -521,35 +518,6 @@ function incConcurrency() {
   accent-color: var(--accent);
   width: 14px;
   height: 14px;
-}
-
-.tooltip-icon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  padding: var(--space-0-5);
-  border-radius: var(--radius-1);
-}
-
-@media (pointer: coarse) {
-  .tooltip-icon::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
-}
-
-.tooltip-icon:hover {
-  color: var(--accent);
 }
 
 .mobile-collapse-bar {
@@ -641,7 +609,7 @@ function incConcurrency() {
     gap: 0;
     border-radius: var(--radius-2);
     box-shadow: none;
-    background: color-mix(in oklab, var(--paper-0) 88%, var(--paper-1));
+    background: --mix(var(--paper-0), 88%, var(--paper-1));
   }
 
   .mobile-collapse-bar {

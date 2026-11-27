@@ -105,7 +105,7 @@ function handleCollapse() {
       <div
         v-if="remainingPages > 0"
         key="page-fold-card"
-        class="page-fold-card page-tile-overflow surface"
+        class="page-fold-card page-tile-overflow fold-card is-compact surface"
         role="region"
         aria-label="画卷余页折叠收纳卡"
       >
@@ -131,7 +131,10 @@ function handleCollapse() {
     </div>
 
     <!-- 画卷底部控制条：统一承载「展开全部」与「收起画卷」，避免在窄缩略图格内挤压多按钮 -->
-    <div v-if="canCollapse || remainingPages > 0" class="page-sentinel page-fold-bar surface">
+    <div
+      v-if="canCollapse || remainingPages > 0"
+      class="page-sentinel page-fold-bar shelf-sentinel surface"
+    >
       <div class="sentinel-info">
         <AppIcon name="book-open" size="sm" class="sentinel-icon" />
         <span class="sentinel-note">
@@ -217,160 +220,15 @@ function handleCollapse() {
   margin-top: var(--space-5);
 }
 
-.page-fold-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  padding: var(--space-2-5) var(--space-2);
-  border-radius: var(--radius-3);
-  border: 1px dashed color-mix(in oklab, var(--accent) 35%, var(--line-strong));
-  background: color-mix(in oklab, var(--paper-1) 80%, transparent);
-  text-align: center;
-  height: 100%;
-  min-height: 100%;
-  aspect-ratio: 3 / 4.15;
-  box-shadow: var(--shadow-1);
-  box-sizing: border-box;
-  overflow: hidden;
-  transition:
-    border-color var(--duration-2) var(--ease-out),
-    background-color var(--duration-2) var(--ease-out),
-    transform var(--duration-2) var(--ease-out),
-    box-shadow var(--duration-2) var(--ease-out);
-}
-
-.page-fold-card:hover {
-  border-color: var(--accent);
-  background: var(--paper-1);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-2);
-}
-
-.fold-card-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
+.page-fold-card .fold-card-actions .btn {
   width: 100%;
-  max-width: 10rem;
-}
-
-.fold-badge-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  background: color-mix(in oklab, var(--accent) 12%, transparent);
-  padding: var(--space-0-5) var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklab, var(--accent) 25%, transparent);
-}
-
-.fold-badge-icon {
-  color: var(--accent);
-}
-
-.fold-badge-stamp {
-  font-family: var(--font-display);
-  font-size: var(--text-caption);
-  font-weight: 700;
-  color: var(--accent);
-  line-height: 1;
-}
-
-.fold-card-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-0);
-  margin: 0;
-  line-height: var(--leading-tight);
-}
-
-.fold-card-hint {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  margin: 0;
-  line-height: var(--leading-tight);
-  white-space: nowrap;
-}
-
-.fold-card-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  width: 100%;
-  margin-top: var(--space-1);
-}
-
-.fold-card-actions .btn {
-  width: 100%;
-  min-height: 1.65rem;
+  min-height: if(media(width <= 680px): var(--control-md); else: 1.65rem);
   padding: var(--space-badge-y) var(--space-1);
   font-size: var(--text-caption);
   gap: var(--space-1);
   justify-content: center;
   border-radius: var(--radius-1);
   white-space: nowrap;
-}
-
-.page-sentinel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-}
-
-.sentinel-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.sentinel-icon {
-  color: var(--accent);
-}
-
-.sentinel-note {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
-}
-
-.sentinel-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-@media (max-width: 680px) {
-  .page-fold-card {
-    aspect-ratio: auto;
-    min-height: 100%;
-    padding: var(--space-2-5) var(--space-2);
-  }
-
-  .page-sentinel {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .sentinel-actions {
-    justify-content: flex-end;
-  }
-
-  .fold-card-actions .btn,
-  .sentinel-actions .btn {
-    min-height: var(--control-md);
-  }
 }
 
 /*

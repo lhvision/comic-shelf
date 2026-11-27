@@ -344,10 +344,12 @@ onMounted(async () => {
 .detail-hero {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(18rem, 0.88fr);
+  grid-template-columns: if(
+    media(width <= 960px): minmax(0, 1fr); else: minmax(0, 1.12fr) minmax(18rem, 0.88fr);
+  );
   align-items: center;
   overflow: hidden;
-  padding: var(--space-5);
+  padding: if(media(width <= 680px): var(--space-3); else: var(--space-5));
 }
 
 .detail-carousel {
@@ -357,28 +359,8 @@ onMounted(async () => {
 .detail-meta {
   min-width: 0;
   max-width: 100%;
-  padding: var(--space-5);
-  border-left: 1px solid var(--line);
-}
-
-@media (max-width: 960px) {
-  .detail-hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .detail-meta {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-}
-
-@media (max-width: 680px) {
-  .detail-hero {
-    padding: var(--space-3);
-  }
-
-  .detail-meta {
-    padding: var(--space-4) var(--space-2);
-  }
+  padding: if(media(width <= 680px): var(--space-4) var(--space-2); else: var(--space-5));
+  border-left: if(media(width <= 960px): 0; else: 1px solid var(--line));
+  border-top: if(media(width <= 960px): 1px solid var(--line); else: 0);
 }
 </style>

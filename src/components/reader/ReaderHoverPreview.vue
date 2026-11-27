@@ -116,7 +116,7 @@ const popoverStyle = computed(() => {
   <Transition name="hover-popover">
     <aside
       v-if="show && page > 0"
-      class="reader-hover-preview"
+      class="reader-hover-preview reader-glass"
       :class="{ 'has-image': imgLoaded }"
       :style="popoverStyle"
       role="tooltip"
@@ -149,20 +149,19 @@ const popoverStyle = computed(() => {
 
 <style scoped>
 .reader-hover-preview {
+  --_glass-bg: var(--reader-scrim-strong);
+  --_glass-blur: 16px;
   position: absolute;
   bottom: calc(100% + var(--space-2-5));
   translate: -50% 0;
   z-index: var(--z-popover, 60);
   pointer-events: none;
-  display: flex;
+  display: if(media(hover: none): none; else: flex);
   flex-direction: column;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1-5);
   border-radius: var(--radius-2);
-  border: 1px solid var(--reader-line-strong);
-  background: var(--reader-scrim-strong);
-  backdrop-filter: blur(16px);
   box-shadow: 0 12px 32px var(--reader-backdrop);
   will-change: transform, opacity;
   transition:
@@ -239,31 +238,16 @@ const popoverStyle = computed(() => {
 /* 动效：极度克制轻盈淡入与微缩上升 */
 .hover-popover-enter-active,
 .hover-popover-leave-active {
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    translate var(--duration-1) var(--ease-out);
+  transition: if(
+    media(prefers-reduced-motion: reduce): opacity var(--duration-1) linear; else: opacity
+      var(--duration-1) var(--ease-out),
+    translate var(--duration-1) var(--ease-out)
+  );
 }
 
 .hover-popover-enter-from,
 .hover-popover-leave-to {
   opacity: 0;
-  translate: -50% var(--space-1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hover-popover-enter-active,
-  .hover-popover-leave-active {
-    transition: opacity var(--duration-1) linear;
-  }
-  .hover-popover-enter-from,
-  .hover-popover-leave-to {
-    translate: -50% 0;
-  }
-}
-
-@media (hover: none) {
-  .reader-hover-preview {
-    display: none !important;
-  }
+  translate: if(media(prefers-reduced-motion: reduce): -50% 0; else: -50% var(--space-1));
 }
 </style>

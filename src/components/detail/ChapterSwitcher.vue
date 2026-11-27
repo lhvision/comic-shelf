@@ -272,7 +272,13 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
 
 <template>
   <div v-if="chapterList.length > 1" class="chapter-switcher-shell" :data-pager="inPager">
-    <div ref="listEl" class="chapter-switcher" :data-pager="inPager" role="group" aria-label="章节">
+    <div
+      ref="listEl"
+      class="chapter-switcher scrollbar-thin"
+      :data-pager="inPager"
+      role="group"
+      aria-label="章节"
+    >
       <span
         v-if="!supportsScrollTimeline"
         ref="startSentinelEl"
@@ -305,7 +311,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
         @click="selectChapter(chapter.id)"
       >
         <span class="chapter-ordinal">{{ chapter.index }}</span>
-        <span class="chapter-title">{{ chapterLabel(chapter) }}</span>
+        <span class="chapter-title truncate">{{ chapterLabel(chapter) }}</span>
         <span v-if="activeId === chapter.id" class="chapter-current" aria-hidden="true">当前</span>
         <span class="chapter-count">{{ chapter.page_count }} P</span>
       </button>
@@ -373,25 +379,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
   padding-inline: var(--page-pad);
   scroll-padding-inline: var(--fade-size);
   /* 滚动条对齐 UI：细轨道 + 朱砂细滑块，跟随主题 */
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklab, var(--accent) 45%, transparent) transparent;
-}
-
-.chapter-switcher::-webkit-scrollbar {
-  height: 6px;
-}
-
-.chapter-switcher::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chapter-switcher::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--accent) 45%, transparent);
-  border-radius: var(--radius-pill);
-}
-
-.chapter-switcher::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
+  --_scrollbar-thumb: --mix(var(--accent), 45%);
 }
 
 /* pager 模式：嵌在上一话/下一话之间 */
@@ -471,10 +459,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
 }
 
 .chapter-title {
-  white-space: nowrap;
   max-width: 13rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .chapter-current {
@@ -499,7 +484,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
 }
 
 .chapter-chip[data-active='true'] .chapter-count {
-  background: color-mix(in oklab, var(--accent) 10%, var(--paper-1));
+  background: --mix(var(--accent), 10%, var(--paper-1));
 }
 
 /* 现代 CSS 滚动驱动边缘渐隐提示（零滚动监听、零 Vue 重渲染） */
@@ -537,13 +522,6 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
   (animation-timeline: scroll()) and (mask: linear-gradient(black, black) no-clip subtract)
 ) {
   .chapter-switcher {
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      black var(--mask-left),
-      black calc(100% - var(--mask-right)),
-      transparent 100%
-    );
     mask-image: linear-gradient(
       to right,
       transparent 0%,

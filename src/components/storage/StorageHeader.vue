@@ -86,20 +86,22 @@ const emit = defineEmits<{
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-badge-y) var(--space-badge-x);
-  border: 1px solid color-mix(in oklab, var(--accent) 35%, var(--line));
+  border: 1px solid --mix(var(--accent), 35%, var(--line));
   border-radius: var(--radius-1);
   background: var(--accent-soft);
   color: var(--accent-strong);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   cursor: pointer;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: background-color var(--duration-1)
+      var(--ease-out),
+    border-color var(--duration-1) var(--ease-out)
+  );
 }
 
 .pwa-install-btn:hover {
-  background: color-mix(in oklab, var(--accent) 22%, var(--paper-0));
+  background: --mix(var(--accent), 22%, var(--paper-0));
   border-color: var(--accent);
 }
 
@@ -114,18 +116,12 @@ const emit = defineEmits<{
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-badge-y) var(--space-badge-x);
-  border: 1px dashed color-mix(in oklab, var(--line) 75%, var(--accent));
+  border: 1px dashed --mix(var(--line), 75%, var(--accent));
   border-radius: var(--radius-1);
   background: var(--paper-1);
   color: var(--ink-1);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   user-select: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pwa-install-btn {
-    transition: none !important;
-  }
 }
 </style>

@@ -202,7 +202,7 @@ defineExpose({ openAt })
 
         <div
           v-if="!trimmedJumpQuery && jumpSegments.length > 1"
-          class="chapter-jump-segments"
+          class="chapter-jump-segments scrollbar-thin"
           role="tablist"
           aria-label="百话分段"
         >
@@ -222,7 +222,7 @@ defineExpose({ openAt })
 
         <div
           v-if="filteredJump.items.length > 0"
-          class="chapter-jump-list"
+          class="chapter-jump-list scrollbar-thin"
           role="listbox"
           aria-label="章节列表"
         >
@@ -237,7 +237,9 @@ defineExpose({ openAt })
             @click="selectJumpChapter(chap.id)"
           >
             <span class="chapter-jump-idx">{{ chap.index }}</span>
-            <span class="chapter-jump-name">{{ chap.title || `第 ${chap.index} 話` }}</span>
+            <span class="chapter-jump-name truncate">{{
+              chap.title || `第 ${chap.index} 話`
+            }}</span>
             <span class="chapter-jump-pages">{{ chap.page_count }} P</span>
           </button>
         </div>
@@ -314,7 +316,6 @@ defineExpose({ openAt })
   gap: var(--space-1-5);
   overflow-x: auto;
   padding-bottom: var(--space-1);
-  scrollbar-width: thin;
 }
 
 .chapter-segment-btn {
@@ -341,7 +342,6 @@ defineExpose({ openAt })
   gap: var(--space-1);
   max-height: 16rem;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .chapter-jump-item {
@@ -385,9 +385,6 @@ defineExpose({ openAt })
 .chapter-jump-name {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chapter-jump-pages {
@@ -427,12 +424,5 @@ defineExpose({ openAt })
   font-size: var(--text-caption);
   font-weight: 600;
   cursor: pointer;
-}
-
-@media (max-width: 680px) {
-  .chapter-jump-trigger {
-    min-height: 2.75rem; /* 44px 移动端触控底线 */
-    font-size: var(--text-xs);
-  }
 }
 </style>

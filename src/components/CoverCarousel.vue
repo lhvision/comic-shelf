@@ -77,7 +77,7 @@ function onSlideClick(index: number) {
 
     <div
       ref="track"
-      class="cover-track"
+      class="cover-track scrollbar-none"
       tabindex="0"
       role="region"
       :aria-label="`${title} 封面预览`"
@@ -129,18 +129,19 @@ function onSlideClick(index: number) {
   gap: clamp(1rem, 3vw, 2rem);
   overflow-x: auto;
   overflow-y: hidden;
-  padding-block: var(--space-5) var(--space-4);
+  /* 移动端封面顶部给返回按钮留一条窄空间，左右切换保持 PC 同款居中位置 */
+  padding-block: if(
+      media(width <= 680px): calc(var(--control-xs) + var(--space-3)); else: var(--space-5)
+    )
+    var(--space-4);
   padding-inline: max(var(--space-4), calc((100% - 16rem) / 2));
   scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
-  scrollbar-width: none;
-}
-
-.cover-track::-webkit-scrollbar {
-  display: none;
 }
 
 .cover-slide {
+  --_focus-offset: 4px;
+  --_focus-radius: var(--radius-2);
   flex: 0 0 min(15rem, 68vw);
   scroll-snap-align: center;
   scroll-snap-stop: always;
@@ -148,18 +149,12 @@ function onSlideClick(index: number) {
   cursor: pointer;
 }
 
-.cover-slide:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-  border-radius: var(--radius-2);
-}
-
 .cover-slide-inner {
   position: relative;
   aspect-ratio: 3 / 4.15;
   overflow: hidden;
   border-radius: var(--radius-2);
-  border: 1px solid color-mix(in oklab, var(--ink-0) 16%, transparent);
+  border: 1px solid --mix(var(--ink-0), 16%);
   background: var(--paper-2);
   box-shadow: var(--shadow-2);
 }
@@ -175,7 +170,7 @@ function onSlideClick(index: number) {
   right: var(--space-2);
   bottom: var(--space-2);
   padding: var(--space-0-5) var(--space-2);
-  background: color-mix(in oklab, var(--ink-0) 78%, transparent);
+  background: --mix(var(--ink-0), 78%);
   color: var(--paper-0);
   border-radius: var(--radius-1);
   font-family: var(--font-mono);
@@ -303,13 +298,6 @@ function onSlideClick(index: number) {
     justify-content: center;
     gap: var(--space-2);
     margin-top: var(--space-3);
-  }
-}
-
-@media (max-width: 680px) {
-  /* 移动端封面顶部给返回按钮留一条窄空间，左右切换保持 PC 同款居中位置 */
-  .cover-track {
-    padding-top: calc(var(--control-xs) + var(--space-3));
   }
 }
 </style>

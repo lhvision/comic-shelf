@@ -416,7 +416,7 @@ watch(
         <div
           v-if="remainingActiveCount > 0 || hasMore"
           key="active-fold-card"
-          class="shelf-fold-card surface"
+          class="shelf-fold-card fold-card surface"
           :class="{ 'is-braked': isBrakedActive }"
           role="region"
           aria-label="未读藏书折叠收纳卡"
@@ -554,7 +554,7 @@ watch(
               <div
                 v-if="remainingArchiveCount > 0"
                 key="archive-fold-card"
-                class="shelf-fold-card shelf-fold-card--archive surface"
+                class="shelf-fold-card shelf-fold-card--archive fold-card surface"
                 role="region"
                 aria-label="已读典藏折叠收纳卡"
               >
@@ -666,7 +666,7 @@ watch(
         <div
           v-if="remainingCount > 0 || hasMore"
           key="unified-fold-card"
-          class="shelf-fold-card surface"
+          class="shelf-fold-card fold-card surface"
           :class="{ 'is-braked': isBrakedUnified }"
           role="region"
           aria-label="藏书折叠收纳卡"
@@ -801,7 +801,7 @@ watch(
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  background: color-mix(in oklab, var(--paper-0) 70%, var(--paper-1));
+  background: --mix(var(--paper-0), 70%, var(--paper-1));
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   font-family: var(--font-mono);
@@ -809,136 +809,6 @@ watch(
   color: var(--ink-2);
   letter-spacing: 0.04em;
   box-shadow: var(--shadow-1);
-}
-
-.shelf-fold-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  padding: var(--space-6) var(--space-4);
-  border-radius: var(--radius-3);
-  border: 1px dashed color-mix(in oklab, var(--accent) 35%, var(--line-strong));
-  background: color-mix(in oklab, var(--paper-1) 80%, transparent);
-  text-align: center;
-  height: 100%;
-  min-height: 26rem;
-  box-shadow: var(--shadow-1);
-  transition:
-    border-color var(--duration-2) var(--ease-out),
-    background-color var(--duration-2) var(--ease-out),
-    transform var(--duration-2) var(--ease-out),
-    box-shadow var(--duration-2) var(--ease-out);
-}
-
-.shelf-fold-card:hover {
-  border-color: var(--accent);
-  background: var(--paper-1);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-2);
-}
-
-.fold-card-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  max-width: 13rem;
-}
-
-.fold-badge-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  background: color-mix(in oklab, var(--accent) 12%, transparent);
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklab, var(--accent) 25%, transparent);
-}
-
-.fold-badge-icon {
-  color: var(--accent);
-}
-
-.fold-badge-stamp {
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.fold-card-title {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--ink-0);
-  margin: 0;
-}
-
-.fold-card-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
-  line-height: var(--leading-relaxed);
-}
-
-.fold-card-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: 100%;
-  margin-top: var(--space-2);
-}
-
-.shelf-sentinel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-}
-
-.sentinel-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.sentinel-icon {
-  color: var(--accent);
-}
-
-.sentinel-note {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
-}
-
-.sentinel-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-@media (max-width: 680px) {
-  .shelf-sentinel {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .sentinel-actions {
-    justify-content: flex-end;
-  }
-
-  .fold-card-actions .btn,
-  .sentinel-actions .btn {
-    min-height: 44px;
-  }
 }
 
 .skeleton-card {
@@ -978,7 +848,7 @@ watch(
   margin-top: var(--space-8);
   border: 1px solid var(--line);
   border-radius: var(--radius-3);
-  background: color-mix(in oklab, var(--paper-0) 65%, var(--paper-1));
+  background: --mix(var(--paper-0), 65%, var(--paper-1));
   overflow: clip;
   box-shadow: var(--shadow-1);
   transition:
@@ -999,7 +869,7 @@ watch(
   padding: var(--space-4) var(--space-5);
   cursor: pointer;
   user-select: none;
-  background: color-mix(in oklab, var(--paper-0) 88%, var(--paper-1));
+  background: --mix(var(--paper-0), 88%, var(--paper-1));
   border: none;
   border-bottom: 1px solid transparent;
   text-align: left;
@@ -1015,7 +885,7 @@ watch(
 }
 
 .archive-drawer-header:hover {
-  background: color-mix(in oklab, var(--paper-2) 45%, var(--paper-0));
+  background: --mix(var(--paper-2), 45%, var(--paper-0));
 }
 
 .archive-drawer-header:focus-visible {
@@ -1043,15 +913,10 @@ watch(
 }
 
 .archive-title-hint {
+  display: if(media(width <= 680px): none; else: inline);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-@media (max-width: 680px) {
-  .archive-title-hint {
-    display: none;
-  }
 }
 
 .archive-toggle-indicator {
@@ -1070,10 +935,11 @@ watch(
   overflow: clip;
   opacity: 0;
   visibility: hidden;
-  transition:
-    height var(--duration-3) var(--ease-spring),
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: height var(--duration-3) var(--ease-spring),
     opacity var(--duration-2) var(--ease-out),
-    visibility var(--duration-2) var(--ease-out);
+    visibility var(--duration-2) var(--ease-out)
+  );
 }
 
 .shelf-archive-drawer.is-open .archive-drawer-body {
@@ -1151,19 +1017,11 @@ watch(
 }
 
 .stream-loading-spinner {
-  animation: spin 1.2s linear infinite;
+  animation: if(media(prefers-reduced-motion: reduce): none; else: spin 1.2s linear infinite);
 }
 
 .shelf-fold-card.is-braked {
-  border-color: color-mix(in oklab, var(--accent) 35%, var(--line));
+  border-color: --mix(var(--accent), 35%, var(--line));
   box-shadow: var(--shadow-1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .archive-drawer-body,
-  .stream-loading-spinner {
-    transition: none;
-    animation: none;
-  }
 }
 </style>

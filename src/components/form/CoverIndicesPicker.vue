@@ -100,7 +100,9 @@ function normalizeCover(index: number) {
 
 .covers-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: if(
+    media(width <= 680px): repeat(2, minmax(0, 1fr)); else: repeat(4, minmax(0, 1fr))
+  );
   gap: var(--space-2);
 }
 
@@ -137,11 +139,5 @@ function normalizeCover(index: number) {
   font-size: 0.72rem;
   color: var(--ink-2);
   line-height: 1.4;
-}
-
-@media (max-width: 680px) {
-  .covers-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 </style>

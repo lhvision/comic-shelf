@@ -128,7 +128,7 @@ function retryCover() {
         <!-- Hide cover button (toggle off) -->
         <button
           type="button"
-          class="cover-toggle-overlay-btn"
+          class="cover-toggle-overlay-btn touch-target"
           title="收起封面"
           @click.stop.prevent="toggleCover"
         >
@@ -171,7 +171,7 @@ function retryCover() {
         <button
           v-if="hasCover"
           type="button"
-          class="cover-action-trigger"
+          class="cover-action-trigger touch-target"
           title="查看封面图片"
           @click.stop.prevent="toggleCover"
         >
@@ -300,29 +300,20 @@ function retryCover() {
   background: var(--paper-0);
   box-shadow: var(--shadow-1);
   overflow: hidden;
-  transition:
-    transform var(--duration-2) var(--ease-out),
+  transition: if(
+    media(prefers-reduced-motion: reduce): box-shadow var(--duration-2) var(--ease-out),
+    border-color var(--duration-1) var(--ease-out); else: transform var(--duration-2)
+      var(--ease-out),
     box-shadow var(--duration-2) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out);
+    border-color var(--duration-1) var(--ease-out)
+  );
 }
 
 @media (hover: hover) {
   .discovery-card:hover {
-    transform: translateY(-2px);
+    transform: if(media(prefers-reduced-motion: reduce): none; else: translateY(-2px));
     box-shadow: var(--shadow-2);
-    border-color: color-mix(in oklab, var(--accent) 30%, var(--line));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .discovery-card {
-    transition:
-      box-shadow var(--duration-2) var(--ease-out),
-      border-color var(--duration-1) var(--ease-out);
-  }
-
-  .discovery-card:hover {
-    transform: none;
+    border-color: --mix(var(--accent), 30%, var(--line));
   }
 }
 
@@ -345,7 +336,7 @@ function retryCover() {
 }
 
 .cover-placeholder {
-  --card-glow-color: color-mix(in oklab, var(--accent-soft) 80%, transparent);
+  --card-glow-color: --mix(var(--accent-soft), 80%);
   --card-glow-size: 60%;
   width: 100%;
   height: 100%;
@@ -370,7 +361,7 @@ function retryCover() {
 }
 
 .cover-link:hover .cover-placeholder {
-  --card-glow-color: color-mix(in oklab, var(--accent) 25%, transparent);
+  --card-glow-color: --mix(var(--accent), 25%);
   --card-glow-size: 70%;
 }
 
@@ -393,8 +384,8 @@ function retryCover() {
   margin-top: var(--space-1);
   padding: var(--space-badge-y) var(--space-badge-x);
   border-radius: var(--radius-1);
-  background: color-mix(in oklab, var(--paper-0) 80%, transparent);
-  border: 1px dashed color-mix(in oklab, var(--accent) 50%, var(--line));
+  background: --mix(var(--paper-0), 80%);
+  border: 1px dashed --mix(var(--accent), 50%, var(--line));
   font-size: var(--text-caption);
   color: var(--accent-strong);
   font-weight: 500;
@@ -419,7 +410,7 @@ function retryCover() {
   font-size: var(--text-caption);
   font-weight: 700;
   letter-spacing: 0.04em;
-  background: color-mix(in oklab, var(--paper-0) 92%, transparent);
+  background: --mix(var(--paper-0), 92%);
   color: var(--ink-1);
   border: 1px solid var(--line);
   box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
@@ -432,7 +423,7 @@ function retryCover() {
   background: var(--accent);
   color: var(--accent-contrast);
   border-color: var(--accent-strong);
-  box-shadow: 0 2px 6px color-mix(in oklab, var(--accent) 40%, transparent);
+  box-shadow: 0 2px 6px --mix(var(--accent), 40%);
 }
 
 .rank-hash {
@@ -454,7 +445,7 @@ function retryCover() {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--ink-1);
-  background: color-mix(in oklab, var(--paper-0) 85%, transparent);
+  background: --mix(var(--paper-0), 85%);
   border: 1px solid var(--line);
   text-decoration: none;
   overflow: hidden;
@@ -529,7 +520,7 @@ function retryCover() {
   font-family: var(--font-body);
   font-size: var(--text-caption);
   font-weight: 600;
-  background: color-mix(in oklab, var(--amber) 88%, var(--reader-bg));
+  background: --mix(var(--amber), 88%, var(--reader-bg));
   color: var(--accent-contrast);
   z-index: var(--z-card-stamp);
   box-shadow: var(--shadow-1);
@@ -570,7 +561,7 @@ function retryCover() {
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--ink-1);
-  background: color-mix(in oklab, var(--paper-0) 92%, transparent);
+  background: --mix(var(--paper-0), 92%);
   border: 1px solid var(--line);
   box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
   cursor: pointer;
@@ -586,7 +577,7 @@ function retryCover() {
 .cover-action-trigger:hover {
   background: var(--paper-0);
   color: var(--accent-strong);
-  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+  border-color: --mix(var(--accent), 50%, var(--line));
   transform: translateY(-1px);
   box-shadow: 0 2px 5px rgb(0 0 0 / 18%);
 }
@@ -621,19 +612,6 @@ function retryCover() {
   color: var(--accent-contrast);
   border-color: var(--accent);
   transform: translateY(-1px);
-}
-
-@media (pointer: coarse) {
-  .cover-action-trigger::before,
-  .cover-toggle-overlay-btn::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: var(--target-size);
-    min-height: var(--target-size);
-  }
 }
 
 .cover-image-wrap {
@@ -680,7 +658,7 @@ function retryCover() {
 
 .cover-error-overlay {
   color: var(--danger);
-  background: color-mix(in oklab, var(--paper-1) 95%, var(--danger));
+  background: --mix(var(--paper-1), 95%, var(--danger));
 }
 
 .loading-spinner {

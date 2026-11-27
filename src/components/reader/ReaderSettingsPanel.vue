@@ -497,7 +497,7 @@ function onCustomBlur() {
 
 .scope-tab-btn:hover {
   color: var(--reader-ink);
-  background: color-mix(in oklab, var(--reader-ink) 6%, transparent);
+  background: --mix(var(--reader-ink), 6%);
 }
 
 .scope-tab-btn.is-active {
@@ -516,15 +516,18 @@ function onCustomBlur() {
 }
 
 .scope-status-tag.is-strip {
-  background: color-mix(in oklab, var(--reader-accent) 18%, transparent);
-  color: var(--reader-accent);
-  border: 1px solid color-mix(in oklab, var(--reader-accent) 35%, transparent);
+  --_tag-tone: var(--reader-accent);
 }
 
 .scope-status-tag.is-override {
-  background: color-mix(in oklab, var(--reader-warning) 18%, transparent);
-  color: var(--reader-warning);
-  border: 1px solid color-mix(in oklab, var(--reader-warning) 35%, transparent);
+  --_tag-tone: var(--reader-warning);
+}
+
+.scope-status-tag.is-strip,
+.scope-status-tag.is-override {
+  background: --mix(var(--_tag-tone), 18%);
+  color: var(--_tag-tone);
+  border: 1px solid --mix(var(--_tag-tone), 35%);
 }
 
 .scope-status-tag.is-inherited {
@@ -536,7 +539,8 @@ function onCustomBlur() {
 /* ---------------- 作用域上下文提示横幅 ---------------- */
 .scope-hint-banner {
   display: flex;
-  align-items: center;
+  flex-direction: if(media(width <= 480px): column; else: row);
+  align-items: if(media(width <= 480px): flex-start; else: center);
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2-5) var(--space-3-5);
@@ -549,11 +553,11 @@ function onCustomBlur() {
 }
 
 .scope-hint-banner.is-override {
-  border-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  border-color: --mix(var(--warning), 30%);
 }
 
 .scope-hint-banner.is-global {
-  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+  border-color: --mix(var(--accent), 30%);
 }
 
 .scope-hint-content {
@@ -577,13 +581,6 @@ function onCustomBlur() {
 .scope-jump-link {
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-@media (max-width: 480px) {
-  .scope-hint-banner {
-    flex-direction: column;
-    align-items: flex-start;
-  }
 }
 
 .setting-group {
@@ -640,6 +637,7 @@ function onCustomBlur() {
 
 .setting-row {
   display: flex;
+  flex-wrap: if(media(width <= 680px): wrap; else: nowrap);
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
@@ -719,7 +717,7 @@ function onCustomBlur() {
 
 .mode-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(3, 1fr));
   gap: var(--space-3);
 }
 
@@ -745,7 +743,7 @@ function onCustomBlur() {
 
 .mode-card[aria-pressed='true'] {
   border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 20%, transparent);
+  background: --mix(var(--accent), 20%);
 }
 
 .mode-card strong {
@@ -788,7 +786,7 @@ function onCustomBlur() {
 
 .segmented button[aria-pressed='true'] {
   border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 20%, transparent);
+  background: --mix(var(--accent), 20%);
 }
 
 .custom-chip-btn {
@@ -809,7 +807,7 @@ function onCustomBlur() {
 .custom-chip-btn:hover {
   border-color: var(--accent);
   color: var(--reader-ink);
-  background: color-mix(in oklab, var(--accent) 12%, var(--reader-surface-strong));
+  background: --mix(var(--accent), 12%, var(--reader-surface-strong));
 }
 
 .custom-interval-pill {
@@ -820,7 +818,7 @@ function onCustomBlur() {
   padding: 0 var(--space-2);
   border: 1px solid var(--accent);
   border-radius: var(--radius-2);
-  background: color-mix(in oklab, var(--accent) 20%, transparent);
+  background: --mix(var(--accent), 20%);
   color: var(--reader-ink);
   font-size: var(--text-sm);
 }
@@ -829,7 +827,7 @@ function onCustomBlur() {
   width: 2.8rem;
   height: calc(var(--control-md) - 0.5rem);
   padding: 0 0.25rem;
-  border: 1px solid color-mix(in oklab, var(--accent) 60%, var(--reader-line));
+  border: 1px solid --mix(var(--accent), 60%, var(--reader-line));
   border-radius: var(--radius-1);
   background: var(--reader-bg);
   color: var(--reader-ink);
@@ -841,7 +839,7 @@ function onCustomBlur() {
 
 .custom-interval-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent);
+  box-shadow: 0 0 0 2px --mix(var(--accent), 30%);
 }
 
 .custom-unit {
@@ -869,15 +867,5 @@ function onCustomBlur() {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-
-@media (max-width: 680px) {
-  .mode-cards {
-    grid-template-columns: 1fr;
-  }
-
-  .setting-row {
-    flex-wrap: wrap;
-  }
 }
 </style>

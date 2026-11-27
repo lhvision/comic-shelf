@@ -27,7 +27,7 @@ defineEmits<{
 </script>
 
 <template>
-  <div class="reader-chrome" :data-hidden="hidden" :inert="hidden">
+  <div class="reader-chrome reader-glass reader-hideable" :data-hidden="hidden" :inert="hidden">
     <div class="reader-topbar">
       <AppButton theme="reader" variant="ghost" size="sm" icon="arrow-left" @click="$emit('back')">
         <span>返回</span>
@@ -62,38 +62,23 @@ defineEmits<{
 
 <style scoped>
 .reader-chrome {
+  --_glass-bg: --mix(var(--reader-bg), 78%);
+  --_glass-blur: 12px;
   position: absolute;
   inset: 0 0 auto;
   z-index: 5;
-  background: color-mix(in oklab, var(--reader-bg) 78%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  border: 0;
   border-bottom: 1px solid var(--reader-line-soft);
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    translate var(--duration-2) var(--ease-out),
-    visibility 0s;
-}
-
-.reader-chrome[data-hidden='true'] {
-  opacity: 0;
-  translate: 0 -100%;
-  visibility: hidden;
-  pointer-events: none;
-  /* 先淡出再隐藏，避免渐隐时被中间态的 opacity 泄漏截断 */
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    translate var(--duration-2) var(--ease-out),
-    visibility 0s var(--duration-2);
 }
 
 .reader-topbar {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: if(media(width <= 680px): auto minmax(0, 1fr) auto; else: auto 1fr auto;);
   align-items: center;
-  gap: var(--space-4);
+  gap: if(media(width <= 680px): var(--space-2); else: var(--space-4));
   min-height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) var(--page-pad) 0;
+  padding: env(safe-area-inset-top, 0px)
+    if(media(width <= 680px): var(--space-2); else: var(--page-pad)) 0;
 }
 
 .reader-title {
@@ -106,6 +91,7 @@ defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
 }
 
 .reader-title span {
@@ -115,13 +101,7 @@ defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@supports (text-fit: shrink) {
-  .reader-title strong,
-  .reader-title span {
-    text-fit: shrink consistent;
-  }
+  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
 }
 
 .reader-title .reader-chapter::before {
@@ -130,18 +110,6 @@ defineEmits<{
 
 .reader-tools {
   display: flex;
-  gap: var(--space-2);
-}
-
-@media (max-width: 680px) {
-  .reader-topbar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: var(--space-2);
-    padding-inline: var(--space-2);
-  }
-
-  .reader-tools {
-    gap: var(--space-1);
-  }
+  gap: if(media(width <= 680px): var(--space-1); else: var(--space-2));
 }
 </style>

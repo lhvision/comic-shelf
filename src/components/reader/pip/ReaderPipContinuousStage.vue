@@ -210,7 +210,7 @@ defineExpose({
 <template>
   <div
     ref="continuousScrollEl"
-    class="pip-continuous-scroll"
+    class="pip-continuous-scroll scrollbar-thin"
     :data-seamless="seamless ? 'true' : undefined"
     @scroll.passive="onContinuousScroll"
     @wheel.passive="unlockContinuousScroll"
@@ -279,7 +279,6 @@ defineExpose({
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }

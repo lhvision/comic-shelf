@@ -4,7 +4,7 @@
  * @description 纸间设计系统标准原子进度条组件。
  *
  * 核心特性：
- * - 纯 CSS 变量驱动（`--progress: 0~1` / `--percent: 0%~100%`），无缝兼容未来原生 CSS `progress()` 函数；
+ * - 纯 CSS 变量驱动（`--progress: 0~1` / `--percent: 0%~100%` / `--value` / `--max`），由原生 CSS `progress()` 函数直接驱动；
  * - GPU 合成层加速：采用 `transform: scaleX(...)` 搭配 `transform-origin` 渲染，零 Reflow 重排开销；
  * - 拟真非线性加载（Inspired by 前端侦探 xboxyan）：支持 `indeterminate` 模式，基于 `--ease-progress` (cubic-bezier(.08, .81, .29, .99)) 实现先快后慢的真实感进度模拟；
  * - 多形态变体：`track`（3px 药丸槽）、`line`（3px 贴边极细线）、`gauge`（6px 标尺刻度槽）；
@@ -83,12 +83,6 @@ const percent = computed(() => {
   return calculateProgressPercent(rawVal, rawMax)
 })
 
-// 动态通过 CSS v-bind 响应式注入，零内联 DOM 胶水代码，零 !important
-const scaleTransform = computed(() =>
-  props.indeterminate ? undefined : `scaleX(${fraction.value})`,
-)
-const transformOrigin = computed(() => (props.invert ? '100% 50%' : '0 50%'))
-
 const progressStyle = computed(() => {
   const safeMax = Math.max(toFiniteNumber(props.max, 100), 0.0001)
   const safeValue = isNumber(props.progress)
@@ -158,23 +152,21 @@ const progressStyle = computed(() => {
   border: 1px solid var(--line);
 }
 
-/* 填充条基底：通过 Vue 3 SFC v-bind 注入 CSS 变量与 transform 驱动 */
+/* 填充条基底：原生 CSS progress() 直接驱动 GPU scaleX，零 JS 计算回退 */
 .app-progress-bar__fill {
   display: block;
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  transform: v-bind(scaleTransform);
-  transform-origin: v-bind(transformOrigin);
-  transition: transform var(--duration-2) var(--ease-out);
+  transform-origin: 0 50%;
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: transform var(--duration-2) var(--ease-out);
+  );
   will-change: transform;
 }
 
-/* 原生 CSS progress() 渐进增强层（同在 CSS 级联规则中自然覆盖，零 !important） */
-@supports (transform: scaleX(progress(1, 0, 10))) {
-  .app-progress-bar:not(.is-indeterminate) .app-progress-bar__fill {
-    transform: scaleX(progress(var(--value, 0), 0, var(--max, 100)));
-  }
+.app-progress-bar:not(.is-indeterminate) .app-progress-bar__fill {
+  transform: scaleX(progress(var(--value, 0), 0, var(--max, 100)));
 }
 
 .app-progress-bar.is-rtl .app-progress-bar__fill {
@@ -214,16 +206,22 @@ const progressStyle = computed(() => {
   background: linear-gradient(
     100deg,
     transparent 20%,
-    color-mix(in oklab, var(--paper-0) 55%, transparent) 50%,
+    --mix(var(--paper-0), 55%) 50%,
     transparent 80%
   );
   translate: -100% 0;
-  animation: app-progress-shimmer 1.6s var(--ease-out) infinite;
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: app-progress-shimmer 1.6s var(--ease-out)
+      infinite;
+  );
 }
 
 /* 拟真非线性加载（先快后慢模拟等待） */
 .app-progress-bar.is-indeterminate .app-progress-bar__fill {
-  animation: app-progress-simulate 10s var(--ease-progress) forwards;
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: app-progress-simulate 10s
+      var(--ease-progress) forwards;
+  );
 }
 
 @keyframes app-progress-simulate {
@@ -247,17 +245,6 @@ const progressStyle = computed(() => {
 @keyframes app-progress-shimmer {
   to {
     translate: 100% 0;
-  }
-}
-
-/* 减弱动态无障碍体验 */
-@media (prefers-reduced-motion: reduce) {
-  .app-progress-bar__fill {
-    transition: none !important;
-    animation: none !important;
-  }
-  .app-progress-bar.is-animated .app-progress-bar__fill::after {
-    animation: none !important;
   }
 }
 </style>

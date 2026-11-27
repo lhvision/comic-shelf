@@ -104,7 +104,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
       role="tab"
       :aria-selected="modelValue === normalizeItem(rawItem).key"
       :tabindex="modelValue === normalizeItem(rawItem).key ? 0 : -1"
-      class="segmented-tab"
+      class="segmented-tab touch-target--y-after"
       :class="{ 'is-active': modelValue === normalizeItem(rawItem).key }"
       :style="
         modelValue === normalizeItem(rawItem).key ? { anchorName: activeAnchorName } : undefined
@@ -149,11 +149,12 @@ function onKeydown(event: KeyboardEvent, index: number) {
   background: var(--paper-0);
   border-radius: var(--radius-1);
   box-shadow: var(--shadow-1);
-  transition:
-    left var(--duration-2) var(--ease-spring),
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: left var(--duration-2) var(--ease-spring),
     top var(--duration-2) var(--ease-spring),
     width var(--duration-2) var(--ease-spring),
     height var(--duration-2) var(--ease-spring);
+  );
   pointer-events: none;
   z-index: 0;
 }
@@ -173,6 +174,8 @@ function onKeydown(event: KeyboardEvent, index: number) {
 }
 
 .segmented-tab {
+  --_focus-offset: 2px;
+  --_focus-radius: var(--radius-1);
   position: relative;
   z-index: 1;
   display: inline-flex;
@@ -192,15 +195,9 @@ function onKeydown(event: KeyboardEvent, index: number) {
   box-sizing: border-box;
 }
 
-.segmented-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-1);
-}
-
 .segmented-tab:hover:not(.is-active):not(:disabled) {
   color: var(--ink-0);
-  background: color-mix(in oklab, var(--paper-0) 50%, transparent);
+  background: --mix(var(--paper-0), 50%);
 }
 
 .segmented-tab.is-active {
@@ -211,17 +208,6 @@ function onKeydown(event: KeyboardEvent, index: number) {
 .segmented-tab:disabled {
   cursor: not-allowed;
   opacity: 0.5;
-}
-
-/* 锚点不可用时降级：隐藏 ::before 滑动胶囊，恢复 static 背景 */
-@supports not (anchor-name: --test-anchor) {
-  .segmented-tabs::before {
-    display: none;
-  }
-  .segmented-tab.is-active {
-    background: var(--paper-0);
-    box-shadow: var(--shadow-1);
-  }
 }
 
 /* Sizes */
@@ -256,23 +242,5 @@ function onKeydown(event: KeyboardEvent, index: number) {
 
 .segmented-tab.is-active .tab-sub {
   color: var(--accent);
-}
-
-@media (pointer: coarse) {
-  .segmented-tab::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 0;
-    right: 0;
-    transform: translateY(-50%);
-    min-height: var(--target-size);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .segmented-tabs::before {
-    transition: none;
-  }
 }
 </style>

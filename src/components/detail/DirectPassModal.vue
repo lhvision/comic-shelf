@@ -208,7 +208,7 @@ function handleClose() {
       </div>
 
       <!-- 主视图过渡区（配置表单 ⇄ 借阅票笺） -->
-      <Transition name="paper-fade" mode="out-in">
+      <Transition name="fade-slide" mode="out-in">
         <!-- 未生成：配置表单 -->
         <div v-if="!generatedPass" key="config" class="config-form">
           <!-- 起始页码设置 -->
@@ -447,6 +447,7 @@ function handleClose() {
 
 /* 配置表单 */
 .config-form {
+  --_slide-y: 4px;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -662,6 +663,7 @@ function handleClose() {
 
 /* 结果面板：纸间图书借阅笺 (Bookplate Card) */
 .result-panel {
+  --_slide-y: 4px;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -760,19 +762,5 @@ function handleClose() {
   justify-content: flex-end;
   gap: var(--space-2);
   width: 100%;
-}
-
-/* 纸面淡入淡出动效 */
-.paper-fade-enter-active,
-.paper-fade-leave-active {
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    transform var(--duration-1) var(--ease-out);
-}
-
-.paper-fade-enter-from,
-.paper-fade-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
 }
 </style>

@@ -138,7 +138,7 @@ defineExpose({
     ref="scrollEl"
     class="reader-scroll"
     aria-label="漫画画卷视口"
-    :class="{ 'is-zoom-locked': isZoomed }"
+    :class="{ 'is-zoom-locked': isZoomed, 'scrollbar-none': settings.mode === 'horizontal' }"
     :data-mode="settings.mode"
     :data-pages="settings.pagesPerView"
     :data-direction="settings.direction"
@@ -357,7 +357,10 @@ defineExpose({
   max-width: none !important;
   max-height: none !important;
   transform: translate(-50%, -50%);
-  animation: zoom-supersampled-enter var(--duration-2) var(--ease-out) forwards;
+  animation: if(
+    media(prefers-reduced-motion: reduce): none; else: zoom-supersampled-enter var(--duration-2)
+      var(--ease-out) forwards
+  );
 }
 
 @keyframes zoom-supersampled-enter {
@@ -366,12 +369,6 @@ defineExpose({
   }
   to {
     transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .page-frame[data-zoomed='true'] :deep(.comic-page-img-frame) {
-    animation: none;
   }
 }
 
@@ -398,8 +395,8 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in oklab, var(--paper-0) 4%, var(--reader-page-bg));
-  border: 1px dashed color-mix(in oklab, var(--line) 18%, transparent);
+  background: --mix(var(--paper-0), 4%, var(--reader-page-bg));
+  border: 1px dashed --mix(var(--line), 18%);
   border-radius: var(--radius-1);
   box-shadow: var(--shadow-2);
   user-select: none;
@@ -411,7 +408,7 @@ defineExpose({
 .quiescent-page-num {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  color: color-mix(in oklab, var(--reader-muted) 55%, transparent);
+  color: --mix(var(--reader-muted), 55%);
   letter-spacing: 0.12em;
 }
 
@@ -561,41 +558,6 @@ defineExpose({
   box-sizing: border-box;
 }
 
-.reader-scroll[data-mode='vertical-paged'] .reader-page {
-  height: 100%;
-  max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
-  width: 100%;
-  justify-content: center;
-}
-
-.reader-scroll[data-mode='vertical-paged'] .page-frame {
-  flex: 1;
-  height: 100%;
-}
-
-.reader-scroll[data-mode='vertical-paged'] .page-frame :deep(.comic-page-image) {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.reader-scroll[data-mode='vertical-paged'] .page-frame :deep(.comic-page-img-frame) {
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
-}
-
-.reader-scroll[data-mode='vertical-paged'] .page-frame :deep(.comic-page-img) {
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
 /* ------------------------------ 横向翻页 ------------------------------ */
 .reader-scroll[data-mode='horizontal'] {
   display: flex;
@@ -604,12 +566,7 @@ defineExpose({
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
-  scrollbar-width: none;
   scroll-timeline-axis: inline;
-}
-
-.reader-scroll[data-mode='horizontal']::-webkit-scrollbar {
-  display: none;
 }
 
 .reader-scroll[data-mode='horizontal'] .reader-spread {
@@ -638,19 +595,21 @@ defineExpose({
   direction: ltr;
 }
 
-.reader-scroll[data-mode='horizontal'] .reader-page {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) .reader-page {
   height: 100%;
   max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
   width: 100%;
   justify-content: center;
 }
 
-.reader-scroll[data-mode='horizontal'] .page-frame {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) .page-frame {
   flex: 1;
   height: 100%;
 }
 
-.reader-scroll[data-mode='horizontal'] .page-frame :deep(.comic-page-image) {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
+  .page-frame
+  :deep(.comic-page-image) {
   width: 100%;
   height: 100%;
   display: flex;
@@ -658,14 +617,18 @@ defineExpose({
   align-items: center;
 }
 
-.reader-scroll[data-mode='horizontal'] .page-frame :deep(.comic-page-img-frame) {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
+  .page-frame
+  :deep(.comic-page-img-frame) {
   width: auto;
   height: auto;
   max-width: 100%;
   max-height: 100%;
 }
 
-.reader-scroll[data-mode='horizontal'] .page-frame :deep(.comic-page-img) {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
+  .page-frame
+  :deep(.comic-page-img) {
   width: 100%;
   height: 100%;
   max-width: 100%;
@@ -740,9 +703,9 @@ defineExpose({
   align-items: center;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--reader-accent) 18%, transparent);
+  background: --mix(var(--reader-accent), 18%);
   color: var(--reader-accent);
-  border: 1px solid color-mix(in oklab, var(--reader-accent) 35%, transparent);
+  border: 1px solid --mix(var(--reader-accent), 35%);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: 0.1em;
