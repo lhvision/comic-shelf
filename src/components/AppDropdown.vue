@@ -241,7 +241,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
             />
           </slot>
 
-          <span class="trigger-label">{{ triggerText }}</span>
+          <span class="trigger-label truncate">{{ triggerText }}</span>
 
           <AppIcon class="chevron" name="chevron-down" size="xs" />
         </button>
@@ -294,7 +294,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
             </span>
 
             <span class="item-body">
-              <span class="item-label">{{ option.label }}</span>
+              <span class="item-label truncate">{{ option.label }}</span>
               <small v-if="option.sub" class="item-sub">{{ option.sub }}</small>
             </span>
 
@@ -373,8 +373,6 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
 .trigger-label {
   flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
   text-align: left;
 }
 
@@ -486,11 +484,6 @@ function onTriggerKeydown(event: KeyboardEvent) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-
-.item-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .item-sub {

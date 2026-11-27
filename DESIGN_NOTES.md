@@ -102,7 +102,7 @@
 1. **空间轴（Space / Form Factor）**：
    - 组件内部自适应优先使用 **`@container (inline-size)`**（已在 `ComicCard`、`MetadataPanel`、`ChapterCard`、`DirectPassModal` 落地）；
    - 页面级与全局壳层视口断点统一收口为 **3 档**：
-     - **桌面视口（> 960px）**：1200px 居中容器，双栏卡片与大网格布局（发现页 1200px+ 延展至 5 列）；
+     - **桌面视口（> 960px）**：默认 `1200px` 居中容器（书架 4 列 / 发现页 5 列），超大屏（`>= 1800px`）扩至 `1440px`（书架自然延展至 5 列，与发现页对齐）；阅读器连续排版独立锁定 `--content-width: 1200px` 不随超宽屏拉散；
      - **平板视口（681px ~ 960px）**：单栏自适应，目录与详情纵向排布；
      - **移动 / 紧凑视口（≤ 680px）**：紧凑单列排布，顶部导航栏简化，阅读器强制归一化单列（`WIDE_VIEWPORT_QUERY = '(min-width: 681px)'`）与窄视口缓冲（`useReaderHydration`）；
      - **超窄抽屉（≤ 480px）**：弹窗自动切换为底部抽屉贴边形态，目录单卡微调列宽。
@@ -131,7 +131,8 @@
 - **`@property` 类型化自定义属性**：涉及平滑数值与渐变插值的 CSS 变量统一由 `@property` 注册（`--mask-left/right` 双滑块遮罩、`--progress-ratio: <percentage>` 扇形/环形进度、`--shimmer-pos: <percentage>` 120Hz 骨架屏平滑微光、`--card-glow-color` 与 `--card-glow-size` 径向光晕平滑过渡）；
 - **单源设计系统与禁止虚假防御（Single-Source & Zero Local Hex）**：除动态内联注入样式（如 `var(--mask-left, 0px)`）外，严禁在组件内部书写 `var(--name, #fallback)` 等硬编码兜底；全站除 `tokens.css` 外实现 0 十六进制散落；
 - **过渡属性精确收敛原则**：纯色背景必须使用长写 `transition: background-color`，渐变背景过渡使用 `@property` 变量插值，严禁滥用 `transition: background` 或 `transition: all`；
-- **全局基础动画集中声明**：`@keyframes spin` 等基础动效由 `main.css` 统一声明，严禁在各个业务 SFC 组件中重复手写私有 keyframes；
+- **全局基础动画集中声明**：`@keyframes spin`、`@keyframes pulse-ring`、`@keyframes pulse-fade`、`@keyframes shimmer` 等通用基础动效由 `main.css` 统一声明，严禁在各个业务 SFC 组件中重复手写私有 `spin` / `pulse` keyframes；
+- **严禁 `<style scoped>` 同名覆盖 `@layer components`**：由于未分层 scoped 样式天然高于 `@layer`，业务组件内禁止以 `.btn`、`.form-label`、`.field-input`、`.field-group`、`.eyebrow`、`.kbd-hint` 等全局共享类名做静默局部覆盖；需要差异化变体时必须使用组件专属语义类名（如 `.chapter-eyebrow`、`.pass-label`、`.slug-input`）；
 - **原生 CSS 嵌套三层深度定律**：全站 SFC 仅允许最大 3 层嵌套（`Block -> Element -> State/Modifier`），锁死特异度权重；
 - **`:has()` 状态去胶水代码**：优先使用 `:has()` 接管子元素联动（`body:has(dialog[open])` 原生锁屏、`.field:has(input:focus-visible)`、`.card:has(:checked)`），杜绝维护冗余的纯样式响应式状态；
 - **CSS Anchor Positioning 越界自适应翻转**：浮层越界翻转统一采用标准关键字策略（`position-try-fallbacks: flip-block, flip-inline`）；非对称或特殊方位翻转可按需在组件局部通过 `@position-try` 扩展（完整落地范式查阅 `docs/CSS_RADAR.md` §2.8）；
@@ -251,7 +252,9 @@
   - 将跨弹窗和页面高频复用的表单控件（`.form-label`, `.field-group`, `.form-item`, `.drop-zone`）、顶栏徽章触发器（`.header-badge-btn`）、门禁表单（`.gate-form`, `.input-wrap`, `.gate-actions`, `.gate-error`）、收录表单与进度卡（`.import-form`, `.import-field`, `.import-submit-btn`, `.download-settings__row`, `.tooltip-icon`, `.upload-progress-card`）、画卷折叠卡与哨兵条（`.fold-card`, `.shelf-sentinel`）、搜索浮层与轻量退场过渡（`.search-popover`, `.search-popover-head`, `.kbd-hint`, `.fade-slide-*`）、单选卡片（`.radio-card`, `.path-hint`）、锚点指示小三角（`.anchored-arrow`）以及暗室磨砂显隐基座（`.reader-glass`, `.reader-hideable`）收敛至 `@layer components`；
   - 彻底拔除各业务组件中数百行重复编写的 scoped CSS 样板；
 - **实用类上浮（`@layer utilities`）**：
-  - 将常用的响应式双列栅格（`.grid-2`，桌面 2 列、移动端 ≤680px 自动单列）、触控热区扩展（`.touch-target` / `.touch-target--y` / `.touch-target--y-after`）、滚动条控制（`.scrollbar-none`, `.scrollbar-thin`）与文本截断（`.truncate`, `.line-clamp-*`）收敛至 `@layer utilities`；
+  - 恪守 ADR 0021 反原子类膨胀原则，**不引入 `.flex` / `.items-center` / `.gap-2` 等单属性原子拼接类**；常规业务布局随 SFC 语义类走，仅将少数高频纯结构排版原语与排版辅助类收敛至 `@layer utilities`：`.cluster`（平衡折行胶囊组）、`.grid-2`（响应式双列栅格）、`.touch-target` / `.touch-target--y` / `.touch-target--y-after`（触控热区扩展）、`.scrollbar-none` / `.scrollbar-thin`、`.truncate` / `.line-clamp-*`、`.text-caption` / `.text-muted` / `.text-fit-shrink`（单行长标题自适应收缩，限 `ReaderTopBar` 等紧凑栏使用）；
+  - 全局 `main.css` 保持**零死类**约束，未实际接入业务（且非 `:class` 动态拼接）的样式规则应及时清理，雷达文档仅保留参考示例；
+  - **阅览室暗室样式域隔离**：阅读器（`Reader Room`）专属暗室样式保留在阅读器组件域内，不强行抽入全局 `main.css` 污染首屏包；
 - **Scoped 样式安全保证**：
   - CSS `@layer` 规范中，未分层的样式优先级天然高于任何 `@layer` 声明。因此，各 Vue 组件中编写的特化 `<style scoped>` 规则在需要微调时可随时无侵入覆写 `@layer` 基线，无需借助 `!important`，兼具代码极简与特异性纯净。
 

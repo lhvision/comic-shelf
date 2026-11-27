@@ -353,11 +353,6 @@ function onMouseEnterItem(index: number) {
   color: var(--ink-0);
 }
 
-.kbd-hint {
-  padding: 0 4px;
-  border-radius: 3px;
-}
-
 /* 顶部轻量进度指示条 */
 .head-loading-bar {
   width: 100%;

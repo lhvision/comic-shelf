@@ -197,13 +197,13 @@ function retryCover() {
         :href="item.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="source-stamp"
+        class="source-stamp truncate"
         :title="`在${getSourceShortName(item.source)}原站打开`"
       >
         <span>{{ getSourceBadge(item.source) }}</span>
         <AppIcon name="external-link" size="xs" />
       </a>
-      <span v-else class="id-stamp" :title="item.id">{{ item.id }}</span>
+      <span v-else class="id-stamp truncate" :title="item.id">{{ item.id }}</span>
     </div>
 
     <div class="card-body">
@@ -448,9 +448,6 @@ function retryCover() {
   background: --mix(var(--paper-0), 85%);
   border: 1px solid var(--line);
   text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transition:
     background-color var(--duration-1) var(--ease-out),
     color var(--duration-1) var(--ease-out),
@@ -495,9 +492,6 @@ function retryCover() {
   font-size: var(--text-caption);
   color: var(--ink-2);
   margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .card-action-bar {

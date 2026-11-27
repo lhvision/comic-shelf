@@ -33,9 +33,11 @@ defineEmits<{
         <span>返回</span>
       </AppButton>
       <div class="reader-title" :title="`${title} (${displayId}${chapter ? ' · ' + chapter : ''})`">
-        <strong :title="title">{{ title }}</strong>
-        <span>{{ displayId }}</span>
-        <span v-if="chapter" class="reader-chapter" :title="chapter">{{ chapter }}</span>
+        <strong class="text-fit-shrink" :title="title">{{ title }}</strong>
+        <span class="text-fit-shrink">{{ displayId }}</span>
+        <span v-if="chapter" class="reader-chapter text-fit-shrink" :title="chapter">{{
+          chapter
+        }}</span>
       </div>
       <div class="reader-tools">
         <AppButton
@@ -88,20 +90,12 @@ defineEmits<{
 
 .reader-title strong {
   font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
 }
 
 .reader-title span {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--reader-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
 }
 
 .reader-title .reader-chapter::before {

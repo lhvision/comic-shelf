@@ -335,7 +335,7 @@ const {
                 <input
                   id="meta-slug"
                   v-model="slugId"
-                  class="field-input"
+                  class="field-input slug-input"
                   type="text"
                   placeholder="tiya-frames"
                 />
@@ -802,7 +802,7 @@ const {
   color: var(--accent-strong);
 }
 
-.slug-field .field-input {
+.slug-input {
   border-radius: 0 var(--radius-2) var(--radius-2) 0;
 }
 

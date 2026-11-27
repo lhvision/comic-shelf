@@ -425,26 +425,6 @@ async function submit() {
   margin-left: var(--space-1);
 }
 
-.field-select,
-.field-input {
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  color: var(--ink-0);
-  font-size: var(--text-sm);
-  outline: none;
-  transition: border-color var(--duration-1) var(--ease-out);
-}
-
-.field-select:focus,
-.field-input:focus {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .scope-danger-warn {
   display: flex;
   align-items: center;

@@ -142,7 +142,10 @@
 
 @layer components {
   .container {
-    width: min(var(--content-width), 100% - 2 * var(--page-pad));
+    width: min(
+      if(media(width >= 1800px): 1440px; else: var(--content-width)),
+      100% - 2 * var(--page-pad)
+    );
     margin-inline: auto;
   }
 
@@ -277,8 +280,7 @@
     border-radius: var(--radius-1);
   }
 
-  .btn-sm,
-  .btn-small {
+  .btn-sm {
     min-height: 2.15rem;
     padding: 0.35rem 0.8rem;
     font-size: var(--text-xs);
@@ -418,16 +420,6 @@
     animation: shimmer-sweep 1.8s var(--ease-out) infinite;
   }
 
-  /* 纯 CSS 扇形/环形进度 (@property --progress-ratio) */
-  .progress-ring {
-    --progress-ratio: 0%;
-    display: inline-block;
-    aspect-ratio: 1;
-    background: conic-gradient(var(--accent) var(--progress-ratio), --mix(var(--line), 30%) 0);
-    border-radius: 50%;
-    transition: --progress-ratio var(--duration-2) var(--ease-out);
-  }
-
   /* Form Fields */
   .form-label {
     font-family: var(--font-body);
@@ -533,15 +525,6 @@
       translate: -100% 0;
       animation: shimmer 1.6s infinite;
     }
-  }
-
-  .error-banner {
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid --mix(var(--accent), 35%);
-    border-radius: var(--radius-2);
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-    font-size: var(--text-sm);
   }
 
   /* 顶栏功能徽章按钮（AppHeader / ReaderPassPopover / StoragePopover 共享基座） */
@@ -1205,10 +1188,6 @@
     border: 0 !important;
   }
 
-  .stack > * + * {
-    margin-top: var(--space-4);
-  }
-
   .cluster {
     display: flex;
     flex-wrap: wrap;
@@ -1241,6 +1220,11 @@
   .text-caption {
     font-size: var(--text-caption);
     font-size-adjust: ch-width 0.48;
+  }
+
+  .text-muted {
+    font-size: var(--text-xs);
+    color: var(--ink-2);
   }
 
   .text-fit-shrink {
@@ -1299,6 +1283,26 @@
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
+  }
+  55% {
+    box-shadow: 0 0 0 5px --mix(var(--accent), 0%);
+  }
+}
+
+@keyframes pulse-fade {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
   }
 }
 

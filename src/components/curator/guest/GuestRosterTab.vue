@@ -251,21 +251,6 @@ function resetFilters() {
   color: var(--ink-2);
 }
 
-.roster-search-clear {
-  border: none;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.roster-search-clear:hover {
-  color: var(--ink-0);
-}
-
 .roster-tip {
   font-size: var(--text-caption);
   color: var(--ink-2);
@@ -365,17 +350,6 @@ function resetFilters() {
 
 .state-panel.error {
   color: var(--accent);
-}
-
-.retry-btn {
-  min-height: 40px;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  cursor: pointer;
-  font-weight: 600;
 }
 
 .empty-seal {

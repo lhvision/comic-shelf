@@ -93,7 +93,7 @@ async function handleConfirmReturn() {
         aria-haspopup="dialog"
       >
         <AppIcon name="book-open" size="xs" :stroke-width="1.8" />
-        <span class="header-badge-btn__label reader-label">{{ badgeLabel }}</span>
+        <span class="header-badge-btn__label reader-label truncate">{{ badgeLabel }}</span>
       </button>
     </template>
 
@@ -217,9 +217,6 @@ async function handleConfirmReturn() {
 .reader-label {
   letter-spacing: 0.02em;
   max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 凭证卡面板 */

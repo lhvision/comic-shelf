@@ -167,7 +167,7 @@ onMounted(() => {
               title="返回本子详情"
               @click="goToAlbum"
             />
-            <p class="eyebrow">第 {{ activeChapter.index }} 話</p>
+            <p class="chapter-eyebrow">第 {{ activeChapter.index }} 話</p>
           </div>
 
           <div class="chapter-head-status">
@@ -463,7 +463,7 @@ onMounted(() => {
   min-width: 0;
 }
 
-.chapter-head-title-row .eyebrow {
+.chapter-eyebrow {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   color: var(--accent);

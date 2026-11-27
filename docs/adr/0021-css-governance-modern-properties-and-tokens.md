@@ -63,13 +63,17 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 
 1. **Token 单源完备化**：`src/styles/tokens.css` 增加 `--space-badge-y`、`--space-badge-x`、`--radius-pill` 与 `--accent-contrast: #fff8f2;`，并注册 `@property --progress-ratio`、`@property --shimmer-pos`、`@property --card-glow-color` 与 `@property --card-glow-size`；
 2. **全局基建增强与死代码清理**：
-   - `src/styles/main.css` 注入 `body:has(dialog[open])` 原生声明式锁屏、全局 `@keyframes spin` 以及 `.skeleton-shimmer` / `.progress-ring` 现代组件微光与进度样式；
+   - `src/styles/main.css` 注入 `body:has(dialog[open])` 原生声明式锁屏、全局 `@keyframes spin` / `pulse-ring` / `pulse-fade` 以及 `.skeleton-shimmer` 现代组件微光样式；
    - 彻底删除历史遗留废弃类名 `.icon-btn` 及其响应式媒体查询（已被 `AppButton.vue` 统一取代）；
 3. **完成存量组件硬编码与散落 Keyframes 清剿**：
-   - 彻底治理了各业务组件中的微距硬编码与 4 处重复定义的 `@keyframes spin`（`UpdateBanner`、`GuestRosterTab`、`ImageSearchChip`、`StoragePwaCard`、`AppButton`、`ComicGrid`）；
+   - 彻底治理了各业务组件中的微距硬编码与重复定义的 `@keyframes spin` / `pulse`；
    - 清除了 `DiscoveryView.vue` 中冗余重复的骨架屏渐变与手写 `@keyframes shimmer`，全面并轨到全局 `.skeleton-shimmer`；
    - 彻底清剿了所有业务组件与样式表中的非 Token 硬编码 Hex 颜色，全站非 `tokens.css` 文件内 Hex 颜色达到 **0 残留**；
 4. **组件动效集成**：
    - `AppProgressBar.vue` 注入 `--progress-ratio` 响应式 CSS 变量契约；
    - `DiscoveryCard.vue` 接入 `--card-glow-color` 与 `--card-glow-size` 径向渐变过渡；
    - 全局规范化 `transition: background-color` 与 `transition: all` 的精确属性收敛。
+5. **后续边界演进（2026-11 卫生收口）**：
+   - 维持**双轨混合制**与反原子类拼装底线：不手写 `.flex` / `.items-center` / `.gap-2` 单属性工具类，常规组件布局留在 SFC 语义类中，仅在 `@layer utilities` 保留 `.cluster` / `.grid-2` 等极少数纯结构排版原语，以及 `.truncate` / `.text-caption` / `.text-muted` / `.text-fit-shrink` 文本辅助类；
+   - 保持**阅览室（Reader Room）**暗室域样式与全局 `main.css` 隔离；
+   - 坚持全局样式**零死类**与**禁止 `<style scoped>` 同名覆盖 `@layer components`**（清理未接入业务的 `.btn-small`、`.error-banner`、`.progress-ring`，雷达文档仅保留示例，保留 `:class` 动态拼接的 `.line-clamp-*` 与 `.btn-soft`，并将 `.text-fit-shrink` 接入 `ReaderTopBar.vue`）。

@@ -78,7 +78,7 @@ function handleRemovePass() {
   >
     <div class="pass-card-top">
       <div class="pass-identity">
-        <strong class="pass-name">{{ item.username }}</strong>
+        <strong class="pass-name truncate">{{ item.username }}</strong>
         <span class="pass-date">{{ formatTimestamp(item.created_at) }} 印发</span>
       </div>
 
@@ -358,9 +358,6 @@ function handleRemovePass() {
   font-size: var(--text-md);
   font-weight: 700;
   color: var(--ink-0);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pass-date {

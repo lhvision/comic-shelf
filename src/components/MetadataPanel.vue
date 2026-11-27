@@ -94,7 +94,7 @@ const autoUpdateLabel = computed(() => {
   <section class="metadata-panel" aria-labelledby="meta-title">
     <div class="meta-head">
       <div class="meta-head-top">
-        <span class="meta-id" :title="meta.display_id">{{ meta.display_id }}</span>
+        <span class="meta-id truncate" :title="meta.display_id">{{ meta.display_id }}</span>
         <span
           v-if="meta.custom_pages"
           class="custom-pages-badge"
@@ -134,7 +134,7 @@ const autoUpdateLabel = computed(() => {
             :title="`前往查看【${getSourceShortName(m.source)}】《${m.title}》`"
           >
             <span class="mirror-src">【{{ getSourceShortName(m.source) }}】</span>
-            <span class="mirror-title">{{ m.title }}</span>
+            <span class="mirror-title truncate">{{ m.title }}</span>
             <span v-if="m.page_count" class="mirror-p font-mono">{{ m.page_count }}P</span>
             <AppIcon name="arrow-right" size="xs" class="mirror-arrow" />
           </router-link>
@@ -253,11 +253,8 @@ const autoUpdateLabel = computed(() => {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--accent-strong);
-  white-space: nowrap;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   flex: 0 1 auto;
   text-fit: if(supports(text-fit: shrink): shrink; else: none);
 }
@@ -460,7 +457,8 @@ const autoUpdateLabel = computed(() => {
   text-underline-offset: 3px;
 }
 
-@container (max-width: 480px) {
+/* 仅在面板容器自身过窄（如手机端或极窄半屏）时退化为单列；桌面端 detail-hero 右栏约 452px，保留双列 */
+@container (max-width: 400px) {
   .meta-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -535,9 +533,6 @@ const autoUpdateLabel = computed(() => {
 
 .mirror-title {
   max-width: 14rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .mirror-p {

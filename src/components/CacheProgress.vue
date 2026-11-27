@@ -86,7 +86,7 @@ const label = computed(() => {
   background: var(--accent);
   box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
   animation: if(
-    media(prefers-reduced-motion: reduce): none; else: pulse var(--duration-2) var(--ease-out)
+    media(prefers-reduced-motion: reduce): none; else: pulse-ring var(--duration-2) var(--ease-out)
       infinite;
   );
 }
@@ -101,15 +101,5 @@ const label = computed(() => {
 
 .cache-progress__label[data-complete] .cache-progress__dot {
   display: none;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 --mix(var(--accent), 32%);
-  }
-  55% {
-    box-shadow: 0 0 0 5px --mix(var(--accent), 0%);
-  }
 }
 </style>

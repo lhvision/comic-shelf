@@ -590,8 +590,8 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
   border-radius: var(--radius-pill);
   background: var(--accent);
   animation: if(
-    media(prefers-reduced-motion: reduce): none; else: cache-note-pulse var(--duration-2)
-      var(--ease-out) infinite;
+    media(prefers-reduced-motion: reduce): none; else: pulse-fade var(--duration-2) var(--ease-out)
+      infinite;
   );
 }
 
@@ -602,15 +602,5 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
   color: var(--ink-2);
   font-size: var(--text-xs);
   text-align: center;
-}
-
-@keyframes cache-note-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
 }
 </style>

@@ -268,14 +268,14 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
   initial-value: 0px;
 }
 
-/* 2. 纯 CSS 扇形/环形进度条平滑插值（章节离线/阅读进度） */
+/* 2. 纯 CSS 扇形/环形进度条平滑插值参考示例（--progress-ratio 已在 tokens.css 注册并由 AppProgressBar 使用） */
 @property --progress-ratio {
   syntax: '<percentage>';
   inherits: false;
   initial-value: 0%;
 }
 
-.progress-ring {
+.progress-ring-demo {
   display: inline-block;
   aspect-ratio: 1;
   background: conic-gradient(
@@ -852,7 +852,7 @@ overflow: hidden;
   --target-size: if(media(pointer: coarse): 44px; else: 24px);
 }
 
-/* main.css — 双列栅格与实验特性内联检测 */
+/* main.css — 双列栅格与单行防折行收缩（ReaderTopBar 使用） */
 .grid-2 {
   display: grid;
   grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(2, minmax(0, 1fr)));

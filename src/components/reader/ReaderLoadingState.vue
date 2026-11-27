@@ -132,22 +132,12 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
   background: var(--accent);
   box-shadow: 0 0 0 0 --mix(var(--accent), 40%);
   animation: if(
-    media(prefers-reduced-motion: reduce): none; else: pulse-dot 1.8s var(--ease-out) infinite;
+    media(prefers-reduced-motion: reduce): none; else: pulse-ring 1.8s var(--ease-out) infinite;
   );
 }
 
 .loading-text {
   font-size: var(--text-xs);
   line-height: 1.4;
-}
-
-@keyframes pulse-dot {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
-  }
-  50% {
-    box-shadow: 0 0 0 5px --mix(var(--accent), 0%);
-  }
 }
 </style>

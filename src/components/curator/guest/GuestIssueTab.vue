@@ -115,8 +115,10 @@ defineExpose({
 
     <!-- 场景 B：常规录入表单 -->
     <form v-else class="issue-form" @submit.prevent="handleCreate">
-      <div class="form-group">
-        <label for="modal-guest-name-input" class="form-label"> 访客名称 / 备注 </label>
+      <div class="field-group">
+        <label for="modal-guest-name-input" class="issue-label text-caption">
+          访客名称 / 备注
+        </label>
         <input
           id="modal-guest-name-input"
           ref="inputRef"
@@ -132,8 +134,8 @@ defineExpose({
         </p>
       </div>
 
-      <div class="form-group">
-        <label class="form-label">有效期限</label>
+      <div class="field-group">
+        <label class="issue-label text-caption">有效期限</label>
         <div class="days-selector" role="radiogroup" aria-label="有效期限选择">
           <button
             v-for="opt in dayOptions"
@@ -150,8 +152,8 @@ defineExpose({
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="form-label">允许同时登入设备数（席位）</label>
+      <div class="field-group">
+        <label class="issue-label text-caption">允许同时登入设备数（席位）</label>
         <div class="days-selector" role="radiogroup" aria-label="设备席位配额选择">
           <button
             v-for="opt in deviceOptions"
@@ -204,14 +206,7 @@ defineExpose({
   gap: var(--space-4);
 }
 
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.form-label {
-  font-size: var(--text-caption);
+.issue-label {
   font-weight: 600;
   color: var(--ink-1);
 }

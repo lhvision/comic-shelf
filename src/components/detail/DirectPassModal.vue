@@ -198,8 +198,8 @@ function handleClose() {
       <!-- 头部作品题眉与页码提示 -->
       <div class="comic-brief">
         <div class="brief-info">
-          <span class="brief-title" :title="title">《{{ title }}》</span>
-          <span class="brief-badge">全书共 {{ pageCount }} 页</span>
+          <span class="brief-title truncate" :title="title">《{{ title }}》</span>
+          <span class="brief-badge text-muted">全书共 {{ pageCount }} 页</span>
         </div>
         <div class="sandbox-tag" title="单本物理沙箱已开启，受访者无法离开当前漫画">
           <AppIcon name="lock" size="xs" />
@@ -212,8 +212,8 @@ function handleClose() {
         <!-- 未生成：配置表单 -->
         <div v-if="!generatedPass" key="config" class="config-form">
           <!-- 起始页码设置 -->
-          <div class="form-group">
-            <label class="form-label" for="direct-pass-page">起始阅读页码</label>
+          <div class="field-group">
+            <label class="pass-label" for="direct-pass-page">起始阅读页码</label>
             <div class="page-input-row">
               <div class="input-with-suffix">
                 <input
@@ -226,7 +226,7 @@ function handleClose() {
                   :class="{ 'is-invalid': !isPageValid }"
                   @keydown.enter="handleGenerate"
                 />
-                <span class="page-total">/ {{ pageCount }} 页</span>
+                <span class="page-total text-muted">/ {{ pageCount }} 页</span>
               </div>
               <div class="quick-page-buttons">
                 <AppButton
@@ -250,15 +250,15 @@ function handleClose() {
                 </AppButton>
               </div>
             </div>
-            <p v-if="!isPageValid" class="form-hint form-hint--error">
+            <p v-if="!isPageValid" class="text-muted form-hint--error">
               请输入 1 到 {{ pageCount }} 之间的有效画页序号
             </p>
-            <p v-else class="form-hint">受访者点开直达链接后将直接从该页开卷阅读。</p>
+            <p v-else class="text-muted">受访者点开直达链接后将直接从该页开卷阅读。</p>
           </div>
 
           <!-- 有效借阅时长设置（ARIA RadioGroup 键盘可导航） -->
-          <div class="form-group">
-            <label class="form-label" id="ttl-group-label">有效借阅时长 (到期自动作废)</label>
+          <div class="field-group">
+            <label class="pass-label" id="ttl-group-label">有效借阅时长 (到期自动作废)</label>
             <div
               ref="durationGroupEl"
               class="duration-grid"
@@ -316,17 +316,17 @@ function handleClose() {
             <div class="bookplate-body">
               <div class="bookplate-meta-row">
                 <span class="meta-name">典藏作品</span>
-                <span class="meta-content" :title="title">《{{ title }}》</span>
+                <span class="meta-content truncate" :title="title">《{{ title }}》</span>
               </div>
               <div class="bookplate-meta-row">
                 <span class="meta-name">启阅画页</span>
-                <span class="meta-content"
+                <span class="meta-content truncate"
                   >第 {{ generatedPass.page_index }} 页 / 共 {{ pageCount }} 页</span
                 >
               </div>
               <div class="bookplate-meta-row">
                 <span class="meta-name">借阅时效</span>
-                <span class="meta-content">
+                <span class="meta-content truncate">
                   约 {{ Math.round((generatedPass.expires_in / 3600) * 10) / 10 }} 小时（至
                   {{ formattedExpiry }}）
                 </span>
@@ -419,14 +419,9 @@ function handleClose() {
   font-weight: 600;
   color: var(--ink-0);
   font-size: var(--text-md);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .brief-badge {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -453,13 +448,7 @@ function handleClose() {
   gap: var(--space-4);
 }
 
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.form-label {
+.pass-label {
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-1);
@@ -505,8 +494,6 @@ function handleClose() {
 }
 
 .page-total {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
   user-select: none;
 }
 
@@ -514,12 +501,6 @@ function handleClose() {
   display: flex;
   gap: var(--space-1-5);
   margin-left: auto;
-}
-
-.form-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
 }
 
 .form-hint--error {
@@ -726,9 +707,6 @@ function handleClose() {
 .meta-content {
   color: var(--ink-0);
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bookplate-link-box {

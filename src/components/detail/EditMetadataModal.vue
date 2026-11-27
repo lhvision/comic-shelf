@@ -282,11 +282,6 @@ async function save() {
   opacity: 0.7;
 }
 
-.field-group {
-  display: grid;
-  gap: var(--space-1-5);
-}
-
 .privacy-box {
   padding: var(--space-3);
   border: 1px dashed var(--line);

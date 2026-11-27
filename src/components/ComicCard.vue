@@ -126,22 +126,26 @@ const effectiveCover = computed(() => {
           </div>
           <span
             v-if="hasNew"
-            class="reading-stamp is-new-chapter"
+            class="reading-stamp truncate is-new-chapter"
             :title="`追更有新话！上次翻至第 ${comic.last_page || 1} 页（全书已增至 ${comic.page_count} 页）`"
           >
             新话 · {{ comic.last_page || 1 }}P / {{ comic.page_count }}P
           </span>
-          <span v-else-if="isCompleted" class="reading-stamp is-completed" title="全书已读完">
+          <span
+            v-else-if="isCompleted"
+            class="reading-stamp truncate is-completed"
+            title="全书已读完"
+          >
             已读完
           </span>
           <span
             v-else-if="isInProgress"
-            class="reading-stamp is-reading"
+            class="reading-stamp truncate is-reading"
             :title="`上次翻至第 ${comic.last_page} 页`"
           >
             {{ comic.last_page }}P / {{ comic.page_count }}P
           </span>
-          <span class="id-stamp" :title="comic.display_id">{{ comic.display_id }}</span>
+          <span class="id-stamp truncate" :title="comic.display_id">{{ comic.display_id }}</span>
           <RouterLink
             v-if="searchMatch"
             :to="`/comic/${comic.source}/${comic.source_id}/read/${searchMatch.bestMatchPage}`"
@@ -409,9 +413,6 @@ const effectiveCover = computed(() => {
   font-size-adjust: ch-width 0.48;
   letter-spacing: 0.08em;
   box-shadow: 0 1px 3px rgb(0 0 0 / 28%);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   z-index: var(--z-card-stamp);
 }
 
@@ -501,9 +502,6 @@ const effectiveCover = computed(() => {
   max-width: 65%;
   font-weight: 500;
   z-index: var(--z-card-stamp);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .reading-stamp.is-new-chapter {
