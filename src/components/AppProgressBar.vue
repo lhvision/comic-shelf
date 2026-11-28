@@ -84,14 +84,15 @@ const percent = computed(() => {
 })
 
 const progressStyle = computed(() => {
-  const safeMax = Math.max(toFiniteNumber(props.max, 100), 0.0001)
-  const safeValue = isNumber(props.progress)
+  const hasDirectProgress = isNumber(props.progress)
+  const rawMax = toFiniteNumber(props.max, 100)
+  const safeMax = hasDirectProgress ? (rawMax >= 1 ? rawMax : 100) : Math.max(rawMax, 0.0001)
+  const safeValue = hasDirectProgress
     ? round(fraction.value * safeMax, 4)
     : Math.max(0, toFiniteNumber(props.value, 0))
   return {
     '--progress': fraction.value,
     '--percent': `${percent.value}%`,
-    '--progress-ratio': `${percent.value}%`,
     '--value': safeValue,
     '--max': safeMax,
   }

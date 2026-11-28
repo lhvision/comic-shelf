@@ -149,7 +149,6 @@
   /* layout */
   --page-pad: var(--space-5);
   --content-width: 1200px;
-  --narrow-width: 760px;
   --header-h: 3.75rem;
 
   /* motion */
@@ -207,12 +206,6 @@
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
-}
-
-@property --progress-ratio {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 0%;
 }
 
 @property --shimmer-pos {

@@ -128,7 +128,7 @@
 
 ### 2.6 现代 CSS 属性与选择器架构契约（Modern CSS Architecture）
 
-- **`@property` 类型化自定义属性**：涉及平滑数值与渐变插值的 CSS 变量统一由 `@property` 注册（`--mask-left/right` 双滑块遮罩、`--progress-ratio: <percentage>` 扇形/环形进度、`--shimmer-pos: <percentage>` 120Hz 骨架屏平滑微光、`--card-glow-color` 与 `--card-glow-size` 径向光晕平滑过渡）；
+- **`@property` 类型化自定义属性**：涉及平滑数值与渐变插值的 CSS 变量统一由 `@property` 注册（`--mask-left/right` 双滑块遮罩、`--shimmer-pos: <percentage>` 120Hz 骨架屏平滑微光、`--card-glow-color` 与 `--card-glow-size` 径向光晕平滑过渡）；
 - **单源设计系统与禁止虚假防御（Single-Source & Zero Local Hex）**：除动态内联注入样式（如 `var(--mask-left, 0px)`）外，严禁在组件内部书写 `var(--name, #fallback)` 等硬编码兜底；全站除 `tokens.css` 外实现 0 十六进制散落；
 - **过渡属性精确收敛原则**：纯色背景必须使用长写 `transition: background-color`，渐变背景过渡使用 `@property` 变量插值，严禁滥用 `transition: background` 或 `transition: all`；
 - **全局基础动画集中声明**：`@keyframes spin`、`@keyframes pulse-ring`、`@keyframes pulse-fade`、`@keyframes shimmer` 等通用基础动效由 `main.css` 统一声明，严禁在各个业务 SFC 组件中重复手写私有 `spin` / `pulse` keyframes；

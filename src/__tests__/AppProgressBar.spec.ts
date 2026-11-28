@@ -110,6 +110,17 @@ describe('AppProgressBar.vue', () => {
 
     expect(wrapper.attributes('aria-valuenow')).toBe('0')
     expect(wrapper.attributes('style')).toContain('--progress: 0')
+
+    const directWithZeroMax = mount(AppProgressBar, {
+      props: {
+        progress: 0.2,
+        max: 0,
+      },
+    })
+    expect(directWithZeroMax.attributes('aria-valuenow')).toBe('20')
+    expect(directWithZeroMax.attributes('style')).toContain('--progress: 0.2')
+    expect(directWithZeroMax.attributes('style')).toContain('--value: 20')
+    expect(directWithZeroMax.attributes('style')).toContain('--max: 100')
   })
 
   it('truncates CSS variable --progress to 4 decimal places avoiding IEEE 754 float noise', () => {

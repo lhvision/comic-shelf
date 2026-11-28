@@ -455,7 +455,7 @@ const {
 
 .create-grid {
   display: grid;
-  grid-template-columns: if(media(width <= 960px): 1fr; else: minmax(0, 1.15fr) minmax(0, 0.85fr););
+  grid-template-columns: if(media(width <= 960px): 1fr; else: minmax(0, 1.15fr) minmax(0, 0.85fr));
   gap: var(--space-5);
   align-items: start;
 }

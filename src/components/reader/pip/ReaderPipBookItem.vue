@@ -70,45 +70,45 @@ function bookCoverSrcset(cover?: string): string | undefined {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: var(--space-2-5, 0.625rem);
-  padding: var(--space-2, 0.5rem);
-  border-radius: var(--radius-2, 0.625rem);
-  border: 1px solid var(--reader-line-soft, rgb(238 231 218 / 10%));
-  background: var(--reader-surface, rgb(238 231 218 / 4%));
-  color: var(--reader-ink, #eee7da);
+  gap: var(--space-2-5);
+  padding: var(--space-2);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--reader-line-soft);
+  background: var(--reader-surface);
+  color: var(--reader-ink);
   text-align: left;
   cursor: pointer;
 }
 
 .pip-book-item:hover {
-  background: var(--reader-surface-hover, rgb(238 231 218 / 14%));
+  background: var(--reader-surface-hover);
 }
 
 .pip-book-cover {
   width: 2.25rem;
   height: 3rem;
   object-fit: cover;
-  border-radius: var(--radius-1, 0.375rem);
+  border-radius: var(--radius-1);
   flex-shrink: 0;
-  background: var(--reader-bg, #0d0e0c);
+  background: var(--reader-bg);
 }
 
 .pip-book-cover.is-empty {
   display: grid;
   place-items: center;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-muted, #938d80);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-muted);
 }
 
 .pip-book-info {
   min-width: 0;
   display: grid;
-  gap: var(--space-0-5, 0.125rem);
+  gap: var(--space-0-5);
 }
 
 .pip-book-title {
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -116,9 +116,9 @@ function bookCoverSrcset(cover?: string): string | undefined {
 }
 
 .pip-book-meta {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-muted, #938d80);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

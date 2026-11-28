@@ -149,11 +149,6 @@
     margin-inline: auto;
   }
 
-  .container-narrow {
-    width: min(var(--narrow-width), 100% - 2 * var(--page-pad));
-    margin-inline: auto;
-  }
-
   .surface {
     background: --mix(var(--paper-0), 88%, var(--paper-1));
     border: 1px solid var(--line);
@@ -482,9 +477,14 @@
       box-shadow var(--duration-1) var(--ease-out);
 
     &:focus {
-      outline: none;
+      outline: 2px solid transparent;
       border-color: var(--accent);
       box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
     }
 
     &:disabled {

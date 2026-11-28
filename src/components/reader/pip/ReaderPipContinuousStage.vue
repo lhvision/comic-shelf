@@ -288,7 +288,7 @@ defineExpose({
 }
 
 .pip-continuous-scroll:not([data-seamless='true']) .pip-continuous-page + .pip-continuous-page {
-  margin-top: var(--space-2, 0.5rem);
+  margin-top: var(--space-2);
 }
 
 .pip-continuous-scroll[data-seamless='true'] .pip-continuous-page + .pip-continuous-page {
@@ -320,31 +320,31 @@ defineExpose({
   aspect-ratio: 0.72;
   display: grid;
   place-items: center;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--reader-muted, #938d80);
-  background: var(--reader-bg, #0d0e0c);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--reader-muted);
+  background: var(--reader-bg);
 }
 
 .pip-continuous-end {
   display: grid;
   justify-items: center;
-  gap: var(--space-2, 0.5rem);
-  padding: var(--space-5, 1.25rem) var(--space-3, 0.75rem);
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-3);
   text-align: center;
 }
 
 .pip-end-seal {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-accent, #e87a58);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-accent);
   letter-spacing: 0.08em;
 }
 
 .pip-continuous-end-title {
   margin: 0;
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--reader-ink, #eee7da);
+  font-size: var(--text-xs);
+  color: var(--reader-ink);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;

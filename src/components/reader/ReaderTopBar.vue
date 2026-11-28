@@ -75,7 +75,7 @@ defineEmits<{
 
 .reader-topbar {
   display: grid;
-  grid-template-columns: if(media(width <= 680px): auto minmax(0, 1fr) auto; else: auto 1fr auto;);
+  grid-template-columns: if(media(width <= 680px): auto minmax(0, 1fr) auto; else: auto 1fr auto);
   align-items: center;
   gap: if(media(width <= 680px): var(--space-2); else: var(--space-4));
   min-height: calc(var(--header-h) + env(safe-area-inset-top, 0px));

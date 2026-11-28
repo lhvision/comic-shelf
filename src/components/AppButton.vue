@@ -278,7 +278,7 @@ if (import.meta.env.DEV) {
 
 .btn-shape-circle.btn-ghost:hover:not(.is-disabled):not(:disabled),
 .btn-shape-square.btn-ghost:hover:not(.is-disabled):not(:disabled) {
-  transform: scale(1.06);
+  transform: if(media(prefers-reduced-motion: reduce): none; else: scale(1.06));
   background: var(--paper-0);
   border-color: var(--line-strong);
   color: var(--ink-0);

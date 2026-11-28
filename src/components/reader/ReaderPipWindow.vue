@@ -533,8 +533,8 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: 100%;
   height: 100dvh;
-  background: var(--reader-bg, #0d0e0c);
-  color: var(--reader-ink, #eee7da);
+  background: var(--reader-bg);
+  color: var(--reader-ink);
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
@@ -545,17 +545,17 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2, 0.5rem);
-  padding: var(--space-1-5, 0.375rem) var(--space-2-5, 0.625rem);
-  background: --mix(var(--reader-bg, #0d0e0c), 88%);
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
+  background: --mix(var(--reader-bg), 88%);
 }
 
 .pip-reader-header {
-  border-bottom: 1px solid var(--reader-line-soft, rgb(238 231 218 / 10%));
+  border-bottom: 1px solid var(--reader-line-soft);
 }
 
 .pip-reader-footer {
-  border-top: 1px solid var(--reader-line-soft, rgb(238 231 218 / 10%));
+  border-top: 1px solid var(--reader-line-soft);
 }
 
 .pip-reader-meta {
@@ -567,13 +567,13 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
 .pip-reader-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1, 0.25rem);
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 
 .pip-reader-title {
   max-width: 100%;
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -582,9 +582,9 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
 
 .pip-reader-chapter {
   max-width: 100%;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-muted, #938d80);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -599,7 +599,7 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
 }
 
 .pip-reader-chapter.is-clickable:hover {
-  color: var(--reader-accent, #e87a58);
+  color: var(--reader-accent);
 }
 
 .pip-reader-stage {
@@ -610,8 +610,8 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
-  padding: if(media(display-mode: picture-in-picture): 0; else: var(--space-1, 0.25rem));
-  background: var(--reader-page-bg, #11120f);
+  padding: if(media(display-mode: picture-in-picture): 0; else: var(--space-1));
+  background: var(--reader-page-bg);
   overflow: clip;
 }
 
@@ -681,8 +681,8 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
     position: absolute;
     inset: 0;
     transition:
-      transform var(--duration-2, 200ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
-      opacity var(--duration-2, 200ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      transform var(--duration-2) var(--ease-out),
+      opacity var(--duration-2) var(--ease-out);
   }
 
   .pip-slide-left-enter-from {
@@ -744,13 +744,13 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
 .pip-footer-center {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5, 0.375rem);
+  gap: var(--space-1-5);
 }
 
 .pip-reader-counter {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--reader-muted, #938d80);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--reader-muted);
   letter-spacing: 0.04em;
 }
 
@@ -760,22 +760,22 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   justify-content: center;
   min-width: 2rem;
   height: 1.375rem;
-  padding: 0 var(--space-1-5, 0.375rem);
-  border-radius: var(--radius-pill, 9999px);
-  border: 1px solid var(--reader-line, rgb(238 231 218 / 14%));
-  background: var(--reader-surface-strong, rgb(238 231 218 / 8%));
-  color: var(--reader-accent, #e87a58);
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--reader-line);
+  background: var(--reader-surface-strong);
+  color: var(--reader-accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 
 .pip-auto-turn-pill[data-paused='true'] {
-  color: var(--reader-muted, #938d80);
+  color: var(--reader-muted);
 }
 
 .pip-auto-turn-pill:hover {
-  border-color: var(--reader-accent, #e87a58);
+  border-color: var(--reader-accent);
 }
 
 .pip-status-card,
@@ -783,47 +783,47 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   width: 100%;
   max-width: 24rem;
   display: grid;
-  gap: var(--space-3, 0.75rem);
-  padding: var(--space-4, 1rem);
+  gap: var(--space-3);
+  padding: var(--space-4);
   text-align: center;
 }
 
 .pip-status-title,
 .pip-end-title {
   margin: 0;
-  font-size: var(--text-md, 1rem);
+  font-size: var(--text-md);
   font-weight: 600;
 }
 
 .pip-status-sub,
 .pip-end-sub {
   margin: 0;
-  font-size: var(--text-xs, 0.75rem);
-  color: var(--reader-muted, #938d80);
+  font-size: var(--text-xs);
+  color: var(--reader-muted);
 }
 
 .pip-end-seal {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-accent, #e87a58);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-accent);
   letter-spacing: 0.08em;
 }
 
 .pip-end-head {
   display: grid;
-  gap: var(--space-1, 0.25rem);
+  gap: var(--space-1);
 }
 
 .pip-rec-list {
   display: grid;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-2);
   text-align: left;
 }
 
 .pip-end-actions {
   display: flex;
   justify-content: center;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 </style>

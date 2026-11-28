@@ -76,4 +76,4 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 5. **后续边界演进（2026-11 卫生收口）**：
    - 维持**双轨混合制**与反原子类拼装底线：不手写 `.flex` / `.items-center` / `.gap-2` 单属性工具类，常规组件布局留在 SFC 语义类中，仅在 `@layer utilities` 保留 `.cluster` / `.grid-2` 等极少数纯结构排版原语，以及 `.truncate` / `.text-caption` / `.text-muted` / `.text-fit-shrink` 文本辅助类；
    - 保持**阅览室（Reader Room）**暗室域样式与全局 `main.css` 隔离；
-   - 坚持全局样式**零死类**与**禁止 `<style scoped>` 同名覆盖 `@layer components`**（清理未接入业务的 `.btn-small`、`.error-banner`、`.progress-ring`，雷达文档仅保留示例，保留 `:class` 动态拼接的 `.line-clamp-*` 与 `.btn-soft`，并将 `.text-fit-shrink` 接入 `ReaderTopBar.vue`）。
+   - 坚持全局样式**零死类**与**禁止 `<style scoped>` 同名覆盖 `@layer components`**（清理未接入业务的 `.btn-small`、`.error-banner`、`.progress-ring`、`.container-narrow` / `--narrow-width` 及 `AppProgressBar` 迁至原生 `progress()` 后退役的 `--progress-ratio`，雷达文档仅保留示例，保留 `:class` 动态拼接的 `.line-clamp-*` 与 `.btn-soft`，并将 `.text-fit-shrink` 接入 `ReaderTopBar.vue`）。

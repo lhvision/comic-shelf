@@ -441,6 +441,21 @@ onAuthSuccess(fetchProviders)
   .header-right {
     gap: var(--space-2);
   }
+
+  .guest-roster-label,
+  .auth-label {
+    display: none;
+  }
+
+  .guest-roster-btn,
+  .auth-badge-btn {
+    width: var(--control-sm);
+    height: var(--control-sm);
+    min-width: var(--control-sm);
+    min-height: var(--control-sm);
+    padding: 0;
+    justify-content: center;
+  }
 }
 
 @media (max-width: 680px) {

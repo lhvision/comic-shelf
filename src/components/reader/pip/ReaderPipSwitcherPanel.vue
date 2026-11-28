@@ -168,8 +168,8 @@ watch(
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-2, 0.5rem);
-  padding: var(--space-2, 0.5rem);
+  gap: var(--space-2);
+  padding: var(--space-2);
   box-sizing: border-box;
 }
 
@@ -177,46 +177,46 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-2);
 }
 
 .pip-switcher-tab-group {
   display: flex;
-  gap: var(--space-1, 0.25rem);
+  gap: var(--space-1);
 }
 
 .pip-tab-btn {
-  padding: var(--space-1, 0.25rem) var(--space-2-5, 0.625rem);
-  border-radius: var(--radius-pill, 9999px);
-  border: 1px solid var(--reader-line, rgb(238 231 218 / 14%));
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--reader-line);
   background: transparent;
-  color: var(--reader-muted, #938d80);
-  font-size: var(--text-xs, 0.75rem);
+  color: var(--reader-muted);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .pip-tab-btn.is-active {
-  background: var(--reader-surface-strong, rgb(238 231 218 / 8%));
-  color: var(--reader-ink, #eee7da);
-  border-color: var(--reader-accent, #e87a58);
+  background: var(--reader-surface-strong);
+  color: var(--reader-ink);
+  border-color: var(--reader-accent);
 }
 
 .pip-books-body {
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-2);
 }
 
 .pip-search-box {
   display: flex;
   align-items: center;
-  gap: var(--space-2, 0.5rem);
-  padding: var(--space-1-5, 0.375rem) var(--space-2-5, 0.625rem);
-  border-radius: var(--radius-2, 0.625rem);
-  background: var(--reader-surface, rgb(238 231 218 / 4%));
-  border: 1px solid var(--reader-line, rgb(238 231 218 / 14%));
-  color: var(--reader-muted, #938d80);
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-2);
+  background: var(--reader-surface);
+  border: 1px solid var(--reader-line);
+  color: var(--reader-muted);
 }
 
 .pip-search-input {
@@ -225,8 +225,8 @@ watch(
   border: 0;
   outline: none;
   background: transparent;
-  color: var(--reader-ink, #eee7da);
-  font-size: var(--text-xs, 0.75rem);
+  color: var(--reader-ink);
+  font-size: var(--text-xs);
 }
 
 .pip-switcher-list {
@@ -234,7 +234,7 @@ watch(
   overflow-y: auto;
   display: grid;
   align-content: start;
-  gap: var(--space-1-5, 0.375rem);
+  gap: var(--space-1-5);
 }
 
 .pip-chapter-item {
@@ -242,27 +242,27 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2-5, 0.625rem);
-  padding: var(--space-2, 0.5rem);
-  border-radius: var(--radius-2, 0.625rem);
-  border: 1px solid var(--reader-line-soft, rgb(238 231 218 / 10%));
-  background: var(--reader-surface, rgb(238 231 218 / 4%));
-  color: var(--reader-ink, #eee7da);
+  gap: var(--space-2-5);
+  padding: var(--space-2);
+  border-radius: var(--radius-2);
+  border: 1px solid var(--reader-line-soft);
+  background: var(--reader-surface);
+  color: var(--reader-ink);
   text-align: left;
   cursor: pointer;
 }
 
 .pip-chapter-item:hover {
-  background: var(--reader-surface-hover, rgb(238 231 218 / 14%));
+  background: var(--reader-surface-hover);
 }
 
 .pip-chapter-item.is-current {
-  border-color: var(--reader-accent, #e87a58);
+  border-color: var(--reader-accent);
 }
 
 .pip-chapter-name {
   min-width: 0;
-  font-size: var(--text-xs, 0.75rem);
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -270,16 +270,16 @@ watch(
 
 .pip-chapter-meta {
   flex-shrink: 0;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-muted, #938d80);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-muted);
 }
 
 .pip-empty-hint {
-  margin: var(--space-4, 1rem) 0;
-  font-family: var(--font-mono, monospace);
-  font-size: var(--text-caption, 0.6875rem);
-  color: var(--reader-muted, #938d80);
+  margin: var(--space-4) 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--reader-muted);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -114,6 +114,23 @@ test('验证现代 CSS @function / if() / progress() 在双引擎浏览器中的
 
   const progressBar = page.locator('.storage-gauge .app-progress-bar').first()
   await expect(progressBar).toBeVisible()
+  const progressFill = progressBar.locator('.app-progress-bar__fill')
+  await expect(progressFill).toBeAttached()
+
+  // 先核验组件真实 props 绑定的 --value / --max 与 progress() 渲染结果一致（poll 避开过渡中间帧）
+  await expect
+    .poll(() =>
+      progressBar.evaluate((el) => {
+        const style = getComputedStyle(el)
+        const value = Number.parseFloat(style.getPropertyValue('--value'))
+        const max = Number.parseFloat(style.getPropertyValue('--max'))
+        const expected = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0
+        const fill = el.querySelector('.app-progress-bar__fill')!
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(fill).transform)
+        return Math.abs(matrix.a - expected)
+      }),
+    )
+    .toBeLessThan(0.001)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const progressComputed = await progressBar.evaluate((el) => {
