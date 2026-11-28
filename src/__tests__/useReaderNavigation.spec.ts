@@ -895,4 +895,70 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(currentGroupIndex.value).toBe(2)
     expect(currentPage.value).toBe(6)
   })
+
+  it('restores prior inline overflow and scrollSnapType after momentum freeze cleanup', () => {
+    settings.mode = 'vertical-continuous'
+    const nextChapter = computed<Chapter | null>(() => ({
+      id: 'ch2',
+      index: 2,
+      title: 'Chapter 2',
+      page_count: 6,
+      start: 7,
+    }))
+    mockContainer.style.overflow = 'auto'
+    mockContainer.style.scrollSnapType = 'y mandatory'
+
+    const nav = createNavigation({ nextChapter })
+    nav.goNextChapter()
+
+    expect(mockContainer.style.overflow).toBe('hidden')
+    expect(mockContainer.style.scrollSnapType).toBe('none')
+
+    vi.advanceTimersByTime(40)
+    expect(mockContainer.style.overflow).toBe('auto')
+    expect(mockContainer.style.scrollSnapType).toBe('y mandatory')
+  })
+
+  it('ignores onViewportTouchStart within boundary cooldown right after chapter switch', () => {
+    settings.mode = 'vertical-continuous'
+    const nextChapter = computed<Chapter | null>(() => ({
+      id: 'ch2',
+      index: 2,
+      title: 'Chapter 2',
+      page_count: 6,
+      start: 7,
+    }))
+    const prevChapter = computed<Chapter | null>(() => ({
+      id: 'ch0',
+      index: 0,
+      title: 'Chapter 0',
+      page_count: 6,
+      start: 1,
+    }))
+    const mockReplace = vi.fn<(_url: string) => Promise<void>>()
+    const mockRouter = {
+      replace: mockReplace,
+      push: vi.fn<(_url: string) => Promise<void>>(),
+    } as unknown as Router
+
+    const nav = createNavigation({ nextChapter, prevChapter, router: mockRouter })
+
+    Object.defineProperty(mockContainer, 'clientHeight', { value: 800, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollHeight', { value: 2400, configurable: true })
+    mockContainer.scrollTop = 1600
+
+    nav.goNextChapter()
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+
+    // Wait past 280ms mutex, but still inside 350ms boundaryCooldownUntil
+    vi.advanceTimersByTime(300)
+    expect(nav.isSwitchingChapter.value).toBe(false)
+
+    // Touch start inside cooldown must be ignored and must not arm overscroll
+    mockContainer.scrollTop = 0
+    nav.onViewportTouchStart({ touches: [{ clientY: 200 }] } as unknown as TouchEvent)
+    vi.advanceTimersByTime(100)
+    nav.onViewportTouchEnd({ changedTouches: [{ clientY: 320 }] } as unknown as TouchEvent)
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+  })
 })

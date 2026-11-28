@@ -146,11 +146,11 @@ function lockClickNavigation() {
   startClickNavTimer()
 }
 
-function centerTileByGroupIndex(groupIndex: number, smooth = true) {
+function centerTile(selector: string, smooth = true) {
   nextTick(() => {
     const rail = railEl.value
     if (!rail) return
-    const targetEl = rail.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
+    const targetEl = rail.querySelector<HTMLElement>(selector)
     if (!targetEl) return
 
     const railRect = rail.getBoundingClientRect()
@@ -181,39 +181,12 @@ function centerTileByGroupIndex(groupIndex: number, smooth = true) {
   })
 }
 
+function centerTileByGroupIndex(groupIndex: number, smooth = true) {
+  centerTile(`[data-group-index="${groupIndex}"]`, smooth)
+}
+
 function centerActiveTile(smooth = true) {
-  nextTick(() => {
-    const rail = railEl.value
-    if (!rail) return
-    const activeEl = rail.querySelector<HTMLElement>('[data-group-active="true"]')
-    if (!activeEl) return
-
-    const railRect = rail.getBoundingClientRect()
-    const targetRect = activeEl.getBoundingClientRect()
-    const hasGeometry = railRect.width > 0 && targetRect.width > 0
-    const delta = hasGeometry
-      ? targetRect.left + targetRect.width / 2 - (railRect.left + railRect.width / 2)
-      : activeEl.offsetLeft - rail.clientWidth / 2 + activeEl.clientWidth / 2
-
-    if (typeof rail.scrollBy === 'function' && hasGeometry) {
-      if (Math.abs(delta) > 1) {
-        rail.scrollBy({
-          left: delta,
-          behavior: smooth ? 'smooth' : 'auto',
-        })
-      }
-    } else if (typeof rail.scrollTo === 'function') {
-      const targetLeft = props.rtlHorizontal
-        ? rail.scrollLeft + delta
-        : Math.max(0, rail.scrollLeft + delta)
-      rail.scrollTo({
-        left: targetLeft,
-        behavior: smooth ? 'smooth' : 'auto',
-      })
-    } else {
-      rail.scrollLeft += delta
-    }
-  })
+  centerTile('[data-group-active="true"]', smooth)
 }
 
 const debouncedCenterActiveTile = useDebounceFn((smooth: boolean) => {
@@ -808,6 +781,7 @@ function handleThumbLoad(page: number, e: Event) {
   .filmstrip-close-btn {
     width: 1.875rem;
     height: 1.875rem;
+    margin-inline-start: var(--space-1);
   }
 }
 

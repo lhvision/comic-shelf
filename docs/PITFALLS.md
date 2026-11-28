@@ -1278,9 +1278,9 @@
   2. `isSwitchingChapter` 互斥锁仅持续 280ms，短于 `lockProgrammaticScroll(480)`；期间残留事件或 `recalibrateTargetOffset` 调用的 `lockProgrammaticScroll(320)` 会提前结束或缩短程序化静音锁，使 `handleScroll()` 按未归位滚动偏移误判当前页码；
   3. `goPrevChapter()` 切回上一话末页前已置 `userInteracted = true` 且 `watch(scopeId)` 清空了锚点，导致上方未加载画页异步解码撑高时不再校准位置。
 - **红线**：
-  1. **切话瞬间两帧冻结截断惯性（含后台兜底）**：`setScope` 必须临时设置 `overflow: hidden; scroll-snap-type: none` 两帧（并配 `120ms` 定时器兜底，防止后台/被遮挡标签页 `rAF` 挂起锁死），迫使 WebKit 中止惯性/回弹后再恢复滚动并即时重落位；
+  1. **切话瞬间两帧冻结截断惯性（含后台兜底）**：`setScope` 必须临时记录并覆盖 `overflow: hidden; scroll-snap-type: none` 两帧（并配 `120ms` 定时器兜底，防止后台/被遮挡标签页 `rAF` 挂起锁死），迫使 WebKit 中止惯性/回弹后恢复原内联样式并经 `scrollContainerToGroup` 即时重落位；
   2. **锁定单调性与 480ms 落地稳定窗**：`lockProgrammaticScroll` 严禁缩短已激活的更长锁定窗口；切话需同步维持 `isChapterSettling`（480ms）阻断 `unlockProgrammaticScroll` 提前解锁；
-  3. **切话后重锚定与起点冷却**：`watch(scopeId)` 在新章节首帧重置 `userInteracted = false` 与 `targetAnchorPage`，`onViewportTouchStart` 在切话及冷却期内忽略触控起点采样。
+  3. **切话统一收口、重锚定与起点冷却**：`setScope` 统一收口 `goToPage(page, 'instant')`，切话入口禁止前置误调 `onUserInteract()`；`watch(scopeId)` 在新章节首帧重置 `userInteracted = false` 与 `targetAnchorPage`（若由 `setScope` 触发则跳过重复 `scrollToGroup`），`onViewportTouchStart` 在切话及冷却期内忽略触控起点采样。
 
 ---
 

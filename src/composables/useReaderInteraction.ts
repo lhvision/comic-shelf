@@ -45,6 +45,8 @@ export interface UseReaderInteractionOptions {
   autoTurn: ReturnType<typeof useAutoTurn>
 }
 
+const KEY_RELEASE_SCROLL_LOCK_MS = 380
+
 export function useReaderInteraction(options: UseReaderInteractionOptions) {
   const {
     userInteracted,
@@ -338,14 +340,14 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   }
 
   function goNextChapter() {
+    if (isSwitchingChapter.value || !nextChapter.value) return
     if (isZoomed.value) resetZoom()
-    onUserInteract()
     navGoNextChapter()
   }
 
   function goPrevChapter() {
+    if (isSwitchingChapter.value || !prevChapter.value) return
     if (isZoomed.value) resetZoom()
-    onUserInteract()
     navGoPrevChapter()
   }
 
@@ -405,8 +407,8 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     if (isSwitchingChapter.value) return
     const c = detail.value?.meta.chapters?.find((item) => item.id === id)
     if (c) {
+      if (isZoomed.value) resetZoom()
       options.navigation.setScope(c.id, c.start)
-      goToPage(c.start, 'instant')
     }
   }
 
@@ -440,7 +442,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onPanZoom: pageZoom.panBy,
     onResetZoom: pageZoom.resetZoom,
     onUserInteract,
-    onKeyRelease: () => lockProgrammaticScroll(380),
+    onKeyRelease: () => lockProgrammaticScroll(KEY_RELEASE_SCROLL_LOCK_MS),
   })
 
   watch(
@@ -473,6 +475,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     async () => {
       pipEndOpen.value = false
       if (!detail.value) return
+      const handledBySetScope = isSwitchingChapter.value
       if (isZoomed.value) resetZoom()
       const clamped = clampToScope(currentPage.value)
       if (clamped !== currentPage.value) currentPage.value = clamped
@@ -482,7 +485,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
       targetAnchorGroupIndex.value = currentGroupIndex.value
       startAnchorExpiry()
       await nextTick()
-      scrollToGroup(currentGroupIndex.value, 'instant')
+      if (!handledBySetScope) {
+        scrollToGroup(currentGroupIndex.value, 'instant')
+      }
       showChromeTemporarily()
       resetAutoTurnCountdown()
     },

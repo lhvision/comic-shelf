@@ -494,6 +494,8 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   let momentumFreezeRafId: number | null = null
   let momentumFreezeTimer: ReturnType<typeof setTimeout> | null = null
   let frozenEl: HTMLElement | null = null
+  let prevOverflow = ''
+  let prevScrollSnapType = ''
 
   function cleanupMomentumFreeze() {
     if (momentumFreezeRafId !== null) {
@@ -505,9 +507,11 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       momentumFreezeTimer = null
     }
     if (frozenEl) {
-      frozenEl.style.overflow = ''
-      frozenEl.style.scrollSnapType = ''
+      frozenEl.style.overflow = prevOverflow
+      frozenEl.style.scrollSnapType = prevScrollSnapType
       frozenEl = null
+      prevOverflow = ''
+      prevScrollSnapType = ''
     }
   }
 
@@ -528,6 +532,8 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     if (!el) return
     cleanupMomentumFreeze()
     frozenEl = el
+    prevOverflow = el.style.overflow
+    prevScrollSnapType = el.style.scrollSnapType
     el.style.overflow = 'hidden'
     el.style.scrollSnapType = 'none'
 
@@ -745,7 +751,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     }
   }, 150)
 
-  /** 切换章节作用域并替换当前路由 URL 查询参数 */
+  /** 切换章节作用域、对齐当前页码并替换当前路由 URL 查询参数 */
   function setScope(id: string, page: number) {
     resetBoundaryTrackers()
     isSwitchingChapter.value = true
@@ -755,6 +761,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     lockProgrammaticScroll(CHAPTER_SETTLE_LOCK_MS)
     cancelScrollMomentumAndResnap()
     scopeId.value = id
+    goToPage(page, 'instant')
     const target = `/comic/${source.value}/${sourceId.value}/read/${page}?chapter=${encodeURIComponent(id)}`
     void router.replace(target)
   }
@@ -765,7 +772,6 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const c = nextChapter.value
     if (!c) return
     setScope(c.id, c.start)
-    goToPage(c.start, 'instant')
   }
 
   /** 跳转至上一话末页 */
@@ -775,7 +781,6 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     if (!c) return
     const targetPage = c.start + c.page_count - 1
     setScope(c.id, targetPage)
-    goToPage(targetPage, 'instant')
   }
 
   /**
@@ -800,9 +805,10 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       if (groupIndex !== currentGroupIndex.value) return
       const target = currentEl.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
       if (!target) return
-      if (Math.abs(currentEl.scrollTop - target.offsetTop) > 8) {
+      const targetTop = groupIndex === 0 ? 0 : target.offsetTop
+      if (Math.abs(currentEl.scrollTop - targetTop) > 8) {
         lockProgrammaticScroll(PROGRAMMATIC_SCROLL_DEFAULT_MS)
-        currentEl.scrollTo({ left: 0, top: target.offsetTop, behavior: 'instant' })
+        scrollContainerToGroup(currentEl, groupIndex, 'instant')
       }
     })
   }
