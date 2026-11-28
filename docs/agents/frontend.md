@@ -117,7 +117,7 @@
 | `src/components/reader/ReaderChapterBanners.vue`   | 阅读器跨话悬浮横幅：话首「← 上一话」与话末「本话完 · 下一话 →」导航交互胶囊                                                                                                                                                                                                                                 |
 | `src/components/reader/ReaderEndCard.vue`          | 阅读器末页结尾卡片：视口真实触达感知（`useIntersectionObserver`）、暗室响应式接卷推荐三联卡与双向离开出口                                                                                                                                                                                                   |
 | `src/components/reader/ReaderFloatingPill.vue`     | 阅读器浮动画卷页标：条漫无缝拼接模式下的非侵入式页码浮标，滚动感应淡入淡出与 HUD 互斥避让                                                                                                                                                                                                                   |
-| `src/components/reader/ReaderFilmstrip.vue`        | 阅读器胶片预览轨抽屉：半透明磨砂横向微缩画卷，分屏组级光标、RTL 镜像流向、三阶梯抗抖防反弹与桌面鼠标拖拽漫游                                                                                                                                                                                                |
+| `src/components/reader/ReaderFilmstrip.vue`        | 阅读器胶片预览轨抽屉：半透明磨砂横向微缩画卷，分屏组级光标、RTL 镜像流向、三阶梯抗抖防反弹、移动端单行紧凑顶栏（`.touch-target` 扩热区）与桌面鼠标拖拽漫游                                                                                                                                                  |
 | `src/components/reader/ReaderHoverPreview.vue`     | 阅读器画中画悬停气泡：瞬态定盘、未就绪极简页码胶囊渐进降级与左右 80px 刚性边界安全钳位                                                                                                                                                                                                                      |
 | `src/components/reader/ReaderPipWindow.vue`        | 桌面悬浮阅览窗（Document PiP Teleport 外壳）：顶底栏、热键分发、单页 `contain` + 模式同步切换动画、离散模式自动切换倒计时控制与末页完读推荐                                                                                                                                                                 |
 | `src/components/reader/pip/`                       | 桌面悬浮阅览窗模块化子组件群：连续长卷视口（`ReaderPipContinuousStage`）、选话与快捷换书抽屉（`ReaderPipSwitcherPanel`）及通用书目条目卡片（`ReaderPipBookItem`）                                                                                                                                           |
@@ -314,13 +314,14 @@
 - **跨章节平稳切换与全通道并发互斥（Chapter Transition Mutex & Instant Reset）**：
   - 跨话跳转（`goNextChapter` / `goPrevChapter` / `onSelectChapter`）统一执行 `behavior: 'instant'`，彻底斩断跨数万像素的无效平滑滑行；
   - `scrollToGroup` 仅在 `effectiveBehavior === 'smooth'` 时监听 `scrollend`，严禁 instant/auto 挂载 `scrollend` 提前解锁 `isProgrammaticScrolling` 导致虚拟注水视窗被底部误判篡改；
-  - 跨话过程全程受 `isSwitchingChapter`（280ms）互斥锁保护，底层 `setScope` 统一锁定，行内按钮 `:disabled` 置灰、悬浮横幅禁用、键盘全量导航键与 N/P 拦截、触控与滚轮事件无法提前解除静音锁且路由参数监听自动防反跳；`handleScroll` 必须受 `(isProgrammaticScrolling || isSwitchingChapter)` 双锁防护；
-  - 分屏容器声明 `:key="`${scopeId || 'all'}-${group.index}`"` 保证切话瞬间旧章节 DOM 完全 unmount，新章节 fresh mount，配合 `.reader-scroll` 样式声明 `overflow-anchor: none;`，彻底根除 DOM 原地复用残留与图片异步撑高导致的自激堆叠错位（见 [PITFALLS #158](../PITFALLS.md#158-沉浸式阅读器跨话切换视口时序撕裂与虚拟注水黑屏死锁)）。
+  - 跨话过程全程受 `isSwitchingChapter`（280ms）互斥锁与 `isChapterSettling`（480ms 落地稳定窗）保护，底层 `setScope` 统一锁定并单调维护 `lockProgrammaticScroll`，行内按钮 `:disabled` 置灰、悬浮横幅禁用、键盘全量导航键与 N/P 拦截、`isSwitchingChapter` 期间屏蔽 `onUserInteract` 且 `isChapterSettling` 期间阻断 `unlockProgrammaticScroll` 提前解锁；`handleScroll` 必须受 `(isProgrammaticScrolling || isSwitchingChapter)` 双锁防护；
+  - **iOS 惯性/橡皮筋截断与末页重锚定**：`setScope` 切话瞬间通过 `cancelScrollMomentumAndResnap` 将滚动容器短暂冻结为 `overflow: hidden; scroll-snap-type: none` 两帧（含 `120ms` 后台标签页兜底定时器），中止 iOS WebKit 原生惯性滑行与橡皮筋回弹，恢复后即时重落位；`watch(scopeId)` 重建 `targetAnchorPage` 锚点，使 `goPrevChapter` 切回上一话末页后在上方异步画页加载撑高时仍能通过 `recalibrateTargetOffset` 校准位置（见 [PITFALLS #158](../PITFALLS.md#158-沉浸式阅读器跨话切换视口时序撕裂与虚拟注水黑屏死锁) 与 [PITFALLS #184](../PITFALLS.md#184-ios-webkit-触控超拉切话残留惯性橡皮筋回弹覆写-scrollto-导致落地跳页)）；
+  - 分屏容器声明 `:key="`${scopeId || 'all'}-${group.index}`"` 保证切话瞬间旧章节 DOM 完全 unmount，新章节 fresh mount，配合 `.reader-scroll` 样式声明 `overflow-anchor: none;`，彻底根除 DOM 原地复用残留与图片异步撑高导致的自激堆叠错位。
 - **开本自适应有效阅读线相交与绝对触底夹紧（Adaptive Read-Line & Bottom Clamping）**：
   - 针对条漫切片分幅高度不一、终页高度不足（如终页 584px 矮于视口 900px）导致无法触及顶端的痛点，当滚动容器触底 `position >= max - 24` 时，绝对夹紧至最后一页并激活末话状态；
   - 非极端边界下，以开本自适应阅读线 `threshold = Math.min(el.clientHeight * 0.4, height * 0.5)` 与画页几何相交探测激活当前页码。高画幅长卷保持 40% 视口重心线，矮切片/拆帧画页回退至画页自身高度 50% 中线，彻底消除矮切片被 40% 阅读线超前穿透落入下一页导致的页码误判与自激翻页死锁。
 - **条漫流式行内章末过渡卡片与全通道边界自动跨话（In-flow & Boundary Auto Chapter Transition）**：
-  - 竖向连续模式下废除遮挡漫画分镜画面的悬浮下一话横幅，改在画卷尾部以文档流自然内嵌行内过渡卡片（`.reader-webtoon-chapter-end`）；卡片下方保留呼吸留白，滚到底部且越过 `220ms` 惯性隔离窗后继续向下滚轮（累计 `>= 80`）或触屏贴底上拉（`>= 48px`）即自动切入下一话，贴顶对称回切上一话（附带 `350ms` 切话冷却与 `280ms` 互斥锁防回弹）；
+  - 竖向连续模式下废除遮挡漫画分镜画面的悬浮下一话横幅，改在画卷尾部以文档流自然内嵌行内过渡卡片（`.reader-webtoon-chapter-end`）；卡片下方保留呼吸留白，滚到底部且越过 `220ms` 惯性隔离窗后继续向下滚轮（累计 `>= 80`）或触屏贴底上拉（`>= 48px`）即自动切入下一话，贴顶对称回切上一话（附带 `350ms` 切话冷却与 `280ms` 互斥锁防回弹，`onViewportTouchStart` 在切话及冷却期内忽略新起点采样）；
   - 离散翻页模式（竖翻/横翻及自动翻页 `autoTurn`）在末屏继续向后、首屏继续向前时自动跨越到邻近章节，直至最终话末页停靠「本子翻完了」结尾卡。
 - `.reader-view` 必须保留 `timeline-scope: --reader-scroll`：进度条是 `.reader-scroll` 的兄弟节点，
   scroll timeline 只有提升作用域后才能跨子树引用；

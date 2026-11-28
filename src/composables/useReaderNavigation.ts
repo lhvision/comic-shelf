@@ -72,6 +72,12 @@ export interface UseReaderNavigationOptions {
   router: Router
 }
 
+const CHAPTER_SWITCH_MUTEX_MS = 280
+const CHAPTER_SETTLE_LOCK_MS = 480
+const PROGRAMMATIC_SCROLL_DEFAULT_MS = 320
+const PROGRAMMATIC_SCROLL_SMOOTH_MS = 400
+const MOMENTUM_FREEZE_FALLBACK_MS = 120
+
 /**
  * 局部邻域探测 + 二分查找收敛：定位当前视口最临近的分屏分组索引。
  * 彻底消除 querySelectorAll 全表扫描与 900+ 节点 offsetTop 强制同步重排 (PITFALLS #86)。
@@ -266,7 +272,20 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     () => {
       isSwitchingChapter.value = false
     },
-    280,
+    CHAPTER_SWITCH_MUTEX_MS,
+    { immediate: false },
+  )
+
+  /**
+   * 标记是否处于切话落地稳定窗口（与 CHAPTER_SETTLE_LOCK_MS 程序化锁定对齐），
+   * 在此期间阻止残留触控/滚轮交互提前解除滚动静默锁。
+   */
+  const isChapterSettling = ref(false)
+  const { start: startChapterSettle, stop: stopChapterSettle } = useTimeoutFn(
+    () => {
+      isChapterSettling.value = false
+    },
+    CHAPTER_SETTLE_LOCK_MS,
     { immediate: false },
   )
 
@@ -275,16 +294,24 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
    * 在此期间阻止 handleScroll 被动探测中间态并反向抢占当前页码，根除页码跳动抖动死锁。
    */
   const isProgrammaticScrolling = ref(false)
-  const programmaticDuration = ref(320)
+  const programmaticDuration = ref(PROGRAMMATIC_SCROLL_DEFAULT_MS)
+  let programmaticUnlockAt = 0
   const { start: startProgrammaticUnlock, stop: stopProgrammaticUnlock } = useTimeoutFn(
     () => {
       isProgrammaticScrolling.value = false
+      programmaticUnlockAt = 0
     },
     programmaticDuration,
     { immediate: false },
   )
 
-  function lockProgrammaticScroll(durationMs = 320) {
+  function lockProgrammaticScroll(durationMs = PROGRAMMATIC_SCROLL_DEFAULT_MS) {
+    const now = performance.now()
+    const nextUnlockAt = now + durationMs
+    if (isProgrammaticScrolling.value && nextUnlockAt <= programmaticUnlockAt) {
+      return
+    }
+    programmaticUnlockAt = nextUnlockAt
     isProgrammaticScrolling.value = true
     stopProgrammaticUnlock()
     programmaticDuration.value = durationMs
@@ -292,8 +319,30 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   function unlockProgrammaticScroll() {
+    if (isSwitchingChapter.value || isChapterSettling.value) return
     isProgrammaticScrolling.value = false
+    programmaticUnlockAt = 0
     stopProgrammaticUnlock()
+  }
+
+  function scrollContainerToGroup(
+    el: HTMLElement,
+    groupIndex: number,
+    behavior: ScrollBehavior,
+  ): boolean {
+    const target = el.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
+    if (!target) {
+      if (groupIndex === 0) {
+        el.scrollTo({ left: 0, top: 0, behavior })
+      }
+      return false
+    }
+    if (settings.mode === 'horizontal') {
+      el.scrollTo({ left: target.offsetLeft, top: 0, behavior })
+    } else {
+      el.scrollTo({ left: 0, top: groupIndex === 0 ? 0 : target.offsetTop, behavior })
+    }
+    return true
   }
 
   /**
@@ -319,15 +368,15 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       groupDiff > 5 && behavior === 'smooth' ? 'auto' : behavior
 
     if (!target) {
-      lockProgrammaticScroll(480)
-      if (groupIndex === 0) {
-        el.scrollTo({ left: 0, top: 0, behavior: effectiveBehavior })
-      }
+      lockProgrammaticScroll(CHAPTER_SETTLE_LOCK_MS)
+      scrollContainerToGroup(el, groupIndex, effectiveBehavior)
       return
     }
 
     lockProgrammaticScroll(
-      effectiveBehavior === 'instant' || effectiveBehavior === 'auto' ? 480 : 400,
+      effectiveBehavior === 'instant' || effectiveBehavior === 'auto'
+        ? CHAPTER_SETTLE_LOCK_MS
+        : PROGRAMMATIC_SCROLL_SMOOTH_MS,
     )
 
     // 仅在 smooth 动画时监听 scrollend，instant/auto 会瞬发并提前泄露解除锁，导致注水视窗漂移
@@ -339,11 +388,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       el.addEventListener('scrollend', unlockProgrammaticScroll, { once: true })
     }
 
-    if (settings.mode === 'horizontal') {
-      el.scrollTo({ left: target.offsetLeft, top: 0, behavior: effectiveBehavior })
-    } else {
-      el.scrollTo({ left: 0, top: target.offsetTop, behavior: effectiveBehavior })
-    }
+    scrollContainerToGroup(el, groupIndex, effectiveBehavior)
   }
 
   /**
@@ -446,9 +491,61 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     goPrevChapter,
   })
 
+  let momentumFreezeRafId: number | null = null
+  let momentumFreezeTimer: ReturnType<typeof setTimeout> | null = null
+  let frozenEl: HTMLElement | null = null
+
+  function cleanupMomentumFreeze() {
+    if (momentumFreezeRafId !== null) {
+      cancelAnimationFrame(momentumFreezeRafId)
+      momentumFreezeRafId = null
+    }
+    if (momentumFreezeTimer !== null) {
+      clearTimeout(momentumFreezeTimer)
+      momentumFreezeTimer = null
+    }
+    if (frozenEl) {
+      frozenEl.style.overflow = ''
+      frozenEl.style.scrollSnapType = ''
+      frozenEl = null
+    }
+  }
+
+  function applyInstantResnap() {
+    cleanupMomentumFreeze()
+    const el = scrollEl.value
+    if (el) {
+      scrollContainerToGroup(el, currentGroupIndex.value, 'instant')
+    }
+  }
+
+  /**
+   * 切话时短暂冻结容器滚动能力两帧（并设 120ms 超时兜底防止后台标签页 rAF 挂起锁死），
+   * 强制 iOS WebKit 中止原生惯性滑行与橡皮筋回弹动画，待新章节 DOM 挂载后恢复滚动并精准落位。
+   */
+  function cancelScrollMomentumAndResnap() {
+    const el = scrollEl.value
+    if (!el) return
+    cleanupMomentumFreeze()
+    frozenEl = el
+    el.style.overflow = 'hidden'
+    el.style.scrollSnapType = 'none'
+
+    momentumFreezeTimer = setTimeout(applyInstantResnap, MOMENTUM_FREEZE_FALLBACK_MS)
+
+    momentumFreezeRafId = requestAnimationFrame(() => {
+      momentumFreezeRafId = requestAnimationFrame(() => {
+        momentumFreezeRafId = null
+        applyInstantResnap()
+      })
+    })
+  }
+
   if (getCurrentScope()) {
     onScopeDispose(() => {
       stopSwitchRelease()
+      stopChapterSettle()
+      cleanupMomentumFreeze()
       resetOverscroll()
       if (scrollRafId !== null) {
         cancelAnimationFrame(scrollRafId)
@@ -653,7 +750,10 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     resetBoundaryTrackers()
     isSwitchingChapter.value = true
     startSwitchRelease()
-    lockProgrammaticScroll(480)
+    isChapterSettling.value = true
+    startChapterSettle()
+    lockProgrammaticScroll(CHAPTER_SETTLE_LOCK_MS)
+    cancelScrollMomentumAndResnap()
     scopeId.value = id
     const target = `/comic/${source.value}/${sourceId.value}/read/${page}?chapter=${encodeURIComponent(id)}`
     void router.replace(target)
@@ -701,7 +801,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       const target = currentEl.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
       if (!target) return
       if (Math.abs(currentEl.scrollTop - target.offsetTop) > 8) {
-        lockProgrammaticScroll(320)
+        lockProgrammaticScroll(PROGRAMMATIC_SCROLL_DEFAULT_MS)
         currentEl.scrollTo({ left: 0, top: target.offsetTop, behavior: 'instant' })
       }
     })
@@ -729,6 +829,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     progressValue,
     pillActive,
     isSwitchingChapter,
+    isChapterSettling,
     scrollToGroup,
     recalibrateTargetOffset,
     goToGroup,

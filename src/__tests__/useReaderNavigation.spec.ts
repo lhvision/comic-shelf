@@ -783,4 +783,116 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     nav.onWheel(new WheelEvent('wheel', { deltaY: 100, cancelable: true }))
     expect(mockReplace).toHaveBeenCalledTimes(3)
   })
+
+  it('freezes scroll momentum across two frames on touch overscroll chapter switch and protects programmatic lock', () => {
+    settings.mode = 'vertical-continuous'
+    const nextChapter = computed<Chapter | null>(() => ({
+      id: 'ch2',
+      index: 2,
+      title: 'Chapter 2',
+      page_count: 6,
+      start: 7,
+    }))
+    const prevChapter = computed<Chapter | null>(() => ({
+      id: 'ch0',
+      index: 0,
+      title: 'Chapter 0',
+      page_count: 6,
+      start: 1,
+    }))
+    const mockReplace = vi.fn<(_url: string) => Promise<void>>()
+    const mockRouter = {
+      replace: mockReplace,
+      push: vi.fn<(_url: string) => Promise<void>>(),
+    } as unknown as Router
+
+    const nav = createNavigation({ nextChapter, prevChapter, router: mockRouter })
+
+    Object.defineProperty(mockContainer, 'clientHeight', { value: 800, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollHeight', { value: 2400, configurable: true })
+    mockContainer.scrollTop = 1600
+
+    // Reach bottom and settle past 220ms
+    nav.onScroll()
+    vi.advanceTimersByTime(260)
+
+    // Touch start at bottom, swipe up >= 48px
+    nav.onViewportTouchStart({ touches: [{ clientY: 500 }] } as unknown as TouchEvent)
+    nav.onViewportTouchEnd({ changedTouches: [{ clientY: 420 }] } as unknown as TouchEvent)
+
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(nav.isSwitchingChapter.value).toBe(true)
+    expect(nav.isChapterSettling.value).toBe(true)
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+    // Momentum freeze applied immediately
+    expect(mockContainer.style.overflow).toBe('hidden')
+    expect(mockContainer.style.scrollSnapType).toBe('none')
+
+    // After 1st rAF, freeze remains active; after 2nd rAF, overflow & scrollSnapType are restored and scrollTo re-snaps
+    vi.mocked(mockScrollTo).mockClear()
+    vi.advanceTimersByTime(40)
+    expect(mockContainer.style.overflow).toBe('')
+    expect(mockContainer.style.scrollSnapType).toBe('')
+    expect(mockScrollTo).toHaveBeenCalledWith({ left: 0, top: 0, behavior: 'instant' })
+
+    // Even after isSwitchingChapter (280ms) ends, residual unlock during isChapterSettling (480ms) must NOT unlock early
+    vi.advanceTimersByTime(300)
+    expect(nav.isSwitchingChapter.value).toBe(false)
+    expect(nav.isChapterSettling.value).toBe(true)
+    nav.unlockProgrammaticScroll()
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+    // Shorter lock calls must NOT shorten an active longer lock
+    nav.lockProgrammaticScroll(50)
+    vi.advanceTimersByTime(60)
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+    // After 480ms settling window, programmatic scroll unlocks normally
+    vi.advanceTimersByTime(150)
+    expect(nav.isChapterSettling.value).toBe(false)
+    expect(nav.isProgrammaticScrolling.value).toBe(false)
+  })
+
+  it('prevents top overscroll goPrevChapter from being hijacked back to page 1 during settle window', () => {
+    settings.mode = 'vertical-continuous'
+    const prevChapter = computed<Chapter | null>(() => ({
+      id: 'ch0',
+      index: 0,
+      title: 'Chapter 0',
+      page_count: 6,
+      start: 1,
+    }))
+    const mockReplace = vi.fn<(_url: string) => Promise<void>>()
+    const mockRouter = {
+      replace: mockReplace,
+      push: vi.fn<(_url: string) => Promise<void>>(),
+    } as unknown as Router
+
+    const nav = createNavigation({ prevChapter, router: mockRouter })
+
+    Object.defineProperty(mockContainer, 'clientHeight', { value: 800, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollHeight', { value: 2400, configurable: true })
+    mockContainer.scrollTop = 0
+
+    nav.onScroll()
+    vi.advanceTimersByTime(260)
+
+    // Swipe down at top -> goPrevChapter (targets page 6 -> groupIndex 2)
+    nav.onViewportTouchStart({ touches: [{ clientY: 200 }] } as unknown as TouchEvent)
+    nav.onViewportTouchEnd({ changedTouches: [{ clientY: 300 }] } as unknown as TouchEvent)
+
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('/read/6?chapter=ch0'))
+    expect(currentGroupIndex.value).toBe(2)
+    expect(currentPage.value).toBe(6)
+
+    // Simulate residual iOS bounce scroll event reporting scrollTop = 0 at 320ms (after 280ms mutex)
+    vi.advanceTimersByTime(320)
+    mockContainer.scrollTop = 0
+    nav.onScroll()
+    vi.advanceTimersByTime(16)
+
+    // Must NOT hijack currentGroupIndex back to 0 during 480ms settle window
+    expect(currentGroupIndex.value).toBe(2)
+    expect(currentPage.value).toBe(6)
+  })
 })

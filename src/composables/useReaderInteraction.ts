@@ -303,13 +303,14 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   }
 
   function onUserInteract() {
+    if (isSwitchingChapter.value) {
+      return
+    }
     userInteracted.value = true
     targetAnchorGroupIndex.value = null
     targetAnchorPage.value = null
     resetAutoTurnCountdown()
-    if (!isSwitchingChapter.value) {
-      unlockProgrammaticScroll()
-    }
+    unlockProgrammaticScroll()
   }
 
   function prevGroup(behavior: ScrollBehavior = 'smooth') {
@@ -473,11 +474,13 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
       pipEndOpen.value = false
       if (!detail.value) return
       if (isZoomed.value) resetZoom()
-      targetAnchorPage.value = null
-      targetAnchorGroupIndex.value = null
       const clamped = clampToScope(currentPage.value)
       if (clamped !== currentPage.value) currentPage.value = clamped
       currentGroupIndex.value = groupIndexForPage(currentPage.value)
+      userInteracted.value = false
+      targetAnchorPage.value = currentPage.value
+      targetAnchorGroupIndex.value = currentGroupIndex.value
+      startAnchorExpiry()
       await nextTick()
       scrollToGroup(currentGroupIndex.value, 'instant')
       showChromeTemporarily()

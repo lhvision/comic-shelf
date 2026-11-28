@@ -146,8 +146,16 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
   function onViewportTouchStart(event: TouchEvent) {
     const el = scrollEl.value
     const touch = event.touches?.[0]
-    if (!el || !touch || settings.mode === 'horizontal') {
+    if (
+      !el ||
+      !touch ||
+      settings.mode === 'horizontal' ||
+      isSwitchingChapter.value ||
+      performance.now() < boundaryCooldownUntil
+    ) {
       touchStartY = null
+      touchStartedAtBottom = false
+      touchStartedAtTop = false
       return
     }
     touchStartY = touch.clientY

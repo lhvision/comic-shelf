@@ -1270,6 +1270,18 @@
   14. 图片后缀不能在脚本里另列一份窄清单；从 Pillow 可读光栅格式登记表获取，实际文件格式也验证，拒绝伪装成图片的 EPS 等文档。GIF / 多页 TIFF 的首帧策略写清楚，不按后缀承诺不存在的解码能力。
   15. 调试 dump 同样要有输出边界：默认目录随机且私有，显式目录及父路径不得由其他用户控制；文件名保留图源与相对目录，已有结果须校验对应图片和结构，原子发布不得覆盖并发结果或跟随链接。
 
+### 184. iOS WebKit 触控超拉切话残留惯性/橡皮筋回弹覆写 scrollTo 导致落地跳页
+
+- **症状**：在 iOS Safari / PWA 竖向阅读中触发边界超拉跨话时，从当前话尾页继续上拉切到下一话，落地后却直接跳到下一话的最后一页；反过来从当前话首页下拉切到上一话，落地后却停在上一话的第一页。问题在桌面浏览器和单测中难以复现。
+- **根因**：
+  1. `touchend` 触发 `goNextChapter()` / `goPrevChapter()` 时，iOS WebKit（UIProcess 独立滚动线程）的原生惯性滑行与橡皮筋回弹动画仍附着在同一 `.reader-scroll` 容器上，`scrollTo(..., 'instant')` 会在随后数帧被 WebKit 回弹/惯性位置覆写（保留旧话高 `scrollTop` 贴底或回弹到 `0` 贴顶）；
+  2. `isSwitchingChapter` 互斥锁仅持续 280ms，短于 `lockProgrammaticScroll(480)`；期间残留事件或 `recalibrateTargetOffset` 调用的 `lockProgrammaticScroll(320)` 会提前结束或缩短程序化静音锁，使 `handleScroll()` 按未归位滚动偏移误判当前页码；
+  3. `goPrevChapter()` 切回上一话末页前已置 `userInteracted = true` 且 `watch(scopeId)` 清空了锚点，导致上方未加载画页异步解码撑高时不再校准位置。
+- **红线**：
+  1. **切话瞬间两帧冻结截断惯性（含后台兜底）**：`setScope` 必须临时设置 `overflow: hidden; scroll-snap-type: none` 两帧（并配 `120ms` 定时器兜底，防止后台/被遮挡标签页 `rAF` 挂起锁死），迫使 WebKit 中止惯性/回弹后再恢复滚动并即时重落位；
+  2. **锁定单调性与 480ms 落地稳定窗**：`lockProgrammaticScroll` 严禁缩短已激活的更长锁定窗口；切话需同步维持 `isChapterSettling`（480ms）阻断 `unlockProgrammaticScroll` 提前解锁；
+  3. **切话后重锚定与起点冷却**：`watch(scopeId)` 在新章节首帧重置 `userInteracted = false` 与 `targetAnchorPage`，`onViewportTouchStart` 在切话及冷却期内忽略触控起点采样。
+
 ---
 
 ## 🚦 交付门禁

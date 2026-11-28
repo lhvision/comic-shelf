@@ -556,6 +556,7 @@ function handleThumbLoad(page: number, e: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
   padding: var(--space-1-5) max(var(--space-4), env(safe-area-inset-right)) var(--space-1)
     max(var(--space-4), env(safe-area-inset-left));
   font-family: var(--font-mono);
@@ -568,27 +569,35 @@ function handleThumbLoad(page: number, e: Event) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .filmstrip-label {
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--reader-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .filmstrip-chapter-title {
+  min-width: 0;
   max-width: 12.5rem;
   color: var(--reader-text);
 }
 
 .filmstrip-counter {
   color: var(--reader-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .filmstrip-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  flex-shrink: 0;
 }
 
 .filmstrip-chap-btn {
@@ -603,6 +612,8 @@ function handleThumbLoad(page: number, e: Event) {
   background: var(--reader-surface);
   color: var(--reader-ink);
   font-size: var(--text-caption);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background-color var(--duration-1) var(--ease-out);
 }
@@ -617,6 +628,7 @@ function handleThumbLoad(page: number, e: Event) {
   height: var(--control-sm);
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   border-radius: 50%;
   border: 1px solid var(--reader-line);
   background: var(--reader-surface);
@@ -760,19 +772,42 @@ function handleThumbLoad(page: number, e: Event) {
 }
 
 @media (max-width: 680px) {
+  .filmstrip-header {
+    padding-inline: max(var(--space-3), env(safe-area-inset-left))
+      max(var(--space-3), env(safe-area-inset-right));
+  }
+
+  .filmstrip-label {
+    display: none;
+  }
+
+  .filmstrip-meta {
+    gap: var(--space-1-5);
+  }
+
+  .filmstrip-chapter-title {
+    max-width: none;
+  }
+
+  .filmstrip-actions {
+    gap: var(--space-1);
+  }
+
   .filmstrip-tile {
     width: 2.75rem;
     height: 3.625rem;
   }
 
+  /* 视觉上保持紧凑单行；粗指针 44×44px 触控热区由 .touch-target::before 透明扩展承担 */
   .filmstrip-chap-btn {
-    min-height: var(--control-md);
-    padding: 0 var(--space-2);
+    height: 1.875rem;
+    padding: 0 var(--space-1-5);
+    gap: 2px;
   }
 
   .filmstrip-close-btn {
-    width: var(--control-md);
-    height: var(--control-md);
+    width: 1.875rem;
+    height: 1.875rem;
   }
 }
 
