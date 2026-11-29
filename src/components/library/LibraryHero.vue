@@ -5,6 +5,7 @@
  */
 import { computed } from 'vue'
 import { DEFAULT_PROVIDERS } from '@/api/client'
+import { ALL_LIBRARY_SOURCES } from '@/utils/source'
 import type { ProviderInfo } from '@/types'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -21,7 +22,7 @@ const props = withDefaults(
     bookCount: 0,
     cachedPages: 0,
     totalPages: 0,
-    activeSource: '',
+    activeSource: ALL_LIBRARY_SOURCES,
     canWrite: false,
     providers: () => DEFAULT_PROVIDERS,
   },

@@ -2,7 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { api, onAuthSuccess, onUnauthorized } from '@/api/client'
-import { DEFAULT_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
+import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { getTaskId, useSystemEvents } from '@/composables/useSystemEvents'
 import { useAuth } from '@/composables/useAuth'
 import {
@@ -22,7 +22,6 @@ import type {
   LibrarySummary,
 } from '@/types'
 
-const MAX_BACKGROUND_LIBRARY_PAGE_SIZE = 120
 const LIVE_CACHE_POLL_INTERVAL_MS = 2000
 const IMPORT_MESSAGE_DURATION_MS = 6000
 
@@ -329,7 +328,7 @@ export const useLibraryStore = defineStore('library', () => {
   async function loadAll(maxCap = 240) {
     if (loadingMore.value || !hasMore.value) return
     while (hasMore.value && items.value.length < maxCap) {
-      const remaining = Math.min(MAX_BACKGROUND_LIBRARY_PAGE_SIZE, maxCap - items.value.length)
+      const remaining = Math.min(MAX_LIBRARY_PAGE_SIZE, maxCap - items.value.length)
       await loadItems(true, true, {
         offset: items.value.length,
         page_size: remaining,

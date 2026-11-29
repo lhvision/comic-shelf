@@ -29,6 +29,7 @@ import type {
 } from '@/types'
 
 export const DEFAULT_LIBRARY_PAGE_SIZE = 24
+export const MAX_LIBRARY_PAGE_SIZE = 120
 export const DEFAULT_AUTO_UPDATE_INTERVAL_DAYS = 15
 
 /**

@@ -606,3 +606,8 @@ graph TD
 - **保留含义明确的字面量**：只判断空字符串时直接写 `value === ''`，不要替换成 `EMPTY_STRING`。空字符串、纯空白、未赋值和有效的 `0` 不等价，不要顺手改用 `!value` 或加 `trim()`。`length === 0` 和数组索引转全局页码的 `index + 1` 也可以直写。
 - **命名看不出用途的规则**：上限、阈值、默认值和估算值若不能从使用处看出业务含义，就在拥有规则的模块中命名。时间、容量等需要区分单位时，把单位写进名称（如 `_MS`、`_BYTES`）。只合并表达同一规则的值，不因数值相同而共用常量。
 - **把业务状态与文字区分开**：如果空字符串或展示文案还表示「未选择」「不限」等状态，在业务判断处让代码说出实际含义，优先复用现有类型或常量。仅清理字面量时，维持输入、输出及边界行为不变。
+- **已收口的跨模块单源常量（优先复用，勿重复定义）**：
+  - 书库分页与追更：`src/api/modules/library.ts`（`DEFAULT_LIBRARY_PAGE_SIZE = 24`、`MAX_LIBRARY_PAGE_SIZE = 120`、`DEFAULT_AUTO_UPDATE_INTERVAL_DAYS = 15`）；
+  - 访客门禁与通行证：`src/api/modules/auth.ts`（`MIN/MAX_GUEST_PIN_LENGTH`、`GUEST_PIN_PATTERN`、`MAX_GUEST_NICKNAME_LENGTH`、`MIN/MAX_DIRECT_PASS_TTL_SECONDS`）；
+  - 检索与筛选：`src/api/modules/search.ts`（`MIN_DIALOGUE_QUERY_LENGTH = 2`）、`src/utils/libraryFilterCore.ts`（`MAX_LIBRARY_FILTER_TAGS = 5`）、`src/utils/source.ts`（`ALL_LIBRARY_SOURCES = ''`）；
+  - 阅读器设置与 WebMCP 入口同步复用 `src/composables/useReaderSettings.ts` 的 `MIN/MAX_AUTO_TURN_INTERVAL_SECONDS`（`1~300`），并做 `Number.isFinite` 钳位。

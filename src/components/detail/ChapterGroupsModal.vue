@@ -44,7 +44,7 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
-      const active = props.selectedGroups?.length ? props.selectedGroups : ['default']
+      const active = props.selectedGroups?.length ? props.selectedGroups : [MAIN_CHAPTER_GROUP_KEY]
       selected.value = [...active]
       initialSelected.value = [...active]
       ackRemove.value = false

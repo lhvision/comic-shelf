@@ -50,14 +50,14 @@ interface DurationOption {
 const RECOMMENDED_DIRECT_PASS_TTL_SECONDS = 24 * 60 * 60
 
 const DURATION_OPTIONS: DurationOption[] = [
-  { seconds: 7200, label: '2 小时', desc: '临时速览' },
+  { seconds: 2 * 60 * 60, label: '2 小时', desc: '临时速览' },
   {
     seconds: RECOMMENDED_DIRECT_PASS_TTL_SECONDS,
     label: '24 小时',
     desc: '1 天 · 推荐',
     recommended: true,
   },
-  { seconds: 259200, label: '3 天', desc: '数日畅读' },
+  { seconds: 3 * 24 * 60 * 60, label: '3 天', desc: '数日畅读' },
   { seconds: MAX_DIRECT_PASS_TTL_SECONDS, label: '7 天', desc: '长效借阅' },
 ]
 

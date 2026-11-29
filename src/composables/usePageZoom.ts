@@ -17,6 +17,7 @@
 
 import { computed, ref, type CSSProperties, type Ref } from 'vue'
 import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
+import { clamp } from '@/utils/math'
 
 const DEFAULT_ZOOM_SCALE = 2.5
 const FALLBACK_FRAME_WIDTH_PX = 400
@@ -78,15 +79,6 @@ export interface UsePageZoomReturn {
   onPagePointerCancel: (page: number, event: PointerEvent) => void
   /** 画页指针捕获丢失兜底处理函数 */
   onPageLostPointerCapture: (page: number) => void
-}
-
-/**
- * 边界截断函数，保证数值严格落在 [min, max] 区间内
- */
-function clamp(val: number, min: number, max: number): number {
-  if (val < min) return min
-  if (val > max) return max
-  return val
 }
 
 /**

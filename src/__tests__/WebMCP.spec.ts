@@ -171,6 +171,10 @@ describe('WebMCP Composables', () => {
         await autoTurnExecute!({ enable: true, interval: 15 })
         expect(mockSettings.autoTurn).toBe(true)
         expect(mockSettings.autoTurnInterval).toBe(15)
+        await autoTurnExecute!({ enable: true, interval: 999 })
+        expect(mockSettings.autoTurnInterval).toBe(300)
+        await autoTurnExecute!({ enable: true, interval: Number.POSITIVE_INFINITY })
+        expect(mockSettings.autoTurnInterval).toBe(300)
 
         // Locate bubble
         const locateExecute = registeredTools['reader_locate_bubble']
@@ -333,6 +337,11 @@ describe('WebMCP Composables', () => {
         expect(shelfState.sortBy.value).toBe('pages')
         expect(shelfState.favoritesOnly.value).toBe(true)
         expect(shelfState.readingStatus.value).toBe('reading')
+
+        await filterExecute!({
+          tags: ['t1', 't2', 't3', 't4', 't5', 't6'],
+        })
+        expect(shelfState.activeTags.value).toEqual(['t1', 't2', 't3', 't4', 't5'])
 
         // 2. Test dialogue search
         const dialogueRes = await dialogueExecute!({ query: 'Found dialogue' })

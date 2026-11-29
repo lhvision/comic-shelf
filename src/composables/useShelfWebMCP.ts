@@ -24,6 +24,7 @@ import {
 } from '@/composables/useReaderBubble'
 import { useShelfState } from '@/composables/useShelfState'
 import { useLibraryStore } from '@/stores/library'
+import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import type { ComicSource, ReadingStatus, SortKey } from '@/types'
 
 const ALLOWED_SOURCES = [
@@ -137,7 +138,10 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
         shelfState.search.value = keyword.trim()
       }
       if (Array.isArray(tags)) {
-        shelfState.activeTags.value = tags.map((t) => String(t).trim()).filter(Boolean)
+        shelfState.activeTags.value = tags
+          .map((t) => String(t).trim())
+          .filter(Boolean)
+          .slice(0, MAX_LIBRARY_FILTER_TAGS)
       } else if (typeof tag === 'string') {
         if (tag.trim() === '') {
           shelfState.activeTags.value = []

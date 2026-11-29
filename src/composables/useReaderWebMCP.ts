@@ -17,6 +17,7 @@ import { useWebMCP } from '@vueuse/core'
 import { useAuth } from '@/composables/useAuth'
 import { serializeBubbleBox } from '@/composables/useReaderBubble'
 import {
+  MAX_AUTO_TURN_INTERVAL_SECONDS,
   MIN_AUTO_TURN_INTERVAL_SECONDS,
   type FitMode,
   type ReaderMode,
@@ -306,8 +307,12 @@ export function useReaderWebMCP(options: UseReaderWebMCPOptions): UseReaderWebMC
     },
     async execute(args) {
       const { enable, interval } = (args ?? {}) as { enable?: boolean; interval?: number }
-      if (typeof interval === 'number' && interval >= MIN_AUTO_TURN_INTERVAL_SECONDS) {
-        settings.autoTurnInterval = Math.round(interval)
+      if (
+        typeof interval === 'number' &&
+        Number.isFinite(interval) &&
+        interval >= MIN_AUTO_TURN_INTERVAL_SECONDS
+      ) {
+        settings.autoTurnInterval = Math.min(MAX_AUTO_TURN_INTERVAL_SECONDS, Math.round(interval))
       }
       if (typeof enable === 'boolean') {
         settings.autoTurn = enable
