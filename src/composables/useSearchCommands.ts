@@ -11,6 +11,8 @@
 
 import { computed, ref, watch, type Ref } from 'vue'
 
+const LEGACY_IME_COMPOSITION_KEY_CODE = 229
+
 export type SearchCommandType = 'dialogue' | 'id' | 'author' | 'tag' | 'random'
 
 export interface SearchCommandDef {
@@ -197,7 +199,7 @@ export function useSearchCommands(options: UseSearchCommandsOptions = {}): UseSe
    */
   const handleKeydown = (e: KeyboardEvent): boolean => {
     // 关键防线：若当前正处于输入法（IME）组合字合成状态，绝不拦截任何键盘事件
-    if (e.isComposing || e.keyCode === 229) {
+    if (e.isComposing || e.keyCode === LEGACY_IME_COMPOSITION_KEY_CODE) {
       return false
     }
 

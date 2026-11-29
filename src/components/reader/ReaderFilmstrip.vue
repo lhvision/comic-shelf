@@ -30,6 +30,13 @@ import AppIcon from '@/components/AppIcon.vue'
 import ReaderHoverPreview from '@/components/reader/ReaderHoverPreview.vue'
 import { clamp } from '@/utils/math'
 
+const CLICK_NAVIGATION_LOCK_MS = 500
+const ACTIVE_TILE_CENTER_DEBOUNCE_MS = 80
+const HOVER_HIDE_DELAY_MS = 100
+const HOVER_EDGE_PADDING_PX = 80
+const RAIL_DRAG_THRESHOLD_PX = 5
+const RAIL_DRAG_RESET_DELAY_MS = 120
+
 const props = withDefaults(
   defineProps<{
     /** 抽屉展开状态 */
@@ -136,7 +143,7 @@ const { start: startClickNavTimer, stop: stopClickNavTimer } = useTimeoutFn(
   () => {
     isClickNavigating = false
   },
-  500,
+  CLICK_NAVIGATION_LOCK_MS,
   { immediate: false },
 )
 
@@ -191,7 +198,7 @@ function centerActiveTile(smooth = true) {
 
 const debouncedCenterActiveTile = useDebounceFn((smooth: boolean) => {
   centerActiveTile(smooth)
-}, 80)
+}, ACTIVE_TILE_CENTER_DEBOUNCE_MS)
 
 watch(
   () => props.open,
@@ -228,7 +235,7 @@ const { start: scheduleHideHover, stop: cancelHideHover } = useTimeoutFn(
   () => {
     hoverState.value.show = false
   },
-  100,
+  HOVER_HIDE_DELAY_MS,
   { immediate: false },
 )
 
@@ -241,7 +248,11 @@ function onTileHover(e: MouseEvent, page: number, group: OrderedGroup) {
   const centerX = tileRect.left + tileRect.width / 2 - containerRect.left
 
   // 边界钳位：保证画中画中心不超出胶片轨左右 80px 边缘
-  const clampedX = clamp(centerX, 80, containerRect.width - 80)
+  const clampedX = clamp(
+    centerX,
+    HOVER_EDGE_PADDING_PX,
+    containerRect.width - HOVER_EDGE_PADDING_PX,
+  )
 
   let tip: string | undefined
   if (props.pagesPerView > 1 && group.pages.length > 1) {
@@ -292,7 +303,7 @@ function onRailPointerMove(e: PointerEvent) {
   const rail = railEl.value
   if (!rail) return
   const diff = e.clientX - dragStartX
-  if (!hasDragged && Math.abs(diff) > 5) {
+  if (!hasDragged && Math.abs(diff) > RAIL_DRAG_THRESHOLD_PX) {
     hasDragged = true
     // 仅在判定为真实位移拖拽后，才按需接管 Pointer Capture 确保平稳跟手
     if (activePointerId !== null && !rail.hasPointerCapture(activePointerId)) {
@@ -313,7 +324,7 @@ const { start: startDragResetTimer } = useTimeoutFn(
   () => {
     hasDragged = false
   },
-  120,
+  RAIL_DRAG_RESET_DELAY_MS,
   { immediate: false },
 )
 

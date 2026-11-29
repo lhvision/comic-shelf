@@ -6,6 +6,8 @@ import { api } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 
+const LAST_READ_SAVE_DEBOUNCE_MS = 800
+
 /**
  * 「上次读到哪里」的持久化与多端同步。
  *
@@ -62,7 +64,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
         })
       })
     }
-  }, 800)
+  }, LAST_READ_SAVE_DEBOUNCE_MS)
 
   watch(storage, (newPage) => {
     if (newPage > 0) {

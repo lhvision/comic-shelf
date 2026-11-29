@@ -23,6 +23,8 @@ import {
 import { isCopymangaComic } from '@/utils/is'
 import type { Chapter, ComicDetail, ComicGroupSummary, ComicSource } from '@/types'
 
+const UNKNOWN_REMOTE_DATE = '0'
+
 export interface UseComicDetailActionsOptions {
   /** 渠道来源标识 */
   source: Ref<ComicSource>
@@ -130,7 +132,7 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
   }
 
   function normalizeDate(d?: string): string {
-    return d && d !== '0' ? d : ''
+    return d && d !== UNKNOWN_REMOTE_DATE ? d : ''
   }
 
   async function refreshMetadata() {

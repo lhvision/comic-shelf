@@ -12,6 +12,8 @@ import { sumBy } from '@/utils/math'
 import { formatLocalImportToast } from '@/utils/format'
 import type { ComicDetail, LocalChapterInput, PdfInspectResponse } from '@/types'
 
+const DEFAULT_LOCAL_COMIC_AUTHOR = '自制'
+
 export interface StagedChapter {
   id: string
   title: string
@@ -66,7 +68,7 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
   const slugId = ref('')
   const title = ref('')
   const works = ref('')
-  const authors = ref('自制')
+  const authors = ref(DEFAULT_LOCAL_COMIC_AUTHOR)
   const actors = ref('')
   const uploader = ref('lhvision')
   const description = ref('')
@@ -97,7 +99,7 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
       if (!title.value.trim() && res.title) {
         title.value = res.title
       }
-      if (res.authors.length > 0 && authors.value === '自制') {
+      if (res.authors.length > 0 && authors.value === DEFAULT_LOCAL_COMIC_AUTHOR) {
         authors.value = res.authors.join(', ')
       }
       isMulti.value = res.chapters.length > 1
@@ -138,7 +140,7 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
       if (!title.value.trim() && res.title) {
         title.value = res.title
       }
-      if (res.authors.length > 0 && authors.value === '自制') {
+      if (res.authors.length > 0 && authors.value === DEFAULT_LOCAL_COMIC_AUTHOR) {
         authors.value = res.authors.join(', ')
       }
       isMulti.value = res.chapters.length > 1

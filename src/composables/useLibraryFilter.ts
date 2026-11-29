@@ -24,6 +24,8 @@ export type { SortKey, SearchScope }
  * 藏书达到或超过 1000 本且环境支持 Worker 时，自动切入 Worker 线程避免掉帧。
  */
 export const WORKER_THRESHOLD = 1000
+const MAX_VISIBLE_FILTER_TAGS = 18
+const WORKER_PREVIEW_ITEM_LIMIT = 60
 
 export interface UseLibraryFilterOptions {
   /** 外部共享的搜索关键词 Ref（用于跨路由状态记忆） */
@@ -92,7 +94,7 @@ export function useLibraryFilter(
 
   const tagCounts = computed<Array<[string, number]>>(() => {
     if (options?.facets?.value?.top_tags && options.facets.value.top_tags.length > 0) {
-      return options.facets.value.top_tags.slice(0, 18)
+      return options.facets.value.top_tags.slice(0, MAX_VISIBLE_FILTER_TAGS)
     }
     const counts = new Map<string, number>()
     for (const item of sourceItems.value) {
@@ -101,7 +103,7 @@ export function useLibraryFilter(
         counts.set(tag, (counts.get(tag) ?? 0) + 1)
       }
     }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 18)
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_VISIBLE_FILTER_TAGS)
   })
 
   // { source_sourceId: { bestMatchPage: number, bestScore: number } }
@@ -238,7 +240,10 @@ export function useLibraryFilter(
     if (isLargeLibrary.value) {
       // 若 Worker 尚未回传第一帧（如初始挂载瞬时），先回退到前 60 本轻量切片保障首屏瞬开不闪烁
       if (workerFiltered.value.length === 0 && (items.value?.length ?? 0) > 0) {
-        return filterAndSortLibrary(items.value.slice(0, 60), filterParams.value)
+        return filterAndSortLibrary(
+          items.value.slice(0, WORKER_PREVIEW_ITEM_LIMIT),
+          filterParams.value,
+        )
       }
       return workerFiltered.value
     }

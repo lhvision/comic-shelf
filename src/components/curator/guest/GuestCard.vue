@@ -15,7 +15,12 @@ import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import GuestDeviceList from './GuestDeviceList.vue'
 import GuestPassActions from './GuestPassActions.vue'
-import { formatTimestamp } from './guestUtils'
+import {
+  formatTimestamp,
+  GUEST_ACTION_CONFIRMATION_WINDOW_MS,
+  MAX_GUEST_DEVICE_SLOTS,
+  MIN_GUEST_DEVICE_SLOTS,
+} from './guestUtils'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import type { GuestPass } from '@/types'
 
@@ -36,11 +41,11 @@ const {
 } = useGuestPasses()
 
 /** 重置密钥二次确认弹层状态（4s 未操作自动归位） */
-const isConfirmingReset = refAutoReset(false, 4000)
+const isConfirmingReset = refAutoReset(false, GUEST_ACTION_CONFIRMATION_WINDOW_MS)
 /** 清空 PIN 码二次确认弹层状态（4s 未操作自动归位） */
-const isConfirmingResetPin = refAutoReset(false, 4000)
+const isConfirmingResetPin = refAutoReset(false, GUEST_ACTION_CONFIRMATION_WINDOW_MS)
 /** 注销通行证二次确认弹层状态（4s 未操作自动归位） */
-const isConfirmingDelete = refAutoReset(false, 4000)
+const isConfirmingDelete = refAutoReset(false, GUEST_ACTION_CONFIRMATION_WINDOW_MS)
 
 /** 移除单台已授权设备 */
 function handleRemoveDevice(passId: number, deviceId: number) {
@@ -181,7 +186,7 @@ function handleRemovePass() {
           <button
             type="button"
             class="quota-step-btn"
-            :disabled="item.max_devices <= 1 || operatingId !== null"
+            :disabled="item.max_devices <= MIN_GUEST_DEVICE_SLOTS || operatingId !== null"
             aria-label="减少设备配额"
             @click="updateMaxDevices(item.id, item.max_devices - 1)"
           >
@@ -191,7 +196,7 @@ function handleRemovePass() {
           <button
             type="button"
             class="quota-step-btn"
-            :disabled="item.max_devices >= 5 || operatingId !== null"
+            :disabled="item.max_devices >= MAX_GUEST_DEVICE_SLOTS || operatingId !== null"
             aria-label="增加设备配额"
             @click="updateMaxDevices(item.id, item.max_devices + 1)"
           >

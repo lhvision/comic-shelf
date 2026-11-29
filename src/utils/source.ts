@@ -10,6 +10,8 @@
 
 import type { ComicSource } from '@/types'
 
+export const ALL_LIBRARY_SOURCES = ''
+
 export interface SourceMeta {
   /** 图源唯一键名，如 'jm'、'picacg'、'local' */
   key: string

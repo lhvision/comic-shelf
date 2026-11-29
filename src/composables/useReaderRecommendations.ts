@@ -17,6 +17,13 @@ import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import type { LibrarySummary } from '@/types'
 import { isCompletedComic, isInProgressComic } from '@/utils/is'
 
+const RECOMMENDATION_WEIGHT = {
+  matchingAuthor: 10,
+  matchingWork: 10,
+  matchingTag: 2,
+  inProgress: 1,
+}
+
 export interface RecommendTarget {
   source: string
   source_id: string
@@ -64,7 +71,7 @@ export function computeRecommendations(
     for (const a of item.authors || []) {
       const clean = a.trim().toLowerCase()
       if (clean && currentAuthors.has(clean)) {
-        score += 10
+        score += RECOMMENDATION_WEIGHT.matchingAuthor
       }
     }
 
@@ -72,7 +79,7 @@ export function computeRecommendations(
     for (const w of item.works || []) {
       const clean = w.trim().toLowerCase()
       if (clean && currentWorks.has(clean)) {
-        score += 10
+        score += RECOMMENDATION_WEIGHT.matchingWork
       }
     }
 
@@ -80,13 +87,13 @@ export function computeRecommendations(
     for (const t of item.tags || []) {
       const clean = t.trim().toLowerCase()
       if (clean && currentTags.has(clean)) {
-        score += 2
+        score += RECOMMENDATION_WEIGHT.matchingTag
       }
     }
 
     // 在读状态微加权（优先引导读完在读书卷）
     if (isInProgressComic(item)) {
-      score += 1
+      score += RECOMMENDATION_WEIGHT.inProgress
     }
 
     const importedTime = item.imported_at ? Date.parse(item.imported_at) || 0 : 0

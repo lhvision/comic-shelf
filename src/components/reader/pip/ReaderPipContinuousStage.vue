@@ -10,8 +10,14 @@ import { pageFileUrl } from '@/api/client'
 import AppButton from '@/components/AppButton.vue'
 import ComicPageImage from '@/components/ComicPageImage.vue'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
+import { CONTINUOUS_READING_LINE_RATIO } from '@/composables/useReaderNavigation'
 import type { Chapter } from '@/types'
 import { binarySearchNearestIndex } from '@/utils/math'
+
+const PIP_SCROLL_EDGE_TOLERANCE_PX = 16
+const PIP_LINE_SCROLL_STEP_PX = 72
+const PIP_MIN_PAGE_SCROLL_STEP_PX = 120
+const PIP_PAGE_SCROLL_VIEWPORT_RATIO = 0.85
 
 const props = withDefaults(
   defineProps<{
@@ -103,12 +109,15 @@ function scrollContinuousToPage(page: number, behavior: ScrollBehavior = 'instan
 function scrollByStep(kind: 'line-down' | 'line-up' | 'page-down' | 'page-up') {
   const el = continuousScrollEl.value
   if (!el) return
-  const pageStep = Math.max(120, Math.round(el.clientHeight * 0.85))
+  const pageStep = Math.max(
+    PIP_MIN_PAGE_SCROLL_STEP_PX,
+    Math.round(el.clientHeight * PIP_PAGE_SCROLL_VIEWPORT_RATIO),
+  )
   const delta =
     kind === 'line-down'
-      ? 72
+      ? PIP_LINE_SCROLL_STEP_PX
       : kind === 'line-up'
-        ? -72
+        ? -PIP_LINE_SCROLL_STEP_PX
         : kind === 'page-down'
           ? pageStep
           : -pageStep
@@ -139,7 +148,7 @@ function onContinuousScroll() {
       if (!node) return null
       const top = node.offsetTop
       const height = node.offsetHeight
-      const readLine = pos + Math.min(el.clientHeight * 0.4, height * 0.5)
+      const readLine = pos + Math.min(el.clientHeight * CONTINUOUS_READING_LINE_RATIO, height * 0.5)
       return {
         intersects: readLine >= top && readLine <= top + height,
         start: top,
@@ -148,9 +157,9 @@ function onContinuousScroll() {
       }
     }
 
-    if (max > 0 && pos >= max - 16) {
+    if (max > 0 && pos >= max - PIP_SCROLL_EDGE_TOLERANCE_PX) {
       matched = pages[pages.length - 1]!
-    } else if (pos <= 16) {
+    } else if (pos <= PIP_SCROLL_EDGE_TOLERANCE_PX) {
       matched = pages[0]!
     } else {
       const currentIdx = Math.max(0, pages.indexOf(props.currentPage))

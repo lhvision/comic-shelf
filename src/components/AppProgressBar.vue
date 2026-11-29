@@ -22,6 +22,8 @@ import {
 import { clamp, round, toFiniteNumber } from '@/utils/math'
 import { isNumber } from '@/utils/is'
 
+const MIN_PROGRESS_MAX = 0.0001
+
 const props = withDefaults(
   defineProps<{
     /** 当前进度值（数值，通常 0~100 或与 max 配合使用） */
@@ -65,7 +67,7 @@ const fraction = computed(() => {
   if (isNumber(props.progress)) {
     raw = clamp(props.progress, 0, 1)
   } else {
-    const safeMax = Math.max(toFiniteNumber(props.max, 100), 0.0001)
+    const safeMax = Math.max(toFiniteNumber(props.max, 100), MIN_PROGRESS_MAX)
     const safeValue = Math.max(0, toFiniteNumber(props.value, 0))
     raw = clamp(safeValue / safeMax, 0, 1)
   }
@@ -86,7 +88,11 @@ const percent = computed(() => {
 const progressStyle = computed(() => {
   const hasDirectProgress = isNumber(props.progress)
   const rawMax = toFiniteNumber(props.max, 100)
-  const safeMax = hasDirectProgress ? (rawMax >= 1 ? rawMax : 100) : Math.max(rawMax, 0.0001)
+  const safeMax = hasDirectProgress
+    ? rawMax >= 1
+      ? rawMax
+      : 100
+    : Math.max(rawMax, MIN_PROGRESS_MAX)
   const safeValue = hasDirectProgress
     ? round(fraction.value * safeMax, 4)
     : Math.max(0, toFiniteNumber(props.value, 0))

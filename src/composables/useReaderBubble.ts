@@ -57,6 +57,12 @@ export const DEFAULT_BUBBLE_BOX: BubbleBox = [0.12, 0.45, 0.28, 0.68]
  * `other_boxes`，前端再按此封顶一次，防手改 URL 或 MCP 直接投喂超长参数刷出满屏框
  */
 export const MAX_HIGHLIGHT_BOXES = 6
+const BUBBLE_BOX_COORDINATE_COUNT = 4
+const NORMALIZED_COORDINATE_TOLERANCE = 2
+const PERCENT_COORDINATE_SCALE = 100
+const THOUSANDTH_COORDINATE_SCALE = 1000
+const BUBBLE_BOX_SERIALIZATION_DECIMALS = 4
+const BUBBLE_HIGHLIGHT_DURATION_MS = 2800
 
 /**
  * 解析并归一化 bubble_box 字符串
@@ -70,7 +76,7 @@ export function parseBubbleBox(raw: unknown): BubbleBox | null {
   if (!cleaned) return null
 
   const parts = cleaned.split(/[\s,]+/).map((v) => Number.parseFloat(v))
-  if (parts.length !== 4 || parts.some((v) => !Number.isFinite(v))) {
+  if (parts.length !== BUBBLE_BOX_COORDINATE_COUNT || parts.some((v) => !Number.isFinite(v))) {
     return null
   }
 
@@ -78,8 +84,9 @@ export function parseBubbleBox(raw: unknown): BubbleBox | null {
 
   // 若存在非负分量显著超出归一化区间（如 RapidOCR/Qwen2-VL 0..1000 或百分比 0..100），自适应归一化至 [0, 1]
   const maxVal = Math.max(ymin, xmin, ymax, xmax)
-  if (parts.every((v) => v >= 0) && maxVal > 2) {
-    const scale = maxVal > 100 ? 1000 : 100
+  if (parts.every((v) => v >= 0) && maxVal > NORMALIZED_COORDINATE_TOLERANCE) {
+    const scale =
+      maxVal > PERCENT_COORDINATE_SCALE ? THOUSANDTH_COORDINATE_SCALE : PERCENT_COORDINATE_SCALE
     ymin /= scale
     xmin /= scale
     ymax /= scale
@@ -118,10 +125,10 @@ export function parseBubbleBoxes(raw: unknown): BubbleBox[] {
  * @returns 编码后的参数文本；含非有限数值或点数不足时返回 null，由调用方决定跳过
  */
 export function serializeBubbleBox(box: number[] | undefined): string | null {
-  if (!Array.isArray(box) || box.length !== 4) return null
+  if (!Array.isArray(box) || box.length !== BUBBLE_BOX_COORDINATE_COUNT) return null
   const nums = box.map((v) => Number(v))
   if (!nums.every((v) => Number.isFinite(v))) return null
-  return nums.map((v) => v.toFixed(4)).join(',')
+  return nums.map((v) => v.toFixed(BUBBLE_BOX_SERIALIZATION_DECIMALS)).join(',')
 }
 
 /**
@@ -178,9 +185,11 @@ export function useReaderBubble(
     }
   }
 
-  const { start: scheduleDismiss, stop: cancelDismiss } = useTimeoutFn(dismissBubble, 2800, {
-    immediate: false,
-  })
+  const { start: scheduleDismiss, stop: cancelDismiss } = useTimeoutFn(
+    dismissBubble,
+    BUBBLE_HIGHLIGHT_DURATION_MS,
+    { immediate: false },
+  )
 
   watch(
     () => [

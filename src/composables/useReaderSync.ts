@@ -14,6 +14,8 @@ import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
 import type { ComicDetail } from '@/types'
 
+const READ_PROGRESS_BROADCAST_DEBOUNCE_MS = 800
+
 export interface UseReaderSyncOptions {
   /** 漫画渠道标识 */
   source: Ref<string>
@@ -59,7 +61,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
         timestamp: Date.now(),
       })
     }
-  }, 800)
+  }, READ_PROGRESS_BROADCAST_DEBOUNCE_MS)
 
   watch(
     currentPage,

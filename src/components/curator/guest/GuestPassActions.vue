@@ -12,6 +12,8 @@ import { maskToken } from './guestUtils'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import type { GuestPass } from '@/types'
 
+const COPY_FEEDBACK_DURATION_MS = 1500
+
 const props = withDefaults(
   defineProps<{
     /** 通行证数据实体 */
@@ -27,9 +29,9 @@ const props = withDefaults(
 const { copyShareLink, copyToken } = useGuestPasses()
 
 /** 直达链接复制成功微反馈（1.5s 后自动归位） */
-const copiedLink = refAutoReset(false, 1500)
+const copiedLink = refAutoReset(false, COPY_FEEDBACK_DURATION_MS)
 /** 口令复制成功微反馈（1.5s 后自动归位） */
-const copiedToken = refAutoReset(false, 1500)
+const copiedToken = refAutoReset(false, COPY_FEEDBACK_DURATION_MS)
 
 const isVoucher = computed(() => props.variant === 'voucher')
 const linkLabel = computed(() => {

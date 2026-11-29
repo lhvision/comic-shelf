@@ -6,6 +6,8 @@ import { useToast } from '@/composables/useToast'
 import { useLibraryStore } from '@/stores/library'
 import type { DiscoveryFeed, DiscoveryItem, DiscoverySource, DiscoveryTimeframe } from '@/types'
 
+const MAX_IMPORT_TOAST_TITLE_LENGTH = 16
+
 export function useDiscovery() {
   const source = ref<DiscoverySource>('jm')
   const timeframe = ref<DiscoveryTimeframe>('week')
@@ -113,10 +115,11 @@ export function useDiscovery() {
         source_id: item.source_id,
         timestamp: Date.now(),
       })
-      toast(
-        `已收录《${item.title.length > 16 ? item.title.slice(0, 16) + '…' : item.title}》`,
-        'info',
-      )
+      const title =
+        item.title.length > MAX_IMPORT_TOAST_TITLE_LENGTH
+          ? item.title.slice(0, MAX_IMPORT_TOAST_TITLE_LENGTH) + '…'
+          : item.title
+      toast(`已收录《${title}》`, 'info')
     } catch (err) {
       toast(`收录失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {

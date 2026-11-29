@@ -15,6 +15,10 @@ import { deleteCachedComicDetail, removeOfflineActionsForComic } from '@/utils/o
 export const MAX_SSE_RETRY_ATTEMPTS = 10
 export const TASK_TEARDOWN_COOLDOWN_MS = 5000 // 5 seconds graceful teardown cooldown
 export const BROADCAST_CHANNEL_NAME = 'paper-room'
+const SSE_RETRY_BASE_DELAY_MS = 2000
+const SSE_RETRY_MAX_DELAY_MS = 30_000
+const SSE_RETRY_JITTER_MS = 1000
+const SSE_RETRY_BACKOFF_MULTIPLIER = 1.5
 
 /**
  * 统一的后台异步任务标识构造工厂，约束跨组件任务 ID 契约
@@ -355,7 +359,11 @@ export const useSystemEvents = createGlobalState(() => {
         }
         // 指数平滑退避自动重连（仅在仍应连接时重试）
         if (shouldBeConnected.value && !reconnectTimer && retryAttempts < MAX_SSE_RETRY_ATTEMPTS) {
-          const delay = Math.min(30000, 2000 * Math.pow(1.5, retryAttempts) + Math.random() * 1000)
+          const delay = Math.min(
+            SSE_RETRY_MAX_DELAY_MS,
+            SSE_RETRY_BASE_DELAY_MS * Math.pow(SSE_RETRY_BACKOFF_MULTIPLIER, retryAttempts) +
+              Math.random() * SSE_RETRY_JITTER_MS,
+          )
           retryAttempts += 1
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null

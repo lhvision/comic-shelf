@@ -5,6 +5,7 @@
  */
 
 import { ref } from 'vue'
+import { MAX_GUEST_PIN_LENGTH, MIN_GUEST_PIN_LENGTH } from '@/api/modules/auth'
 import { useAuth } from '@/composables/useAuth'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -37,15 +38,17 @@ function handleBackToSecret() {
     </div>
 
     <div class="form-item">
-      <label for="login-pin" class="form-label">请输入您的 4~6 位个人 PIN 码</label>
+      <label for="login-pin" class="form-label">
+        请输入您的 {{ MIN_GUEST_PIN_LENGTH }}~{{ MAX_GUEST_PIN_LENGTH }} 位个人 PIN 码
+      </label>
       <GatePasswordInput
         id="login-pin"
         v-model="inputPin"
-        placeholder="输入 4~6 位数字 PIN 码"
+        :placeholder="`输入 ${MIN_GUEST_PIN_LENGTH}~${MAX_GUEST_PIN_LENGTH} 位数字 PIN 码`"
         autocomplete="current-password"
         inputmode="numeric"
         pattern="[0-9]*"
-        :maxlength="6"
+        :maxlength="MAX_GUEST_PIN_LENGTH"
         :disabled="submitting"
         :error="!!errorMessage"
         :autofocus="true"
@@ -77,7 +80,7 @@ function handleBackToSecret() {
         size="md"
         class="gate-submit-btn"
         :loading="submitting"
-        :disabled="inputPin.trim().length < 4"
+        :disabled="inputPin.trim().length < MIN_GUEST_PIN_LENGTH"
       >
         验证进入
       </AppButton>

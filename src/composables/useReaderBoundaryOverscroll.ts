@@ -23,19 +23,22 @@ const BOUNDARY_SETTLE_MS = 220
 const BOUNDARY_COOLDOWN_MS = 350
 const OVERSCROLL_THRESHOLD = 80
 const TOUCH_OVERSCROLL_PX = 48
+const OVERSCROLL_RESET_DELAY_MS = 450
+export const SCROLL_START_TOLERANCE_PX = 16
+export const SCROLL_END_TOLERANCE_PX = 24
 
 /** 判定容器是否已到达可触发向下一话跨话的底端边缘 */
 export function isAtScrollBottom(el: HTMLElement): boolean {
   if (el.clientHeight <= 0 || el.scrollHeight <= 0) return false
   return (
-    el.scrollHeight <= el.clientHeight + 24 ||
-    el.scrollTop + el.clientHeight >= el.scrollHeight - 24
+    el.scrollHeight <= el.clientHeight + SCROLL_END_TOLERANCE_PX ||
+    el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_END_TOLERANCE_PX
   )
 }
 
 /** 判定容器是否已到达可触发向上一话跨话的顶端边缘 */
 export function isAtScrollTop(el: HTMLElement): boolean {
-  return el.scrollTop <= 16
+  return el.scrollTop <= SCROLL_START_TOLERANCE_PX
 }
 
 /**
@@ -129,7 +132,7 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
       }
       overscrollDelta += Math.abs(normalizedDeltaY)
       if (overscrollResetTimer !== null) clearTimeout(overscrollResetTimer)
-      overscrollResetTimer = setTimeout(resetOverscroll, 450)
+      overscrollResetTimer = setTimeout(resetOverscroll, OVERSCROLL_RESET_DELAY_MS)
       if (overscrollDelta >= OVERSCROLL_THRESHOLD) {
         event.preventDefault()
         resetOverscroll()

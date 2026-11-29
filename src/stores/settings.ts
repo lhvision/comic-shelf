@@ -5,13 +5,14 @@ import { api } from '@/api/client'
 import { clamp } from '@/utils/math'
 
 const STORAGE_KEY = 'comic-shelf:download-concurrency:v1'
+const DEFAULT_DOWNLOAD_CONCURRENCY = 3
 const MIN = 1
 const MAX = 16
 
 /** 下载并发设置：localStorage 记忆，后端 env(COMIC_SHELF_MAX_CONCURRENT_DOWNLOADS) 锁定优先。 */
 export const useAppSettings = defineStore('appSettings', () => {
-  const savedConcurrency = useLocalStorage<number>(STORAGE_KEY, 3)
-  const concurrency = ref(savedConcurrency.value || 3)
+  const savedConcurrency = useLocalStorage<number>(STORAGE_KEY, DEFAULT_DOWNLOAD_CONCURRENCY)
+  const concurrency = ref(savedConcurrency.value || DEFAULT_DOWNLOAD_CONCURRENCY)
   const envControlled = ref(false)
   const loading = ref(false)
   const guestHideNewComics = ref(false)

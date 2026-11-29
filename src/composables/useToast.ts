@@ -1,5 +1,7 @@
 import { readonly, ref } from 'vue'
 
+const TOAST_DURATION_MS = 4200
+
 export interface Toast {
   id: number
   text: string
@@ -27,7 +29,7 @@ function push(text: string, tone: 'info' | 'error' | 'success' = 'info'): number
     if (prevTimer) clearTimeout(prevTimer)
     const newTimer = window.setTimeout(() => {
       dismiss(existing.id)
-    }, 4200)
+    }, TOAST_DURATION_MS)
     activeTimers.set(existing.id, newTimer)
     return existing.id
   }
@@ -36,7 +38,7 @@ function push(text: string, tone: 'info' | 'error' | 'success' = 'info'): number
   toasts.value.push({ id, text: trimmed, tone })
   const timer = window.setTimeout(() => {
     dismiss(id)
-  }, 4200)
+  }, TOAST_DURATION_MS)
   activeTimers.set(id, timer)
   return id
 }

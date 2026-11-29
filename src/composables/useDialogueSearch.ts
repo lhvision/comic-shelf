@@ -13,6 +13,7 @@ import { computed, ref, shallowRef, watch, type Ref, type ComputedRef } from 'vu
 import { useDebounceFn, tryOnScopeDispose } from '@vueuse/core'
 import type { Router } from 'vue-router'
 import { api } from '@/api/client'
+import { MIN_DIALOGUE_QUERY_LENGTH } from '@/api/modules/search'
 import { serializeBubbleBox, serializeBubbleBoxes } from '@/composables/useReaderBubble'
 import type { DialogueSearchItem } from '@/types'
 
@@ -96,7 +97,7 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
     const trimmed = rawQ.trim()
 
     // 关键词少于 2 个有效字符时重置（短词全表扫描防爆守卫）
-    if (trimmed.length < 2) {
+    if (trimmed.length < MIN_DIALOGUE_QUERY_LENGTH) {
       abortCurrentRequest()
       results.value = []
       total.value = 0
@@ -173,7 +174,7 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
       lastSearchedQuery.value = ''
       return
     }
-    if (trimmed.length < 2) {
+    if (trimmed.length < MIN_DIALOGUE_QUERY_LENGTH) {
       abortCurrentRequest()
       debouncedSearch.cancel()
       results.value = []
@@ -213,7 +214,7 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
       if (
         results.value.length === 0 &&
         !isSearching.value &&
-        trimmed.length >= 2 &&
+        trimmed.length >= MIN_DIALOGUE_QUERY_LENGTH &&
         lastSearchedQuery.value !== trimmed
       ) {
         void executeSearch()

@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useToggle } from '@vueuse/core'
+import { DEFAULT_AUTO_UPDATE_INTERVAL_DAYS } from '@/api/modules/library'
 import type { ComicMeta, DuplicateCheckMatch } from '@/types'
 import AppIcon from '@/components/AppIcon.vue'
 import AppTextClamp from '@/components/AppTextClamp.vue'
 import AppChip from '@/components/AppChip.vue'
 import { getSourceIdLabel, getSourceShortName } from '@/utils/source'
+
+const MAX_COLLAPSED_DESCRIPTION_LINES = 3
+const MAX_COLLAPSED_DESCRIPTION_LENGTH = 90
 
 const props = defineProps<{
   meta: ComicMeta
@@ -15,7 +19,10 @@ const props = defineProps<{
 const [descExpanded, toggleDesc] = useToggle(false)
 const hasLongDescription = computed(() => {
   const desc = props.meta.description || ''
-  return desc.split('\n').length > 3 || desc.length > 90
+  return (
+    desc.split('\n').length > MAX_COLLAPSED_DESCRIPTION_LINES ||
+    desc.length > MAX_COLLAPSED_DESCRIPTION_LENGTH
+  )
 })
 
 // 跨作品路由复用时自动复位叙述折叠状态
@@ -84,7 +91,7 @@ const isMultiRemote = computed(() => {
 const autoUpdateLabel = computed(() => {
   if (!isMultiRemote.value) return ''
   if (props.meta.custom_pages) return '已重新装订保护（跳过远端追更）'
-  const interval = props.meta.auto_update_interval_days ?? 15
+  const interval = props.meta.auto_update_interval_days ?? DEFAULT_AUTO_UPDATE_INTERVAL_DAYS
   if (interval === 0) return '已关闭自动巡检'
   return `自动追更中（每 ${interval} 天巡检）`
 })
@@ -103,9 +110,12 @@ const autoUpdateLabel = computed(() => {
           重新装订
         </span>
         <span
-          v-else-if="isMultiRemote && (meta.auto_update_interval_days ?? 15) > 0"
+          v-else-if="
+            isMultiRemote &&
+            (meta.auto_update_interval_days ?? DEFAULT_AUTO_UPDATE_INTERVAL_DAYS) > 0
+          "
           class="auto-update-badge"
-          :title="`多章节连载作品，每 ${meta.auto_update_interval_days ?? 15} 天自动巡检追更`"
+          :title="`多章节连载作品，每 ${meta.auto_update_interval_days ?? DEFAULT_AUTO_UPDATE_INTERVAL_DAYS} 天自动巡检追更`"
         >
           追更中
         </span>

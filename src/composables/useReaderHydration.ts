@@ -21,6 +21,13 @@ import { useDevicePixelRatio, useMediaQuery, useNetwork } from '@vueuse/core'
 import type { TargetBubble } from '@/composables/useReaderBubble'
 import { useComicRatioPool } from '@/composables/useComicRatioPool'
 
+const HIGH_DEVICE_PIXEL_RATIO = 2.5
+const HYDRATION_BUFFERS = {
+  reducedData: { forward: 5, backward: 10 },
+  constrainedViewport: { forward: 8, backward: 15 },
+  standard: { forward: 15, backward: 30 },
+}
+
 /**
  * 分屏页码分组定义
  */
@@ -74,28 +81,28 @@ export function useReaderHydration(options: UseReaderHydrationOptions) {
     if (bufferOverride?.forward != null) return bufferOverride.forward
     // 弱网或开启省流模式
     if (saveData.value || effectiveType.value === '2g' || effectiveType.value === '3g') {
-      return 5
+      return HYDRATION_BUFFERS.reducedData.forward
     }
     // 窄视口或超高 DPR 屏幕（缩减前向避免显存紧张）
-    if (isCompactViewport.value || pixelRatio.value >= 2.5) {
-      return 8
+    if (isCompactViewport.value || pixelRatio.value >= HIGH_DEVICE_PIXEL_RATIO) {
+      return HYDRATION_BUFFERS.constrainedViewport.forward
     }
     // 桌面宽带环境默认 15 屏
-    return 15
+    return HYDRATION_BUFFERS.standard.forward
   })
 
   const backwardBuffer = computed(() => {
     if (bufferOverride?.backward != null) return bufferOverride.backward
     // 弱网或省流模式
     if (saveData.value || effectiveType.value === '2g' || effectiveType.value === '3g') {
-      return 10
+      return HYDRATION_BUFFERS.reducedData.backward
     }
-    // 窄视口或超高 DPR 屏幕
-    if (isCompactViewport.value || pixelRatio.value >= 2.5) {
-      return 15
+    // 窄视口或超高 DPR 屏幕（缩减前向避免显存紧张）
+    if (isCompactViewport.value || pixelRatio.value >= HIGH_DEVICE_PIXEL_RATIO) {
+      return HYDRATION_BUFFERS.constrainedViewport.backward
     }
     // 桌面宽带环境默认 30 屏
-    return 30
+    return HYDRATION_BUFFERS.standard.backward
   })
 
   const fullHydrationThreshold = computed(() => forwardBuffer.value + backwardBuffer.value)

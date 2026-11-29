@@ -10,7 +10,7 @@
 
 import { refAutoReset } from '@vueuse/core'
 import AppButton from '@/components/AppButton.vue'
-import { formatRelativeTime } from './guestUtils'
+import { formatRelativeTime, GUEST_ACTION_CONFIRMATION_WINDOW_MS } from './guestUtils'
 import type { GuestDevice } from '@/types'
 
 const props = defineProps<{
@@ -28,7 +28,7 @@ const emit = defineEmits<{
 }>()
 
 /** 局部防误触二次确认：记录待踢出的设备 ID，4 秒未确认自动重置为 null */
-const confirmKickDeviceId = refAutoReset<number | null>(null, 4000)
+const confirmKickDeviceId = refAutoReset<number | null>(null, GUEST_ACTION_CONFIRMATION_WINDOW_MS)
 
 /** 唤起下线确认状态 */
 function requestKick(deviceId: number) {

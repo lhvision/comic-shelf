@@ -5,6 +5,10 @@
 
 import { formatDateTime, formatRelativeTime as formatRelativeTimeBase } from '@/utils/format'
 
+export const GUEST_ACTION_CONFIRMATION_WINDOW_MS = 4000
+export const MIN_GUEST_DEVICE_SLOTS = 1
+export const MAX_GUEST_DEVICE_SLOTS = 5
+
 /**
  * 格式化 Unix 秒级时间戳为本地年月日字符串
  * @param ts 秒级 Unix 时间戳（为空表示永久有效）

@@ -17,6 +17,7 @@ import type { ComicDetail, ProviderInfo } from '@/types'
 
 export const BASE = '/api'
 const TOKEN_STORAGE_KEY = 'comic-shelf:auth-token'
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
 /**
  * 从本地存储读取当前鉴权 Token
@@ -207,7 +208,7 @@ export async function request<T>(
     headers.set('Authorization', `Bearer ${token}`)
   }
 
-  const timeout = options?.timeoutMs ?? 15000
+  const timeout = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const callerSignal = options?.signal ?? init?.signal
   const { signal, cleanup } = combineSignals(timeout, callerSignal)
 

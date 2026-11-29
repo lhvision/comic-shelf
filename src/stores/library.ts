@@ -2,6 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { api, onAuthSuccess, onUnauthorized } from '@/api/client'
+import { DEFAULT_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { getTaskId, useSystemEvents } from '@/composables/useSystemEvents'
 import { useAuth } from '@/composables/useAuth'
 import {
@@ -20,6 +21,10 @@ import type {
   LibraryQueryParams,
   LibrarySummary,
 } from '@/types'
+
+const MAX_BACKGROUND_LIBRARY_PAGE_SIZE = 120
+const LIVE_CACHE_POLL_INTERVAL_MS = 2000
+const IMPORT_MESSAGE_DURATION_MS = 6000
 
 export interface LiveCacheState {
   running: boolean
@@ -135,7 +140,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   const facets = shallowRef<LibraryFacetsResponse | null>(null)
   const page = ref(1)
-  const pageSize = ref(24)
+  const pageSize = ref(DEFAULT_LIBRARY_PAGE_SIZE)
   const total = ref(0)
   const hasMore = ref(false)
   const loadingMore = ref(false)
@@ -324,7 +329,7 @@ export const useLibraryStore = defineStore('library', () => {
   async function loadAll(maxCap = 240) {
     if (loadingMore.value || !hasMore.value) return
     while (hasMore.value && items.value.length < maxCap) {
-      const remaining = Math.min(120, maxCap - items.value.length)
+      const remaining = Math.min(MAX_BACKGROUND_LIBRARY_PAGE_SIZE, maxCap - items.value.length)
       await loadItems(true, true, {
         offset: items.value.length,
         page_size: remaining,
@@ -432,7 +437,7 @@ export const useLibraryStore = defineStore('library', () => {
     stopPolling()
   })
 
-  const poll = useIntervalFn(refreshLiveCache, 2000, { immediate: false })
+  const poll = useIntervalFn(refreshLiveCache, LIVE_CACHE_POLL_INTERVAL_MS, { immediate: false })
 
   function startPollingIfActive() {
     if (isOffline.value) return
@@ -492,7 +497,7 @@ export const useLibraryStore = defineStore('library', () => {
           : `${result.meta.display_id} 已收录，本次预缓存 ${result.prefetched} 页`
       const fullMsg =
         result.warnings.length > 0 ? `${msg}（${result.warnings.length} 条提醒）` : msg
-      setImportMessage(fullMsg, 6000)
+      setImportMessage(fullMsg, IMPORT_MESSAGE_DURATION_MS)
 
       if (result.background) {
         markCaching(result.meta.source, result.meta.source_id)

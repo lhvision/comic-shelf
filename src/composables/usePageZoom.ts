@@ -18,6 +18,17 @@
 import { computed, ref, type CSSProperties, type Ref } from 'vue'
 import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
 
+const DEFAULT_ZOOM_SCALE = 2.5
+const FALLBACK_FRAME_WIDTH_PX = 400
+const FALLBACK_FRAME_HEIGHT_PX = 600
+const INSTANT_PAN_RESET_MS = 120
+const ZOOM_TOGGLE_COOLDOWN_MS = 450
+const DRAG_START_DISTANCE_PX = 6
+const TAP_MAX_MOVEMENT_PX = 12
+const DOUBLE_TAP_MIN_INTERVAL_MS = 40
+const DOUBLE_TAP_MAX_INTERVAL_MS = 320
+const DOUBLE_TAP_MAX_DISTANCE_PX = 28
+
 export interface PageFrameDimensions {
   w: number
   h: number
@@ -82,7 +93,7 @@ function clamp(val: number, min: number, max: number): number {
  * 画页局部放大与拖拽平移组合式函数
  */
 export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn {
-  const scale = Math.max(1, options.scale ?? 2.5)
+  const scale = Math.max(1, options.scale ?? DEFAULT_ZOOM_SCALE)
   const zoomedPage = ref<number | null>(null)
   const isZoomed = computed(() => zoomedPage.value !== null)
 
@@ -150,7 +161,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       instantPanResetTimer = setTimeout(() => {
         isInstantPanning.value = false
         instantPanResetTimer = null
-      }, 120)
+      }, INSTANT_PAN_RESET_MS)
     } else {
       isInstantPanning.value = false
     }
@@ -162,7 +173,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
   }
 
-  function wasRecentlyToggled(threshold = 450): boolean {
+  function wasRecentlyToggled(threshold = ZOOM_TOGGLE_COOLDOWN_MS): boolean {
     return Date.now() - lastToggleTime < threshold
   }
 
@@ -212,8 +223,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
 
     // 测量目标画页元素的尺寸，优先选择真实图片元素（排除外围黑边干扰）
-    let w = 400
-    let h = 600
+    let w = FALLBACK_FRAME_WIDTH_PX
+    let h = FALLBACK_FRAME_HEIGHT_PX
     let initialPanX = 0
     let initialPanY = 0
 
@@ -258,7 +269,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function onPageDblClick(page: number, event: MouseEvent) {
     // 屏蔽可能在 450ms 内由 pointerup 刚触发过的双击，杜绝重复切换
-    if (Date.now() - lastToggleTime < 450) return
+    if (Date.now() - lastToggleTime < ZOOM_TOGGLE_COOLDOWN_MS) return
 
     // 未放大时，若双击发生在黑色留空区域，直接忽略，严禁触发放大
     if (zoomedPage.value !== page && !isEventOnImage(event, page)) {
@@ -341,7 +352,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
         event.clientX - dragStartClientX,
         event.clientY - dragStartClientY,
       )
-      hadDrag = dragDist > 6
+      hadDrag = dragDist > DRAG_START_DISTANCE_PX
       releaseDragCapture(event.currentTarget as HTMLElement | null, event.pointerId)
       event.stopPropagation?.()
     } else {
@@ -350,7 +361,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
         event.clientX - pointerDownClientX,
         event.clientY - pointerDownClientY,
       )
-      hadDrag = downDist > 12
+      hadDrag = downDist > TAP_MAX_MOVEMENT_PX
     }
 
     // 若刚刚发生了明显拖拽平移或滑动手势，不记录为 tap 候选，杜绝拖拽后误判双触
@@ -364,7 +375,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     const timeDiff = now - lastTapTime
     const dist = Math.hypot(event.clientX - lastTapX, event.clientY - lastTapY)
 
-    if (page === lastTapPage && timeDiff > 40 && timeDiff < 320 && dist < 28) {
+    if (
+      page === lastTapPage &&
+      timeDiff > DOUBLE_TAP_MIN_INTERVAL_MS &&
+      timeDiff < DOUBLE_TAP_MAX_INTERVAL_MS &&
+      dist < DOUBLE_TAP_MAX_DISTANCE_PX
+    ) {
       lastTapTime = 0
       // 未放大时，若双触发生在黑色留空区域，直接忽略，严禁触发放大
       if (zoomedPage.value !== page && !isEventOnImage(event, page)) {
@@ -409,8 +425,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function getPageZoomStyle(page: number): CSSProperties | undefined {
     if (zoomedPage.value === page) {
-      const w = currentFrameDim.value.w > 0 ? currentFrameDim.value.w : 400
-      const h = currentFrameDim.value.h > 0 ? currentFrameDim.value.h : 600
+      const w = currentFrameDim.value.w > 0 ? currentFrameDim.value.w : FALLBACK_FRAME_WIDTH_PX
+      const h = currentFrameDim.value.h > 0 ? currentFrameDim.value.h : FALLBACK_FRAME_HEIGHT_PX
       return {
         transform: `translate3d(${panOffset.value.x}px, ${panOffset.value.y}px, 0)`,
         transition:

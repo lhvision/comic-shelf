@@ -8,6 +8,7 @@ import TagManager from '@/components/form/TagManager.vue'
 import CoverIndicesPicker from '@/components/form/CoverIndicesPicker.vue'
 import { useLibraryStore } from '@/stores/library'
 import { api } from '@/api/client'
+import { DEFAULT_AUTO_UPDATE_INTERVAL_DAYS } from '@/api/modules/library'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import type { ComicMeta } from '@/types'
@@ -35,11 +36,14 @@ const description = ref('')
 const tags = ref<string[]>([])
 const coverIndices = ref<number[]>([1, 2, 3, 4])
 const hiddenFromGuest = ref(false)
-const autoUpdateIntervalDays = ref(15)
+const autoUpdateIntervalDays = ref(DEFAULT_AUTO_UPDATE_INTERVAL_DAYS)
 const saving = ref(false)
 
 const autoUpdateOptions: DropdownOption<number>[] = [
-  { key: 15, label: '每 15 天巡检一次（默认）' },
+  {
+    key: DEFAULT_AUTO_UPDATE_INTERVAL_DAYS,
+    label: `每 ${DEFAULT_AUTO_UPDATE_INTERVAL_DAYS} 天巡检一次（默认）`,
+  },
   { key: 7, label: '每 7 天巡检一次' },
   { key: 30, label: '每 30 天巡检一次' },
   { key: 0, label: '关闭自动追更巡检' },
@@ -57,7 +61,8 @@ watch(
       description.value = props.meta.description || ''
       tags.value = [...(props.meta.tags || [])]
       hiddenFromGuest.value = Boolean(props.meta.hidden_from_guest)
-      autoUpdateIntervalDays.value = props.meta.auto_update_interval_days ?? 15
+      autoUpdateIntervalDays.value =
+        props.meta.auto_update_interval_days ?? DEFAULT_AUTO_UPDATE_INTERVAL_DAYS
 
       const pCount = Math.max(1, props.meta.page_count || 1)
       const existing = props.meta.cover_indices || []

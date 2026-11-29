@@ -18,6 +18,9 @@ import { liveCacheKey, type LiveCacheState } from '@/stores/library'
 import { isCompletedComic } from '@/utils/is'
 import { usePaginationFold, DEFAULT_LOAD_ALL_CAP } from '@/composables/usePaginationFold'
 
+const SENTINEL_OBSERVER_ROOT_MARGIN = '300px 0px'
+const SENTINEL_RECHECK_DISTANCE_PX = 600
+
 const props = withDefaults(
   defineProps<{
     loading: boolean
@@ -172,7 +175,7 @@ useIntersectionObserver(
       triggerActiveStreamLoad()
     }
   },
-  { rootMargin: '300px 0px' },
+  { rootMargin: SENTINEL_OBSERVER_ROOT_MARGIN },
 )
 
 useIntersectionObserver(
@@ -182,7 +185,7 @@ useIntersectionObserver(
       triggerUnifiedStreamLoad()
     }
   },
-  { rootMargin: '300px 0px' },
+  { rootMargin: SENTINEL_OBSERVER_ROOT_MARGIN },
 )
 
 function triggerActiveStreamLoad() {
@@ -364,12 +367,12 @@ watch(
       void nextTick(() => {
         if (isSplitMode.value && activeSentinelEl.value) {
           const rect = activeSentinelEl.value.getBoundingClientRect()
-          if (rect.top <= window.innerHeight + 600) {
+          if (rect.top <= window.innerHeight + SENTINEL_RECHECK_DISTANCE_PX) {
             triggerActiveStreamLoad()
           }
         } else if (!isSplitMode.value && unifiedSentinelEl.value) {
           const rect = unifiedSentinelEl.value.getBoundingClientRect()
-          if (rect.top <= window.innerHeight + 600) {
+          if (rect.top <= window.innerHeight + SENTINEL_RECHECK_DISTANCE_PX) {
             triggerUnifiedStreamLoad()
           }
         }

@@ -11,6 +11,8 @@
 import { request, type RequestOptions } from '../core/http'
 import type { DialogueSearchResponse, ImageSearchResultItem, ImageSearchStatus } from '@/types'
 
+export const MIN_DIALOGUE_QUERY_LENGTH = 2
+
 /**
  * 查询以图搜图服务引擎（Sidecar）的就绪状态与特征索引总量
  *

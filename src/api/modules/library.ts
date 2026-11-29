@@ -28,6 +28,9 @@ import type {
   ProviderInfo,
 } from '@/types'
 
+export const DEFAULT_LIBRARY_PAGE_SIZE = 24
+export const DEFAULT_AUTO_UPDATE_INTERVAL_DAYS = 15
+
 /**
  * 获取支持的漫画图源 Provider 清单（采用内存级 memoize 缓存）
  *

@@ -46,6 +46,8 @@ export interface UseReaderInteractionOptions {
 }
 
 const KEY_RELEASE_SCROLL_LOCK_MS = 380
+const TARGET_ANCHOR_EXPIRY_MS = 4000
+const SINGLE_CLICK_DEBOUNCE_MS = 220
 
 export function useReaderInteraction(options: UseReaderInteractionOptions) {
   const {
@@ -242,7 +244,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
       targetAnchorPage.value = null
       targetAnchorGroupIndex.value = null
     },
-    4000,
+    TARGET_ANCHOR_EXPIRY_MS,
     { immediate: false },
   )
 
@@ -400,7 +402,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
       if (!isZoomed.value && !wasRecentlyToggled()) {
         toggleChrome()
       }
-    }, 220)
+    }, SINGLE_CLICK_DEBOUNCE_MS)
   }
 
   function onSelectChapter(id: string) {

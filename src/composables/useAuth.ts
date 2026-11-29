@@ -8,9 +8,16 @@ import {
   onUnauthorized,
   setStoredToken,
 } from '@/api/client'
+import {
+  GUEST_PIN_PATTERN,
+  MAX_GUEST_NICKNAME_LENGTH,
+  MAX_GUEST_PIN_LENGTH,
+  MIN_GUEST_PIN_LENGTH,
+} from '@/api/modules/auth'
 import { useToast } from '@/composables/useToast'
 
 const AUTH_PROFILE_STORAGE_KEY = 'comic-shelf:last-auth-profile'
+const GUEST_PIN_REGEX = new RegExp(`^${GUEST_PIN_PATTERN}$`)
 
 export interface StoredAuthProfile {
   authRequired: boolean
@@ -367,14 +374,14 @@ export function useAuth() {
       errorMessage.value = '通行凭证缺失，请重新输入口令'
       return false
     }
-    if (!pin.trim() || !/^\d{4,6}$/.test(pin.trim())) {
-      errorMessage.value = 'PIN 码必须为 4~6 位纯数字'
+    if (!pin.trim() || !GUEST_PIN_REGEX.test(pin.trim())) {
+      errorMessage.value = `PIN 码必须为 ${MIN_GUEST_PIN_LENGTH}~${MAX_GUEST_PIN_LENGTH} 位纯数字`
       return false
     }
     submitting.value = true
     errorMessage.value = ''
     const sanitizedUsername = customUsername
-      ? customUsername.replace(/[<>]/g, '').trim().slice(0, 20) || undefined
+      ? customUsername.replace(/[<>]/g, '').trim().slice(0, MAX_GUEST_NICKNAME_LENGTH) || undefined
       : undefined
     try {
       const res = await api.claimPass({

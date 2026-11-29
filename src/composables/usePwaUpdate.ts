@@ -2,6 +2,8 @@ import { computed, ref, watch } from 'vue'
 import { registerSW } from 'virtual:pwa-register'
 import { createGlobalState, useDocumentVisibility, useNetwork } from '@vueuse/core'
 
+const FALLBACK_RELOAD_DELAY_MS = 1200
+
 /**
  * 适配不同宿主环境（浏览器 / jsdom 单测 / SSR）的安全页面重载执行器
  */
@@ -90,7 +92,7 @@ export const usePwaUpdate = createGlobalState(() => {
       triggerWindowReload()
     }
 
-    const fallbackTimer = setTimeout(safeReload, 1200)
+    const fallbackTimer = setTimeout(safeReload, FALLBACK_RELOAD_DELAY_MS)
 
     try {
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {

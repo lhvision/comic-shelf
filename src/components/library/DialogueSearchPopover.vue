@@ -18,7 +18,10 @@ import AppIcon from '@/components/AppIcon.vue'
 import { MAX_HIGHLIGHT_BOXES } from '@/composables/useReaderBubble'
 import type { DialogueSearchItem } from '@/types'
 import { coverFileUrl } from '@/api/client'
+import { MIN_DIALOGUE_QUERY_LENGTH } from '@/api/modules/search'
 import { getSourceShortName } from '@/utils/source'
+
+const MAX_CACHED_SNIPPETS = 500
 
 /** 键盘高亮的结果行下标，-1 表示无高亮；与宿主输入框的 aria-activedescendant 同源 */
 const focusedIndex = defineModel<number>('focusedIndex', { default: -1 })
@@ -118,7 +121,7 @@ function parseSnippetTokens(raw: string): Array<{ text: string; isMark: boolean 
     })
   }
 
-  if (snippetTokensCache.size >= 500) {
+  if (snippetTokensCache.size >= MAX_CACHED_SNIPPETS) {
     snippetTokensCache.clear()
   }
   snippetTokensCache.set(raw, tokens)
@@ -272,10 +275,10 @@ function onMouseEnterItem(index: number) {
       </div>
 
       <!-- 短词提示状态（少于 2 字） -->
-      <div v-else-if="query.trim().length < 2" class="popover-empty">
+      <div v-else-if="query.trim().length < MIN_DIALOGUE_QUERY_LENGTH" class="popover-empty">
         <AppIcon name="info" size="sm" class="empty-icon" />
         <div class="empty-content">
-          <p class="empty-title">请输入至少 2 个字以检索台词</p>
+          <p class="empty-title">请输入至少 {{ MIN_DIALOGUE_QUERY_LENGTH }} 个字以检索台词</p>
           <p class="empty-hint">分镜台词倒排索引加速检索，支持简繁中文互通</p>
         </div>
       </div>

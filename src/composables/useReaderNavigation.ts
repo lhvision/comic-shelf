@@ -27,6 +27,8 @@ import { binarySearchNearestIndex, clamp } from '@/utils/math'
 import {
   isAtScrollBottom,
   isAtScrollTop,
+  SCROLL_END_TOLERANCE_PX,
+  SCROLL_START_TOLERANCE_PX,
   useReaderBoundaryOverscroll,
 } from '@/composables/useReaderBoundaryOverscroll'
 import type { Chapter } from '@/types'
@@ -77,6 +79,15 @@ const CHAPTER_SETTLE_LOCK_MS = 480
 const PROGRAMMATIC_SCROLL_DEFAULT_MS = 320
 const PROGRAMMATIC_SCROLL_SMOOTH_MS = 400
 const MOMENTUM_FREEZE_FALLBACK_MS = 120
+export const CONTINUOUS_READING_LINE_RATIO = 0.4
+const RTL_SCROLL_EDGE_TOLERANCE_PX = 24
+const PILL_HIDE_DELAY_MS = 1500
+const MAX_SMOOTH_JUMP_GROUPS = 5
+const WHEEL_LINE_STEP_PX = 16
+const WHEEL_PAGE_STEP_PX = 100
+const WHEEL_ACCUMULATION_WINDOW_MS = 150
+const ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS = 150
+const CHAPTER_LANDING_TOLERANCE_PX = 8
 
 /**
  * 局部邻域探测 + 二分查找收敛：定位当前视口最临近的分屏分组索引。
@@ -102,7 +113,7 @@ function isSpreadIntersecting(
   const top = spread.offsetTop
   const height = spread.offsetHeight
   const bottom = top + height
-  const threshold = Math.min(viewportHeight * 0.4, height * 0.5)
+  const threshold = Math.min(viewportHeight * CONTINUOUS_READING_LINE_RATIO, height * 0.5)
   const readLine = position + threshold
   return {
     intersects: readLine >= top && readLine <= bottom,
@@ -253,7 +264,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     () => {
       pillActive.value = false
     },
-    1500,
+    PILL_HIDE_DELAY_MS,
     { immediate: false },
   )
 
@@ -365,7 +376,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const baseIndex = fromGroupIndex ?? currentGroupIndex.value
     const groupDiff = Math.abs(groupIndex - baseIndex)
     const effectiveBehavior: ScrollBehavior =
-      groupDiff > 5 && behavior === 'smooth' ? 'auto' : behavior
+      groupDiff > MAX_SMOOTH_JUMP_GROUPS && behavior === 'smooth' ? 'auto' : behavior
 
     if (!target) {
       lockProgrammaticScroll(CHAPTER_SETTLE_LOCK_MS)
@@ -608,23 +619,25 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
     // 1. 绝对边界钳制：若已抵达物理底端/顶端安全区，确定性夹紧至首末分屏
     if (rtl) {
-      if (position <= 24) {
+      if (position <= RTL_SCROLL_EDGE_TOLERANCE_PX) {
         nearest = lastIdx
-      } else if (max > 0 && position >= max - 24) {
+      } else if (max > 0 && position >= max - RTL_SCROLL_EDGE_TOLERANCE_PX) {
         nearest = 0
       }
     } else {
-      if (max > 0 && position >= max - 24) {
+      if (max > 0 && position >= max - SCROLL_END_TOLERANCE_PX) {
         nearest = lastIdx
-      } else if (position <= 16) {
+      } else if (position <= SCROLL_START_TOLERANCE_PX) {
         nearest = 0
       }
     }
 
     // 2. 非极端边界时：局部邻域探测 + 二分查找收敛（彻底消灭 900+ 节点每帧 O(N) 重排循环，PITFALLS #86）
     const isAtBoundary = rtl
-      ? position <= 24 || (max > 0 && position >= max - 24)
-      : position <= 16 || (max > 0 && position >= max - 24)
+      ? position <= RTL_SCROLL_EDGE_TOLERANCE_PX ||
+        (max > 0 && position >= max - RTL_SCROLL_EDGE_TOLERANCE_PX)
+      : position <= SCROLL_START_TOLERANCE_PX ||
+        (max > 0 && position >= max - SCROLL_END_TOLERANCE_PX)
 
     if (!isAtBoundary && lastIdx > 0) {
       nearest = resolveNearestGroupIndex(
@@ -673,7 +686,8 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     // 放行浏览器原生页面缩放手势（Ctrl/Cmd + 滚轮 或 触控板双指捏合）
     if (event.ctrlKey || event.metaKey) return
 
-    const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1
+    const factor =
+      event.deltaMode === 1 ? WHEEL_LINE_STEP_PX : event.deltaMode === 2 ? WHEEL_PAGE_STEP_PX : 1
     const normalizedDeltaY = event.deltaY * factor
 
     if (settings.mode !== 'horizontal') {
@@ -711,7 +725,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       wheelResetTimer = setTimeout(() => {
         accumulatedWheelDelta = 0
         wheelResetTimer = null
-      }, 150)
+      }, WHEEL_ACCUMULATION_WINDOW_MS)
     }
   }
 
@@ -749,7 +763,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         image.src = pageFileUrl(source.value, sourceId.value, targetPage)
       }
     }
-  }, 150)
+  }, ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS)
 
   /** 切换章节作用域、对齐当前页码并替换当前路由 URL 查询参数 */
   function setScope(id: string, page: number) {
@@ -806,7 +820,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       const target = currentEl.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
       if (!target) return
       const targetTop = groupIndex === 0 ? 0 : target.offsetTop
-      if (Math.abs(currentEl.scrollTop - targetTop) > 8) {
+      if (Math.abs(currentEl.scrollTop - targetTop) > CHAPTER_LANDING_TOLERANCE_PX) {
         lockProgrammaticScroll(PROGRAMMATIC_SCROLL_DEFAULT_MS)
         scrollContainerToGroup(currentEl, groupIndex, 'instant')
       }

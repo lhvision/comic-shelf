@@ -6,6 +6,10 @@ import { formatBytes } from '@/utils/format'
 import { clamp, sumPrecise } from '@/utils/math'
 
 export const MANGA_COVER_MAX_BUDGET = 1000
+const FALLBACK_COVER_SIZE_BYTES = 45 * 1024
+const MIN_ESTIMATED_COVER_SIZE_BYTES = 30 * 1024
+const FALLBACK_PRECACHE_SIZE_BYTES = 950 * 1024
+const INDEXED_DB_CLEAR_TIMEOUT_MS = 1500
 
 export const useOfflineStorage = createGlobalState(() => {
   const usage = ref(0)
@@ -98,7 +102,7 @@ export const useOfflineStorage = createGlobalState(() => {
 
           // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
           if (precacheKeys.length > 0 && precacheBytes === 0) {
-            precacheBytes = 950 * 1024
+            precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
           }
           coreAssetBytes.value = precacheBytes
 
@@ -139,16 +143,16 @@ export const useOfflineStorage = createGlobalState(() => {
 
             if (typeof cachesTotal === 'number' && cachesTotal > 0) {
               mangaImageBytes.value = Math.max(
-                coverCount * 30 * 1024,
+                coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
                 cachesTotal - coreAssetBytes.value,
               )
             } else if (usage.value > coreAssetBytes.value) {
               mangaImageBytes.value = Math.max(
-                coverCount * 30 * 1024,
+                coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
                 usage.value - coreAssetBytes.value,
               )
             } else {
-              mangaImageBytes.value = coverCount * 45 * 1024
+              mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
             }
           }
         }
@@ -170,7 +174,7 @@ export const useOfflineStorage = createGlobalState(() => {
     const { promise, resolve } = withResolvers<void>()
 
     // 1.5s 兜底定时器，防止 IDB 锁死阻塞整个重置流程
-    const timer = setTimeout(resolve, 1500)
+    const timer = setTimeout(resolve, INDEXED_DB_CLEAR_TIMEOUT_MS)
 
     try {
       const openReq = indexedDB.open(dbName)
@@ -272,7 +276,7 @@ export const useOfflineStorage = createGlobalState(() => {
 
       await refreshEstimate()
 
-      const freedBytes = prevBytes || prevCount * 45 * 1024
+      const freedBytes = prevBytes || prevCount * FALLBACK_COVER_SIZE_BYTES
       return { freedBytes, freedCount: prevCount }
     } finally {
       clearing.value = false

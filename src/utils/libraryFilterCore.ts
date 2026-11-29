@@ -5,6 +5,11 @@
 
 import type { LibrarySummary, ReadingStatus, SortKey } from '@/types'
 
+export const MAX_LIBRARY_FILTER_TAGS = 5
+
+const RELEVANCE_TIER = { exactMatch: 0, titleMatch: 1, authorMatch: 2, otherMatch: 3 }
+const RECENT_SORT_TIER = { newChapters: 0, lastRead: 1, other: 2, completed: 3 }
+
 export function isCompletedComic(item: LibrarySummary | null | undefined): boolean {
   if (!item) return false
   return (item.last_page ?? 0) >= item.page_count && item.page_count > 0
@@ -83,18 +88,18 @@ function getRelevanceTier(item: LibrarySummary, needle: string): number {
 
   // Tier 0: 完全匹配标题或车号
   if (title === needle || displayId === needle || sourceId === needle) {
-    return 0
+    return RELEVANCE_TIER.exactMatch
   }
   // Tier 1: 标题包含关键词
   if (title.includes(needle)) {
-    return 1
+    return RELEVANCE_TIER.titleMatch
   }
   // Tier 2: 作者包含关键词
   if (Array.isArray(item.authors) && item.authors.some((a) => a.toLowerCase().includes(needle))) {
-    return 2
+    return RELEVANCE_TIER.authorMatch
   }
   // Tier 3: 标签/原作/角色/章节标题等包含关键词
-  return 3
+  return RELEVANCE_TIER.otherMatch
 }
 
 export function filterAndSortLibrary(
@@ -107,7 +112,7 @@ export function filterAndSortLibrary(
   const activeTags = rawTags
     .map((t) => t.trim())
     .filter(Boolean)
-    .slice(0, 5)
+    .slice(0, MAX_LIBRARY_FILTER_TAGS)
   const favoritesOnly = params.favoritesOnly
   const readingStatus = params.readingStatus
   const sortBy = params.sortBy
@@ -207,19 +212,19 @@ export function filterAndSortLibrary(
           )
         default: {
           const aTier = hasNewChapters(a)
-            ? 0
+            ? RECENT_SORT_TIER.newChapters
             : a === mostRecentReadingItem
-              ? 1
+              ? RECENT_SORT_TIER.lastRead
               : isCompletedComic(a)
-                ? 3
-                : 2
+                ? RECENT_SORT_TIER.completed
+                : RECENT_SORT_TIER.other
           const bTier = hasNewChapters(b)
-            ? 0
+            ? RECENT_SORT_TIER.newChapters
             : b === mostRecentReadingItem
-              ? 1
+              ? RECENT_SORT_TIER.lastRead
               : isCompletedComic(b)
-                ? 3
-                : 2
+                ? RECENT_SORT_TIER.completed
+                : RECENT_SORT_TIER.other
           if (aTier !== bTier) {
             return aTier - bTier
           }
@@ -234,8 +239,8 @@ export function filterAndSortLibrary(
         tierMap.set(item, getRelevanceTier(item, needle))
       }
       list.sort((a, b) => {
-        const tierA = tierMap.get(a) ?? 3
-        const tierB = tierMap.get(b) ?? 3
+        const tierA = tierMap.get(a) ?? RELEVANCE_TIER.otherMatch
+        const tierB = tierMap.get(b) ?? RELEVANCE_TIER.otherMatch
         if (tierA !== tierB) {
           return tierA - tierB
         }

@@ -27,15 +27,13 @@
  * @emit copyLink - 触发复制当前筛选直达深层链接
  */
 import { computed, nextTick, useTemplateRef } from 'vue'
+import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import { useToast } from '@/composables/useToast'
 import AppIcon from '@/components/AppIcon.vue'
 import AppChip from '@/components/AppChip.vue'
 import AppPopover from '@/components/AppPopover.vue'
 import SegmentedTabs, { type TabItem } from '@/components/SegmentedTabs.vue'
 import type { ReadingStatus } from '@/types'
-
-/** 最多允许同时复合选中的标签数 */
-const MAX_SELECTED_TAGS = 5
 
 /** 抽屉/气泡展开状态双向绑定 */
 const trayExpanded = defineModel<boolean>('trayExpanded', { default: false })
@@ -122,8 +120,8 @@ function selectTag(tag: string) {
   if (isTagActive(tag)) {
     activeTags.value = activeTags.value.filter((t) => t !== tag)
   } else {
-    if (activeTags.value.length >= MAX_SELECTED_TAGS) {
-      toast(`最多支持同时筛选 ${MAX_SELECTED_TAGS} 个标签`, 'info')
+    if (activeTags.value.length >= MAX_LIBRARY_FILTER_TAGS) {
+      toast(`最多支持同时筛选 ${MAX_LIBRARY_FILTER_TAGS} 个标签`, 'info')
       return
     }
     activeTags.value = [...activeTags.value, tag]

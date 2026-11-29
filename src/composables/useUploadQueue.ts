@@ -3,6 +3,9 @@ import { api } from '@/api/client'
 import type { ComicDetail } from '@/types'
 import { calculateProgressPercent } from '@/utils/progress'
 
+const MIN_AUTO_SPLIT_MATCHED_FILES = 2
+const AUTO_SPLIT_FILE_MATCH_RATIO = 0.8
+
 export interface UploadQueueOptions {
   batchSize?: number
   onProgress?: (completed: number, total: number) => void
@@ -77,7 +80,11 @@ export function useUploadQueue() {
     const isCompositeMulti =
       !chapterId &&
       matchedChapters.size > 1 &&
-      matchedCount >= Math.max(2, Math.floor(sortedFiles.length * 0.8))
+      matchedCount >=
+        Math.max(
+          MIN_AUTO_SPLIT_MATCHED_FILES,
+          Math.floor(sortedFiles.length * AUTO_SPLIT_FILE_MATCH_RATIO),
+        )
 
     if (isCompositeMulti) {
       const sortedChapNums = Array.from(matchedChapters.keys()).sort((a, b) => a - b)

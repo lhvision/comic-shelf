@@ -10,12 +10,16 @@ import {
   AUTO_TURN_INTERVALS,
   AUTO_TURN_OPTIONS,
   FIT_OPTIONS,
+  MAX_AUTO_TURN_INTERVAL_SECONDS,
+  MIN_AUTO_TURN_INTERVAL_SECONDS,
   MODE_OPTIONS,
   useReaderSettings,
 } from '@/composables/useReaderSettings'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
+
+const DEFAULT_CUSTOM_AUTO_TURN_INTERVAL_SECONDS = 20
 
 const props = withDefaults(
   defineProps<{
@@ -89,7 +93,7 @@ function selectPreset(val: number) {
 function enableCustom() {
   if (!isCustomInterval.value) {
     if ((AUTO_TURN_INTERVALS as readonly number[]).includes(customValue.value)) {
-      customValue.value = 20
+      customValue.value = DEFAULT_CUSTOM_AUTO_TURN_INTERVAL_SECONDS
     }
     currentTargetSettings.value.autoTurnInterval = customValue.value
   }
@@ -102,17 +106,21 @@ function enableCustom() {
 function onCustomInput(event: Event) {
   const target = event.target as HTMLInputElement
   const num = parseInt(target.value, 10)
-  if (!Number.isNaN(num) && num >= 1 && num <= 300) {
+  if (
+    !Number.isNaN(num) &&
+    num >= MIN_AUTO_TURN_INTERVAL_SECONDS &&
+    num <= MAX_AUTO_TURN_INTERVAL_SECONDS
+  ) {
     currentTargetSettings.value.autoTurnInterval = num
     customValue.value = num
   }
 }
 
 function onCustomBlur() {
-  if (!customValue.value || customValue.value < 1) {
-    customValue.value = 1
-  } else if (customValue.value > 300) {
-    customValue.value = 300
+  if (!customValue.value || customValue.value < MIN_AUTO_TURN_INTERVAL_SECONDS) {
+    customValue.value = MIN_AUTO_TURN_INTERVAL_SECONDS
+  } else if (customValue.value > MAX_AUTO_TURN_INTERVAL_SECONDS) {
+    customValue.value = MAX_AUTO_TURN_INTERVAL_SECONDS
   }
   currentTargetSettings.value.autoTurnInterval = customValue.value
   if (customInputRef.value) {
@@ -307,8 +315,8 @@ function onCustomBlur() {
               ref="customInputRef"
               v-model.number="customValue"
               type="number"
-              min="1"
-              max="300"
+              :min="MIN_AUTO_TURN_INTERVAL_SECONDS"
+              :max="MAX_AUTO_TURN_INTERVAL_SECONDS"
               step="1"
               class="custom-interval-input"
               aria-label="自定义翻页间隔秒数"

@@ -17,6 +17,13 @@ import type {
   LoginResult,
 } from '@/types'
 
+export const MIN_GUEST_PIN_LENGTH = 4
+export const MAX_GUEST_PIN_LENGTH = 6
+export const MAX_GUEST_NICKNAME_LENGTH = 20
+export const GUEST_PIN_PATTERN = `[0-9]{${MIN_GUEST_PIN_LENGTH},${MAX_GUEST_PIN_LENGTH}}`
+export const MIN_DIRECT_PASS_TTL_SECONDS = 60
+export const MAX_DIRECT_PASS_TTL_SECONDS = 7 * 24 * 60 * 60
+
 /**
  * 探测后端服务健康状态及是否开启了鉴权保护
  *

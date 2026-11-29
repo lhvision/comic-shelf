@@ -3,6 +3,13 @@
  * @description 纸间全站数据大小与文本呈现格式化工具集（含本地收录成功提示文案）。
  */
 
+const SECONDS_TIMESTAMP_CUTOFF = 1e11
+const MS_PER_SECOND = 1000
+const SECONDS_PER_MINUTE = 60
+const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
+const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR
+const RELATIVE_DATE_CUTOFF_DAYS = 30
+
 /**
  * 本地收录成功提示：标题 + 车号印章；有页数时附带页数。
  * 网页上传刚建档时 `page_count` 可能仍为 0，此时不谎报页数。
@@ -49,14 +56,14 @@ export function parseDateToMs(val: string | number | null | undefined): number {
   if (!val) return 0
   if (typeof val === 'number') {
     if (!Number.isFinite(val) || val <= 0) return 0
-    return val < 1e11 ? val * 1000 : val
+    return val < SECONDS_TIMESTAMP_CUTOFF ? val * MS_PER_SECOND : val
   }
   const trimmed = val.trim()
   if (!trimmed) return 0
 
   if (/^\d+$/.test(trimmed)) {
     const num = Number.parseInt(trimmed, 10)
-    return num < 1e11 ? num * 1000 : num
+    return num < SECONDS_TIMESTAMP_CUTOFF ? num * MS_PER_SECOND : num
   }
 
   let ms = Date.parse(trimmed)
@@ -102,12 +109,12 @@ export function formatRelativeTime(val: string | number | Date | null | undefine
   const ms = val instanceof Date ? val.getTime() : parseDateToMs(val)
   if (!ms) return '从未'
   const now = Date.now()
-  const diffSec = Math.floor((now - ms) / 1000)
+  const diffSec = Math.floor((now - ms) / MS_PER_SECOND)
 
-  if (diffSec < 60) return '刚刚'
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`
-  const days = Math.floor(diffSec / 86400)
-  if (days < 30) return `${days} 天前`
+  if (diffSec < SECONDS_PER_MINUTE) return '刚刚'
+  if (diffSec < SECONDS_PER_HOUR) return `${Math.floor(diffSec / SECONDS_PER_MINUTE)} 分钟前`
+  if (diffSec < SECONDS_PER_DAY) return `${Math.floor(diffSec / SECONDS_PER_HOUR)} 小时前`
+  const days = Math.floor(diffSec / SECONDS_PER_DAY)
+  if (days < RELATIVE_DATE_CUTOFF_DAYS) return `${days} 天前`
   return formatDateTime(ms).slice(0, 10)
 }

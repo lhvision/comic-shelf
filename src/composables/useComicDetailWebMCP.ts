@@ -14,8 +14,11 @@ import { ref, type Ref } from 'vue'
 import { useWebMCP } from '@vueuse/core'
 import type { Router } from 'vue-router'
 import { api } from '@/api/client'
+import { MAX_DIRECT_PASS_TTL_SECONDS, MIN_DIRECT_PASS_TTL_SECONDS } from '@/api/modules/auth'
 import { useAuth } from '@/composables/useAuth'
 import type { Chapter, ComicDetail } from '@/types'
+
+const DEFAULT_WEBMCP_DIRECT_PASS_TTL_SECONDS = 2 * 60 * 60
 
 /**
  * `useComicDetailWebMCP` 依赖项契约
@@ -325,8 +328,7 @@ export function useComicDetailWebMCP(
             },
             ttl_seconds: {
               type: 'number',
-              description:
-                '通行证有效时长（秒），默认 7200 秒（2小时），取值范围 60 ~ 604800 秒（7天）',
+              description: `通行证有效时长（秒），默认 ${DEFAULT_WEBMCP_DIRECT_PASS_TTL_SECONDS} 秒（2小时），取值范围 ${MIN_DIRECT_PASS_TTL_SECONDS} ~ ${MAX_DIRECT_PASS_TTL_SECONDS} 秒（7天）`,
             },
           },
         },
@@ -347,8 +349,11 @@ export function useComicDetailWebMCP(
 
           const validTtl =
             typeof ttl_seconds === 'number' && ttl_seconds > 0
-              ? Math.min(Math.max(Math.floor(ttl_seconds), 60), 604800)
-              : 7200
+              ? Math.min(
+                  Math.max(Math.floor(ttl_seconds), MIN_DIRECT_PASS_TTL_SECONDS),
+                  MAX_DIRECT_PASS_TTL_SECONDS,
+                )
+              : DEFAULT_WEBMCP_DIRECT_PASS_TTL_SECONDS
 
           const res = await api.createDirectPass({
             source: source.value,

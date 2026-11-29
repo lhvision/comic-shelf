@@ -13,6 +13,7 @@
 import { computed, nextTick, ref, watch, type ComputedRef, type Ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import type { Router } from 'vue-router'
+import { MIN_DIALOGUE_QUERY_LENGTH } from '@/api/modules/search'
 import {
   useSearchCommands,
   AVAILABLE_COMMANDS,
@@ -466,7 +467,7 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
             e.preventDefault()
             navigateToResult(targetItem, router)
           }
-        } else if (dialogueQuery.value.trim().length >= 2) {
+        } else if (dialogueQuery.value.trim().length >= MIN_DIALOGUE_QUERY_LENGTH) {
           e.preventDefault()
           void executeDialogueSearch()
         }

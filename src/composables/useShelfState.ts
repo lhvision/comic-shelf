@@ -11,9 +11,11 @@
 
 import { computed, ref, watch } from 'vue'
 import { createGlobalState, StorageSerializers, useLocalStorage } from '@vueuse/core'
+import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import type { SortKey } from '@/composables/useLibraryFilter'
 import type { ReadingStatus } from '@/types'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
+import { ALL_LIBRARY_SOURCES } from '@/utils/source'
 
 export const DEFAULT_SHELF_BATCH = 12
 export const SHELF_PREFERENCES_KEY = 'comic-shelf:shelf-preferences:v1'
@@ -61,7 +63,7 @@ export const useShelfState = createGlobalState(() => {
   /** 标签筛选条中的「更多标签」抽屉是否处于展开状态 */
   const tagTrayExpanded = ref(false)
   /** 持久化记录的漫画源分区（供冷启动恢复） */
-  const persistedSource = ref<string>(initialPrefs.source || '')
+  const persistedSource = ref<string>(initialPrefs.source || ALL_LIBRARY_SOURCES)
 
   // 监听持久化偏好并在用户操作后自动更新落盘
   watch(
@@ -114,7 +116,7 @@ export const useShelfState = createGlobalState(() => {
     readingStatus.value = 'all'
     sortBy.value = 'recent'
     tagTrayExpanded.value = false
-    persistedSource.value = ''
+    persistedSource.value = ALL_LIBRARY_SOURCES
   }
 
   /** 显式全新导航时的全量归零重置 */
@@ -141,13 +143,13 @@ export const useShelfState = createGlobalState(() => {
         .map((t) => t.trim())
         .filter(Boolean)
       if (parsed.length > 0) {
-        activeTags.value = parsed.slice(0, 5)
+        activeTags.value = parsed.slice(0, MAX_LIBRARY_FILTER_TAGS)
         hydrated = true
       }
     } else if (Array.isArray(rawTags)) {
       const parsed = rawTags.map((t) => String(t).trim()).filter(Boolean)
       if (parsed.length > 0) {
-        activeTags.value = parsed.slice(0, 5)
+        activeTags.value = parsed.slice(0, MAX_LIBRARY_FILTER_TAGS)
         hydrated = true
       }
     }

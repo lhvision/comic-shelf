@@ -17,6 +17,7 @@ import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { api } from '@/api/client'
+import { MAX_DIRECT_PASS_TTL_SECONDS } from '@/api/modules/auth'
 import { useToast } from '@/composables/useToast'
 import type { DirectPassResponse } from '@/types'
 
@@ -46,15 +47,22 @@ interface DurationOption {
   recommended?: boolean
 }
 
+const RECOMMENDED_DIRECT_PASS_TTL_SECONDS = 24 * 60 * 60
+
 const DURATION_OPTIONS: DurationOption[] = [
   { seconds: 7200, label: '2 小时', desc: '临时速览' },
-  { seconds: 86400, label: '24 小时', desc: '1 天 · 推荐', recommended: true },
+  {
+    seconds: RECOMMENDED_DIRECT_PASS_TTL_SECONDS,
+    label: '24 小时',
+    desc: '1 天 · 推荐',
+    recommended: true,
+  },
   { seconds: 259200, label: '3 天', desc: '数日畅读' },
-  { seconds: 604800, label: '7 天', desc: '长效借阅' },
+  { seconds: MAX_DIRECT_PASS_TTL_SECONDS, label: '7 天', desc: '长效借阅' },
 ]
 
 const startPage = ref(props.lastRead && props.lastRead > 1 ? props.lastRead : 1)
-const selectedTtl = ref(86400) // 默认推荐 24 小时（1天）
+const selectedTtl = ref(RECOMMENDED_DIRECT_PASS_TTL_SECONDS)
 const generating = ref(false)
 const generatedPass = ref<DirectPassResponse | null>(null)
 
@@ -67,7 +75,7 @@ watch(
   (isOpen) => {
     if (isOpen) {
       startPage.value = props.lastRead && props.lastRead > 1 ? props.lastRead : 1
-      selectedTtl.value = 86400
+      selectedTtl.value = RECOMMENDED_DIRECT_PASS_TTL_SECONDS
       generatedPass.value = null
     }
   },

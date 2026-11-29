@@ -13,6 +13,8 @@
 
 import { round } from '@/utils/math'
 
+const MAX_INCOMPLETE_PROGRESS_PERCENT = 99
+
 /**
  * 依据「当前完成量」与「总配额量」计算确定性进度百分比（0~100）。
  *
@@ -24,7 +26,7 @@ export function calculateProgressPercent(current: number, total: number): number
   if (typeof total !== 'number' || Number.isNaN(total) || total <= 0) return 0
   if (typeof current !== 'number' || Number.isNaN(current) || current <= 0) return 0
   if (current >= total) return 100
-  return Math.min(99, Math.floor((current / total) * 100))
+  return Math.min(MAX_INCOMPLETE_PROGRESS_PERCENT, Math.floor((current / total) * 100))
 }
 
 /**
@@ -36,7 +38,7 @@ export function calculateProgressPercent(current: number, total: number): number
 export function calculateFloatPercent(progress: number): number {
   if (typeof progress !== 'number' || Number.isNaN(progress) || progress <= 0) return 0
   if (progress >= 1) return 100
-  return Math.min(99, Math.floor(progress * 100))
+  return Math.min(MAX_INCOMPLETE_PROGRESS_PERCENT, Math.floor(progress * 100))
 }
 
 /**

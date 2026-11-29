@@ -11,6 +11,9 @@ import {
 } from 'vue'
 import { onClickOutside, useEventListener, useTimeoutFn } from '@vueuse/core'
 
+const HOVER_OPEN_DELAY_MS = 120
+const HOVER_CLOSE_DELAY_MS = 150
+
 /**
  * 现代通用弹出层组件（AppPopover）。
  * - 结合 HTML Popover API (popover="auto") 与 CSS Anchor Positioning
@@ -128,12 +131,16 @@ function updateActualSide() {
   }
 }
 
-const { start: scheduleOpen, stop: cancelOpen } = useTimeoutFn(openPopover, 120, {
+const { start: scheduleOpen, stop: cancelOpen } = useTimeoutFn(openPopover, HOVER_OPEN_DELAY_MS, {
   immediate: false,
 })
-const { start: scheduleClose, stop: cancelClose } = useTimeoutFn(closePopover, 150, {
-  immediate: false,
-})
+const { start: scheduleClose, stop: cancelClose } = useTimeoutFn(
+  closePopover,
+  HOVER_CLOSE_DELAY_MS,
+  {
+    immediate: false,
+  },
+)
 
 function syncDomPopover(isOpen: boolean) {
   if (isOpen) {

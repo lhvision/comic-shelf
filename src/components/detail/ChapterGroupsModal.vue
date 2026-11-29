@@ -18,6 +18,8 @@ import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import type { ComicGroupSummary } from '@/types'
 
+const MAIN_CHAPTER_GROUP_KEY = 'default'
+
 const props = defineProps<{
   open: boolean
   source: string
@@ -72,7 +74,7 @@ function getGroupName(key: string): string {
 }
 
 function toggleGroup(key: string) {
-  if (key === 'default') {
+  if (key === MAIN_CHAPTER_GROUP_KEY) {
     // 默认主连载组不可取消
     return
   }
@@ -99,10 +101,10 @@ async function handleSave() {
     // 确保 default 分组始终在所选列表中（若可用分组包含 default）
     const finalSelected = [...selected.value]
     if (
-      props.availableGroups.some((g) => g.key === 'default') &&
-      !finalSelected.includes('default')
+      props.availableGroups.some((g) => g.key === MAIN_CHAPTER_GROUP_KEY) &&
+      !finalSelected.includes(MAIN_CHAPTER_GROUP_KEY)
     ) {
-      finalSelected.unshift('default')
+      finalSelected.unshift(MAIN_CHAPTER_GROUP_KEY)
     }
 
     await api.updateComicGroups(props.source, props.sourceId, finalSelected)
@@ -138,7 +140,7 @@ async function handleSave() {
           :key="g.key"
           class="group-item"
           :class="{
-            'is-default': g.key === 'default',
+            'is-default': g.key === MAIN_CHAPTER_GROUP_KEY,
             'is-checked': selected.includes(g.key),
           }"
           @click="toggleGroup(g.key)"
@@ -148,7 +150,10 @@ async function handleSave() {
               type="checkbox"
               class="group-checkbox"
               :checked="selected.includes(g.key)"
-              :disabled="g.key === 'default' || (selected.length === 1 && selected.includes(g.key))"
+              :disabled="
+                g.key === MAIN_CHAPTER_GROUP_KEY ||
+                (selected.length === 1 && selected.includes(g.key))
+              "
               @change="toggleGroup(g.key)"
             />
           </label>
@@ -156,7 +161,7 @@ async function handleSave() {
           <div class="group-info">
             <div class="group-title-row">
               <span class="group-name">{{ g.name }}</span>
-              <span v-if="g.key === 'default'" class="group-badge main-badge">
+              <span v-if="g.key === MAIN_CHAPTER_GROUP_KEY" class="group-badge main-badge">
                 <AppIcon name="lock" class="badge-icon" />
                 正文连载（主分组）
               </span>

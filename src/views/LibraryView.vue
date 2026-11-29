@@ -37,6 +37,7 @@ import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useReadingSession } from '@/composables/useReadingSession'
 import { isComicSource } from '@/utils/is'
+import { ALL_LIBRARY_SOURCES } from '@/utils/source'
 import { api, DEFAULT_PROVIDERS } from '@/api/client'
 import type { ComicSource, ProviderInfo } from '@/types'
 
@@ -81,7 +82,7 @@ const { activeUnfoldCount, archiveOpen, archiveUnfoldCount, unifiedUnfoldCount, 
   shelf
 
 const activeSource = computed(() =>
-  typeof route.query.source === 'string' ? route.query.source : '',
+  typeof route.query.source === 'string' ? route.query.source : ALL_LIBRARY_SOURCES,
 )
 const activeComicSource = computed<ComicSource | undefined>(() =>
   isComicSource(activeSource.value) ? activeSource.value : undefined,

@@ -38,6 +38,8 @@ export const HEALED_KEY = 'comic-shelf:baseline-healed:v1'
 /** 单本作品偏好最大持久化缓存条目（防止 localStorage 无界膨胀） */
 export const MAX_OVERRIDES = 100
 export const AUTO_TURN_INTERVALS = [5, 10, 15, 30] as const
+export const MIN_AUTO_TURN_INTERVAL_SECONDS = 1
+export const MAX_AUTO_TURN_INTERVAL_SECONDS = 300
 export const DEFAULT_SETTINGS: Readonly<ReaderSettings> = {
   mode: 'vertical-continuous',
   fit: 'height',
@@ -77,7 +79,9 @@ export function clampSettings(
 ): ReaderSettings {
   const rawInterval = value.autoTurnInterval
   const autoTurnInterval =
-    isFiniteNumber(rawInterval) && rawInterval >= 1 && rawInterval <= 300
+    isFiniteNumber(rawInterval) &&
+    rawInterval >= MIN_AUTO_TURN_INTERVAL_SECONDS &&
+    rawInterval <= MAX_AUTO_TURN_INTERVAL_SECONDS
       ? Math.round(rawInterval)
       : DEFAULT_SETTINGS.autoTurnInterval
 

@@ -16,7 +16,14 @@ import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { useWebMCP } from '@vueuse/core'
 import { useAuth } from '@/composables/useAuth'
 import { serializeBubbleBox } from '@/composables/useReaderBubble'
-import type { FitMode, ReaderMode, ReaderSettings } from '@/composables/useReaderSettings'
+import {
+  MIN_AUTO_TURN_INTERVAL_SECONDS,
+  type FitMode,
+  type ReaderMode,
+  type ReaderSettings,
+} from '@/composables/useReaderSettings'
+
+const MAX_PAGE_TURN_STEPS = 50
 
 /**
  * `useReaderWebMCP` 依赖项契约
@@ -145,7 +152,7 @@ export function useReaderWebMCP(options: UseReaderWebMCPOptions): UseReaderWebMC
         direction?: string
         count?: number
       }
-      const steps = Math.max(1, Math.min(50, Math.round(Number(count) || 1)))
+      const steps = Math.max(1, Math.min(MAX_PAGE_TURN_STEPS, Math.round(Number(count) || 1)))
 
       if (dir === 'next') {
         for (let i = 0; i < steps; i++) {
@@ -299,7 +306,7 @@ export function useReaderWebMCP(options: UseReaderWebMCPOptions): UseReaderWebMC
     },
     async execute(args) {
       const { enable, interval } = (args ?? {}) as { enable?: boolean; interval?: number }
-      if (typeof interval === 'number' && interval >= 1) {
+      if (typeof interval === 'number' && interval >= MIN_AUTO_TURN_INTERVAL_SECONDS) {
         settings.autoTurnInterval = Math.round(interval)
       }
       if (typeof enable === 'boolean') {

@@ -7,6 +7,9 @@ import { prefersReducedMotion } from '@/utils/is'
 import { useShelfState } from '@/composables/useShelfState'
 import { useAuth } from '@/composables/useAuth'
 
+const VIEW_TRANSITION_GUARD_TIMEOUT_MS = 350
+const COVER_TRANSITION_CLEANUP_DELAY_MS = 400
+
 let hasPreScrolled = false
 let isPopStateNavigation = false
 
@@ -144,7 +147,7 @@ router.beforeResolve(async (to, from) => {
 
   // 严格超时保护（Zero-Deadlock Guard）：
   // 在 WebKit / iPadOS 等环境下，当视图快照阻塞或过渡被抢占时，350ms 严格超时放行路由，彻底杜绝路由卡死
-  const timeoutId = setTimeout(safeResolve, 350)
+  const timeoutId = setTimeout(safeResolve, VIEW_TRANSITION_GUARD_TIMEOUT_MS)
 
   let updateExecuted = false
   const performUpdate = async () => {
@@ -211,7 +214,7 @@ router.afterEach((to) => {
   // 在单次过渡完成后清理共享封面标记
   setTimeout(() => {
     clearActiveCover()
-  }, 400)
+  }, COVER_TRANSITION_CLEANUP_DELAY_MS)
 })
 
 router.onError(() => {

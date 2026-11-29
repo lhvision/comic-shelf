@@ -15,6 +15,7 @@ import { ref } from 'vue'
 import { useWebMCP } from '@vueuse/core'
 import type { Router } from 'vue-router'
 import { api } from '@/api/client'
+import { MIN_DIALOGUE_QUERY_LENGTH } from '@/api/modules/search'
 import { useAuth } from '@/composables/useAuth'
 import {
   MAX_HIGHLIGHT_BOXES,
@@ -56,6 +57,7 @@ export type UseShelfWebMCPReturn = WebMCPComposableReturn<
 >
 
 const DEFAULT_THROTTLE_DELAY_MS = 5000
+const MAX_BATCH_IMPORT_ITEMS = 50
 
 /**
  * 在书架视图生命周期内注册 WebMCP 淘书、检索与直达全功能工具集
@@ -182,7 +184,7 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
       properties: {
         query: {
           type: 'string',
-          description: '要检索的台词或对白关键词（至少 2 个字符）',
+          description: `要检索的台词或对白关键词（至少 ${MIN_DIALOGUE_QUERY_LENGTH} 个字符）`,
         },
         source: {
           type: 'string',
@@ -206,8 +208,8 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
         limit?: number
       }
       const trimmed = (query ?? '').trim()
-      if (trimmed.length < 2) {
-        throw new Error('台词搜索关键词至少需要 2 个字符。')
+      if (trimmed.length < MIN_DIALOGUE_QUERY_LENGTH) {
+        throw new Error(`台词搜索关键词至少需要 ${MIN_DIALOGUE_QUERY_LENGTH} 个字符。`)
       }
 
       const response = await api.searchDialogue(trimmed, source, limit)
@@ -824,9 +826,9 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
             if (items.length === 0) {
               throw new Error('未提供有效的漫画车号或作品标识列表（items 不能为空）。')
             }
-            if (items.length > 50) {
+            if (items.length > MAX_BATCH_IMPORT_ITEMS) {
               throw new Error(
-                `单次批量收录上限为 50 本（当前提交 ${items.length} 本），请分批提交以避免图源风控。`,
+                `单次批量收录上限为 ${MAX_BATCH_IMPORT_ITEMS} 本（当前提交 ${items.length} 本），请分批提交以避免图源风控。`,
               )
             }
 

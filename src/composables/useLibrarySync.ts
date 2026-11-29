@@ -11,10 +11,14 @@
 
 import { watch, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
+import { DEFAULT_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { useLibraryStore } from '@/stores/library'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import type { ReadingStatus, ImageSearchResultItem } from '@/types'
 import type { SortKey, SearchScope } from '@/composables/useLibraryFilter'
+import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
+
+const MAX_RESTORED_LIBRARY_ITEMS = 120
 
 export interface UseLibrarySyncOptions {
   /** 外部激活的数据源 Ref */
@@ -56,7 +60,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     readingStatus,
     sortBy,
     imageSearchResults,
-    pageSize = 24,
+    pageSize = DEFAULT_LIBRARY_PAGE_SIZE,
     debounceMs = 250,
   } = options
 
@@ -69,13 +73,13 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     const effectivePageSize = hasImageSearch
       ? Math.max(pageSize, imageSearchResults!.value!.length)
       : keepLoadedCount && store.items.length > pageSize
-        ? Math.min(120, store.items.length)
+        ? Math.min(MAX_RESTORED_LIBRARY_ITEMS, store.items.length)
         : pageSize
 
     const tagsParam = activeTags.value
       .map((t) => t.trim())
       .filter(Boolean)
-      .slice(0, 5)
+      .slice(0, MAX_LIBRARY_FILTER_TAGS)
       .join(',')
     await store.loadItems(false, false, {
       source: activeSource.value || undefined,

@@ -16,6 +16,10 @@ import AppButton from '@/components/AppButton.vue'
 import GuestSuccessVoucher from './GuestSuccessVoucher.vue'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import type { GuestPass } from '@/types'
+import { MAX_GUEST_DEVICE_SLOTS, MIN_GUEST_DEVICE_SLOTS } from './guestUtils'
+
+const DEFAULT_GUEST_PASS_DAYS = 30
+const DEFAULT_GUEST_DEVICE_SLOTS = 2
 
 const props = defineProps<{
   /** 刚印发成功的通行证（有值时展示凭证卡，为 null 时展示输入表单） */
@@ -36,9 +40,9 @@ const { createPass } = useGuestPasses()
 /** 访客姓名/代号输入值 */
 const newUsername = ref('')
 /** 选中的有效期天数 */
-const selectedDays = ref<number | null>(30)
+const selectedDays = ref<number | null>(DEFAULT_GUEST_PASS_DAYS)
 /** 选中的设备席位上限 */
-const selectedMaxDevices = ref(2)
+const selectedMaxDevices = ref(DEFAULT_GUEST_DEVICE_SLOTS)
 /** 是否正在创建中 */
 const creating = ref(false)
 /** 输入框 DOM Ref */
@@ -53,11 +57,11 @@ const dayOptions: { label: string; value: number | null }[] = [
 ]
 
 const deviceOptions: { label: string; value: number }[] = [
-  { label: '1 台 · 独占', value: 1 },
+  { label: `${MIN_GUEST_DEVICE_SLOTS} 台 · 独占`, value: MIN_GUEST_DEVICE_SLOTS },
   { label: '2 台 · 手机+电脑', value: 2 },
   { label: '3 台 · 全家桶', value: 3 },
   { label: '4 台', value: 4 },
-  { label: '5 台', value: 5 },
+  { label: `${MAX_GUEST_DEVICE_SLOTS} 台`, value: MAX_GUEST_DEVICE_SLOTS },
 ]
 
 async function handleCreate() {
@@ -80,7 +84,7 @@ async function handleCreate() {
 
 function handleResetIssue() {
   newUsername.value = ''
-  selectedMaxDevices.value = 2
+  selectedMaxDevices.value = DEFAULT_GUEST_DEVICE_SLOTS
   emit('resetIssue')
   void nextTick(() => {
     inputRef.value?.focus()

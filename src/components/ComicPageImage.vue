@@ -6,6 +6,8 @@ import ReaderLoadingState from '@/components/reader/ReaderLoadingState.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
+const BASE_RETRY_DELAY_MS = 1200
+
 const props = withDefaults(
   defineProps<{
     src: string
@@ -22,7 +24,7 @@ const failed = ref(false)
 const retryKey = ref(0)
 const autoRetryCount = ref(0)
 const maxAutoRetries = 3
-const retryDelay = ref(1200)
+const retryDelay = ref(BASE_RETRY_DELAY_MS)
 const naturalRatio = ref<string | null>(null)
 
 const { isOnline } = useOfflineSync()
@@ -97,7 +99,7 @@ function handleError() {
   if (autoRetryCount.value < maxAutoRetries) {
     autoRetryCount.value += 1
     // 递增退避延迟：1.2s、2.4s、3.6s（留足后端令牌桶以 3/s 速率回充配额的时间）
-    retryDelay.value = autoRetryCount.value * 1200
+    retryDelay.value = autoRetryCount.value * BASE_RETRY_DELAY_MS
     loading.value = true
     failed.value = false
     startAutoRetry()
