@@ -457,7 +457,6 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
               <ComicPageImage
                 :src="pageSrc"
                 :alt="`第 ${currentLocalPage} 页`"
-                eager
                 priority="high"
                 :width="pageRecords?.get(currentPage)?.w"
                 :height="pageRecords?.get(currentPage)?.h"

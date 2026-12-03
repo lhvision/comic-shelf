@@ -23,7 +23,6 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useDebounceFn, useTimeoutFn } from '@vueuse/core'
 import { pageThumbUrl } from '@/api/client'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
-import { useComicRatioPool } from '@/composables/useComicRatioPool'
 import type { Chapter } from '@/types'
 import type { ReaderMode } from '@/composables/useReaderSettings'
 import AppIcon from '@/components/AppIcon.vue'
@@ -84,10 +83,7 @@ const comicKey = computed(() => `${props.source}/${props.sourceId}`)
 const railEl = useTemplateRef<HTMLElement>('railEl')
 const containerEl = useTemplateRef<HTMLElement>('containerEl')
 
-// 1. 漫画会话级宽高比池
-const { getPageRatio, setPageRatio } = useComicRatioPool(comicKey)
-
-// 2. 章节切片与作用域自适应
+// 1. 章节切片与作用域自适应
 const currentChapter = computed<Chapter | null>(() => {
   if (!props.chapters || props.chapters.length === 0 || !props.currentChapterId) {
     return null
@@ -123,10 +119,16 @@ const scopedGroups = computed<OrderedGroup[]>(() => {
 })
 
 const scopedCurrentGroupIndex = computed<number>(() => {
-  const curGroup = props.orderedGroups.find((g) => g.index === props.currentGroupIndex)
-  if (!curGroup) return 0
-  const idx = scopedGroups.value.findIndex((g) => g.index === curGroup.index)
-  return idx >= 0 ? idx : 0
+  const groups = scopedGroups.value
+  if (groups.length === 0) return 0
+  const idx = groups.findIndex((g) => g.index === props.currentGroupIndex)
+  if (idx >= 0) return idx
+  if (props.currentGroupIndex >= props.orderedGroups.length) {
+    // 位于卷末结尾卡片（End Card）时，锚定至最后一屏阅读组的视觉位置：
+    // LTR 升序数组位于末尾，RTL 倒序数组位于索引 0
+    return groups[0]!.index > groups[groups.length - 1]!.index ? 0 : groups.length - 1
+  }
+  return 0
 })
 
 /** 用户拖拽/滚轮漫游胶片轨后的视口中心组索引（scrollend 更新，切页或重开抽屉时重置回当前页） */
@@ -142,8 +144,8 @@ watch(
   },
 )
 
-// 3. 胶片轨注水视窗：默认锚定当前阅读页，漫游至远端缩略图时随 scrollend 视口中心平滑迁移注水窗
-const { isGroupHydrated, getPageStyle } = useReaderHydration({
+// 2. 胶片轨注水视窗与宽高比共享池：默认锚定当前阅读页，漫游至远端缩略图时随 scrollend 视口中心平滑迁移注水窗
+const { isGroupHydrated, getPageStyle, getPageRatio, onPageImageReady } = useReaderHydration({
   orderedGroups: scopedGroups,
   currentGroupIndex: hydrationAnchorIndex,
   comicKey,
@@ -417,7 +419,7 @@ function handleTileClick(group: OrderedGroup, page: number) {
 function handleThumbLoad(page: number, e: Event) {
   const img = e.target as HTMLImageElement
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    setPageRatio(page, `${img.naturalWidth} / ${img.naturalHeight}`)
+    onPageImageReady(page, `${img.naturalWidth} / ${img.naturalHeight}`)
   }
 }
 </script>
@@ -448,7 +450,7 @@ function handleThumbLoad(page: number, e: Event) {
         :ratio="getPageRatio(hoverState.page)"
         :to-local-page="toLocalPage"
         :group-tip="hoverState.groupTip"
-        @image-ready="(page, ratio) => setPageRatio(page, ratio)"
+        @image-ready="(page, ratio) => onPageImageReady(page, ratio)"
       />
 
       <!-- 顶栏元信息与控制 -->

@@ -142,16 +142,12 @@ function getPageSrc(page: number): string {
 }
 
 function getFrameStyle(page: number): CSSProperties | undefined {
-  // 仅向下传递 --quiescent-ratio CSS 变量供静默占位 (.quiescent-paper) 与加载态 (.comic-page-image[data-state='loading']) 继承，
+  // 仅向下传递 --quiescent-ratio CSS 变量供静默占位 (.quiescent-paper) 与加载/错误态 (.comic-page-image) 继承，
   // 绝不在 .page-frame 上写死 aspect-ratio，既保证异构比例加载后自由撑开，又实现批量解码零父级 VDOM 重算
   const rec = props.pageRecords?.get(page)
   const ratio =
     rec?.w && rec?.h && rec.w > 0 && rec.h > 0 ? `${rec.w} / ${rec.h}` : getPageRatio(page)
   return ratio ? ({ '--quiescent-ratio': ratio } as CSSProperties) : undefined
-}
-
-function isPageEager(groupIndex: number): boolean {
-  return groupIndex === activeGroupIndex.value || groupIndex === activeGroupIndex.value + 1
 }
 
 function getPagePriority(
@@ -249,7 +245,6 @@ defineExpose({
             v-if="isGroupHydrated(group.index)"
             :src="getPageSrc(page)"
             :alt="`第 ${toLocalPage(page)} 页`"
-            :eager="isPageEager(group.index)"
             :priority="getPagePriority(group.index, pageIdx)"
             :width="pageRecords?.get(page)?.w"
             :height="pageRecords?.get(page)?.h"
@@ -373,6 +368,11 @@ defineExpose({
   content-visibility: auto;
   contain-intrinsic-block-size: auto 100dvh;
   contain-intrinsic-inline-size: auto 100vw;
+}
+
+/* 竖向连续模式（含无缝与非无缝）：严禁 content-visibility: auto / 100dvh（PITFALLS #111）与 contain: paint（PITFALLS #7），统一仅隔离 layout style */
+.reader-scroll[data-mode='vertical-continuous'] .reader-spread {
+  contain: layout style;
 }
 
 /* ------------------------------ 页面与图片 ------------------------------ */

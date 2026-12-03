@@ -285,8 +285,8 @@ function combineSignals(
 **Baseline**：2020 · 全主流浏览器通用  
 **本项目落地位置**：
 
-- `src/components/ComicPageImage.vue`（单页加载完成后先 `img.decode().catch(() => {})`，配合单调递增代次号拦截切页/重试竞态后再切换 `data-state="ready"`，消除首帧白闪与解码卡顿）
-- `src/composables/useReaderNavigation.ts`（`preloadAround` 有界 LRU 后台预解码池：桌面端上限 8 张、移动端/高 DPR 上限 4 张，`fetchPriority = 'low'`，最大并发 2 个 `img.decode()`，随翻屏与 `scrollend` 触发，切书与卸载时清空）
+- `src/components/ComicPageImage.vue`（`onLoad` 入口即中止自动重试定时器并先 `img.decode().catch(() => {})`，配合单调递增代次号拦截切页/重试竞态后再切换 `data-state="ready"`，`watch(() => props.src)` 以 `nextTick(checkReadyState)` 承接内存缓存同步命中，消除首帧白闪与解码卡顿）
+- `src/composables/useReaderNavigation.ts`（`preloadAround` URL 键控有界 LRU 后台预解码池：桌面端上限 8 张、移动端/高 DPR 上限 4 张，`fetchPriority = 'low'`；下载与解码解耦，待 `load`/`complete` 就绪后再竞争最多 2 个 `img.decode()` 槽位，避免慢速远端拉取阻塞解码；LRU 淘汰、切话 `scopeId`、切书、版本变更与卸载时立即清 handler 并置空 `img.src = ''` 释放位图与中止在途请求）
 
 #### 核心痛点与优化
 
@@ -304,10 +304,12 @@ if (img && typeof img.decode === 'function') {
     .then(() => finalizeReady(gen))
 }
 
-// 2. useReaderNavigation.ts：有界 LRU 预解码池（fetchPriority='low'，并发 ≤2）
+// 2. useReaderNavigation.ts：下载与解码解耦的有界 LRU 预解码池（fetchPriority='low'，并发 ≤2）
 image.decoding = 'async'
 image.fetchPriority = 'low'
+image.onload = queueDecode // 网络就绪后再进入 decodeQueue 竞争并发槽
 image.src = pageFileUrl(source, sourceId, targetPage, { ext: rec?.ext, v: cacheVersion })
+if (image.complete && image.naturalWidth > 0) queueDecode()
 ```
 
 ---

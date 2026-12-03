@@ -14,7 +14,7 @@
 
 import { computed, ref, watch, type CSSProperties, type Ref } from 'vue'
 
-export interface ComicRatioPoolEntry {
+interface ComicRatioPoolEntry {
   pageRatios: Map<number, string>
   defaultRatio: Ref<string | null>
 }
@@ -38,7 +38,7 @@ function touchPoolEntry(key: string): void {
  * 获取或创建指定漫画的宽高比池单例条目（维护 LRU 淘汰顺序）
  * @param key 漫画唯一标识（如 "source/source_id"）
  */
-export function getOrCreatePoolEntry(key: string): ComicRatioPoolEntry {
+function getOrCreatePoolEntry(key: string): ComicRatioPoolEntry {
   let entry = pool.get(key)
   if (entry) {
     // 命中缓存：重置位置刷新至 Map 末尾以维持真实 LRU 淘汰顺序
@@ -62,14 +62,6 @@ export function getOrCreatePoolEntry(key: string): ComicRatioPoolEntry {
 }
 
 /**
- * 清空指定漫画的宽高比池
- * @param key 漫画唯一标识
- */
-export function clearPoolEntry(key: string): void {
-  pool.delete(key)
-}
-
-/**
  * 跨组件共享的漫画宽高比池 Composable
  * @param comicKey 漫画唯一业务键（Ref）
  * @returns 宽高比池操作方法与响应式状态
@@ -84,18 +76,13 @@ export function useComicRatioPool(comicKey: Ref<string>) {
     { immediate: true },
   )
 
-  const defaultComicRatio = computed<string | null>({
-    get: () => {
-      const entry = pool.get(comicKey.value)
-      if (!entry) {
-        void poolVersion.value
-        return null
-      }
-      return entry.defaultRatio.value
-    },
-    set: (v) => {
-      getOrCreatePoolEntry(comicKey.value).defaultRatio.value = v
-    },
+  const defaultComicRatio = computed<string | null>(() => {
+    const entry = pool.get(comicKey.value)
+    if (!entry) {
+      void poolVersion.value
+      return null
+    }
+    return entry.defaultRatio.value
   })
 
   /**

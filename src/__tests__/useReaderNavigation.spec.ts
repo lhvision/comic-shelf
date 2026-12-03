@@ -1047,10 +1047,18 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     class DecodeMockImage {
       decoding = ''
       fetchPriority = ''
+      complete = false
+      naturalWidth = 0
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
       private _src = ''
       set src(val: string) {
         this._src = val
+        if (!val) return
         instances.push({ src: val, fetchPriority: this.fetchPriority, decoding: this.decoding })
+        this.complete = true
+        this.naturalWidth = 800
+        this.onload?.()
       }
       get src() {
         return this._src
@@ -1113,6 +1121,166 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       void nav.preloadAround(3)
       vi.advanceTimersByTime(200)
       expect(instances.some((i) => i.src.endsWith('/pages/5/file.webp'))).toBe(true)
+    } finally {
+      globalThis.Image = OriginalImage
+    }
+  })
+
+  it('removes stale scrollend listener from a 0px smooth scroll before a later instant jump (PITFALLS #158)', () => {
+    const hadOnScrollEnd = 'onscrollend' in window
+    if (!hadOnScrollEnd) {
+      Object.defineProperty(window, 'onscrollend', {
+        value: null,
+        writable: true,
+        configurable: true,
+      })
+    }
+
+    try {
+      const nav = createNavigation()
+
+      // Smooth scroll with 0px delta: registers { once: true } scrollend, which never fires
+      nav.scrollToGroup(0, 'smooth')
+      expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+      // Later non-chapter instant jump (isSwitchingChapter & isChapterSettling are both false)
+      nav.scrollToGroup(2, 'instant')
+      expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+      // Browser fires scrollend for the instant jump -> must NOT prematurely unlock!
+      mockContainer.dispatchEvent(new Event('scrollend'))
+      expect(nav.isProgrammaticScrolling.value).toBe(true)
+    } finally {
+      if (!hadOnScrollEnd) {
+        delete (window as unknown as Record<string, unknown>).onscrollend
+      }
+    }
+  })
+
+  it('reports progressValue = 1 for zero-scroll 1-page chapters in both RTL and LTR', () => {
+    settings.mode = 'horizontal'
+    settings.direction = 'rtl'
+    Object.defineProperty(mockContainer, 'scrollWidth', { value: 800, configurable: true })
+    Object.defineProperty(mockContainer, 'clientWidth', { value: 800, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollLeft', { value: 0, configurable: true })
+
+    const nav = createNavigation()
+    nav.onScrollEnd()
+    expect(nav.progressValue.value).toBe(1)
+
+    settings.direction = 'ltr'
+    nav.onScrollEnd()
+    expect(nav.progressValue.value).toBe(1)
+
+    // Multi-page RTL still inverts properly when max > 0
+    settings.direction = 'rtl'
+    Object.defineProperty(mockContainer, 'scrollWidth', { value: 1600, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollLeft', { value: 800, configurable: true })
+    nav.onScrollEnd()
+    expect(nav.progressValue.value).toBe(0)
+    Object.defineProperty(mockContainer, 'scrollLeft', { value: 0, configurable: true })
+    nav.onScrollEnd()
+    expect(nav.progressValue.value).toBe(1)
+  })
+
+  it('decouples slow network fetches from decode slots, aborts on LRU eviction, and clears predecodePool on scopeId change', async () => {
+    const OriginalImage = globalThis.Image
+    const images: Array<{
+      initialSrc: string
+      src: string
+      complete: boolean
+      naturalWidth: number
+      onload: (() => void) | null
+      onerror: (() => void) | null
+      decodeCalls: number
+      resolveDecode?: () => void
+    }> = []
+
+    class ControlledMockImage {
+      decoding = ''
+      fetchPriority = ''
+      complete = false
+      naturalWidth = 0
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      decodeCalls = 0
+      initialSrc = ''
+      resolveDecode?: () => void
+      private _src = ''
+      set src(val: string) {
+        if (!this.initialSrc && val) this.initialSrc = val
+        this._src = val
+      }
+      get src() {
+        return this._src
+      }
+      constructor() {
+        images.push(this)
+      }
+      decode() {
+        this.decodeCalls += 1
+        return new Promise<void>((resolve) => {
+          this.resolveDecode = resolve
+        })
+      }
+    }
+
+    globalThis.Image = ControlledMockImage as unknown as typeof Image
+
+    try {
+      const scopeId = ref<string | null>('ch1')
+      const pageGroups = computed(() =>
+        Array.from({ length: 12 }, (_, idx) => [idx * 2 + 1, idx * 2 + 2]),
+      )
+      const nav = createNavigation({
+        scopeId,
+        pageGroups,
+        lastGroupIndex: computed(() => 11),
+        groupIndexForPage: (p: number) => Math.floor((p - 1) / 2),
+      })
+
+      // Enqueue group 2 ([5, 6]) and group 0 ([1, 2])
+      void nav.preloadAround(3)
+      vi.advanceTimersByTime(200)
+      expect(images).toHaveLength(4)
+
+      // Slow uncached fetches for pages 5 & 6 haven't loaded yet -> 0 decode slots occupied
+      expect(images.every((img) => img.decodeCalls === 0)).toBe(true)
+
+      // Faster cached pages 1 & 2 finish loading first -> immediately acquire both decode slots!
+      images[2]!.onload?.()
+      images[3]!.onload?.()
+      expect(images[2]!.decodeCalls).toBe(1)
+      expect(images[3]!.decodeCalls).toBe(1)
+      expect(images[0]!.decodeCalls).toBe(0)
+
+      // Switch chapters (scopeId changes) -> immediately clears pool, nulls handlers, resets src = ''
+      scopeId.value = 'ch2'
+      expect(images.every((img) => img.src === '')).toBe(true)
+      expect(images.every((img) => img.onload === null && img.onerror === null)).toBe(true)
+
+      // Resolve stale decode from ch1 -> must not corrupt ch2's fresh decode pool
+      images[2]!.resolveDecode?.()
+      await Promise.resolve()
+
+      // LRU eviction (>8 entries on desktop): enqueue 3 groups of 4 unique pages = 12 total
+      images.length = 0
+      void nav.preloadAround(3) // pages 5, 6, 1, 2 (4)
+      vi.advanceTimersByTime(200)
+      void nav.preloadAround(9) // pages 11, 12, 7, 8 (8)
+      vi.advanceTimersByTime(200)
+      void nav.preloadAround(15) // pages 17, 18, 13, 14 -> evicts oldest 4 (5, 6, 1, 2)
+      vi.advanceTimersByTime(200)
+
+      expect(images).toHaveLength(12)
+      for (const evicted of images.slice(0, 4)) {
+        expect(evicted.src).toBe('')
+        expect(evicted.onload).toBeNull()
+        expect(evicted.onerror).toBeNull()
+      }
+      for (const kept of images.slice(4)) {
+        expect(kept.src).not.toBe('')
+      }
     } finally {
       globalThis.Image = OriginalImage
     }

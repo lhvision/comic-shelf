@@ -273,4 +273,49 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
       true,
     )
   })
+
+  it('hydrates the last reading group instead of page 1 when currentGroupIndex is on the End Card (LTR & RTL)', () => {
+    const ltrGroups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+
+    // LTR End Card (currentGroupIndex === orderedGroups.length === 60)
+    const ltrWrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: ltrGroups,
+        currentGroupIndex: 60,
+        currentPage: 60,
+        total: 60,
+        pagesPerView: 1,
+        rtlHorizontal: false,
+      },
+    })
+    expect(ltrWrapper.find('.filmstrip-group[data-group-index="59"] img.tile-thumb').exists()).toBe(
+      true,
+    )
+    expect(ltrWrapper.find('.filmstrip-group[data-group-index="0"] img.tile-thumb').exists()).toBe(
+      false,
+    )
+
+    // RTL End Card (orderedGroups reversed: group 59 at slot 0, group 0 at slot 59)
+    const rtlWrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: ltrGroups.toReversed(),
+        currentGroupIndex: 60,
+        currentPage: 60,
+        total: 60,
+        pagesPerView: 1,
+        rtlHorizontal: true,
+      },
+    })
+    expect(rtlWrapper.find('.filmstrip-group[data-group-index="59"] img.tile-thumb').exists()).toBe(
+      true,
+    )
+    expect(rtlWrapper.find('.filmstrip-group[data-group-index="0"] img.tile-thumb').exists()).toBe(
+      false,
+    )
+  })
 })

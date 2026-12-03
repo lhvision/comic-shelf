@@ -17,7 +17,7 @@
 
 import { computed, ref, type CSSProperties, type Ref } from 'vue'
 import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
-import { clamp } from '@/utils/math'
+import { clamp, toFiniteNumber } from '@/utils/math'
 
 const DEFAULT_ZOOM_SCALE = 2.5
 const FALLBACK_FRAME_WIDTH_PX = 400
@@ -85,7 +85,7 @@ export interface UsePageZoomReturn {
  * 画页局部放大与拖拽平移组合式函数
  */
 export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn {
-  const scale = Math.max(1, options.scale ?? DEFAULT_ZOOM_SCALE)
+  const scale = Math.max(1, toFiniteNumber(options.scale, DEFAULT_ZOOM_SCALE))
   const zoomedPage = ref<number | null>(null)
   const isZoomed = computed(() => zoomedPage.value !== null)
 
@@ -103,13 +103,21 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   let pendingPanX = 0
   let pendingPanY = 0
 
+  function isConnectedElement(el: HTMLElement | null): el is HTMLElement {
+    if (!el) return false
+    if (typeof Node !== 'undefined' && el instanceof Node) {
+      return el.isConnected
+    }
+    return true
+  }
+
   function resolveZoomedFrameEl(page: number, hint?: HTMLElement | null): HTMLElement | null {
     if (hint) {
       if (typeof hint.closest === 'function') {
         const frame = hint.closest<HTMLElement>('.page-frame')
-        if (frame) return frame
+        if (isConnectedElement(frame)) return frame
       }
-      if (hint.style && typeof hint.style.setProperty === 'function') {
+      if (hint.style && typeof hint.style.setProperty === 'function' && isConnectedElement(hint)) {
         return hint
       }
     }
@@ -119,10 +127,20 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     return null
   }
 
+  function getConnectedZoomedFrameEl(activePage: number): HTMLElement | null {
+    if (zoomedFrameEl && !isConnectedElement(zoomedFrameEl)) {
+      zoomedFrameEl = null
+    }
+    if (!zoomedFrameEl) {
+      zoomedFrameEl = resolveZoomedFrameEl(activePage)
+    }
+    return zoomedFrameEl
+  }
+
   function applyPanVars(el: HTMLElement | null, x: number, y: number) {
     if (!el?.style || typeof el.style.setProperty !== 'function') return
-    el.style.setProperty('--pan-x', `${x}px`)
-    el.style.setProperty('--pan-y', `${y}px`)
+    el.style.setProperty('--pan-x', `${toFiniteNumber(x, 0)}px`)
+    el.style.setProperty('--pan-y', `${toFiniteNumber(y, 0)}px`)
   }
 
   function clearPanVars(el: HTMLElement | null) {
@@ -136,13 +154,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   }
 
   function schedulePanVars(x: number, y: number) {
-    pendingPanX = x
-    pendingPanY = y
+    pendingPanX = toFiniteNumber(x, 0)
+    pendingPanY = toFiniteNumber(y, 0)
     if (panRafId !== null) return
     if (typeof requestAnimationFrame !== 'function') {
-      const target =
-        zoomedFrameEl ?? (zoomedPage.value !== null ? resolveZoomedFrameEl(zoomedPage.value) : null)
-      zoomedFrameEl = target
+      const activePage = zoomedPage.value
+      const target = activePage !== null ? getConnectedZoomedFrameEl(activePage) : null
       applyPanVars(target, pendingPanX, pendingPanY)
       return
     }
@@ -150,10 +167,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       panRafId = null
       const activePage = zoomedPage.value
       if (activePage === null) return
-      if (!zoomedFrameEl || (zoomedFrameEl instanceof Node && !zoomedFrameEl.isConnected)) {
-        zoomedFrameEl = resolveZoomedFrameEl(activePage) ?? zoomedFrameEl
-      }
-      applyPanVars(zoomedFrameEl, pendingPanX, pendingPanY)
+      const target = getConnectedZoomedFrameEl(activePage)
+      applyPanVars(target, pendingPanX, pendingPanY)
     })
   }
 
@@ -178,8 +193,10 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
    * 计算当前画页在 scale 放大下的最大允许平移位移（保持边缘不脱轨）
    */
   function getMaxPan(dim: PageFrameDimensions) {
-    const maxX = Math.max(0, ((scale - 1) * dim.w) / 2)
-    const maxY = Math.max(0, ((scale - 1) * dim.h) / 2)
+    const w = Math.max(0, toFiniteNumber(dim.w, 0))
+    const h = Math.max(0, toFiniteNumber(dim.h, 0))
+    const maxX = Math.max(0, ((scale - 1) * w) / 2)
+    const maxY = Math.max(0, ((scale - 1) * h) / 2)
     return { maxX, maxY }
   }
 
@@ -222,9 +239,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       isInstantPanning.value = false
     }
 
+    const safeDeltaX = toFiniteNumber(deltaX, 0)
+    const safeDeltaY = toFiniteNumber(deltaY, 0)
     const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-    const nextX = clamp(panOffset.value.x + deltaX, -maxX, maxX)
-    const nextY = clamp(panOffset.value.y + deltaY, -maxY, maxY)
+    const nextX = clamp(toFiniteNumber(panOffset.value.x, 0) + safeDeltaX, -maxX, maxX)
+    const nextY = clamp(toFiniteNumber(panOffset.value.y, 0) + safeDeltaY, -maxY, maxY)
     panOffset.value = { x: nextX, y: nextY }
     schedulePanVars(nextX, nextY)
   }
@@ -296,12 +315,25 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
     if (el) {
       const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
+      if (
+        Number.isFinite(rect.width) &&
+        rect.width > 0 &&
+        Number.isFinite(rect.height) &&
+        rect.height > 0
+      ) {
         w = rect.width
         h = rect.height
       }
 
-      if (clickPos && w > 0 && h > 0) {
+      if (
+        clickPos &&
+        Number.isFinite(clickPos.clientX) &&
+        Number.isFinite(clickPos.clientY) &&
+        Number.isFinite(rect.left) &&
+        Number.isFinite(rect.top) &&
+        w > 0 &&
+        h > 0
+      ) {
         // 计算点击点相对图片真实区域左上角的物理坐标
         const clickX = clickPos.clientX - rect.left
         const clickY = clickPos.clientY - rect.top
@@ -311,8 +343,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
         const rawPanY = (h / 2 - clickY) * scale
 
         const { maxX, maxY } = getMaxPan({ w, h })
-        initialPanX = clamp(rawPanX, -maxX, maxX)
-        initialPanY = clamp(rawPanY, -maxY, maxY)
+        initialPanX = clamp(toFiniteNumber(rawPanX, 0), -maxX, maxX)
+        initialPanY = clamp(toFiniteNumber(rawPanY, 0), -maxY, maxY)
       }
     }
 
@@ -361,6 +393,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       dragStartPanY = panOffset.value.y
 
       const target = event.currentTarget as HTMLElement | null
+      if (zoomedFrameEl && !isConnectedElement(zoomedFrameEl)) {
+        zoomedFrameEl = null
+      }
       zoomedFrameEl = resolveZoomedFrameEl(page, target) ?? zoomedFrameEl
       try {
         target?.setPointerCapture(event.pointerId)
@@ -373,12 +408,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function onPagePointerMove(page: number, event: PointerEvent) {
     if (zoomedPage.value === page && isDragging.value) {
-      const deltaX = event.clientX - dragStartClientX
-      const deltaY = event.clientY - dragStartClientY
+      const deltaX = toFiniteNumber(event.clientX - dragStartClientX, 0)
+      const deltaY = toFiniteNumber(event.clientY - dragStartClientY, 0)
 
       const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-      const nextX = clamp(dragStartPanX + deltaX, -maxX, maxX)
-      const nextY = clamp(dragStartPanY + deltaY, -maxY, maxY)
+      const nextX = clamp(toFiniteNumber(dragStartPanX, 0) + deltaX, -maxX, maxX)
+      const nextY = clamp(toFiniteNumber(dragStartPanY, 0) + deltaY, -maxY, maxY)
       panOffset.value = { x: nextX, y: nextY }
       schedulePanVars(nextX, nextY)
       event.stopPropagation?.()

@@ -176,6 +176,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   watch(
     () => `${source.value}/${sourceId.value}`,
     () => {
+      resetZoom()
       pipEndOpen.value = false
       pipDrawerOpen.value = false
     },
@@ -333,12 +334,6 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     if (isZoomed.value) resetZoom()
     onUserInteract()
     navGoToPage(page, behavior)
-  }
-
-  function goToGroup(groupIndex: number, behavior: ScrollBehavior = 'smooth') {
-    if (isZoomed.value) resetZoom()
-    onUserInteract()
-    options.navigation.goToGroup(groupIndex, behavior)
   }
 
   function goNextChapter() {
@@ -537,7 +532,6 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     prevGroup,
     nextGroup,
     goToPage,
-    goToGroup,
     goNextChapter,
     goPrevChapter,
     isZoomed,

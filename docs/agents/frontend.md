@@ -173,7 +173,7 @@
 - tile 使用 `/pages/{n}/thumbnail`（360px JPEG，服务端懒生成并缓存），
   不要用 `/pages/{n}/file` 原图做缩略图。
 - **分级渲染与隔离准则**：
-  - 页面索引 tile、章节卡片与 reader spread 节点众多，使用 `content-visibility: auto`；
+  - 页面索引 tile、章节卡片及定高翻页模式（`vertical-paged` / `horizontal`）的 `.reader-spread` 使用 `content-visibility: auto`（`.is-zoom-locked` 时覆写为 `visible`）；所有 `vertical-continuous`（含无缝与非无缝）的 `.reader-spread` 统一仅用 `contain: layout style`，严禁 `content-visibility: auto` / `100dvh` 内在尺寸（见 PITFALLS #111）与 `contain: paint`（见 PITFALLS #7）；
   - 书架卡片（`ComicCard`）：3D 扇形副封面采用交互延迟加载（鼠标 `pointerenter` / 非触屏 `focusin`，触屏不加载，见 PITFALLS #185），初始仅请求主封面（12 本 = 12 个请求，降低 75% 初始并发）；**严禁使用 `content-visibility: auto`**（防 `contain: paint` 剪切 Hover 浮动与柔和阴影），改用 `contain: layout style` + `container-type: inline-size` 配合 **12 本/批增量渲染**。
   - 所有存在文本截断的按钮、下拉框（`select`/`option`）、章节标题与元数据必须 100% 绑定原生 `:title` 属性，确保 a11y 与信息可读性。
 - 页面索引虚拟化与渲染：性能优化坚守 thumbnail + 增量 DOM（`CHAPTER_PAGE_STEP = 24` + sentinel 按需加载），禁止为 tile 引入 Canvas 渲染层以防显存暴涨与无法复用原生图片解码缓存。
@@ -198,7 +198,7 @@
    - `pageRatios` 以非响应式 Map 记录已解码图片的物理宽高比并通过 CSS 变量 `--quiescent-ratio` 绑定，注水与脱水切换时容器几何 0 像素形变，且批量解码时零模板级联重算；
 4. **程序化滚动互锁与长距离降级（Programmatic Lock & Scrollend Fallback）**：
    - 点击翻页、快捷跳页或自动切页时，`lockProgrammaticScroll` 静音被动的 `@scroll` 探测，切断震荡死锁反馈环；
-   - 超过 5 屏的长距离跳转（如 Home/End 键）自动降级为即时跳转，并挂载 `scrollend` 事件监听即时释放锁定；
+   - 超过 5 屏的长距离跳转（如 Home/End 键）自动降级为 `instant` 即时跳转；仅 `smooth` 滚动挂载 `scrollend` 并在 `lockProgrammaticScroll` / `unlockProgrammaticScroll` / 超时回调 / `onScopeDispose` 清理残留监听，`instant` 严格不挂 `scrollend`（PITFALLS #158）；
 5. **台词气泡绝对特权（Target Bubble Hydration Privilege）**：
    - 台词检索等跳转目标所在分组被赋予永久注水特权（$O(1)$ 顶层计算），即便远在视窗外也强制渲染，确保获得真实的 DOM BoundingClientRect 进行高亮贴合。
 
@@ -312,6 +312,9 @@
 - 移动端沉浸交互：彻底废除顶部中央悬浮遮挡画面的折叠按钮，统一由画面点击/轻触（Tap/Click-to-Toggle）唤醒与收起顶栏及 HUD；连续滚动模式下滚动不反复弹顶栏，无操作 2.6s 自动淡出。
 - 移动端安全区全覆盖：顶栏与底栏 HUD 均计算 `env(safe-area-inset-top/bottom/left/right)`，移动端跨话悬浮横幅自动垫高避让 HUD。
 - 点击详情页/章节页进入阅读器后，精准定位到目标页（`useReaderData` 优先同步命中 Pinia 详情内存缓存 `store.getDetail`，`loading` 初值赋 `false` 零骨架闪烁直出；后台 SWR 失败依托现有缓存静默保活；多章节作品开卷若未指定 `?chapter=` 作用域，由 `canonicalizeChapterScope` 基于当前阅读进度单向对齐补齐 `?chapter=chX`，杜绝千页大合集无边界混拼；`currentPage` 与 `currentGroupIndex` 直接从 `route.params.page || route.query.page` 提级计算初值，首帧即对齐目标分屏，消除二次虚拟 DOM 抖动；`onLoaded` 在 `await nextTick()` 后执行 `scrollToGroup('instant')` 物理定位；缺省 `:page` 时优先回落至 `lastRead.value` 进度；纵向连续模式下由固化目标锚点 `targetAnchorGroupIndex` 配合 `recalibrateTargetOffset` 通过 `requestAnimationFrame` 合批在上方画页异步加载撑高时精准微调位移；读者触控、HUD 点击均立即销毁锚点并辅以 4000ms 兜底自毁超时）。
+- **高清画页 URL 契约与 LCP 单源优先级**：
+  - `pageFileUrl(source, sourceId, page, { ext, v })`（`src/api/core/urls.ts`）自动规范化剥离扩展名前导点拼出 `/pages/{index}/file.{ext}`，并在 `custom_pages` 重装订场景附带 `?v={updated_at}` 穿透缓存，主图与后台预解码池共享同一缓存键；
+  - `ComicPageImage.vue` 由单一 `priority?: 'high' | 'default' | 'low'` 属性驱动抓取优先级：当前活跃屏前 2 页及 PiP 单页传 `'high'`（`loading="eager" fetchpriority="high"`），邻近下一屏预热传 `'default'`（`loading="eager"`），其余省略（`loading="lazy"`）；`[data-state='loading']` 与 `[data-state='error']` 共享 `min-height: clamp(16rem, 55dvh, 48rem); aspect-ratio: var(--quiescent-ratio, 0.72)` 避免无 `w`/`h` 时错误态坍塌。
 - **跨章节平稳切换与全通道并发互斥（Chapter Transition Mutex & Instant Reset）**：
   - 跨话跳转（`goNextChapter` / `goPrevChapter` / `onSelectChapter`）统一执行 `behavior: 'instant'`，彻底斩断跨数万像素的无效平滑滑行；
   - `scrollToGroup` 仅在 `effectiveBehavior === 'smooth'` 时监听 `scrollend`，严禁 instant/auto 挂载 `scrollend` 提前解锁 `isProgrammaticScrolling` 导致虚拟注水视窗被底部误判篡改；
@@ -345,7 +348,7 @@
   - **指针安全性与手势滑动隔离**：严格校验 `(event.button ?? 0) === 0` 与 `isPrimary !== false`，全量拦截鼠标右键/中键及非主触控点干扰；单次手势位移超过 12px 即判定为滑动翻阅，丢弃 tap 候选，杜绝翻阅滑动误判为双击；
   - **防脱轨平移约束（Edge Clamping）与瞬时响应**：平移偏移量 $\text{panOffset}$ 严格受限在 $[-\text{maxX}, \text{maxX}]$ 与 $[-\text{maxY}, \text{maxY}]$ 内（$\text{max} = \frac{(\text{scale}-1) \times \text{dim}}{2}$），杜绝画面移出视口露底；滚轮高频滚动与键盘方向键长按连击时启用 `instant` 瞬时平移（`transition: none`），彻底消除 260ms CSS 缓动累积造成的粘滞延迟；
   - **独占手势与键盘切页拦截**：放大态下对所有导航键（`ArrowDown`/`Up`/`Left`/`Right`/`PageDown`/`PageUp`/`Space`/`Home`/`End`/`Tab`）全量 `preventDefault()`，阻断浏览器原生滚动与常规翻页，接管为平移视口（方向键步长 45px，翻页键/空格步长 135px，支持 `Shift + Space` 反向向上平移）；同时静默挂起自动翻页倒计时，压制条漫章末过渡卡片；
-  - **四阶梯自愈复位（Reset Zoom）**：支持屏幕底部悬浮还原胶囊按钮、再次双击、`Escape` 键级联响应（由 `useReaderKeyboard.ts` 统一调度优先退出放大），并在窗口尺寸突变（屏幕横竖屏旋转/Resize）或切换章节/排版模式时自动自愈复位至 1:1 原始排版并即刻释放高分辨率沙箱。
+  - **四阶梯自愈复位（Reset Zoom）**：支持屏幕底部悬浮还原胶囊按钮、再次双击、`Escape` 键级联响应（由 `useReaderKeyboard.ts` 统一调度优先退出放大），并在窗口尺寸突变（屏幕横竖屏旋转/Resize）或切书（`source`/`sourceId` 变更）、切换章节/排版模式时自动自愈复位至 1:1 原始排版并即刻释放高分辨率沙箱与内联 `--pan-x`/`--pan-y`。
 
 ## 7.5 每页 loading 兜底与视觉
 

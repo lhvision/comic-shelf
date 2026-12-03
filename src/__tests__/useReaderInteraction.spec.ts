@@ -30,6 +30,8 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
     const currentPage = ref(1)
     const currentGroupIndex = ref(0)
     const scopeId = ref<string | null>('ch1')
+    const source = ref('jm')
+    const sourceId = ref('123')
     const isSwitchingChapter = ref(false)
     const settings = reactive<ReaderSettings>({
       ...DEFAULT_SETTINGS,
@@ -121,8 +123,8 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
           data: {
             detail,
             loading: ref(false),
-            source: computed(() => 'jm'),
-            sourceId: computed(() => '123'),
+            source: computed(() => source.value),
+            sourceId: computed(() => sourceId.value),
             scopeId,
             backToDetail: mockNoop(),
             lastRead: ref(1),
@@ -178,6 +180,8 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
       currentPage,
       currentGroupIndex,
       scopeId,
+      source,
+      sourceId,
       isSwitchingChapter,
       scrollToGroup,
       recalibrateTargetOffset,
@@ -243,5 +247,43 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
 
     expect(ctx.scrollToGroup).toHaveBeenCalledWith(0, 'instant')
     ctx.wrapper.unmount()
+  })
+
+  it('resets active page zoom and clears inline pan CSS vars when switching comics (source/sourceId)', async () => {
+    const ctx = setupInteraction()
+
+    const pageEl = document.createElement('article')
+    pageEl.id = 'page-1'
+    const frameEl = document.createElement('div')
+    frameEl.className = 'page-frame'
+    const imgEl = document.createElement('img')
+    imgEl.className = 'comic-page-img'
+    frameEl.appendChild(imgEl)
+    pageEl.appendChild(frameEl)
+    document.body.appendChild(pageEl)
+
+    try {
+      ctx.interaction.onPageDblClick(1, {
+        clientX: 100,
+        clientY: 100,
+        target: imgEl,
+        currentTarget: frameEl,
+      } as unknown as MouseEvent)
+
+      expect(ctx.interaction.isZoomed.value).toBe(true)
+      expect(ctx.interaction.zoomedPage.value).toBe(1)
+      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('250px')
+
+      ctx.sourceId.value = '456'
+      await nextTick()
+
+      expect(ctx.interaction.isZoomed.value).toBe(false)
+      expect(ctx.interaction.zoomedPage.value).toBeNull()
+      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('')
+      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('')
+    } finally {
+      pageEl.remove()
+      ctx.wrapper.unmount()
+    }
   })
 })

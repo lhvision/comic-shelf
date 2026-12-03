@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import ReaderLoadingState from '@/components/reader/ReaderLoadingState.vue'
@@ -12,8 +12,7 @@ const props = withDefaults(
   defineProps<{
     src: string
     alt: string
-    eager?: boolean
-    /** 网络抓取优先级：仅当前视口活跃页传 `'high'`，下一屏预热传 `'default'` */
+    /** 网络抓取优先级：当前活跃页 `'high'`（eager + high），邻近预热 `'default'`（eager），其余省略（lazy） */
     priority?: 'high' | 'default' | 'low'
     /** 后端已知的自然像素宽度（用于加载前预留真实宽高比） */
     width?: number
@@ -22,7 +21,6 @@ const props = withDefaults(
     loadingVariant?: number | string
   }>(),
   {
-    eager: false,
     priority: undefined,
     width: undefined,
     height: undefined,
@@ -42,6 +40,7 @@ const naturalRatio = ref<string | null>(null)
 const { isOnline } = useOfflineSync()
 
 let loadGeneration = 0
+let decodingGeneration = -1
 
 const { start: startAutoRetry, stop: stopAutoRetry } = useTimeoutFn(
   () => {
@@ -60,14 +59,15 @@ const displaySrc = computed(() => {
 })
 
 const imgLoading = computed<'eager' | 'lazy'>(() =>
-  props.eager || props.priority === 'high' || retryKey.value > 0 ? 'eager' : 'lazy',
+  props.priority === 'high' || props.priority === 'default' || retryKey.value > 0
+    ? 'eager'
+    : 'lazy',
 )
 
 const imgFetchPriority = computed<'high' | 'low' | undefined>(() => {
   if (retryKey.value > 0 || props.priority === 'high') return 'high'
   if (props.priority === 'low') return 'low'
-  if (props.priority === 'default') return undefined
-  return props.eager ? 'high' : undefined
+  return undefined
 })
 
 const intrinsicWidth = computed(() =>
@@ -113,6 +113,9 @@ function finalizeReady(generation: number) {
 
 async function decodeAndFinalize(img: HTMLImageElement | null) {
   const gen = loadGeneration
+  if (decodingGeneration === gen) return
+  decodingGeneration = gen
+  stopAutoRetry()
   if (img && typeof img.decode === 'function') {
     try {
       await img.decode()
@@ -134,6 +137,7 @@ function checkReadyState() {
 }
 
 function onLoad() {
+  stopAutoRetry()
   void decodeAndFinalize(imageEl.value)
 }
 
@@ -190,6 +194,7 @@ watch(
     retryKey.value = 0
     loading.value = true
     failed.value = false
+    void nextTick(checkReadyState)
   },
 )
 
@@ -276,7 +281,8 @@ watch(isOnline, (online, wasOnline) => {
   height: auto;
 }
 
-.comic-page-image[data-state='loading'] {
+.comic-page-image[data-state='loading'],
+.comic-page-image[data-state='error'] {
   width: 100%;
   min-height: clamp(16rem, 55dvh, 48rem);
   aspect-ratio: var(--quiescent-ratio, 0.72);

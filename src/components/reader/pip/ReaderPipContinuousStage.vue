@@ -256,7 +256,6 @@ defineExpose({
         v-if="isGroupHydrated(idx)"
         :src="getPageSrc(group.pages[0]!)"
         :alt="`第 ${formatLocalPage(group.pages[0]!)} 页`"
-        :eager="idx === continuousActiveIndex || idx === continuousActiveIndex + 1"
         :priority="
           idx === continuousActiveIndex
             ? 'high'

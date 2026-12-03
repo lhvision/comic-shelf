@@ -450,6 +450,7 @@ describe('usePageZoom', () => {
 
       const frameEl = document.createElement('div')
       frameEl.className = 'page-frame'
+      document.body.appendChild(frameEl)
       Object.defineProperty(frameEl, 'getBoundingClientRect', {
         value: () => ({
           left: 0,
@@ -464,41 +465,155 @@ describe('usePageZoom', () => {
         }),
       })
 
-      toggleZoom(1, { clientX: 200, clientY: 300 }, frameEl)
-      expect(getPageZoomStyle(1)?.transform).toBe(
-        'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
-      )
-      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('0px')
-      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('0px')
+      try {
+        toggleZoom(1, { clientX: 200, clientY: 300 }, frameEl)
+        expect(getPageZoomStyle(1)?.transform).toBe(
+          'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
+        )
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('0px')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('0px')
 
-      onPagePointerDown(1, {
-        button: 0,
-        clientX: 200,
-        clientY: 300,
-        pointerId: 1,
-        currentTarget: frameEl,
-      } as unknown as PointerEvent)
+        onPagePointerDown(1, {
+          button: 0,
+          clientX: 200,
+          clientY: 300,
+          pointerId: 1,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
 
-      onPagePointerMove(1, {
-        clientX: 245,
-        clientY: 260,
-        pointerId: 1,
-        currentTarget: frameEl,
-      } as unknown as PointerEvent)
+        onPagePointerMove(1, {
+          clientX: 245,
+          clientY: 260,
+          pointerId: 1,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
 
-      // rAF coalesces DOM CSS variable writes onto the single active frame
-      vi.advanceTimersByTime(16)
-      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('45px')
-      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('-40px')
+        // rAF coalesces DOM CSS variable writes onto the single active frame
+        vi.advanceTimersByTime(16)
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('45px')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('-40px')
 
-      // getPageZoomStyle still does not interpolate raw panOffset coordinates
-      expect(getPageZoomStyle(1)?.transform).toBe(
-        'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
-      )
+        // getPageZoomStyle still does not interpolate raw panOffset coordinates
+        expect(getPageZoomStyle(1)?.transform).toBe(
+          'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
+        )
 
-      resetZoom()
-      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('')
-      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('')
+        resetZoom()
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('')
+      } finally {
+        frameEl.remove()
+      }
+    })
+    vi.useRealTimers()
+  })
+
+  it('guards NaN and Infinity in scale and panBy without snapping or writing non-finite CSS vars', () => {
+    vi.useFakeTimers()
+    scope.run(() => {
+      expect(usePageZoom({ scale: Number.NaN }).scale).toBe(2.5)
+      expect(usePageZoom({ scale: Number.POSITIVE_INFINITY }).scale).toBe(2.5)
+      expect(usePageZoom({ scale: -2 }).scale).toBe(1)
+
+      const { toggleZoom, panBy, panOffset, resetZoom } = usePageZoom({ scale: 2.5 })
+      const frameEl = document.createElement('div')
+      frameEl.className = 'page-frame'
+      document.body.appendChild(frameEl)
+      Object.defineProperty(frameEl, 'getBoundingClientRect', {
+        value: () => ({
+          left: 0,
+          top: 0,
+          width: 400,
+          height: 600,
+          right: 400,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }),
+      })
+
+      try {
+        toggleZoom(1, { clientX: 200, clientY: 300 }, frameEl)
+        panBy(40, -25)
+        vi.advanceTimersByTime(16)
+        expect(panOffset.value).toEqual({ x: 40, y: -25 })
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('40px')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('-25px')
+
+        // Non-finite deltas safely fall back to 0 instead of clamping to -maxX or writing Infinitypx
+        panBy(Number.NaN, Number.POSITIVE_INFINITY)
+        vi.advanceTimersByTime(16)
+        expect(panOffset.value).toEqual({ x: 40, y: -25 })
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('40px')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('-25px')
+
+        resetZoom()
+      } finally {
+        frameEl.remove()
+      }
+    })
+    vi.useRealTimers()
+  })
+
+  it('drops detached zoomedFrameEl instead of mutating it and re-binds if a connected frame replaces it', () => {
+    vi.useFakeTimers()
+    scope.run(() => {
+      const { toggleZoom, panBy, resetZoom } = usePageZoom({ scale: 2.5 })
+
+      const pageWrap = document.createElement('article')
+      pageWrap.id = 'page-1'
+      const oldFrame = document.createElement('div')
+      oldFrame.className = 'page-frame'
+      Object.defineProperty(oldFrame, 'getBoundingClientRect', {
+        value: () => ({
+          left: 0,
+          top: 0,
+          width: 400,
+          height: 600,
+          right: 400,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }),
+      })
+      pageWrap.appendChild(oldFrame)
+      document.body.appendChild(pageWrap)
+
+      try {
+        toggleZoom(1, { clientX: 200, clientY: 300 }, oldFrame)
+        expect(oldFrame.style.getPropertyValue('--pan-x')).toBe('0px')
+
+        // Detach the zoomed frame from DOM
+        pageWrap.remove()
+        panBy(50, 30)
+        vi.advanceTimersByTime(16)
+
+        // Detached node must NOT be retained or mutated
+        expect(oldFrame.style.getPropertyValue('--pan-x')).toBe('0px')
+        expect(oldFrame.style.getPropertyValue('--pan-y')).toBe('0px')
+
+        // Mount a replacement connected frame for #page-1
+        const newWrap = document.createElement('article')
+        newWrap.id = 'page-1'
+        const newFrame = document.createElement('div')
+        newFrame.className = 'page-frame'
+        newWrap.appendChild(newFrame)
+        document.body.appendChild(newWrap)
+
+        try {
+          panBy(10, -10)
+          vi.advanceTimersByTime(16)
+          expect(newFrame.style.getPropertyValue('--pan-x')).toBe('60px')
+          expect(newFrame.style.getPropertyValue('--pan-y')).toBe('20px')
+          resetZoom()
+        } finally {
+          newWrap.remove()
+        }
+      } finally {
+        pageWrap.remove()
+      }
     })
     vi.useRealTimers()
   })

@@ -42,7 +42,7 @@ const initP = Number.parseInt(String(route.params.page || route.query.page), 10)
 const currentPage = ref(initP > 0 ? initP : 1)
 const currentGroupIndex = ref(initP > 0 ? Math.max(0, initP - 1) : 0)
 const userInteracted = ref(false)
-const [settingsOpen] = useToggle(false)
+const settingsOpen = ref(false)
 const [filmstripOpen, toggleFilmstrip] = useToggle(false)
 const pipOpen = ref(false)
 const pipBlocked = ref(false)
@@ -73,7 +73,7 @@ const { chromeVisible, showChromeTemporarily, showChromeOnMouseMove } = readerCh
 // prettier-ignore
 const readerNavigation = useReaderNavigation({
   scrollEl, settings, currentPage, currentGroupIndex,
-  pageGroups: readerPaging.pageGroups, lastGroupIndex: readerPaging.lastGroupIndex,
+  pageGroups: readerPaging.pageGroups, lastGroupIndex,
   clampToScope: readerPaging.clampToScope, groupIndexForPage: readerPaging.groupIndexForPage,
   groupFirstPage: readerPaging.groupFirstPage, showChromeTemporarily,
   resetAutoTurnCountdown: () => readerAutoTurn.resetAutoTurnCountdown(),
@@ -84,7 +84,7 @@ const { progressValue, pillActive, isSwitchingChapter } = readerNavigation
 
 // prettier-ignore
 const readerAutoTurn = useAutoTurn({
-  settings, currentGroupIndex, lastGroupIndex: readerPaging.lastGroupIndex,
+  settings, currentGroupIndex, lastGroupIndex,
   hasNextChapter: computed(() => Boolean(nextChapter.value)),
   settingsOpen, filmstripOpen, pipOpen, pipBlocked,
   canAdvanceInPip: computed(() => total.value > 0 && !atFinalPage.value), chromeVisible,

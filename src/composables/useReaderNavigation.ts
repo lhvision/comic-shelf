@@ -106,18 +106,6 @@ function supportsNativeScrollTimeline(): boolean {
 }
 
 /**
- * 局部邻域探测 + 二分查找收敛：定位当前视口最临近的分屏分组索引。
- * 彻底消除 querySelectorAll 全表扫描与 900+ 节点 offsetTop 强制同步重排 (PITFALLS #86)。
- *
- * @param el 滚动容器 DOM
- * @param position 当前滚动距离（scrollTop 或 scrollLeft）
- * @param max 最大可滚动距离
- * @param horizontal 是否为横向排版
- * @param currentIdx 当前活跃分组索引
- * @param lastIdx 最后一组分组索引
- * @param isContinuous 是否为竖向连续条漫模式
- */
-/**
  * 判定连续模式下画页容器是否与当前自适应阅读线相交。
  * 当画页高度充足时保持 40% 视口阅读线；矮画幅/拆帧画卷取画页自身高度中线（50%），杜绝穿透反向跳跃。
  */
@@ -139,6 +127,10 @@ function isSpreadIntersecting(
   }
 }
 
+/**
+ * 局部邻域探测 + 二分查找收敛：定位当前视口最临近的分屏分组索引。
+ * 彻底消除 querySelectorAll 全表扫描与 900+ 节点 offsetTop 强制同步重排 (PITFALLS #86)。
+ */
 function resolveNearestGroupIndex(
   el: HTMLElement,
   getSpread: (container: HTMLElement, idx: number) => HTMLElement | null,
@@ -315,7 +307,11 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const rtl = horizontal && settings.direction === 'rtl'
     const position = horizontal ? el.scrollLeft : el.scrollTop
     const max = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
-    const rawProgress = max <= 0 ? 1 : clamp(position / max, 0, 1)
+    if (max <= 0) {
+      progressValue.value = 1
+      return
+    }
+    const rawProgress = clamp(position / max, 0, 1)
     progressValue.value = rtl ? 1 - rawProgress : rawProgress
   }
 
@@ -370,6 +366,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   let programmaticUnlockAt = 0
   const { start: startProgrammaticUnlock, stop: stopProgrammaticUnlock } = useTimeoutFn(
     () => {
+      scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
       isProgrammaticScrolling.value = false
       programmaticUnlockAt = 0
     },
@@ -378,6 +375,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   )
 
   function lockProgrammaticScroll(durationMs = PROGRAMMATIC_SCROLL_DEFAULT_MS) {
+    scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
     const now = performance.now()
     const nextUnlockAt = now + durationMs
     if (isProgrammaticScrolling.value && nextUnlockAt <= programmaticUnlockAt) {
@@ -391,6 +389,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   function unlockProgrammaticScroll() {
+    scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
     if (isSwitchingChapter.value || isChapterSettling.value) return
     isProgrammaticScrolling.value = false
     programmaticUnlockAt = 0
@@ -624,6 +623,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
   if (getCurrentScope()) {
     onScopeDispose(() => {
+      scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
       stopSwitchRelease()
       stopChapterSettle()
       cleanupMomentumFreeze()
@@ -700,27 +700,26 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const lastIdx = Math.max(0, lastGroupIndex.value)
 
     // 1. 绝对边界钳制：若已抵达物理底端/顶端安全区，确定性夹紧至首末分屏
+    let isAtBoundary = false
     if (rtl) {
       if (position <= RTL_SCROLL_EDGE_TOLERANCE_PX) {
         nearest = lastIdx
+        isAtBoundary = true
       } else if (max > 0 && position >= max - RTL_SCROLL_EDGE_TOLERANCE_PX) {
         nearest = 0
+        isAtBoundary = true
       }
     } else {
       if (max > 0 && position >= max - SCROLL_END_TOLERANCE_PX) {
         nearest = lastIdx
+        isAtBoundary = true
       } else if (position <= SCROLL_START_TOLERANCE_PX) {
         nearest = 0
+        isAtBoundary = true
       }
     }
 
     // 2. 非极端边界时：局部邻域探测 + 二分查找收敛（彻底消灭 900+ 节点每帧 O(N) 重排循环，PITFALLS #86）
-    const isAtBoundary = rtl
-      ? position <= RTL_SCROLL_EDGE_TOLERANCE_PX ||
-        (max > 0 && position >= max - RTL_SCROLL_EDGE_TOLERANCE_PX)
-      : position <= SCROLL_START_TOLERANCE_PX ||
-        (max > 0 && position >= max - SCROLL_END_TOLERANCE_PX)
-
     if (!isAtBoundary && lastIdx > 0) {
       nearest = resolveNearestGroupIndex(
         el,
@@ -835,12 +834,20 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       : MAX_PREDECODE_DESKTOP
   }
 
+  function releasePredecodeImage(image: HTMLImageElement) {
+    image.onload = null
+    image.onerror = null
+    image.src = ''
+  }
+
   function trimPredecodePool() {
     const limit = getPredecodePoolLimit()
     while (predecodePool.size > limit) {
-      const oldestUrl = predecodePool.keys().next().value
-      if (oldestUrl === undefined) break
+      const oldest = predecodePool.entries().next().value
+      if (!oldest) break
+      const [oldestUrl, oldestImage] = oldest
       predecodePool.delete(oldestUrl)
+      releasePredecodeImage(oldestImage)
     }
   }
 
@@ -848,13 +855,16 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     predecodeGeneration += 1
     decodeQueue.length = 0
     activeDecodes = 0
+    for (const image of predecodePool.values()) {
+      releasePredecodeImage(image)
+    }
     predecodePool.clear()
   }
 
   function pumpDecodeQueue() {
     while (activeDecodes < MAX_CONCURRENT_DECODES && decodeQueue.length > 0) {
       const item = decodeQueue.shift()!
-      if (item.gen !== predecodeGeneration || !predecodePool.has(item.url)) {
+      if (item.gen !== predecodeGeneration || predecodePool.get(item.url) !== item.image) {
         continue
       }
       if (typeof item.image.decode !== 'function') {
@@ -862,8 +872,13 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       }
       activeDecodes += 1
       const { gen } = item
-      void item.image
-        .decode()
+      let decodePromise: Promise<void>
+      try {
+        decodePromise = Promise.resolve(item.image.decode())
+      } catch {
+        decodePromise = Promise.reject(new Error('predecode failed'))
+      }
+      void decodePromise
         .catch(() => {})
         .finally(() => {
           if (gen === predecodeGeneration) {
@@ -887,21 +902,53 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       predecodePool.set(url, existing)
       return
     }
+    const gen = predecodeGeneration
     const image = new Image()
     image.decoding = 'async'
     ;(image as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low'
-    image.src = url
+
+    let decodeQueued = false
+    const queueDecode = () => {
+      if (decodeQueued) return
+      decodeQueued = true
+      image.onload = null
+      image.onerror = null
+      if (gen !== predecodeGeneration || predecodePool.get(url) !== image) {
+        return
+      }
+      if (typeof image.decode === 'function') {
+        decodeQueue.push({ url, image, gen })
+        pumpDecodeQueue()
+      }
+    }
+
+    // 下载与解码解耦：慢速未缓存网络下载期间不占用 MAX_CONCURRENT_DECODES 解码槽，待 load/complete 就绪后再排队解码
+    image.onload = queueDecode
+    image.onerror = () => {
+      image.onload = null
+      image.onerror = null
+      if (gen === predecodeGeneration && predecodePool.get(url) === image) {
+        predecodePool.delete(url)
+      }
+    }
+
     predecodePool.set(url, image)
     trimPredecodePool()
-    if (typeof image.decode === 'function') {
-      decodeQueue.push({ url, image, gen: predecodeGeneration })
-      pumpDecodeQueue()
+    if (predecodePool.get(url) !== image) {
+      return
+    }
+
+    image.src = url
+    if (image.complete && image.naturalWidth > 0) {
+      queueDecode()
     }
   }
 
-  watch([source, sourceId, () => pageCacheVersion?.value], () => {
-    clearPredecodePool()
-  })
+  watch(
+    [source, sourceId, () => scopeId?.value, () => pageCacheVersion?.value],
+    clearPredecodePool,
+    { flush: 'sync' },
+  )
 
   /** 预加载并后台预解码当前页前后相邻分组的图片资源（防抖 150ms，有界 LRU + 并发 ≤2，前向优先） */
   const preloadAround = useDebounceFn((page: number) => {

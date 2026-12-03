@@ -103,12 +103,11 @@ describe('ComicPageImage.vue', () => {
     expect(wrapper.find('.page-error').exists()).toBe(false)
   })
 
-  it('passes intrinsic width/height and respects priority="default" vs priority="high"', () => {
+  it('passes intrinsic width/height and derives loading/fetchpriority solely from priority', () => {
     const activeWrapper = mount(ComicPageImage, {
       props: {
         src: '/api/library/jm/123/pages/1/file.webp',
         alt: '第 1 页',
-        eager: true,
         priority: 'high',
         width: 800,
         height: 1200,
@@ -125,13 +124,22 @@ describe('ComicPageImage.vue', () => {
       props: {
         src: '/api/library/jm/123/pages/2/file.webp',
         alt: '第 2 页',
-        eager: true,
         priority: 'default',
       },
     })
     const nextImg = nextWrapper.find('img')
     expect(nextImg.attributes('loading')).toBe('eager')
     expect(nextImg.attributes('fetchpriority')).toBeUndefined()
+
+    const lazyWrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/3/file.webp',
+        alt: '第 3 页',
+      },
+    })
+    const lazyImg = lazyWrapper.find('img')
+    expect(lazyImg.attributes('loading')).toBe('lazy')
+    expect(lazyImg.attributes('fetchpriority')).toBeUndefined()
   })
 
   it('waits for img.decode() before marking ready and ignores stale decode after src change', async () => {
@@ -185,5 +193,64 @@ describe('ComicPageImage.vue', () => {
 
     expect(wrapper.attributes('data-state')).toBe('ready')
     expect(wrapper.emitted('ready')).toHaveLength(1)
+  })
+
+  it('cancels pending auto-retry immediately on load before img.decode() settles', async () => {
+    let resolveDecode!: () => void
+    const decodePromise = new Promise<void>((r) => {
+      resolveDecode = r
+    })
+
+    const wrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/1/file.webp',
+        alt: '第 1 页',
+      },
+    })
+    const imgEl = wrapper.find('img').element as HTMLImageElement
+    imgEl.decode = vi.fn<() => Promise<void>>(() => decodePromise)
+
+    // Trigger error to arm 1200ms auto-retry timer
+    await wrapper.find('img').trigger('error')
+    // Load fires while retry timer is still armed, and decode() takes >1200ms
+    await wrapper.find('img').trigger('load')
+    vi.advanceTimersByTime(3000)
+    await nextTick()
+
+    // Auto-retry must have been cancelled immediately on load (no ?retry=1 churn)
+    expect(wrapper.find('img').attributes('src')).toBe('/api/library/jm/123/pages/1/file.webp')
+
+    resolveDecode()
+    await Promise.resolve()
+    await nextTick()
+    expect(wrapper.attributes('data-state')).toBe('ready')
+  })
+
+  it('detects synchronous cache hit on src swap via nextTick(checkReadyState)', async () => {
+    const wrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/1/file.webp',
+        alt: '第 1 页',
+      },
+    })
+    await wrapper.find('img').trigger('load')
+    expect(wrapper.attributes('data-state')).toBe('ready')
+
+    // Simulate browser memory-cache hit where new src is immediately complete without firing load
+    const imgEl = wrapper.find('img').element as HTMLImageElement
+    Object.defineProperty(imgEl, 'complete', { value: true, configurable: true })
+    Object.defineProperty(imgEl, 'naturalWidth', { value: 900, configurable: true })
+    Object.defineProperty(imgEl, 'naturalHeight', { value: 1200, configurable: true })
+
+    await wrapper.setProps({ src: '/api/library/jm/123/pages/2/file.webp' } as Record<
+      string,
+      unknown
+    >)
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(wrapper.attributes('data-state')).toBe('ready')
+    expect(wrapper.emitted('ready')?.at(-1)).toEqual(['900 / 1200'])
   })
 })
