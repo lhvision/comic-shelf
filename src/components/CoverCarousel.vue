@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, useTemplateRef } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { defineAsyncComponent, ref, useTemplateRef, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import AppButton from '@/components/AppButton.vue'
 import { coverSrcset } from '@/api/client'
 import { prefersReducedMotion } from '@/utils/is'
@@ -17,6 +17,15 @@ const track = useTemplateRef<HTMLElement>('track')
 const activeIndex = ref(0)
 const parallaxOpen = ref(false)
 const parallaxEverOpened = ref(false)
+
+// 详情页互跳时组件被复用，换书后归位到首张封面，避免箭头禁用态沿用上一本的索引
+watch(
+  () => props.covers,
+  () => {
+    activeIndex.value = 0
+    if (track.value) track.value.scrollLeft = 0
+  },
+)
 
 function openParallaxModal() {
   syncActiveIndexFromScroll()
@@ -54,9 +63,7 @@ function syncActiveIndexFromScroll() {
   activeIndex.value = findClosestSlideIndex()
 }
 
-const debouncedSyncActiveIndex = useDebounceFn(syncActiveIndexFromScroll, 120)
 useEventListener(track, 'scrollend', syncActiveIndexFromScroll)
-useEventListener(track, 'scroll', debouncedSyncActiveIndex, { passive: true })
 
 function scrollToSlide(slide: HTMLElement | null) {
   if (!slide) return

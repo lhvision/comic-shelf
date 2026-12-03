@@ -226,15 +226,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (
-            id.includes('node_modules') &&
-            /\/node_modules\/(?:@vue\/|vue\/|vue-router\/|pinia\/|@vueuse\/)/.test(id)
-          ) {
+          if (/\/node_modules\/(?:@vue\/|vue\/|vue-router\/|pinia\/|@vueuse\/)/.test(id)) {
             return 'vue-core'
           }
           if (
-            id.includes('node_modules') &&
-            /\/node_modules\/(?:img-auto-parallax|vgpu|@vgpu\/|onnxruntime-web)\//.test(id)
+            /\/node_modules\/(?:img-auto-parallax|vgpu|@vgpu\/[^/]+|onnxruntime-web)\//.test(id)
           ) {
             return 'parallax-runtime'
           }

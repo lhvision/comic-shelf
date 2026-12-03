@@ -18,6 +18,24 @@ describe('CoverCarousel', () => {
     expect(wrapper.findAll('.carousel-arrow').length).toBe(2)
   })
 
+  it('resets arrow state to the first cover when covers change (detail-to-detail reuse)', async () => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn<() => void>()
+    const wrapper = mount(CoverCarousel, {
+      props: { covers, title: '测试漫画' },
+      attachTo: document.body,
+    })
+
+    await wrapper.findAll('.cover-slide')[3]!.trigger('click')
+    expect(wrapper.findAll('.carousel-arrow')[1]!.attributes('disabled')).toBeDefined()
+
+    await wrapper.setProps({ covers: ['/other1.webp', '/other2.webp'] } as Record<string, unknown>)
+    const arrows = wrapper.findAll('.carousel-arrow')
+    expect(arrows[0]!.attributes('disabled')).toBeDefined()
+    expect(arrows[1]!.attributes('disabled')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
   it('scrolls into view when clicking next or prev arrows', async () => {
     const scrollIntoViewMock = vi.fn<() => void>()
     window.HTMLElement.prototype.scrollIntoView = scrollIntoViewMock

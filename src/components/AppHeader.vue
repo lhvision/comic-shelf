@@ -43,8 +43,10 @@ async function handleCuratorLogout() {
   curatorLoggingOut.value = true
   try {
     await logout()
-    curatorMenuOpen.value = false
+  } catch {
+    // logout() 已在 finally 中清空本地会话并提示，远端注销失败无需再上抛
   } finally {
+    curatorMenuOpen.value = false
     curatorLoggingOut.value = false
   }
 }

@@ -128,7 +128,6 @@ async function ensureParallaxReady(): Promise<boolean> {
       status.value = 'unsupported'
       return false
     }
-    status.value = 'loading'
     return true
   } catch {
     initPromise = null

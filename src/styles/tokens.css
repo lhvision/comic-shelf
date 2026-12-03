@@ -88,6 +88,8 @@
   --accent-strong: oklch(0.48 0.16 36);
   --accent-soft: --mix(var(--accent), 13%);
   --accent-contrast: #fff8f2;
+  /* 封面角标（匹配 / 新话 / 在读）底色：暗色下压暗以保证 accent-contrast 文字对比度 */
+  --stamp-accent-bg: --mix(var(--accent), 92%, black);
   --line: --mix(var(--ink-0), 15%);
   --line-strong: --mix(var(--ink-0), 28%);
   --success: #3f6d4e;
@@ -179,6 +181,7 @@
     --accent-strong: #f08a68;
     --accent-strong: oklch(0.74 0.14 40);
     --accent-soft: --mix(var(--accent), 18%);
+    --stamp-accent-bg: --mix(var(--accent), 68%, black);
     --line: --mix(var(--ink-0), 13%);
     --line-strong: --mix(var(--ink-0), 24%);
     --success: #5ea072;

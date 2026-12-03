@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
 import type { LibrarySummary } from '@/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import CacheProgress from '@/components/CacheProgress.vue'
@@ -9,6 +8,7 @@ import AppChip from '@/components/AppChip.vue'
 import { api, coverSrcset, pageFileUrl } from '@/api/client'
 import { useCoverTransition } from '@/composables/useCoverTransition'
 import { useAuth } from '@/composables/useAuth'
+import { useTouchDevice } from '@/composables/useTouchDevice'
 import { isCompletedComic, isInProgressComic, hasNewChapters } from '@/utils/is'
 
 const props = defineProps<{
@@ -27,7 +27,7 @@ const emit = defineEmits<{
 
 const { isCoverActive, setActiveCover } = useCoverTransition()
 const { authenticated } = useAuth()
-const isTouchDevice = useMediaQuery('(hover: none), (pointer: coarse)')
+const isTouchDevice = useTouchDevice()
 
 const isDeckActive = ref(false)
 function loadDeck() {
@@ -45,7 +45,7 @@ function prefetchRoute() {
   void api.detail(props.comic.source, props.comic.source_id).catch(() => {})
 }
 
-/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面，规避移动端 touchstart 插入 DOM 导致需点击两次才跳转 */
+/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；触屏按下同样触发 pointerenter（pointerType=touch），只做纯网络预取、不动 DOM，规避移动端需点击两次才跳转 */
 function onPointerEnter(event: PointerEvent) {
   if (event.pointerType === 'mouse') {
     loadDeck()
@@ -93,7 +93,6 @@ const effectiveCover = computed(() => {
     :data-completed="isCompleted"
     @pointerenter="onPointerEnter"
     @focusin="onFocusIn"
-    @touchstart.passive.once="prefetchRoute"
   >
     <RouterLink
       :to="route"
@@ -255,7 +254,7 @@ const effectiveCover = computed(() => {
 }
 
 /* Hover Hysteresis Guard: 锚定至静止宿主容器 .comic-card，且仅响应键盘 focus-visible 与桌面 hover，杜绝触屏误触发悬停态 */
-.card-link:focus-visible {
+.comic-card:has(:focus-visible) .card-link {
   translate: 0 -0.35rem;
   border-color: var(--line-strong);
   box-shadow: var(--shadow-2);
@@ -268,7 +267,7 @@ const effectiveCover = computed(() => {
   flex-shrink: 0;
 }
 
-.card-link:focus-visible .cover-deck {
+.comic-card:has(:focus-visible) .cover-deck {
   perspective: 60rem;
 }
 
@@ -307,17 +306,17 @@ const effectiveCover = computed(() => {
   opacity: 0;
 }
 
-.card-link:focus-visible .deck-leaf[data-deck-index='0'] {
+.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='0'] {
   opacity: 0.85;
   transform: translateX(-14%) rotate(5deg) scale(0.96);
 }
 
-.card-link:focus-visible .deck-leaf[data-deck-index='1'] {
+.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='1'] {
   opacity: 0.85;
   transform: translateY(-6%) scale(0.96);
 }
 
-.card-link:focus-visible .deck-leaf[data-deck-index='2'] {
+.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='2'] {
   opacity: 0.85;
   transform: translateX(14%) rotate(-5deg) scale(0.96);
 }
@@ -333,7 +332,7 @@ const effectiveCover = computed(() => {
   transition: transform var(--duration-3) var(--ease-out);
 }
 
-.card-link:focus-visible .cover-front {
+.comic-card:has(:focus-visible) .cover-front {
   transform: rotateX(-3deg) rotateY(4deg) translateY(-0.35rem);
 }
 
@@ -384,30 +383,30 @@ const effectiveCover = computed(() => {
   }
 
   .comic-card:hover .card-link,
-  .card-link:focus-visible {
+  .comic-card:has(:focus-visible) .card-link {
     translate: none;
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='0'],
-  .card-link:focus-visible .deck-leaf[data-deck-index='0'] {
+  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='0'] {
     opacity: 0.65;
     transform: translateY(-4px) scale(0.96);
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='1'],
-  .card-link:focus-visible .deck-leaf[data-deck-index='1'] {
+  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='1'] {
     opacity: 0.65;
     transform: translateY(-8px) scale(0.92);
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='2'],
-  .card-link:focus-visible .deck-leaf[data-deck-index='2'] {
+  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='2'] {
     opacity: 0;
     transform: translateY(0) scale(0.9);
   }
 
   .comic-card:hover .cover-front,
-  .card-link:focus-visible .cover-front {
+  .comic-card:has(:focus-visible) .cover-front {
     transform: none;
   }
 }
@@ -480,10 +479,7 @@ const effectiveCover = computed(() => {
   bottom: var(--space-2);
   left: var(--space-2);
   max-width: calc(50% - var(--space-3));
-  background: if(
-    media(prefers-color-scheme: dark): --mix(var(--accent), 68%, black);
-      else: --mix(var(--accent), 92%, black)
-  );
+  background: var(--stamp-accent-bg);
   color: var(--accent-contrast);
   border: 1px solid var(--reader-line-strong);
   font-weight: 600;
@@ -555,10 +551,7 @@ const effectiveCover = computed(() => {
 }
 
 .reading-stamp.is-new-chapter {
-  background: if(
-    media(prefers-color-scheme: dark): --mix(var(--accent), 68%, black);
-      else: --mix(var(--accent), 92%, black)
-  );
+  background: var(--stamp-accent-bg);
   color: var(--accent-contrast);
   border: 1px solid var(--reader-line-strong);
   font-weight: 600;
@@ -572,10 +565,7 @@ const effectiveCover = computed(() => {
 }
 
 .reading-stamp.is-reading {
-  background: if(
-    media(prefers-color-scheme: dark): --mix(var(--accent), 68%, black);
-      else: --mix(var(--accent), 92%, black)
-  );
+  background: var(--stamp-accent-bg);
   color: var(--accent-contrast);
   border: 1px solid var(--reader-line-strong);
 }

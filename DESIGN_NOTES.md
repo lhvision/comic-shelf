@@ -813,3 +813,8 @@
 3. **详情页封面阶梯清晰度与按需立体鉴赏（Detail Cover Fidelity & Isolated Parallax）**：
    - `CoverCarousel.vue` 采用 `sizes="(max-width: 680px) 120px, 360px"`（移动端保持 360w 秒开，桌面高分屏自动升级 720w）；
    - 通过 `CoverParallaxModal.vue` 提供默认关闭、零首屏开销的按需「立体鉴赏」弹层：封面画框直接悬浮于弹窗暖纸底面（`--paper-1` 底色 + `1px solid var(--line)` + `--shadow-3`，无黑色外框黑边）；点击后才动态加载独立 chunk `parallax-runtime`（含 `img-auto-parallax` Web Component），并将 `parallax-runtime`、`.onnx`、`.wasm` 全部排除出 Workbox 预缓存；初始化前探测 WebGPU `shader-f16` 能力，不支持时自动切至本地随包 `fastdepth` 模型（0 外部 CDN 请求），并遵循 `prefers-reduced-motion` 与无 WebGPU 静默回退高清静态封面。
+4. **评审收尾加固（Post-Review Hardening）**：
+   - 封面角标（以图搜图匹配 / 新话 / 在读）底色统一收敛为 `tokens.css` 的 `--stamp-accent-bg`（亮色 92%、暗色 68% 压暗朱砂），组件内不再内联 `if(media(prefers-color-scheme))` 三份副本；
+   - 触屏能力探测收敛为全局共享的 `useTouchDevice()`（`createSharedComposable` + 单一 `matchMedia`），书架 N 张卡片不再各注册一份监听；卡片键盘聚焦反馈改用 `.comic-card:has(:focus-visible)`，卡内收藏按钮聚焦同样抬起，触屏点按不误触发（PITFALLS #185）；
+   - `CoverCarousel.vue` 仅以原生 `scrollend`（Chromium 114+ / Safari 26.2+，落在基线内）同步居中索引，移除防抖 `scroll` 兜底；详情页互跳组件复用时监听 `covers` 变化归位首张，避免箭头禁用态沿用上一本索引；
+   - `vite.config.ts` 的 `parallax-runtime` 分包正则修正 `@vgpu/*` 作用域包匹配，并删除与正则重复的 `id.includes('node_modules')` 前置判断。
