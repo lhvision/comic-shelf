@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+import struct
 import threading
 import time
 from collections.abc import Callable
@@ -27,6 +28,21 @@ from ..models import Chapter, ComicMeta, FetchedComic, RemotePage
 from .utils import CURRENT_DECODE_VERSION, _write_bytes_atomic, _write_json_atomic
 
 logger = logging.getLogger(__name__)
+
+
+def read_image_size(path: Path) -> tuple[int | None, int | None]:
+    """Read (width, height) from image header without decoding pixels; accounts for EXIF orientation."""
+    try:
+        with Image.open(path) as img:
+            w, h = img.size
+            try:
+                if img.getexif().get(274) in (5, 6, 7, 8):
+                    w, h = h, w
+            except OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, struct.error:
+                pass
+            return (int(w), int(h)) if w > 0 and h > 0 else (None, None)
+    except OSError, ValueError, SyntaxError, RuntimeError, TypeError, struct.error, Image.DecompressionBombError:
+        return (None, None)
 
 
 class ComicStoreMediaMixin:
@@ -101,8 +117,15 @@ class ComicStoreMediaMixin:
         _write_json_atomic(remote_path, data)
         self._invalidate_cache(meta.source, meta.source_id)
 
-    def update_page_cached(self: Any, meta: ComicMeta, index: int, cached: bool) -> None:
-        """Persist a page flag on the latest album without overwriting user edits.
+    def update_page_cached(
+        self: Any,
+        meta: ComicMeta,
+        index: int,
+        cached: bool,
+        *,
+        dimensions: tuple[int | None, int | None] | None = None,
+    ) -> None:
+        """Persist a page flag (and optional header dimensions) on the latest album without overwriting user edits.
 
         Updates the caller's snapshot for download progress, then merges only
         the flag whose page index, filename and chapter still match the album.
@@ -118,8 +141,21 @@ class ComicStoreMediaMixin:
             current = next((p for p in latest.pages if p.index == index), None)
             if current is None or (current.file, current.chapter) != (page.file, page.chapter):
                 return
+            if cached:
+                if dimensions is None and (current.w is None or current.h is None):
+                    dimensions = read_image_size(self.page_path(latest, index))
+            else:
+                page.w = None
+                page.h = None
             latest = latest.model_copy(deep=True)
-            next(p for p in latest.pages if p.index == index).cached = cached
+            target_page = next(p for p in latest.pages if p.index == index)
+            target_page.cached = cached
+            if not cached:
+                target_page.w = None
+                target_page.h = None
+            elif dimensions is not None and dimensions[0] is not None and dimensions[1] is not None:
+                page.w, page.h = dimensions
+                target_page.w, target_page.h = dimensions
             album_path = self.album_path(meta.source, meta.source_id)
             try:
                 _write_json_atomic(album_path, latest.model_dump())
@@ -177,6 +213,10 @@ class ComicStoreMediaMixin:
                     if target.exists():
                         if not current.cached:
                             self.update_page_cached(latest, index, True)
+                        elif current.w is None or current.h is None:
+                            dims = read_image_size(target)
+                            if dims[0] is not None and dims[1] is not None:
+                                self.update_page_cached(latest, index, True, dimensions=dims)
                         return target
                     page = next((p for p in fetched.remote_pages if p.index == index), None)
                     if page is None:
@@ -222,11 +262,14 @@ class ComicStoreMediaMixin:
                 target = self.page_path(latest, index)
                 if not target.exists():
                     _write_bytes_atomic(target, data)
-                self.update_page_cached(latest, index, True)
+                dims = read_image_size(target)
+                self.update_page_cached(latest, index, True, dimensions=dims)
                 # Keep a running job's progress snapshot in sync.
                 for record in meta.pages:
                     if record.index == index and (record.file, record.chapter) == page_identity:
                         record.cached = True
+                        if dims[0] is not None and dims[1] is not None:
+                            record.w, record.h = dims
                         break
                 return target
         finally:
@@ -266,6 +309,10 @@ class ComicStoreMediaMixin:
 
             if page.file in existing_by_dir[parent_dir]:
                 page.cached = True
+                if page.w is None or page.h is None:
+                    w, h = read_image_size(parent_dir / page.file)
+                    if w is not None and h is not None:
+                        page.w, page.h = w, h
 
         return self.cached_page_count(meta)
 

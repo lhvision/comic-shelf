@@ -20,6 +20,8 @@ class PageRecord(BaseModel):
     ext: str
     cached: bool = False
     chapter: str = ""
+    w: int | None = None
+    h: int | None = None
 
 
 class Chapter(BaseModel):

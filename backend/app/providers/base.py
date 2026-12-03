@@ -13,6 +13,23 @@ from ..models import DiscoveryItem, FetchedComic, RemotePage
 logger = logging.getLogger("paper_room.provider.base")
 
 
+_AVIF_BRANDS = (b"avif", b"avis")
+_MAX_FTYP_BOX_SCAN = 4096
+
+
+def is_avif_bytes(data: bytes) -> bool:
+    """按 ISO BMFF ftyp 盒判断是否为 AVIF（主品牌或兼容品牌含 avif / avis，排除纯 HEIC）。"""
+    if len(data) < 16 or data[4:8] != b"ftyp":
+        return False
+    box_size = int.from_bytes(data[:4], "big")
+    if box_size < 16:
+        return False
+    if data[8:12] in _AVIF_BRANDS:
+        return True
+    box_end = min(box_size, len(data), _MAX_FTYP_BOX_SCAN)
+    return any(data[i : i + 4] in _AVIF_BRANDS for i in range(16, box_end, 4))
+
+
 def is_valid_image(data: bytes) -> bool:
     """按魔数判断是否为 JPEG / PNG / WebP / GIF / AVIF，三家图源共用。
 
@@ -24,13 +41,7 @@ def is_valid_image(data: bytes) -> bool:
         return True
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
         return True
-    # AVIF：ISO BMFF 的 ftyp 盒，主品牌或兼容品牌里有 avif / avis（纯 HEIC 浏览器显示不了，不放行）。
-    # 兼容品牌从偏移 16 起每 4 字节一个，一直排到盒子声明的长度；不能按固定字节数截断，avif 可能排在很后面。
-    if data[4:8] != b"ftyp":
-        return False
-    box_end = min(int.from_bytes(data[:4], "big"), len(data))
-    brands = {data[8:12], *(data[i : i + 4] for i in range(16, box_end, 4))}
-    return not brands.isdisjoint((b"avif", b"avis"))
+    return is_avif_bytes(data)
 
 
 class ComicProvider(ABC):

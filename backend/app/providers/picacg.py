@@ -504,7 +504,7 @@ class PicacgProvider(ComicProvider):
 
                 page_url = f"{file_server}/static/{path}"
                 raw_ext = path.split(".")[-1].lower() if "." in path else "jpg"
-                ext = raw_ext if raw_ext in ("jpg", "jpeg", "png", "webp") else "jpg"
+                ext = raw_ext if raw_ext in ("jpg", "jpeg", "png", "webp", "avif") else "jpg"
                 file_name = f"{global_page_index:05d}.{ext}"
 
                 remote_pages.append(

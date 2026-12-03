@@ -427,6 +427,43 @@ class TestPicacgProvider(unittest.TestCase):
         self.assertFalse(is_valid_image(b"short"))
         self.assertFalse(is_valid_image(b""))
 
+    @patch.object(PicacgProvider, "ensure_token", return_value="mock_jwt_token")
+    @patch.object(PicacgProvider, "_request")
+    def test_fetch_preserves_avif_extension(self, mock_request: MagicMock, _mock_token: MagicMock) -> None:
+        def mock_side_effect(_method: str, endpoint: str, params: dict | None = None, **kwargs: object) -> dict:
+            if endpoint == "comics/5ebe89bf63918511c2c362a7":
+                return {
+                    "code": 200,
+                    "data": {"comic": {"_id": "5ebe89bf63918511c2c362a7", "title": "AVIF本", "pagesCount": 1}},
+                }
+            if endpoint == "comics/5ebe89bf63918511c2c362a7/eps":
+                return {
+                    "code": 200,
+                    "data": {"eps": {"docs": [{"_id": "ep1", "order": 1, "title": "第 1 話"}], "pages": 1}},
+                }
+            if endpoint == "comics/5ebe89bf63918511c2c362a7/order/1/pages":
+                return {
+                    "code": 200,
+                    "data": {
+                        "pages": {
+                            "docs": [
+                                {
+                                    "_id": "p1",
+                                    "media": {"fileServer": "https://storage1.bwaa.co", "path": "comics/001.avif"},
+                                }
+                            ],
+                            "pages": 1,
+                        }
+                    },
+                }
+            raise ValueError(f"Unhandled endpoint {endpoint}")
+
+        mock_request.side_effect = mock_side_effect
+        fetched = self.provider.fetch("5ebe89bf63918511c2c362a7")
+        self.assertEqual(fetched.meta.pages[0].ext, "avif")
+        self.assertEqual(fetched.meta.pages[0].file, "00001.avif")
+        self.assertEqual(fetched.remote_pages[0].ext, "avif")
+
     def test_sanitize_proxy_url(self) -> None:
         # Proxy URLs with credentials must be masked
         msg = "Failed to connect to http://user:secret123@192.168.1.1:7890/test"

@@ -381,6 +381,17 @@ def test_discovery_cover_router():
             _discovery_cover_cache.clear()
 
 
+def test_sniff_image_media_type_avif():
+    from app.routers.library import _sniff_image_media_type
+
+    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00") == "image/avif"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypavis\x00\x00\x00\x00") == "image/avif"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x24ftypmif1\x00\x00\x00\x00mif1heicavif") == "image/avif"
+    # Plain HEIC without avif brand falls back to default image/jpeg
+    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00mif1heic") == "image/jpeg"
+    assert _sniff_image_media_type(b"RIFF\x20\x00\x00\x00WEBPVP8 ") == "image/webp"
+
+
 if __name__ == "__main__":
     test_visibility_filtering()
     test_detail_favorite_stays_per_reader()
@@ -389,4 +400,5 @@ if __name__ == "__main__":
     test_discovery_ranking_router()
     test_legacy_discovery_cache_migration()
     test_discovery_cover_router()
+    test_sniff_image_media_type_avif()
     print("Visibility & Discovery unit tests passed successfully!")

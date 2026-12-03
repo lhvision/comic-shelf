@@ -696,6 +696,145 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertEqual(sum(calls), 1)
         self.assertTrue(target.exists())
 
+    def test_legacy_album_without_page_dimensions_deserializes(self) -> None:
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        raw["page_count"] = 1
+        raw["pages"] = [{"index": 1, "file": "00001.webp", "ext": ".webp", "cached": True, "chapter": ""}]
+        self.path.write_text(json.dumps(raw), encoding="utf-8")
+        self.store._meta_cache.clear()
+        meta = self.store.load_meta("jm", "12345")
+        self.assertIsNotNone(meta)
+        assert meta is not None
+        self.assertEqual(len(meta.pages), 1)
+        self.assertIsNone(meta.pages[0].w)
+        self.assertIsNone(meta.pages[0].h)
+
+    def test_ensure_page_captures_dimensions_and_keeps_remote_json_untouched(self) -> None:
+        fetched = self._write_remote_comic()
+        remote_before = self.store.remote_path("jm", "12345").read_bytes()
+        img_bytes = create_sample_image(size=(320, 480))
+
+        with (
+            patch("app.providers.registry.get_provider") as provider,
+            patch("app.db.update_comic_cached_pages"),
+            patch("app.db.upsert_comic_index"),
+        ):
+            provider.return_value.download_page.return_value = img_bytes
+            self.store.ensure_page(fetched, 1)
+
+        self.assertEqual(fetched.meta.pages[0].w, 320)
+        self.assertEqual(fetched.meta.pages[0].h, 480)
+        saved_json = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_json["pages"][0]["w"], 320)
+        self.assertEqual(saved_json["pages"][0]["h"], 480)
+        self.assertEqual(self.store.remote_path("jm", "12345").read_bytes(), remote_before)
+
+    def test_ensure_page_captures_exif_transposed_dimensions_and_tolerates_corrupt_header(self) -> None:
+        import io
+
+        from PIL import Image
+
+        fetched = self._write_remote_comic()
+        im = Image.new("RGB", (300, 200), color="blue")
+        exif = im.getexif()
+        exif[274] = 6  # Rotate 90 CW -> displayed as 200x300
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", exif=exif)
+
+        with (
+            patch("app.providers.registry.get_provider") as provider,
+            patch("app.db.update_comic_cached_pages"),
+            patch("app.db.upsert_comic_index"),
+        ):
+            provider.return_value.download_page.return_value = buf.getvalue()
+            self.store.ensure_page(fetched, 1)
+
+        self.assertEqual((fetched.meta.pages[0].w, fetched.meta.pages[0].h), (200, 300))
+
+        # Corrupt / non-image bytes must not break ensure_page; dimensions stay None.
+        fetched2 = self._write_remote_comic()
+        self.store.page_path(fetched2.meta, 1).unlink(missing_ok=True)
+        with (
+            patch("app.providers.registry.get_provider") as provider,
+            patch("app.db.update_comic_cached_pages"),
+            patch("app.db.upsert_comic_index"),
+        ):
+            provider.return_value.download_page.return_value = b"not-an-image-header"
+            path = self.store.ensure_page(fetched2, 1)
+        self.assertTrue(path.exists())
+        self.assertTrue(fetched2.meta.pages[0].cached)
+        self.assertIsNone(fetched2.meta.pages[0].w)
+        self.assertIsNone(fetched2.meta.pages[0].h)
+
+    def test_reconcile_cached_pages_fills_missing_dimensions(self) -> None:
+        fetched = self._write_remote_comic()
+        target = self.store.page_path(fetched.meta, 1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(create_sample_image(size=(240, 360)))
+        self.assertFalse(fetched.meta.pages[0].cached)
+
+        cached = self.store.reconcile_cached_pages(fetched.meta)
+        self.assertEqual(cached, 1)
+        self.assertTrue(fetched.meta.pages[0].cached)
+        self.assertEqual((fetched.meta.pages[0].w, fetched.meta.pages[0].h), (240, 360))
+
+    def test_save_fetched_refresh_preserves_dimensions_including_flat_to_chapter_migration(self) -> None:
+        fetched = self._write_remote_comic()
+        target = self.store.page_path(fetched.meta, 1)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(create_sample_image(size=(400, 600)))
+        with patch("app.db.update_comic_cached_pages"), patch("app.db.upsert_comic_index"):
+            self.store.update_page_cached(fetched.meta, 1, True)
+
+        # Refresh migrating single flat comic to multi-chapter (c1 keeps page 1, c2 adds uncached page 2)
+        refreshed_meta = ComicMeta(
+            source="jm",
+            source_id="12345",
+            display_id="JM12345",
+            title="Refreshed",
+            page_count=2,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=1, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=1, start=2),
+            ],
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=False, chapter="c1"),
+                PageRecord(index=2, file="00001.webp", ext=".webp", cached=False, chapter="c2"),
+            ],
+        )
+        refreshed = FetchedComic(
+            meta=refreshed_meta,
+            remote_pages=[
+                RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp", chapter="c1"),
+                RemotePage(index=2, url="https://example.com/2.webp", file="00001.webp", ext=".webp", chapter="c2"),
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            saved = self.store.save_fetched(refreshed, refresh=True)
+
+        self.assertTrue(saved.pages[0].cached)
+        self.assertEqual((saved.pages[0].w, saved.pages[0].h), (400, 600))
+        self.assertFalse(saved.pages[1].cached)
+        self.assertIsNone(saved.pages[1].w)
+        self.assertIsNone(saved.pages[1].h)
+
+        # Subsequent multi-chapter refresh preserves c1 dimensions again
+        refreshed2 = FetchedComic(
+            meta=refreshed_meta.model_copy(
+                update={
+                    "pages": [
+                        PageRecord(index=1, file="00001.webp", ext=".webp", cached=False, chapter="c1"),
+                        PageRecord(index=2, file="00001.webp", ext=".webp", cached=False, chapter="c2"),
+                    ]
+                }
+            ),
+            remote_pages=refreshed.remote_pages,
+        )
+        with patch("app.db.upsert_comic_index"):
+            saved2 = self.store.save_fetched(refreshed2, refresh=True)
+        self.assertEqual((saved2.pages[0].w, saved2.pages[0].h), (400, 600))
+        self.assertIsNone(saved2.pages[1].w)
+
 
 if __name__ == "__main__":
     unittest.main()

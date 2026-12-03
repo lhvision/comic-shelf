@@ -56,7 +56,9 @@ async def image_search(request: Request, file: UploadFile = File(...)) -> list[I
         if not content:
             raise HTTPException(status_code=400, detail="上传图片不能为空")
         if not is_valid_search_image(content):
-            raise HTTPException(status_code=400, detail="不支持的图片格式，请上传 JPG、PNG、WebP、GIF 或 BMP 图片")
+            raise HTTPException(
+                status_code=400, detail="不支持的图片格式，请上传 JPG、PNG、WebP、AVIF、GIF 或 BMP 图片"
+            )
 
         results = await asyncio.to_thread(search_imsearch, content)
         filtered: list[ImageSearchItem] = []

@@ -45,6 +45,7 @@ from ..models import (
     ReadingProgressResponse,
 )
 from ..providers import get_provider
+from ..providers.base import is_avif_bytes
 from .common import _detail_for_reader, _prefetch_worker, _require_known_source, _require_meta, store
 
 router = APIRouter(tags=["library"])
@@ -283,6 +284,8 @@ def _sniff_image_media_type(data: bytes) -> str:
         return "image/gif"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    if is_avif_bytes(data):
+        return "image/avif"
     return "image/jpeg"
 
 

@@ -2,7 +2,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.imsearch import check_imsearch_status, parse_imsearch_path, search_imsearch
+from app.imsearch import check_imsearch_status, is_valid_search_image, parse_imsearch_path, search_imsearch
 
 
 def test_parse_imsearch_path():
@@ -163,10 +163,37 @@ def test_fastapi_endpoints():
             assert res[0].score == 0.94
             assert mock_upload.close.call_count == 1
 
+            # AVIF query upload must also pass magic-byte validation
+            mock_avif = MagicMock()
+            mock_avif.filename = "query.avif"
+            mock_avif.read = AsyncMock(return_value=b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00mif1avif")
+            mock_avif.close = AsyncMock()
+            res_avif = asyncio.run(image_search(mock_req, mock_avif))
+            assert len(res_avif) == 1
+            assert mock_avif.close.call_count == 1
+
+
+def test_is_valid_search_image_avif():
+    assert is_valid_search_image(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00")
+    assert is_valid_search_image(b"\x00\x00\x00\x1cftypavis\x00\x00\x00\x00")
+    assert is_valid_search_image(b"\x00\x00\x00\x28ftypmif1\x00\x00\x00\x00mif1miafMA1Bheicavif")
+    # Plain HEIC without avif/avis brand must be rejected
+    assert not is_valid_search_image(b"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00mif1heic")
+    # Malformed ftyp box size < 16 (e.g. 4 or 12) must be rejected
+    assert not is_valid_search_image(b"\x00\x00\x00\x04ftypavif\x00\x00\x00\x00")
+    assert not is_valid_search_image(b"\x00\x00\x00\x0cftypavif\x00\x00\x00\x00")
+    # Oversized ftyp box_size must stay bounded to 4096 bytes (anti-DoS)
+    oversized = b"\xff\xff\xff\xffftypmif1\x00\x00\x00\x00" + (b"heic" * 1024) + b"avif"
+    assert not is_valid_search_image(oversized)
+    # Existing BMP & short JPEG magic headers remain accepted
+    assert is_valid_search_image(b"BM\x00\x00\x00\x00")
+    assert is_valid_search_image(b"\xff\xd8\xff\xe0fake-bytes")
+
 
 if __name__ == "__main__":
     test_parse_imsearch_path()
     test_check_imsearch_status()
     test_search_imsearch()
     test_fastapi_endpoints()
+    test_is_valid_search_image_avif()
     print("All backend imsearch tests passed!")

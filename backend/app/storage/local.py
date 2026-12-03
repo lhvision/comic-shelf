@@ -29,6 +29,7 @@ from ..models import (
     RemotePage,
 )
 from ..providers.local import LocalProvider
+from .media import read_image_size
 from .pdf import detect_pdf_chapters, is_pdf_file, unpack_pdf
 from .utils import (
     _NATURAL_SPLIT,
@@ -47,6 +48,11 @@ class ComicStoreLocalMixin:
     @staticmethod
     def _natural_key(s: str) -> list[int | str]:
         return [int(text) if text.isdigit() else text.lower() for text in _NATURAL_SPLIT.split(s)]
+
+    @staticmethod
+    def _cached_page_record(index: int, file: str, ext: str, chapter: str, path: Path) -> PageRecord:
+        w, h = read_image_size(path)
+        return PageRecord(index=index, file=file, ext=ext, cached=True, chapter=chapter, w=w, h=h)
 
     @classmethod
     def _group_by_composite_chapter_pattern(
@@ -369,9 +375,7 @@ class ComicStoreLocalMixin:
                             dest_path = chap_pages_dir / dest_name
                             shutil.move(str(src_file), str(dest_path))
 
-                            pages.append(
-                                PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id)
-                            )
+                            pages.append(self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path))
                             remote_pages.append(
                                 RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
                             )
@@ -393,7 +397,7 @@ class ComicStoreLocalMixin:
                         dest_path = target_pages_dir / dest_name
                         shutil.move(str(src_file), str(dest_path))
 
-                        pages.append(PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=""))
+                        pages.append(self._cached_page_record(global_idx, dest_name, ext, "", dest_path))
                         remote_pages.append(RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=""))
                         global_idx += 1
 
@@ -448,7 +452,7 @@ class ComicStoreLocalMixin:
                     if dest_file != final_path:
                         dest_file.rename(final_path)
 
-                    pages.append(PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id))
+                    pages.append(self._cached_page_record(global_idx, dest_name, ext, chap_id, final_path))
                     remote_pages.append(RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id))
                     global_idx += 1
 
@@ -609,9 +613,7 @@ class ComicStoreLocalMixin:
                             dest_path = chap_pages_dir / dest_name
                             shutil.move(str(src_file), str(dest_path))
 
-                            pages.append(
-                                PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id)
-                            )
+                            pages.append(self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path))
                             remote_pages.append(
                                 RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
                             )
@@ -634,7 +636,7 @@ class ComicStoreLocalMixin:
                         dest_path = staging_work_dir / dest_name
                         shutil.move(str(src_file), str(dest_path))
 
-                        pages.append(PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=""))
+                        pages.append(self._cached_page_record(global_idx, dest_name, ext, "", dest_path))
                         remote_pages.append(RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=""))
                         global_idx += 1
 
@@ -713,9 +715,7 @@ class ComicStoreLocalMixin:
                         dest_path = chap_pages_dir / dest_name
                         self._link_or_copy_file(img_file, dest_path)
 
-                        pages.append(
-                            PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id)
-                        )
+                        pages.append(self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path))
                         remote_pages.append(
                             RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
                         )
@@ -755,9 +755,7 @@ class ComicStoreLocalMixin:
                             dest_path = chap_pages_dir / dest_name
                             self._link_or_copy_file(img_file, dest_path)
 
-                            pages.append(
-                                PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id)
-                            )
+                            pages.append(self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path))
                             remote_pages.append(
                                 RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
                             )
@@ -779,7 +777,7 @@ class ComicStoreLocalMixin:
                         dest_path = target_pages_dir / dest_name
                         self._link_or_copy_file(img_file, dest_path)
 
-                        pages.append(PageRecord(index=global_idx, file=dest_name, ext=ext, cached=True, chapter=""))
+                        pages.append(self._cached_page_record(global_idx, dest_name, ext, "", dest_path))
                         remote_pages.append(RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=""))
                         global_idx += 1
 
@@ -835,7 +833,7 @@ class ComicStoreLocalMixin:
                 shutil.move(str(src_file), str(dest_path))
 
                 cur_idx = meta.page_count + local_i
-                meta.pages.append(PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter=new_chap_id))
+                meta.pages.append(self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path))
                 fetched.remote_pages.append(
                     RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id)
                 )
@@ -990,7 +988,7 @@ class ComicStoreLocalMixin:
 
                                 cur_idx = meta.page_count + local_i
                                 meta.pages.append(
-                                    PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter=new_chap_id)
+                                    self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path)
                                 )
                                 fetched.remote_pages.append(
                                     RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id)
@@ -1033,9 +1031,7 @@ class ComicStoreLocalMixin:
                                 dest_path.write_bytes(data_or_path)
 
                             cur_idx = meta.page_count + local_i
-                            meta.pages.append(
-                                PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter=new_chap_id)
-                            )
+                            meta.pages.append(self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path))
                             fetched.remote_pages.append(
                                 RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id)
                             )
@@ -1062,7 +1058,7 @@ class ComicStoreLocalMixin:
                     existing_in_chap = [p for p in meta.pages if p.chapter == chap_id]
                     offset = len(existing_in_chap)
 
-                    new_chap_pages: list[tuple[str, str]] = []
+                    new_chap_pages: list[tuple[str, str, int | None, int | None]] = []
                     for local_i, (_fname, ext, data_or_path) in enumerate(items, start=1):
                         dest_name = f"{offset + local_i:05d}{ext}"
                         dest_path = chap_dir / dest_name
@@ -1070,13 +1066,14 @@ class ComicStoreLocalMixin:
                             self._link_or_copy_file(data_or_path, dest_path)
                         else:
                             dest_path.write_bytes(data_or_path)
-                        new_chap_pages.append((dest_name, ext))
+                        w, h = read_image_size(dest_path)
+                        new_chap_pages.append((dest_name, ext, w, h))
 
                     if not meta.chapters:
-                        for local_i, (dest_name, ext) in enumerate(new_chap_pages, start=1):
+                        for local_i, (dest_name, ext, w, h) in enumerate(new_chap_pages, start=1):
                             cur_idx = offset + local_i
                             meta.pages.append(
-                                PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter="")
+                                PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h)
                             )
                             fetched.remote_pages.append(
                                 RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter="")
@@ -1090,9 +1087,9 @@ class ComicStoreLocalMixin:
                         if chap_id not in chap_page_map:
                             chap_page_map[chap_id] = []
 
-                        for dest_name, ext in new_chap_pages:
+                        for dest_name, ext, w, h in new_chap_pages:
                             chap_page_map[chap_id].append(
-                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id)
+                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id, w=w, h=h)
                             )
 
                         self._renumber_by_chapter(fetched, chap_page_map)
@@ -1364,7 +1361,7 @@ class ComicStoreLocalMixin:
 
                 if target_chapter:
                     target_ch = next(c for c in meta.chapters if c.id == target_chapter)
-                    staged_names: list[tuple[str, str]] = []
+                    staged_names: list[tuple[str, str, int | None, int | None]] = []
                     for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
                         dest_name = f"{idx:05d}{ext}"
                         dest_path = staging_dir / dest_name
@@ -1372,7 +1369,8 @@ class ComicStoreLocalMixin:
                             self._link_or_copy_file(content_or_path, dest_path)
                         else:
                             dest_path.write_bytes(content_or_path)
-                        staged_names.append((dest_name, ext))
+                        w, h = read_image_size(dest_path)
+                        staged_names.append((dest_name, ext, w, h))
 
                     chap_dir = target_pages_dir / self._safe(target_chapter)
                     album_path = self.album_path(source, source_id)
@@ -1392,8 +1390,8 @@ class ComicStoreLocalMixin:
                     for ch in meta.chapters:
                         if ch.id == target_chapter:
                             chap_page_map[ch.id] = [
-                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=ch.id)
-                                for dest_name, ext in staged_names
+                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=ch.id, w=w, h=h)
+                                for dest_name, ext, w, h in staged_names
                             ]
                         else:
                             chap_page_map[ch.id] = [p for p in meta.pages if p.chapter == ch.id]
@@ -1470,9 +1468,7 @@ class ComicStoreLocalMixin:
                                     else:
                                         dest_path.write_bytes(content_or_path)
                                     rebuilt_pages.append(
-                                        PageRecord(
-                                            index=global_idx, file=dest_name, ext=ext, cached=True, chapter=chap_id
-                                        )
+                                        self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
                                     )
                                     rebuilt_remote.append(
                                         RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
@@ -1493,7 +1489,7 @@ class ComicStoreLocalMixin:
                             raise
 
                     else:
-                        staged_names: list[tuple[str, str]] = []
+                        staged_names: list[tuple[str, str, int | None, int | None]] = []
                         for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
                             dest_name = f"{idx:05d}{ext}"
                             dest_path = staging_dir / dest_name
@@ -1501,16 +1497,17 @@ class ComicStoreLocalMixin:
                                 self._link_or_copy_file(content_or_path, dest_path)
                             else:
                                 dest_path.write_bytes(content_or_path)
-                            staged_names.append((dest_name, ext))
+                            w, h = read_image_size(dest_path)
+                            staged_names.append((dest_name, ext, w, h))
 
                         new_chapters = []
                         rebuilt_pages = [
-                            PageRecord(index=i, file=dest_name, ext=ext, cached=True, chapter="")
-                            for i, (dest_name, ext) in enumerate(staged_names, start=1)
+                            PageRecord(index=i, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h)
+                            for i, (dest_name, ext, w, h) in enumerate(staged_names, start=1)
                         ]
                         rebuilt_remote = [
                             RemotePage(index=i, url="", file=dest_name, ext=ext, chapter="")
-                            for i, (dest_name, ext) in enumerate(staged_names, start=1)
+                            for i, (dest_name, ext, _w, _h) in enumerate(staged_names, start=1)
                         ]
 
                     album_path = self.album_path(source, source_id)

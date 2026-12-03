@@ -744,6 +744,51 @@ class TestReplacePages(unittest.TestCase):
         finally:
             os.environ.pop("COMIC_SHELF_ALLOWED_DIRS", None)
 
+    def test_local_import_append_and_replace_track_page_dimensions(self):
+        import os
+
+        from app.models import LocalPathImportRequest
+
+        src_dir = self.tmp_dir / "dim_comic"
+        (src_dir / "ch1").mkdir(parents=True, exist_ok=True)
+        (src_dir / "ch2").mkdir(parents=True, exist_ok=True)
+        (src_dir / "ch1" / "01.webp").write_bytes(self._create_sample_img("red", size=(120, 180)))
+        (src_dir / "ch2" / "01.webp").write_bytes(self._create_sample_img("blue", size=(150, 210)))
+
+        os.environ["COMIC_SHELF_ALLOWED_DIRS"] = str(self.tmp_dir)
+        try:
+            meta = self.store.import_local_path(LocalPathImportRequest(path=str(src_dir), id="dim_book", title="Dim"))
+        finally:
+            os.environ.pop("COMIC_SHELF_ALLOWED_DIRS", None)
+
+        self.assertEqual([(p.w, p.h) for p in meta.pages], [(120, 180), (150, 210)])
+
+        # Append a new page to ch1 -> captures new dimensions without disturbing existing pages
+        appended = self.store.append_pages(
+            "dim_book",
+            source="local",
+            files=[("02.webp", self._create_sample_img("green", size=(240, 360)))],
+            target_chapter=meta.chapters[0].id,
+        )
+        self.assertEqual([(p.w, p.h) for p in appended.pages], [(120, 180), (240, 360), (150, 210)])
+
+        # Replace only ch1 -> stale ch1 dimensions are replaced while ch2 dimensions remain intact
+        replaced_ch1 = self.store.replace_pages(
+            "local",
+            "dim_book",
+            files=[("01.webp", self._create_sample_img("yellow", size=(500, 700)))],
+            target_chapter=meta.chapters[0].id,
+        )
+        self.assertEqual([(p.w, p.h) for p in replaced_ch1.pages], [(500, 700), (150, 210)])
+
+        # Full replacement -> all stale dimensions are replaced with new sizes
+        replaced_all = self.store.replace_pages(
+            "local",
+            "dim_book",
+            files=[("01.webp", self._create_sample_img("purple", size=(333, 444)))],
+        )
+        self.assertEqual([(p.w, p.h) for p in replaced_all.pages], [(333, 444)])
+
 
 if __name__ == "__main__":
     unittest.main()

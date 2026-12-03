@@ -398,7 +398,7 @@ def _tool_search_by_image(arguments: dict[str, Any]) -> dict[str, Any]:
     if len(img_bytes) > MAX_SEARCH_IMAGE_SIZE:
         raise ValueError(f"图片体积超过 15MB 限制（当前 {len(img_bytes)} 字节）")
     if not is_valid_search_image(img_bytes):
-        raise ValueError("不支持的图片格式，请提供 JPG、PNG、WebP、GIF 或 BMP 图片")
+        raise ValueError("不支持的图片格式，请提供 JPG、PNG、WebP、AVIF、GIF 或 BMP 图片")
 
     limit = int(arguments.get("limit", 5))
     raw_results = search_imsearch(img_bytes)

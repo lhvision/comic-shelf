@@ -11,6 +11,7 @@ from typing import Any
 
 from .config import IMSEARCH_URL
 from .models import ImageSearchItem
+from .providers.base import is_avif_bytes
 
 logger = logging.getLogger("paper_room.imsearch")
 
@@ -37,6 +38,7 @@ def is_valid_search_image(data: bytes) -> bool:
             )
         )
         or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")  # WebP
+        or is_avif_bytes(data)  # AVIF
     )
 
 

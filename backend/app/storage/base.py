@@ -506,9 +506,22 @@ class ComicStoreBase:
                 if refresh and existing is not None:
                     if not existing.chapters and meta.chapters:
                         moved = self._migrate_flat_to_chapter(meta, meta.chapters[0].id)
+                    existing_dims: dict[tuple[str, str], tuple[int, int]] = {}
+                    migrated_chapter = meta.chapters[0].id if (not existing.chapters and meta.chapters) else ""
+                    for old_page in existing.pages:
+                        if old_page.w is not None and old_page.h is not None:
+                            key_chapter = old_page.chapter or migrated_chapter
+                            existing_dims[(key_chapter, Path(old_page.file).name)] = (old_page.w, old_page.h)
                     for page in meta.pages:
                         target = self._chapter_page_path(meta, page)
                         page.cached = target.exists() and target.stat().st_size > 0
+                        if page.cached and (page.w is None or page.h is None):
+                            dims = existing_dims.get((page.chapter, Path(page.file).name))
+                            if dims is not None:
+                                page.w, page.h = dims
+                        elif not page.cached:
+                            page.w = None
+                            page.h = None
 
                 _write_json_atomic(
                     remote_path,
