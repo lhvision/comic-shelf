@@ -32,7 +32,7 @@
    - **Cloudflare 边缘缓存痛点**：Cloudflare 等主流 CDN 免费层默认忽略 `Vary: Accept` 标头进行缓存分片。若请求 URL 为 `file.jpg`，首次回源若为 JPEG 则 Anycast 边缘节点将永久向所有客户端缓存并下发 JPEG，导致透明内容协商在边缘层失效。
    - **URL 后缀显式收敛**：衍生缩略图（封面、章节封面、页面缩略图）在客户端 URL 层面全面显式收敛为 `.webp`（如 `/covers/{idx}/file.webp`、`/chapters/{id}/cover.webp`、`/pages/{idx}/thumbnail.webp`），为 CDN 边缘提供确定性唯一的缓存键。
    - **物理冗余清理（Zero Waste）**：存量历史 `.jpg` 缩略图在被 fast-path 转为 `.webp` 后立即自动 `unlink` 删除，避免双份文件浪费 NAS 存储；
-   - **正文漫画页 100% 原始格式保真（Raw Source Page Fidelity）**：正文内页端点收敛为无后缀格式无关路径 `/pages/{idx}/file`，绝对不进行二次转码（JM 保持 WebP，哔咔等未来源保持 JPEG，本地扫描保持 PNG），兼得极致画质与衍生图轻量化。
+   - **正文漫画页 100% 原始格式保真与边缘缓存隔离（Raw Source Page Fidelity & Private Cache Boundary）**：正文内页默认通过显式源扩展名路径 `/pages/{idx}/file.{ext}` 请求（保留 `/pages/{idx}/file` 向后兼容），绝对不进行二次转码（JM 保持 WebP，哔咔等源保持 JPEG/AVIF，本地扫描保持 PNG/AVIF），兼得极致画质、CDN 静态缓存命中与衍生图轻量化；当作品标记 `hidden_from_guest=True` 时，画页、页面缩略图、封面与章节封面统一改发 `Cache-Control: private, max-age=2592000, immutable` 并附加 `X-Content-Type-Options: nosniff`，防止 Cloudflare 等共享代理将隐藏作品跨访客或 `direct:` 单本沙箱缓存泄露。
 
 5. **全尺寸覆盖（360px 缩略图 + 720px 基准封面）**：
    - `w=360` 缩略图：用于书架卡片网格、章节封面列表、以图搜图微缩芯片，彻底解决首屏卡片网络瀑布流瓶颈；

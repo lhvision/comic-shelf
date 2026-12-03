@@ -157,6 +157,7 @@ def chapter_cover(
             else store.ensure_chapter_cover(meta, fetched, chapter, target_width)
         ),
         error_subject=f"章节封面 {chapter_id}",
+        hidden_from_guest=meta.hidden_from_guest,
     )
 
 

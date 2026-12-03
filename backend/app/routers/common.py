@@ -20,11 +20,33 @@ from ..storage import ComicStore
 
 logger = logging.getLogger(__name__)
 
+_IMAGE_CACHE_HEADERS_PUBLIC = {
+    "Cache-Control": "public, max-age=2592000, immutable",
+    "X-Content-Type-Options": "nosniff",
+}
+_IMAGE_CACHE_HEADERS_PRIVATE = {
+    "Cache-Control": "private, max-age=2592000, immutable",
+    "X-Content-Type-Options": "nosniff",
+}
 # Immutable cache control with Vary: Accept for WebP/JPEG content-negotiated responses
 CACHE_CONTROL_IMMUTABLE_VARY = {
     "Cache-Control": "public, max-age=31536000, immutable",
     "Vary": "Accept",
+    "X-Content-Type-Options": "nosniff",
 }
+_IMAGE_CACHE_HEADERS_PRIVATE_VARY = {
+    "Cache-Control": "private, max-age=2592000, immutable",
+    "Vary": "Accept",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def _image_cache_headers(*, hidden_from_guest: bool = False, vary_accept: bool = False) -> dict[str, str]:
+    """Returns immutable image cache headers, forcing `private` for hidden comics to prevent CDN leaks."""
+    if vary_accept:
+        return _IMAGE_CACHE_HEADERS_PRIVATE_VARY if hidden_from_guest else CACHE_CONTROL_IMMUTABLE_VARY
+    return _IMAGE_CACHE_HEADERS_PRIVATE if hidden_from_guest else _IMAGE_CACHE_HEADERS_PUBLIC
+
 
 # Global singleton storage instance
 store = ComicStore()
@@ -66,6 +88,7 @@ def _guess_media_type(suffix: str) -> str:
         ".jpeg": "image/jpeg",
         ".png": "image/png",
         ".gif": "image/gif",
+        ".bmp": "image/bmp",
         ".avif": "image/avif",
     }.get(suffix.lower(), "application/octet-stream")
 
@@ -86,17 +109,19 @@ def _serve_negotiated_image(
     get_path: Callable[[str], Path],
     generate_image: Callable[[FetchedComic | None, str], Path],
     error_subject: str = "封面",
+    hidden_from_guest: bool = False,
 ) -> FileResponse:
     """Serves a content-negotiated image (WebP or JPEG), generating it on-demand if missing."""
     ext = "webp" if wants_webp else "jpg"
     media_type = "image/webp" if wants_webp else "image/jpeg"
+    headers = _image_cache_headers(hidden_from_guest=hidden_from_guest, vary_accept=True)
 
     existing = get_path(ext)
     if existing.exists() and existing.stat().st_size > 0:
         return FileResponse(
             existing,
             media_type=media_type,
-            headers=CACHE_CONTROL_IMMUTABLE_VARY,
+            headers=headers,
         )
 
     fetched = store.load_fetched(source, source_id)
@@ -112,7 +137,7 @@ def _serve_negotiated_image(
     return FileResponse(
         path,
         media_type=media_type,
-        headers=CACHE_CONTROL_IMMUTABLE_VARY,
+        headers=headers,
     )
 
 

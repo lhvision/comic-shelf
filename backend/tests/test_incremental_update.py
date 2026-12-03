@@ -487,6 +487,7 @@ def test_chapter_title_update_and_delete():
         assert deleted_meta.chapters[1].page_count == 2
 
         assert deleted_meta.page_count == 4
+        assert deleted_meta.custom_pages is True
         assert [p.index for p in deleted_meta.pages] == [1, 2, 3, 4]
         assert [p.chapter for p in deleted_meta.pages] == ["ch1", "ch1", "ch3", "ch3"]
         print("  ✓ test_chapter_title_update_and_delete passed (title updated and middle chapter deleted)")

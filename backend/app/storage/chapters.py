@@ -127,8 +127,7 @@ class ComicStoreChapterMixin:
 
             meta.pages = reindexed_pages
             meta.page_count = len(reindexed_pages)
-            if source != "local":
-                meta.custom_pages = True
+            meta.custom_pages = True
             meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             album_path = self.album_path(source, source_id)

@@ -1536,6 +1536,17 @@ class TestJMProvider(unittest.TestCase):
             data = self.provider.download_cover_by_url("https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.jpg")
             self.assertIsNone(data)
 
+        # 6. Accept .avif cover URL with valid AVIF bytes
+        fake_avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif" + b"\x00" * 32
+        mock_avif = MagicMock()
+        mock_avif.status_code = 200
+        mock_avif.content = fake_avif
+        mock_session_avif = MagicMock()
+        mock_session_avif.get.return_value = mock_avif
+        with patch.object(self.provider, "_session", return_value=mock_session_avif):
+            data = self.provider.download_cover_by_url("https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.avif")
+            self.assertEqual(data, fake_avif)
+
 
 if __name__ == "__main__":
     unittest.main()

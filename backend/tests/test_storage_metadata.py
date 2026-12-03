@@ -835,6 +835,124 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertEqual((saved2.pages[0].w, saved2.pages[0].h), (400, 600))
         self.assertIsNone(saved2.pages[1].w)
 
+    def test_read_image_size_enforces_dimension_and_pixel_bounds(self) -> None:
+        import struct
+        import zlib
+
+        from app.storage.media import read_image_size
+
+        def crafted_png_header(width: int, height: int) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+
+            def chunk(tag: bytes, payload: bytes) -> bytes:
+                return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+        # 1 x 100,000,000 crafted PNG header (below Pillow 2x bomb error, above bounds)
+        bomb_1x100m = self.path.parent / "bomb_1x100m.png"
+        bomb_1x100m.write_bytes(crafted_png_header(1, 100_000_000))
+        self.assertEqual(read_image_size(bomb_1x100m), (None, None))
+
+        # 1 x 65,536 exceeds max single-axis dimension (65535)
+        too_tall = self.path.parent / "too_tall.png"
+        too_tall.write_bytes(crafted_png_header(1, 65_536))
+        self.assertEqual(read_image_size(too_tall), (None, None))
+
+        # 10,000 x 10,000 exceeds default MAX_IMAGE_PIXELS (89,478,485) even though each axis <= 65535
+        too_many_px = self.path.parent / "too_many_px.png"
+        too_many_px.write_bytes(crafted_png_header(10_000, 10_000))
+        self.assertEqual(read_image_size(too_many_px), (None, None))
+
+        # Normal image within bounds succeeds
+        normal = self.path.parent / "normal.jpg"
+        normal.write_bytes(create_sample_image(size=(180, 260)))
+        self.assertEqual(read_image_size(normal), (180, 260))
+
+    def test_detail_lazily_backfills_cached_library_dimensions_in_single_write(self) -> None:
+        meta = ComicMeta(
+            source="jm",
+            source_id="12345",
+            display_id="JM12345",
+            title="Legacy Cached Comic",
+            page_count=3,
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter=""),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter=""),
+                PageRecord(index=3, file="00003.webp", ext=".webp", cached=True, chapter=""),
+            ],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp", chapter="")
+                for i in range(1, 4)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        p1 = self.store.page_path(meta, 1)
+        p2 = self.store.page_path(meta, 2)
+        p3 = self.store.page_path(meta, 3)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(create_sample_image(size=(240, 360)))
+        p2.write_bytes(create_sample_image(size=(300, 420)))
+        p3.write_bytes(b"corrupt-unreadable-page")
+
+        remote_before = self.store.remote_path("jm", "12345").read_bytes()
+
+        # Even when cached_page_count == page_count AND a concurrent edit updated album.json on disk,
+        # detail() backfills missing (w, h) in exactly 1 atomic write without clobbering concurrent edits.
+        stale = self.store.load_meta("jm", "12345")
+        assert stale is not None
+        disk_edited = json.loads(self.path.read_text(encoding="utf-8"))
+        disk_edited["title"] = "Concurrent Edit Title"
+        disk_edited["hidden_from_guest"] = True
+        self.path.write_text(json.dumps(disk_edited), encoding="utf-8")
+
+        with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy:
+            detail1 = self.store.detail(stale)
+            self.assertEqual(write_spy.call_count, 1)
+
+        self.assertEqual(detail1.cached_pages, 3)
+        self.assertEqual((detail1.meta.pages[0].w, detail1.meta.pages[0].h), (240, 360))
+        self.assertEqual((detail1.meta.pages[1].w, detail1.meta.pages[1].h), (300, 420))
+        self.assertIsNone(detail1.meta.pages[2].w)
+        self.assertIsNone(detail1.meta.pages[2].h)
+
+        # Persisted album.json keeps concurrent edits and gains backfilled dimensions; remote.json untouched.
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["title"], "Concurrent Edit Title")
+        self.assertTrue(saved["hidden_from_guest"])
+        self.assertEqual((saved["pages"][0]["w"], saved["pages"][0]["h"]), (240, 360))
+        self.assertEqual((saved["pages"][1]["w"], saved["pages"][1]["h"]), (300, 420))
+        self.assertIsNone(saved["pages"][2]["w"])
+        self.assertEqual(self.store.remote_path("jm", "12345").read_bytes(), remote_before)
+
+        # Second detail() call performs 0 album.json writes even though page 3 is corrupt/unreadable.
+        reloaded = self.store.load_meta("jm", "12345")
+        assert reloaded is not None
+        with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy2:
+            self.store.detail(reloaded)
+            write_spy2.assert_not_called()
+
+        # Once page 3 becomes valid, one more detail() fills it in 1 write, and subsequent calls skip scanning.
+        p3.write_bytes(create_sample_image(size=(400, 500)))
+        with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy3:
+            self.store.detail(reloaded)
+            self.assertEqual(write_spy3.call_count, 1)
+
+        fully_filled = self.store.load_meta("jm", "12345")
+        assert fully_filled is not None
+        with (
+            patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy4,
+            patch("app.storage.media.read_image_size") as size_spy,
+        ):
+            self.store.detail(fully_filled)
+            write_spy4.assert_not_called()
+            size_spy.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

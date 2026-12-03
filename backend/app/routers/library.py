@@ -289,6 +289,14 @@ def _sniff_image_media_type(data: bytes) -> str:
     return "image/jpeg"
 
 
+def _discovery_cover_headers(cache_state: str) -> dict[str, str]:
+    return {
+        "Cache-Control": "private, max-age=3600",
+        "X-Discovery-Cover-Cache": cache_state,
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
 @router.get("/api/discovery/cover")
 def discovery_cover(
     request: Request,
@@ -312,10 +320,7 @@ def discovery_cover(
                 return Response(
                     content=cached_data,
                     media_type=cached_type,
-                    headers={
-                        "Cache-Control": "private, max-age=3600",
-                        "X-Discovery-Cover-Cache": "HIT",
-                    },
+                    headers=_discovery_cover_headers("HIT"),
                 )
             else:
                 _discovery_cover_cache.pop(cache_key, None)
@@ -340,10 +345,7 @@ def discovery_cover(
                     return Response(
                         content=cached_data,
                         media_type=cached_type,
-                        headers={
-                            "Cache-Control": "private, max-age=3600",
-                            "X-Discovery-Cover-Cache": "HIT",
-                        },
+                        headers=_discovery_cover_headers("HIT"),
                     )
 
     provider = get_provider(source)
@@ -393,10 +395,7 @@ def discovery_cover(
         return Response(
             content=data,
             media_type=media_type,
-            headers={
-                "Cache-Control": "private, max-age=3600",
-                "X-Discovery-Cover-Cache": "MISS",
-            },
+            headers=_discovery_cover_headers("MISS"),
         )
     finally:
         if is_leader:

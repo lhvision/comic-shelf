@@ -30,17 +30,24 @@ from .utils import CURRENT_DECODE_VERSION, _write_bytes_atomic, _write_json_atom
 logger = logging.getLogger(__name__)
 
 
+_MAX_IMAGE_DIMENSION = 65535
+_DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
+
+
 def read_image_size(path: Path) -> tuple[int | None, int | None]:
     """Read (width, height) from image header without decoding pixels; accounts for EXIF orientation."""
     try:
         with Image.open(path) as img:
-            w, h = img.size
+            w, h = int(img.size[0]), int(img.size[1])
+            max_pixels = Image.MAX_IMAGE_PIXELS or _DEFAULT_MAX_IMAGE_PIXELS
+            if not (1 <= w <= _MAX_IMAGE_DIMENSION and 1 <= h <= _MAX_IMAGE_DIMENSION and w * h <= max_pixels):
+                return (None, None)
             try:
                 if img.getexif().get(274) in (5, 6, 7, 8):
                     w, h = h, w
             except OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, struct.error:
                 pass
-            return (int(w), int(h)) if w > 0 and h > 0 else (None, None)
+            return (w, h)
     except OSError, ValueError, SyntaxError, RuntimeError, TypeError, struct.error, Image.DecompressionBombError:
         return (None, None)
 
@@ -117,15 +124,8 @@ class ComicStoreMediaMixin:
         _write_json_atomic(remote_path, data)
         self._invalidate_cache(meta.source, meta.source_id)
 
-    def update_page_cached(
-        self: Any,
-        meta: ComicMeta,
-        index: int,
-        cached: bool,
-        *,
-        dimensions: tuple[int | None, int | None] | None = None,
-    ) -> None:
-        """Persist a page flag (and optional header dimensions) on the latest album without overwriting user edits.
+    def update_page_cached(self: Any, meta: ComicMeta, index: int, cached: bool) -> None:
+        """Persist a page flag (and header dimensions) on the latest album without overwriting user edits.
 
         Updates the caller's snapshot for download progress, then merges only
         the flag whose page index, filename and chapter still match the album.
@@ -141,21 +141,14 @@ class ComicStoreMediaMixin:
             current = next((p for p in latest.pages if p.index == index), None)
             if current is None or (current.file, current.chapter) != (page.file, page.chapter):
                 return
-            if cached:
-                if dimensions is None and (current.w is None or current.h is None):
-                    dimensions = read_image_size(self.page_path(latest, index))
-            else:
-                page.w = None
-                page.h = None
+            w, h = read_image_size(self.page_path(latest, index)) if cached else (None, None)
+            if not cached or (w is not None and h is not None):
+                page.w, page.h = w, h
             latest = latest.model_copy(deep=True)
             target_page = next(p for p in latest.pages if p.index == index)
             target_page.cached = cached
-            if not cached:
-                target_page.w = None
-                target_page.h = None
-            elif dimensions is not None and dimensions[0] is not None and dimensions[1] is not None:
-                page.w, page.h = dimensions
-                target_page.w, target_page.h = dimensions
+            if not cached or (w is not None and h is not None):
+                target_page.w, target_page.h = w, h
             album_path = self.album_path(meta.source, meta.source_id)
             try:
                 _write_json_atomic(album_path, latest.model_dump())
@@ -213,10 +206,6 @@ class ComicStoreMediaMixin:
                     if target.exists():
                         if not current.cached:
                             self.update_page_cached(latest, index, True)
-                        elif current.w is None or current.h is None:
-                            dims = read_image_size(target)
-                            if dims[0] is not None and dims[1] is not None:
-                                self.update_page_cached(latest, index, True, dimensions=dims)
                         return target
                     page = next((p for p in fetched.remote_pages if p.index == index), None)
                     if page is None:
@@ -262,14 +251,13 @@ class ComicStoreMediaMixin:
                 target = self.page_path(latest, index)
                 if not target.exists():
                     _write_bytes_atomic(target, data)
-                dims = read_image_size(target)
-                self.update_page_cached(latest, index, True, dimensions=dims)
+                self.update_page_cached(latest, index, True)
                 # Keep a running job's progress snapshot in sync.
                 for record in meta.pages:
                     if record.index == index and (record.file, record.chapter) == page_identity:
                         record.cached = True
-                        if dims[0] is not None and dims[1] is not None:
-                            record.w, record.h = dims
+                        if current.w is not None and current.h is not None:
+                            record.w, record.h = current.w, current.h
                         break
                 return target
         finally:
@@ -279,9 +267,50 @@ class ComicStoreMediaMixin:
     def cached_page_count(self: Any, meta: ComicMeta) -> int:
         return sum(1 for page in meta.pages if page.cached)
 
+    def _persist_page_dimensions(
+        self: Any,
+        source: str,
+        source_id: str,
+        dims_by_key: dict[tuple[int, str, str], tuple[int, int]],
+    ) -> None:
+        """Merge newly discovered page dimensions into album.json in a single atomic write."""
+        album_path = self.album_path(source, source_id)
+        if not album_path.exists():
+            return
+        with self._lock_for(source, source_id):
+            if not album_path.exists():
+                return
+            try:
+                disk_data = json.loads(album_path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                return
+            pages_data = disk_data.get("pages") if isinstance(disk_data, dict) else None
+            if not isinstance(pages_data, list):
+                return
+            changed = False
+            for item in pages_data:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("w") is not None and item.get("h") is not None:
+                    continue
+                key = (item.get("index"), item.get("file"), item.get("chapter") or "")
+                dims = dims_by_key.get(key)
+                if dims is not None:
+                    item["cached"] = True
+                    item["w"], item["h"] = dims
+                    changed = True
+            if not changed:
+                return
+            try:
+                _write_json_atomic(album_path, disk_data)
+            except OSError as exc:
+                logger.warning("Could not persist page dimensions for %s/%s: %s", source, source_id, exc)
+                return
+            self._invalidate_cache(source, source_id)
+
     def reconcile_cached_pages(self: Any, meta: ComicMeta) -> int:
-        """Self-heal page.cached against disk files for any un-marked pages via batch directory scanning."""
-        if not meta.pages or self.cached_page_count(meta) >= meta.page_count:
+        """Self-heal page.cached and backfill missing (w, h) against disk files in at most one album.json write."""
+        if not meta.pages or all(p.cached and p.w is not None and p.h is not None for p in meta.pages):
             return self.cached_page_count(meta)
 
         pages_base = self.pages_dir(meta.source, meta.source_id)
@@ -289,9 +318,11 @@ class ComicStoreMediaMixin:
             return self.cached_page_count(meta)
 
         existing_by_dir: dict[Path, set[str]] = {}
+        backfilled_dims: dict[tuple[int, str, str], tuple[int, int]] = {}
 
         for page in meta.pages:
-            if page.cached:
+            needs_dims = page.w is None or page.h is None
+            if page.cached and not needs_dims:
                 continue
             parent_dir = pages_base / self._safe(page.chapter) if page.chapter else pages_base
             if parent_dir not in existing_by_dir:
@@ -307,12 +338,17 @@ class ComicStoreMediaMixin:
                 except OSError:
                     existing_by_dir[parent_dir] = set()
 
-            if page.file in existing_by_dir[parent_dir]:
+            page_name = Path(page.file).name
+            if page_name in existing_by_dir[parent_dir]:
                 page.cached = True
-                if page.w is None or page.h is None:
-                    w, h = read_image_size(parent_dir / page.file)
+                if needs_dims:
+                    w, h = read_image_size(parent_dir / page_name)
                     if w is not None and h is not None:
                         page.w, page.h = w, h
+                        backfilled_dims[(page.index, page.file, page.chapter)] = (w, h)
+
+        if backfilled_dims:
+            self._persist_page_dimensions(meta.source, meta.source_id, backfilled_dims)
 
         return self.cached_page_count(meta)
 

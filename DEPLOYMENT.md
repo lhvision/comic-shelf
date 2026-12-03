@@ -273,6 +273,8 @@ docker compose restart imsearch
 ```
 
 > **提示**：索引完成后执行 `docker compose restart imsearch` 可确保搜图服务立即热加载最新的索引文件。
+>
+> **AVIF 格式说明**：通过网页或 MCP 上传 AVIF 截图以图搜图时，后端会使用 Pillow 在内存中将查询图转码为 RGB JPEG 再发往 `imsearch /search`（因为 `imsearch` 依赖的 OpenCV `imgcodecs` 默认未链接 `libavif`）；同理，`imsearch add` / `scripts/reindex.sh` 仅直接索引 JPEG/PNG/WebP 资产（含自动生成的 `.webp` 封面与页面缩略图），不直接解码原始 `.avif` 正文页。
 
 ### 4.3 方式二：宿主机一键脚本智能转发
 
@@ -893,15 +895,16 @@ docker push yourname/paper-room:v1.0.0
    - 国内连接 Cloudflare 免费节点常被路由至美国西海岸 Anycast 节点；
    - 若 Cloudflare 判定为动态请求，每次加载都会触发跨太平洋往返回源（家庭宽带上行 + 跨洋晚高峰丢包导致 TCP 重传卡顿）。
 2. **静态扩展名别名与 WebP 收敛（代码层已内置）**：
-   - 纸间衍生图片与缩略图已全面显式收敛为 WebP（缩略图 `/thumbnail.webp`、封面 `/covers/{index}/file.webp` 与章节封面 `/cover.webp`；正文内页采用格式无关的 `/pages/{index}/file` 100% 保真原始源文件，同时兼容历史 `.{ext}` 静态别名）；
-   - Cloudflare 及主流 CDN 看到 `.jpg` / `.webp` 会开箱自动识别为静态资源进行边缘缓存。
+   - 纸间衍生图片与缩略图已全面显式收敛为 WebP（缩略图 `/thumbnail.webp`、封面 `/covers/{index}/file.webp` 与章节封面 `/cover.webp`）；正文内页默认请求带源格式后缀的 `/pages/{index}/file.{ext}`（100% 保真原始源文件，兼容无后缀 `/pages/{index}/file`）；
+   - 对访客隐藏的作品（`hidden_from_guest=True`）会在所有画页、缩略图与封面端点改发 `Cache-Control: private, max-age=2592000, immutable`（并统一附带 `X-Content-Type-Options: nosniff`），避免 Cloudflare 免费层等共享边缘代理将其缓存给其他访客或 `direct:` 单本沙箱；
+   - Cloudflare 及主流 CDN 看到 `.jpg` / `.webp` / `.avif` 会开箱自动识别为静态资源进行边缘缓存。
 3. **Cloudflare Cache Rule 推荐配置（彻底杜绝跨洋穿透）**：
    - 进入 Cloudflare Dashboard → **Caching** → **Cache Rules** → 点击 **Create rule**：
      - **Rule name**: `Paper Room Media Cache`
      - **When incoming requests match...**:
        `(http.request.uri.path contains "/api/library/" and (http.request.uri.path.extension in {"webp" "jpg" "jpeg" "png" "avif" "gif"} or ends_with(http.request.uri.path, "/file") or ends_with(http.request.uri.path, "/thumbnail")))`
      - **Cache eligibility**: `Eligible for cache`
-     - **Edge TTL**: `Override origin` → `1 month`（1 个月）
+     - **Edge TTL**: `Use cache-control header if present, bypass cache if not`（推荐：遵守公开藏书 30 天 `public, immutable` 同时严格放过隐藏藏书的 `private` 头；若全库均无隐藏藏书才可改为 `Override origin` → `1 month`）
      - **Browser TTL**: `Respect origin headers`（遵循纸间返回的 30 天 immutable 强缓存）
    - **效果**：首位读者翻阅或后台预热完成后，所有页面原图与缩略图直接由距离读者最近的 Cloudflare 边缘节点以 **HTTP/2 或 HTTP/3 (QUIC)** 多路复用毫秒级下发，源站回源流量降至 0。
 

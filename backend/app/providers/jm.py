@@ -1273,7 +1273,7 @@ class JMProvider(ComicProvider):
         norm_path = posixpath.normpath(raw_path)
         if not norm_path.startswith(("/media/albums/", "/media/photos/")):
             return None
-        if not norm_path.lower().endswith((".jpg", ".jpeg", ".webp", ".png")):
+        if not norm_path.lower().endswith((".jpg", ".jpeg", ".webp", ".png", ".avif")):
             return None
 
         original_host = (parsed.hostname or "").lower()

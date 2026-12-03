@@ -31,6 +31,7 @@ from ..models import (
     PageRecord,
     RemotePage,
 )
+from .media import read_image_size
 from .utils import (
     _SAFE,
     CURRENT_DECODE_VERSION,
@@ -519,6 +520,10 @@ class ComicStoreBase:
                             dims = existing_dims.get((page.chapter, Path(page.file).name))
                             if dims is not None:
                                 page.w, page.h = dims
+                            else:
+                                w, h = read_image_size(target)
+                                if w is not None and h is not None:
+                                    page.w, page.h = w, h
                         elif not page.cached:
                             page.w = None
                             page.h = None

@@ -9,9 +9,9 @@ from ..config import COVER_THUMB_WIDTH
 from ..jobs import get_job, start_job
 from ..models import CacheProgress, JobInfo, PageResponse
 from .common import (
-    CACHE_CONTROL_IMMUTABLE_VARY,
     _client_accepts_webp,
     _guess_media_type,
+    _image_cache_headers,
     _prefetch_worker,
     _require_meta,
     _serve_negotiated_image,
@@ -19,8 +19,6 @@ from .common import (
 )
 
 router = APIRouter(tags=["media"])
-
-CACHE_CONTROL_IMMUTABLE = {"Cache-Control": "public, max-age=2592000, immutable"}
 
 
 @router.get("/api/library/{source}/{source_id}/cache", response_model=CacheProgress)
@@ -88,12 +86,13 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
     if index < 1 or index > meta.page_count:
         raise HTTPException(status_code=404, detail=f"页 {index} 不存在")
 
+    headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest)
     page_path = store.page_path(meta, index)
     if page_path.exists() and page_path.stat().st_size > 0:
         return FileResponse(
             page_path,
             media_type=_guess_media_type(page_path.suffix),
-            headers=CACHE_CONTROL_IMMUTABLE,
+            headers=headers,
         )
 
     fetched = store.load_fetched(source, source_id)
@@ -111,7 +110,7 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
     return FileResponse(
         path,
         media_type=_guess_media_type(path.suffix),
-        headers=CACHE_CONTROL_IMMUTABLE,
+        headers=headers,
     )
 
 
@@ -127,12 +126,13 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
     target_ext = "webp" if wants_webp else "jpg"
     media_type = "image/webp" if wants_webp else "image/jpeg"
 
+    headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest, vary_accept=True)
     thumb_path = store.page_thumb_path(meta, index, ext=target_ext)
     if thumb_path.exists() and thumb_path.stat().st_size > 0:
         return FileResponse(
             thumb_path,
             media_type=media_type,
-            headers=CACHE_CONTROL_IMMUTABLE_VARY,
+            headers=headers,
         )
 
     fetched = store.load_fetched(source, source_id)
@@ -150,7 +150,7 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
     return FileResponse(
         path,
         media_type=media_type,
-        headers=CACHE_CONTROL_IMMUTABLE_VARY,
+        headers=headers,
     )
 
 
@@ -185,4 +185,5 @@ def cover_file(
             else store.ensure_cover(meta, fetched, index, target_width)
         ),
         error_subject=f"封面 {index}",
+        hidden_from_guest=meta.hidden_from_guest,
     )

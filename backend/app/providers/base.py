@@ -22,12 +22,12 @@ def is_avif_bytes(data: bytes) -> bool:
     if len(data) < 16 or data[4:8] != b"ftyp":
         return False
     box_size = int.from_bytes(data[:4], "big")
-    if box_size < 16:
+    if box_size < 16 or box_size > len(data) or box_size % 4 != 0:
         return False
     if data[8:12] in _AVIF_BRANDS:
         return True
-    box_end = min(box_size, len(data), _MAX_FTYP_BOX_SCAN)
-    return any(data[i : i + 4] in _AVIF_BRANDS for i in range(16, box_end, 4))
+    box_end = min(box_size, _MAX_FTYP_BOX_SCAN)
+    return any(data[i : i + 4] in _AVIF_BRANDS for i in range(16, box_end - 3, 4))
 
 
 def is_valid_image(data: bytes) -> bool:

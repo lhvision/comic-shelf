@@ -347,6 +347,14 @@ def test_mcp_tool_execution():
             assert res_bad_fmt["isError"]
             assert "不支持的图片格式" in res_bad_fmt["content"][0]["text"]
 
+            # 5b2. Corrupt AVIF surfaces error instead of silently returning 0 hits
+            corrupt_avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avifcorrupt"
+            res_bad_avif = asyncio.run(
+                execute_tool("search_by_image", {"image_base64": base64.b64encode(corrupt_avif).decode()})
+            )
+            assert res_bad_avif["isError"]
+            assert "AVIF" in res_bad_avif["content"][0]["text"]
+
             # 5c. Valid image with mocked search_imsearch
             with patch("app.routers.mcp.search_imsearch") as mock_im_search:
                 from app.models import ImageSearchItem

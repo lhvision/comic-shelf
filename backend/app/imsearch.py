@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
+import struct
 import time
 import urllib.error
 import urllib.request
 import uuid
 from typing import Any
+
+from PIL import Image, ImageOps
 
 from .config import IMSEARCH_URL
 from .models import ImageSearchItem
@@ -23,6 +27,30 @@ _STATUS_CACHE_TTL = 3.0  # seconds
 _STATUS_CACHE_MAX_ENTRIES = 16
 
 MAX_SEARCH_IMAGE_SIZE = 15 * 1024 * 1024  # 15MB
+_MAX_AVIF_DIMENSION = 65535
+_DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
+
+
+def _transcode_avif_for_imsearch(image_bytes: bytes) -> bytes:
+    """Transcode AVIF bytes to RGB JPEG in memory so OpenCV-backed imsearch can decode them."""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            w, h = int(img.size[0]), int(img.size[1])
+            max_pixels = Image.MAX_IMAGE_PIXELS or _DEFAULT_MAX_IMAGE_PIXELS
+            if not (1 <= w <= _MAX_AVIF_DIMENSION and 1 <= h <= _MAX_AVIF_DIMENSION and w * h <= max_pixels):
+                raise ValueError("AVIF 图片尺寸异常或超过像素上限")
+            if getattr(img, "is_animated", False):
+                img.seek(0)
+            img = ImageOps.exif_transpose(img)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=92)
+            return buf.getvalue()
+    except ValueError:
+        raise
+    except (Image.DecompressionBombError, OSError, SyntaxError, RuntimeError, TypeError, struct.error) as exc:
+        raise ValueError(f"无法解码 AVIF 图片：{exc}") from exc
 
 
 def is_valid_search_image(data: bytes) -> bool:
@@ -92,6 +120,8 @@ def check_imsearch_status(base_url: str = IMSEARCH_URL, use_cache: bool = True) 
 
 def search_imsearch(image_bytes: bytes, base_url: str = IMSEARCH_URL) -> list[ImageSearchItem]:
     """Send image query to imsearch server and parse results."""
+    if is_avif_bytes(image_bytes):
+        image_bytes = _transcode_avif_for_imsearch(image_bytes)
     try:
         boundary = f"----PaperRoomBoundary{uuid.uuid4().hex}"
         header = (

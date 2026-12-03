@@ -153,6 +153,8 @@ class TestWebPCover(unittest.TestCase):
             resp_webp = cover_file(source="local", source_id="c4", index=1, request=req_webp, w=360)
             self.assertEqual(resp_webp.media_type, "image/webp")
             self.assertEqual(resp_webp.headers.get("Vary"), "Accept")
+            self.assertEqual(resp_webp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertTrue(resp_webp.headers.get("Cache-Control", "").startswith("public, "))
             self.assertTrue(str(resp_webp.path).endswith("_360.webp"))
             self.assertTrue(Path(resp_webp.path).exists())
 
@@ -223,6 +225,82 @@ class TestWebPCover(unittest.TestCase):
 
         finally:
             global_store.root = old_root
+
+    def test_hidden_comic_image_cache_control_and_nosniff(self):
+        import app.auth as auth_mod
+        from app.routers.media import page_file, page_thumbnail
+
+        old_root = global_store.root
+        old_secret = auth_mod.AUTH_SECRET
+        try:
+            auth_mod.AUTH_SECRET = "curator-test-secret"
+            global_store.root = self.tmp_dir
+            global_store._invalidate_cache("local", "hidden_c1")
+            fetched = self._setup_sample_comic("local", "hidden_c1")
+            fetched.meta.hidden_from_guest = True
+            self.store.save_fetched(fetched)
+            global_store._invalidate_cache("local", "hidden_c1")
+
+            req_curator = make_mock_request(
+                path="/api/library/local/hidden_c1/pages/1/file.jpg",
+                headers={
+                    "accept": "image/webp,*/*",
+                    "authorization": "Bearer curator-test-secret",
+                },
+            )
+            # Page file (cached hit)
+            resp_page = page_file(source="local", source_id="hidden_c1", index=1, request=req_curator, ext="jpg")
+            self.assertEqual(resp_page.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_page.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Page thumbnail (generate + cached hit)
+            resp_thumb_gen = page_thumbnail(
+                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp"
+            )
+            self.assertEqual(resp_thumb_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_thumb_gen.headers.get("Vary"), "Accept")
+            self.assertEqual(resp_thumb_gen.headers.get("X-Content-Type-Options"), "nosniff")
+            resp_thumb_hit = page_thumbnail(
+                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp"
+            )
+            self.assertEqual(resp_thumb_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_thumb_hit.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Comic cover (generate + cached hit)
+            resp_cover_gen = cover_file(
+                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp", w=360
+            )
+            self.assertEqual(resp_cover_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_cover_gen.headers.get("Vary"), "Accept")
+            self.assertEqual(resp_cover_gen.headers.get("X-Content-Type-Options"), "nosniff")
+            resp_cover_hit = cover_file(
+                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp", w=360
+            )
+            self.assertEqual(resp_cover_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_cover_hit.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Chapter cover (generate + cached hit)
+            resp_chap_gen = chapter_cover(
+                source="local", source_id="hidden_c1", chapter_id="ch1", request=req_curator, ext="webp", w=360
+            )
+            self.assertEqual(resp_chap_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_chap_gen.headers.get("Vary"), "Accept")
+            self.assertEqual(resp_chap_gen.headers.get("X-Content-Type-Options"), "nosniff")
+            resp_chap_hit = chapter_cover(
+                source="local", source_id="hidden_c1", chapter_id="ch1", request=req_curator, ext="webp", w=360
+            )
+            self.assertEqual(resp_chap_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
+            self.assertEqual(resp_chap_hit.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Public comic keeps public Cache-Control + nosniff
+            self._setup_sample_comic("local", "public_c1")
+            global_store._invalidate_cache("local", "public_c1")
+            resp_pub_page = page_file(source="local", source_id="public_c1", index=1, request=req_curator, ext="jpg")
+            self.assertEqual(resp_pub_page.headers.get("Cache-Control"), "public, max-age=2592000, immutable")
+            self.assertEqual(resp_pub_page.headers.get("X-Content-Type-Options"), "nosniff")
+        finally:
+            global_store.root = old_root
+            auth_mod.AUTH_SECRET = old_secret
 
 
 if __name__ == "__main__":

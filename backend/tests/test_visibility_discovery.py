@@ -320,6 +320,7 @@ def test_discovery_cover_router():
         assert resp1.media_type == "image/jpeg"
         assert resp1.body == fake_img
         assert resp1.headers.get("X-Discovery-Cover-Cache") == "MISS"
+        assert resp1.headers.get("X-Content-Type-Options") == "nosniff"
 
         # 3. Second request should hit memory cache (HIT)
         resp2 = discovery_cover(req_curator, source="picacg", source_id="test_pica_1")
@@ -327,6 +328,7 @@ def test_discovery_cover_router():
         assert resp2.media_type == "image/jpeg"
         assert resp2.body == fake_img
         assert resp2.headers.get("X-Discovery-Cover-Cache") == "HIT"
+        assert resp2.headers.get("X-Content-Type-Options") == "nosniff"
 
         # 4. Unknown item without cover_url raises 404
         try:
@@ -382,14 +384,17 @@ def test_discovery_cover_router():
 
 
 def test_sniff_image_media_type_avif():
+    from app.routers.common import _guess_media_type
     from app.routers.library import _sniff_image_media_type
 
-    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00") == "image/avif"
-    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypavis\x00\x00\x00\x00") == "image/avif"
-    assert _sniff_image_media_type(b"\x00\x00\x00\x24ftypmif1\x00\x00\x00\x00mif1heicavif") == "image/avif"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x10ftypavif\x00\x00\x00\x00") == "image/avif"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x10ftypavis\x00\x00\x00\x00") == "image/avif"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00mif1heicavif") == "image/avif"
     # Plain HEIC without avif brand falls back to default image/jpeg
-    assert _sniff_image_media_type(b"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00mif1heic") == "image/jpeg"
+    assert _sniff_image_media_type(b"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00mif1heic") == "image/jpeg"
     assert _sniff_image_media_type(b"RIFF\x20\x00\x00\x00WEBPVP8 ") == "image/webp"
+    assert _guess_media_type(".bmp") == "image/bmp"
+    assert _guess_media_type(".avif") == "image/avif"
 
 
 if __name__ == "__main__":
