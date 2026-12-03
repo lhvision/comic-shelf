@@ -184,4 +184,65 @@ describe('ComicCard component', () => {
     await matchStamp.trigger('click')
     expect(outerClicked).toBe(false)
   })
+
+  it('renders 已读 stamp for completed comic and hides it when hideCompletedStamp is true', () => {
+    const comic = createSampleComic({
+      last_page: 20,
+      page_count: 20,
+      read_total_pages: 20,
+    })
+
+    const visibleWrapper = mount(ComicCard, {
+      props: { comic },
+      global: {
+        stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
+          AppTextClamp: true,
+          FavoriteButton: true,
+        },
+      },
+    })
+
+    const completedStamp = visibleWrapper.find('.reading-stamp.is-completed')
+    expect(completedStamp.exists()).toBe(true)
+    expect(completedStamp.text()).toBe('已读')
+
+    const archivedWrapper = mount(ComicCard, {
+      props: { comic, hideCompletedStamp: true },
+      global: {
+        stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
+          AppTextClamp: true,
+          FavoriteButton: true,
+        },
+      },
+    })
+
+    expect(archivedWrapper.find('.reading-stamp.is-completed').exists()).toBe(false)
+  })
+
+  it('does not mount deck-leaf images on touchstart (prevents mobile double-tap) but mounts on mouse pointerenter', async () => {
+    const comic = createSampleComic()
+    const wrapper = mount(ComicCard, {
+      props: { comic },
+      global: {
+        stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
+          AppTextClamp: true,
+          FavoriteButton: true,
+        },
+      },
+    })
+
+    expect(wrapper.findAll('.deck-leaf-img').length).toBe(0)
+
+    await wrapper.find('.comic-card').trigger('touchstart')
+    expect(wrapper.findAll('.deck-leaf-img').length).toBe(0)
+
+    await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'touch' })
+    expect(wrapper.findAll('.deck-leaf-img').length).toBe(0)
+
+    await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'mouse' })
+    expect(wrapper.findAll('.deck-leaf-img').length).toBe(3)
+  })
 })

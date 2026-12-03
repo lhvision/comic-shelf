@@ -397,8 +397,8 @@ function prefetchReader() {
 
 .cache-summary-text {
   flex-shrink: 0;
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   white-space: nowrap;
 }

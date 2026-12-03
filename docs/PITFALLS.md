@@ -1282,6 +1282,16 @@
   2. **锁定单调性与 480ms 落地稳定窗**：`lockProgrammaticScroll` 严禁缩短已激活的更长锁定窗口；切话需同步维持 `isChapterSettling`（480ms）阻断 `unlockProgrammaticScroll` 提前解锁；
   3. **切话统一收口、重锚定与起点冷却**：`setScope` 统一收口 `goToPage(page, 'instant')`，切话入口禁止前置误调 `onUserInteract()`；`watch(scopeId)` 在新章节首帧重置 `userInteracted = false` 与 `targetAnchorPage`（若由 `setScope` 触发则跳过重复 `scrollToGroup`），`onViewportTouchStart` 在切话及冷却期内忽略触控起点采样。
 
+### 185. 移动端书架卡片首击被吞（点两下才进详情）：touchstart 注入 DOM 与无守卫 `:hover` 触发 WebKit 双击判定
+
+- **症状**：在手机（尤其是 iOS Safari / WebKit PWA）轻触首页 `ComicCard`，第一下只见卡片略微抬起或毫无跳转反应，必须再点第二下才能进入详情页；桌面端单测与鼠标点击完全无法复现。
+- **根因**：
+  1. **WebKit 悬停启发式吞掉首个 `click`**：`ComicCard.vue` 原在 `@touchstart.passive.once` 中直接调用 `loadDeck()`，在手指按下瞬间向 `<RouterLink>` 内部的 `.deck-leaf` 同步挂载 3 个 `<img>` 节点；WebKit 检测到触控点击前链路在链接内部发生了可见 DOM / `:hover` 样式变化，会将其判定为“首次轻触仅展示悬停态”，直接拦截本次 `click` 导航；
+  2. **卡片内 Tooltip 与无 `@media (hover: hover)` 守卫**：标题/作者的 `AppTextClamp` 在触屏未禁用 Tooltip，`AppTooltip.vue` 与 `ComicCard.vue` 的 `:hover` 规则也缺少 `@media (hover: hover)` 隔离，导致移动端轻触后先触发伪悬停或挂起气泡。
+- **红线**：
+  1. **触控链路严禁同步改变 `<RouterLink>` 内部 DOM**：`ComicCard.vue` 的 `@touchstart.passive.once` 只做纯网络预取 `prefetchRoute()`，`loadDeck()` 仅在 `pointerenter`（`event.pointerType === 'mouse'`）或非触屏 `focusin` 时触发；
+  2. **卡片级 `:hover` 与气泡必须按输入能力隔离**：`ComicCard.vue` 与 `AppTooltip.vue` 的悬停样式收敛进 `@media (hover: hover)`，键盘聚焦使用 `:focus-visible`（不用泛化 `:focus-within`），并在触控设备下禁用卡片内 `AppTextClamp` Tooltip。
+
 ---
 
 ## 🚦 交付门禁

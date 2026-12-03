@@ -6,9 +6,12 @@ import { api, DEFAULT_PROVIDERS, onAuthSuccess } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useBrandIcon } from '@/composables/useBrandIcon'
 import AppIcon from '@/components/AppIcon.vue'
+import AppButton from '@/components/AppButton.vue'
+import AppPopover from '@/components/AppPopover.vue'
 import StoragePopover from '@/components/StoragePopover.vue'
 import ReaderPassPopover from '@/components/ReaderPassPopover.vue'
 import { useGuestPasses } from '@/composables/useGuestPasses'
+import { prefersReducedMotion } from '@/utils/is'
 
 const GuestModal = defineAsyncComponent(() => import('@/components/curator/GuestModal.vue'))
 import { useShelfState } from '@/composables/useShelfState'
@@ -17,7 +20,6 @@ import type { ProviderInfo } from '@/types'
 interface NavItem {
   to: string
   label: string
-  index?: string
   sourceKey?: string
 }
 
@@ -28,9 +30,23 @@ const { authRequired, isGuest, canWrite, logout, isDirectPass } = useAuth()
 const { brandIcon } = useBrandIcon()
 const { openModal: openGuestModal } = useGuestPasses()
 const guestModalEverOpened = ref(false)
+const curatorMenuOpen = ref(false)
+const curatorLoggingOut = ref(false)
+
 function handleOpenGuestModal() {
   guestModalEverOpened.value = true
   openGuestModal()
+}
+
+async function handleCuratorLogout() {
+  if (curatorLoggingOut.value) return
+  curatorLoggingOut.value = true
+  try {
+    await logout()
+    curatorMenuOpen.value = false
+  } finally {
+    curatorLoggingOut.value = false
+  }
 }
 const { resetAllShelfState } = useShelfState()
 
@@ -65,10 +81,9 @@ const hasScrollRight = computed(() => !isEndVisible.value)
 const navItems = computed<NavItem[]>(() => {
   const items: NavItem[] = [
     { to: '/', label: '全部' },
-    ...providers.value.map((provider, index) => ({
+    ...providers.value.map((provider) => ({
       to: `/?source=${provider.key}`,
       label: provider.short_label || provider.label,
-      index: String(index + 1).padStart(2, '0'),
       sourceKey: provider.key,
     })),
   ]
@@ -76,7 +91,6 @@ const navItems = computed<NavItem[]>(() => {
     items.push({
       to: '/discovery',
       label: '发现',
-      index: '精选',
     })
   }
   return items
@@ -95,7 +109,7 @@ function goLibrary() {
   if (isDirectPass.value) return
   resetAllShelfState()
   if (route.path === '/' && !route.query.source) {
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   } else {
     void router.push('/')
   }
@@ -105,7 +119,7 @@ function onNavClick(item: NavItem) {
   if (item.to !== '/discovery') {
     resetAllShelfState()
     if (isActive(item)) {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     }
   }
 }
@@ -129,10 +143,10 @@ onAuthSuccess(fetchProviders)
     <div class="header-left">
       <button
         v-if="!isDirectPass"
-        class="brand"
+        class="brand touch-target"
         type="button"
         @click="goLibrary"
-        aria-label="回到全部收藏"
+        aria-label="回到全部藏书"
       >
         <img class="brand-mark" :src="brandIcon" alt="" aria-hidden="true" />
         <span>
@@ -169,9 +183,9 @@ onAuthSuccess(fetchProviders)
           :key="item.to"
           :to="item.to"
           :class="{ active: isActive(item) }"
+          :aria-current="isActive(item) ? 'page' : undefined"
           @click="onNavClick(item)"
         >
-          <span v-if="item.index" class="nav-index">{{ item.index }}</span>
           <span class="nav-label">{{ item.label }}</span>
         </RouterLink>
         <span
@@ -183,9 +197,6 @@ onAuthSuccess(fetchProviders)
     </div>
 
     <div class="header-right">
-      <p class="header-note">
-        {{ isDirectPass ? '单本沙箱阅览 · 本地独占' : '本地优先 · 缓存后不再访问远端' }}
-      </p>
       <StoragePopover v-if="!isDirectPass" />
       <button
         v-if="canWrite"
@@ -202,18 +213,53 @@ onAuthSuccess(fetchProviders)
       <!-- 访客借阅凭证卡（仅持证访客可见，零馆长痕迹） -->
       <ReaderPassPopover v-if="authRequired && isGuest" />
 
-      <!-- 馆长管理态（仅馆长可见，点击退出登录回到门禁大门） -->
-      <button
+      <!-- 馆长管理态（仅馆长可见，点击展开防误触会话浮层后再确认退出登录） -->
+      <AppPopover
         v-else-if="authRequired && canWrite"
-        type="button"
-        class="header-badge-btn touch-target auth-badge-btn curator"
-        title="馆长管理中（点击退出登录回到门禁）"
-        aria-label="馆长已入座，点击退出登录"
-        @click="logout"
+        v-model:open="curatorMenuOpen"
+        side="bottom"
+        align="end"
+        arrow
+        width="16.5rem"
+        role="dialog"
+        aria-label="馆长会话"
       >
-        <AppIcon name="unlock" size="xs" :stroke-width="2" />
-        <span class="header-badge-btn__label auth-label">馆长已入座</span>
-      </button>
+        <template #default="{ open, targetId }">
+          <button
+            type="button"
+            class="header-badge-btn touch-target auth-badge-btn curator"
+            title="馆长已入座（点击查看会话或退出登录）"
+            aria-label="馆长已入座，点击展开会话菜单"
+            :aria-expanded="open"
+            :aria-controls="targetId"
+            :commandfor="targetId"
+            command="toggle-popover"
+            aria-haspopup="dialog"
+          >
+            <AppIcon name="unlock" size="xs" :stroke-width="2" />
+            <span class="header-badge-btn__label auth-label">馆长已入座</span>
+          </button>
+        </template>
+
+        <template #content>
+          <div class="curator-session-card">
+            <div class="curator-session-head">
+              <strong class="curator-session-title">馆长已入座</strong>
+              <p class="curator-session-desc">当前拥有书库收录、重新装订与访客簿管理权限。</p>
+            </div>
+            <AppButton
+              variant="danger"
+              size="sm"
+              block
+              icon="logout"
+              :loading="curatorLoggingOut"
+              @click="handleCuratorLogout"
+            >
+              退出登录
+            </AppButton>
+          </div>
+        </template>
+      </AppPopover>
     </div>
     <GuestModal v-if="canWrite && guestModalEverOpened" />
   </header>
@@ -247,6 +293,7 @@ onAuthSuccess(fetchProviders)
 }
 
 .brand {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2-5);
@@ -263,12 +310,14 @@ onAuthSuccess(fetchProviders)
   object-fit: contain;
   border-radius: var(--radius-2);
   background: --mix(var(--ink-0), 6%);
-  transition: rotate var(--duration-2) var(--ease-spring);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: rotate var(--duration-2) var(--ease-spring)
+  );
   flex-shrink: 0;
 }
 
 .brand:hover .brand-mark {
-  rotate: -6deg;
+  rotate: if(media(prefers-reduced-motion: reduce): none; else: -6deg);
 }
 
 .brand--sandbox {
@@ -352,6 +401,8 @@ onAuthSuccess(fetchProviders)
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: if(media(pointer: coarse): center; else: flex-start);
+  min-width: if(media(pointer: coarse): var(--target-size); else: auto);
   gap: var(--space-1-5);
   font-size: var(--text-sm);
   color: var(--ink-1);
@@ -372,7 +423,9 @@ onAuthSuccess(fetchProviders)
   background: var(--accent);
   transform: scaleX(0);
   transform-origin: right;
-  transition: transform var(--duration-2) var(--ease-out);
+  transition: if(
+    media(prefers-reduced-motion: reduce): none; else: transform var(--duration-2) var(--ease-out)
+  );
 }
 
 .site-nav a:hover,
@@ -385,13 +438,6 @@ onAuthSuccess(fetchProviders)
   transform-origin: left;
 }
 
-.nav-index {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1;
-}
-
 .nav-label {
   white-space: nowrap;
 }
@@ -399,17 +445,9 @@ onAuthSuccess(fetchProviders)
 .header-right {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   justify-content: flex-end;
   flex-shrink: 0;
-}
-
-.header-note {
-  display: if(media(width <= 1024px): none; else: block);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  white-space: nowrap;
 }
 
 .guest-roster-btn:hover {
@@ -425,7 +463,34 @@ onAuthSuccess(fetchProviders)
 }
 
 .auth-badge-btn.curator:hover {
-  background: --mix(var(--accent), 22%, var(--paper-0));
+  background-color: --mix(var(--accent), 22%, var(--paper-0));
+}
+
+.curator-session-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.curator-session-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.curator-session-title {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-0);
+}
+
+.curator-session-desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--ink-2);
 }
 
 @media (max-width: 960px) {

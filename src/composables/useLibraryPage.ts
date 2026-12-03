@@ -1,0 +1,258 @@
+/**
+ * @file useLibraryPage.ts
+ * @description 书架主视图（LibraryView）页面级编排 Composable。
+ *
+ * 收敛来源上下文、图源清单拉取、以图搜图唤起、筛选直达链接复制、收藏同步广播、
+ * PWA 会话恢复与 URL 双向恢复生命周期，使 LibraryView 保持视图轻量化（≤150 行脚本）。
+ */
+import { computed, nextTick, onMounted, ref, watch, type Ref } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useClipboard, useEventListener, useFileDialog } from '@vueuse/core'
+import { useLibraryStore } from '@/stores/library'
+import { useLibraryFilter } from '@/composables/useLibraryFilter'
+import { useLibrarySync } from '@/composables/useLibrarySync'
+import { useShelfState } from '@/composables/useShelfState'
+import { useImageSearch } from '@/composables/useImageSearch'
+import { useShelfSearch } from '@/composables/useShelfSearch'
+import { useShelfWebMCP } from '@/composables/useShelfWebMCP'
+import { useToast } from '@/composables/useToast'
+import { useAuth } from '@/composables/useAuth'
+import { useSystemEvents } from '@/composables/useSystemEvents'
+import { useOfflineSync } from '@/composables/useOfflineSync'
+import { useReadingSession } from '@/composables/useReadingSession'
+import { isComicSource } from '@/utils/is'
+import { ALL_LIBRARY_SOURCES } from '@/utils/source'
+import { api, DEFAULT_PROVIDERS } from '@/api/client'
+import type { ComicSource, ProviderInfo } from '@/types'
+
+const SHELF_TITLES: Record<string, string> = {
+  jm: '禁漫天堂藏书',
+  picacg: '哔咔漫画藏书',
+  local: '本地自建图集',
+  copymanga: '拷贝漫画藏书',
+}
+
+export interface UseLibraryPageOptions {
+  /** 搜索区域根容器引用（供检索浮层外部点击感知） */
+  searchContainerRef: Ref<HTMLElement | null>
+  /** 搜索输入框引用（供快捷指令和焦点控制） */
+  searchInputRef: Ref<HTMLInputElement | null>
+}
+
+/**
+ * 编排书架主视图的全部响应式状态与生命周期钩子。
+ * 返回的 Ref 需在视图 `<script setup>` 顶层解构使用（DESIGN_NOTES §13）。
+ */
+export function useLibraryPage(options: UseLibraryPageOptions) {
+  const store = useLibraryStore()
+  const route = useRoute()
+  const router = useRouter()
+  useShelfWebMCP({ router })
+
+  const { toast } = useToast()
+  const { canWrite, userId } = useAuth()
+  const { broadcastLocalChange } = useSystemEvents()
+  const { isOnline } = useOfflineSync()
+  const { copy: copyToClipboard, isSupported: isClipboardSupported } = useClipboard({
+    legacy: true,
+  })
+  const providers = ref<ProviderInfo[]>(DEFAULT_PROVIDERS)
+
+  const shelf = useShelfState()
+  const activeSource = computed(() =>
+    typeof route.query.source === 'string' ? route.query.source : ALL_LIBRARY_SOURCES,
+  )
+  const activeComicSource = computed<ComicSource | undefined>(() =>
+    isComicSource(activeSource.value) ? activeSource.value : undefined,
+  )
+  const shelfTitle = computed(() => SHELF_TITLES[activeSource.value] ?? '全部藏书')
+
+  const imageSearch = useImageSearch()
+  const cameraBtnTooltip = computed(() =>
+    imageSearch.isChecking.value
+      ? '正在探测识图服务...'
+      : imageSearch.isAvailable.value
+        ? '上传图片以图搜图'
+        : '识图服务未连接，点击重新探测',
+  )
+
+  const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
+    accept: 'image/*',
+    multiple: false,
+  })
+  onFileDialogChange((files) => {
+    if (files?.[0]) void imageSearch.searchWithFile(files[0])
+  })
+
+  async function onCameraClick() {
+    if (imageSearch.isChecking.value) return
+    if (imageSearch.isAvailable.value || (await imageSearch.checkStatus(true))) {
+      openFileDialog()
+    } else {
+      toast('识图服务未启动或无法连接，请确认后台服务已开启', 'error')
+    }
+  }
+
+  useEventListener(window, 'paste', imageSearch.handlePaste)
+
+  const filter = useLibraryFilter(
+    computed(() => store.items || []),
+    activeSource,
+    imageSearch.searchResults,
+    {
+      search: shelf.search,
+      activeTags: shelf.activeTags,
+      favoritesOnly: shelf.favoritesOnly,
+      readingStatus: shelf.readingStatus,
+      sortBy: shelf.sortBy,
+      facets: computed(() => store.facets),
+    },
+  )
+
+  const { fetchLibrary } = useLibrarySync({
+    activeSource,
+    search: filter.search,
+    searchScope: filter.searchScope,
+    activeTags: filter.activeTags,
+    favoritesOnly: filter.favoritesOnly,
+    readingStatus: filter.readingStatus,
+    sortBy: filter.sortBy,
+    imageSearchResults: imageSearch.searchResults,
+  })
+
+  const shelfSearch = useShelfSearch({
+    activeSource,
+    shelfSearch: filter.search,
+    shelfScope: filter.searchScope,
+    shelfCommand: shelf.searchActiveCommand,
+    filteredItems: filter.filtered,
+    allItems: computed(() => store.items || []),
+    router,
+    toast,
+    searchContainerRef: options.searchContainerRef,
+    searchInputRef: options.searchInputRef,
+  })
+
+  const { tryResumeSession } = useReadingSession()
+
+  async function onCopyShareLink() {
+    const shareUrl = shelf.buildShareUrl(undefined, activeSource.value)
+    try {
+      if (isClipboardSupported.value) {
+        await copyToClipboard(shareUrl)
+        toast('已复制筛选直达链接到剪贴板', 'success')
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl)
+        toast('已复制筛选直达链接到剪贴板', 'success')
+      } else {
+        toast('当前浏览器不支持剪贴板，请手动复制地址栏', 'error')
+      }
+    } catch {
+      toast('复制直达链接失败，请重试', 'error')
+    }
+  }
+
+  function onClearAllFilters() {
+    filter.activeTags.value = []
+    filter.favoritesOnly.value = false
+    filter.readingStatus.value = 'all'
+  }
+
+  function onFavoriteToggled(source: string, sourceId: string, favorite: boolean) {
+    store.setFavoriteLocal(source, sourceId, favorite, userId.value)
+    broadcastLocalChange({
+      action: 'favorite_changed',
+      source,
+      source_id: sourceId,
+      favorite,
+      timestamp: Date.now(),
+    })
+  }
+
+  function openComic(source: string, id: string) {
+    shelfSearch.commitSearchHistory()
+    void router.push(`/comic/${source}/${id}`)
+  }
+
+  onBeforeRouteLeave(() => shelf.saveScrollPosition(window.scrollY))
+
+  let isHydratingSource = false
+
+  watch(activeSource, (newSource, oldSource) => {
+    if (isHydratingSource) {
+      isHydratingSource = false
+      return
+    }
+    if (oldSource !== undefined && newSource !== oldSource) {
+      shelf.resetAllShelfState()
+      const hasHydrated = shelf.hydrateFromQuery(route.query)
+      shelfSearch.searchInput.value = hasHydrated ? shelf.search.value : ''
+      shelf.persistedSource.value = newSource
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  })
+
+  onMounted(async () => {
+    // PWA 独立窗口启动接续上次未读完的藏书
+    if (Object.keys(route.query).length === 0) {
+      const resumed = await tryResumeSession(router, toast)
+      if (resumed) return
+    }
+
+    // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）
+    const hasHydrated = shelf.hydrateFromQuery(route.query)
+    if (hasHydrated && shelf.search.value && !shelfSearch.searchInput.value) {
+      shelfSearch.searchInput.value = shelf.search.value
+    } else if (!hasHydrated && route.query.source === undefined && shelf.persistedSource.value) {
+      isHydratingSource = true
+      void router
+        .replace({ query: { ...route.query, source: shelf.persistedSource.value } })
+        .finally(() => {
+          isHydratingSource = false
+        })
+    }
+    if (shelf.shelfScrollY.value > 0) {
+      void nextTick(() => window.scrollTo({ top: shelf.shelfScrollY.value, behavior: 'instant' }))
+    }
+    void fetchLibrary(true, true)
+    store.startPollingIfActive()
+    api
+      .providers()
+      .then((res) => (providers.value = res))
+      .catch(() => {})
+  })
+
+  watch([() => store.error, imageSearch.error], ([err1, err2]) => {
+    const err = err1 || err2
+    if (err) toast(err, 'error')
+  })
+
+  return {
+    store,
+    canWrite,
+    isOnline,
+    providers,
+    activeSource,
+    activeComicSource,
+    shelfTitle,
+    activeUnfoldCount: shelf.activeUnfoldCount,
+    archiveOpen: shelf.archiveOpen,
+    archiveUnfoldCount: shelf.archiveUnfoldCount,
+    unifiedUnfoldCount: shelf.unifiedUnfoldCount,
+    tagTrayExpanded: shelf.tagTrayExpanded,
+    imageSearchPreviewUrl: imageSearch.searchImagePreviewUrl,
+    isImageSearching: imageSearch.isSearching,
+    isImageSearchAvailable: imageSearch.isAvailable,
+    isImageSearchChecking: imageSearch.isChecking,
+    handleImageDrop: imageSearch.handleDrop,
+    clearImageSearch: imageSearch.clearImage,
+    cameraBtnTooltip,
+    onCameraClick,
+    onCopyShareLink,
+    onClearAllFilters,
+    onFavoriteToggled,
+    openComic,
+    ...filter,
+    ...shelfSearch,
+  }
+}

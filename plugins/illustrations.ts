@@ -45,7 +45,7 @@ export function illustrationsPlugin(): Plugin {
         const files = fs.existsSync(publicDir)
           ? fs
               .readdirSync(publicDir)
-              .filter((f) => /^loading-.*\.(webp|png|jpg|jpeg)$/i.test(f))
+              .filter((f) => /^loading-.*\.(avif|webp|png|jpg|jpeg)$/i.test(f))
               .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
               .map((f) => `/${f}`)
           : []
@@ -55,7 +55,8 @@ export function illustrationsPlugin(): Plugin {
     configureServer(server) {
       const publicDir = getPublicDir()
       const isIllustration = (file: string) =>
-        file.startsWith(publicDir) && /^loading-.*\.(webp|png|jpg|jpeg)$/i.test(path.basename(file))
+        file.startsWith(publicDir) &&
+        /^loading-.*\.(avif|webp|png|jpg|jpeg)$/i.test(path.basename(file))
 
       const handleFileChange = (file: string) => {
         if (!isIllustration(file)) return

@@ -349,7 +349,7 @@ function clearAllFilters() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .more-tags.is-active-filter {
@@ -382,8 +382,8 @@ function clearAllFilters() {
   gap: var(--space-2);
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--line);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
 
@@ -407,7 +407,6 @@ function clearAllFilters() {
   background: transparent;
   border: none;
   color: var(--accent-strong);
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   cursor: pointer;
   padding: 0;
@@ -429,7 +428,6 @@ function clearAllFilters() {
 }
 
 .overflow-active-label {
-  font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--ink-2);
 }
@@ -459,7 +457,7 @@ function clearAllFilters() {
   background: --mix(var(--paper-1), 60%);
   color: var(--ink-1);
   font-size: var(--text-xs);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .copy-link-btn,

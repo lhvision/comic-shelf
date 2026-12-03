@@ -538,8 +538,8 @@
     background-color: var(--paper-1);
     border: 1px solid var(--line);
     border-radius: var(--radius-1);
-    font-family: var(--font-mono);
-    font-size: var(--text-caption);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
     color: var(--ink-1);
     cursor: pointer;
     white-space: nowrap;
@@ -770,8 +770,8 @@
   }
 
   .sentinel-note {
-    font-family: var(--font-mono);
     font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
     color: var(--ink-2);
     margin: 0;
   }

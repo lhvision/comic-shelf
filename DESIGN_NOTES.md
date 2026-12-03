@@ -45,6 +45,7 @@
    - [§74 WebMCP 通用泛型映射、多态组合式函数返回契约与命名洁净架构](#sec-74)
    - [§75 搜索历史沉淀、状态跨页驻留与多意图浮层防冲突架构](#sec-75)
    - [§76 浏览器扩展案头配置、现代折叠抽屉动效与胶囊群无障碍焦点架构](#sec-76)
+   - [§77 案头报头瘦身、静态 AVIF 插画池与详情页按需立体鉴赏边界](#sec-77)
 
 ---
 
@@ -799,3 +800,16 @@
 5. **通知推送可控与上下文单向直达（Notification Opt-out & Context-Aware Silent Navigation）**：
    - **通知推送即时落盘开关**：选项页提供即时落盘存储的「接收系统通知推送」独立开关；关闭时彻底阻断系统弹窗气泡，仅通过工具栏图标彩色短角标反馈状态，彻底规避操作系统专注助手/通知中心对声音和横幅的拦截；
    - **智能上下文单向直达与双向白名单防线**：在漫画页面点击扩展图标，经分流域名白名单核验（严格排除纸间自身路由与无关网页假阳性），直接在新标签页打开纸间该本子详情页并在后台静默确保入库；纯跳转上下文下对正常入库保持静默（不闪烁「已在」或「✓」角标），若发生服务未连或鉴权失败等异常则仍保留轻量错误反馈；右键点选超链接同样接入白名单防御，拦截非法广告外链；杜绝过度工程化的逆向跳出抽象，严格遵循单体收藏馆「纸间即归宿」的设计哲学。
+
+### <a id="sec-77"></a>§77 案头报头瘦身、静态 AVIF 插画池与详情页按需立体鉴赏边界（Masthead Consolidation, Static AVIF Pool & On-Demand Cover Parallax）
+
+1. **案头报头直入藏书（Masthead Consolidation）**：
+   - 全部藏书视图下，`LibraryHero.vue` 废除营销着陆页式双行大标语、独立统计条与重复的 4 来源胶囊排，收敛为单行紧凑案头报头（书架标题 + 内联 `tabular-nums` 统计 + 单一「收录新卷」下拉菜单），让首屏直达藏书封面；单源收录视图仍保留紧凑左右工作台；
+   - 顶栏（`AppHeader.vue`）移除非序列来源编号前缀与静态口号，馆长退出按钮升格为 `AppPopover` 会话浮层防误触登出；发现页（`DiscoveryView.vue`）移除装饰性胶囊；中文状态与提示文本回归 `--font-body` 并统一使用 `font-variant-numeric: tabular-nums`，`--font-mono` 仅保留给车号、ID 与路径；
+   - `LibraryView.vue` 编排逻辑下沉至 `useLibraryPage.ts`，严格守住视图脚本 ≤150 行红线（§52）；归档抽屉内卡片隐藏冗余「已读」角标，`ComicCard.vue` 以图搜图 `.match-stamp` 落位于封面左下角防碰撞，且触屏交互禁止在 `touchstart` 注入叠牌 DOM 或触发卡片内 Tooltip，根治移动端卡片需点击两次才进入详情的问题。
+2. **静态彩插离线 AVIF 与水印静动分离（Static Illustration Pool vs Animated Loader）**：
+   - 遵循 ADR 0012，后端书库画页与衍生封面/缩略图维持原格式零转码与 WebP；
+   - 前端 `public/` 一次性离线静态彩插（`loading-1..11.avif`）采用 AVIF（q=58），动画加载图 `loading-tiya.webp` 截帧减半；`useIllustrationPool` 暴露 `getRandomStaticIllustration()` 专供 `AmbientWatermark.vue` 全屏背景水印使用，物理杜绝全屏背景拉取大体积动态图，并移除水印层常驻 `will-change: opacity`。
+3. **详情页封面阶梯清晰度与按需立体鉴赏（Detail Cover Fidelity & Isolated Parallax）**：
+   - `CoverCarousel.vue` 采用 `sizes="(max-width: 680px) 120px, 360px"`（移动端保持 360w 秒开，桌面高分屏自动升级 720w）；
+   - 通过 `CoverParallaxModal.vue` 提供默认关闭、零首屏开销的按需「立体鉴赏」弹层：封面画框直接悬浮于弹窗暖纸底面（`--paper-1` 底色 + `1px solid var(--line)` + `--shadow-3`，无黑色外框黑边）；点击后才动态加载独立 chunk `parallax-runtime`（含 `img-auto-parallax` Web Component），并将 `parallax-runtime`、`.onnx`、`.wasm` 全部排除出 Workbox 预缓存；初始化前探测 WebGPU `shader-f16` 能力，不支持时自动切至本地随包 `fastdepth` 模型（0 外部 CDN 请求），并遵循 `prefers-reduced-motion` 与无 WebGPU 静默回退高清静态封面。

@@ -110,7 +110,13 @@ export default defineConfig({
     ],
   },
   plugins: lazyPlugins(() => [
-    vue(),
+    vue({
+      template: {
+        compilerOptions: {
+          isCustomElement: (tag) => tag === 'img-auto-parallax',
+        },
+      },
+    }),
     vueJsx(),
     vueDevTools(),
     basicSsl(),
@@ -169,7 +175,7 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
-        globIgnores: ['**/loading-*'],
+        globIgnores: ['**/loading-*', '**/*.onnx', '**/*.wasm', '**/parallax-runtime*'],
         navigateFallbackDenylist: [/^\/api/],
         clientsClaim: true,
         skipWaiting: false,
@@ -198,7 +204,8 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.pathname.match(/\/loading-[^/]+\.(webp|png|jpg|jpeg)$/i),
+            urlPattern: ({ url }) =>
+              url.pathname.match(/\/loading-[^/]+\.(avif|webp|png|jpg|jpeg)$/i),
             handler: 'CacheFirst',
             options: {
               cacheName: 'illustration-pool-cache',
@@ -224,6 +231,12 @@ export default defineConfig({
             /\/node_modules\/(?:@vue\/|vue\/|vue-router\/|pinia\/|@vueuse\/)/.test(id)
           ) {
             return 'vue-core'
+          }
+          if (
+            id.includes('node_modules') &&
+            /\/node_modules\/(?:img-auto-parallax|vgpu|@vgpu\/|onnxruntime-web)\//.test(id)
+          ) {
+            return 'parallax-runtime'
           }
         },
       },

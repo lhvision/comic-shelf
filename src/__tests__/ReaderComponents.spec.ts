@@ -17,7 +17,7 @@ describe('ReaderViewport', () => {
     ],
     showEndCard: true,
     rtlHorizontal: false,
-    loadingVariant: '/loading-1.webp',
+    loadingVariant: '/loading-1.avif',
     toLocalPage: (page: number) => page,
   }
 

@@ -175,8 +175,7 @@ const { brandIcon } = useBrandIcon()
 .gate-footer {
   padding-top: var(--space-3);
   border-top: 1px dashed var(--line);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-xs);
   color: var(--ink-2);
   text-align: center;
 }

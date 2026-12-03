@@ -15,12 +15,20 @@ describe('useIllustrationPool', () => {
     expect(illustrations).toContain(random)
   })
 
+  it('getRandomStaticIllustration excludes animated tiya illustration', () => {
+    const { staticIllustrations, getRandomStaticIllustration } = useIllustrationPool()
+    expect(staticIllustrations).not.toContain('/loading-tiya.webp')
+    for (let i = 0; i < 20; i++) {
+      expect(getRandomStaticIllustration()).not.toBe('/loading-tiya.webp')
+    }
+  })
+
   it('getIllustration resolves 1-based index correctly', () => {
     const { getIllustration } = useIllustrationPool()
-    expect(getIllustration(1)).toBe('/loading-1.webp')
-    expect(getIllustration(2)).toBe('/loading-2.webp')
-    expect(getIllustration(3)).toBe('/loading-3.webp')
-    expect(getIllustration(4)).toBe('/loading-4.webp')
+    expect(getIllustration(1)).toBe('/loading-1.avif')
+    expect(getIllustration(2)).toBe('/loading-2.avif')
+    expect(getIllustration(3)).toBe('/loading-3.avif')
+    expect(getIllustration(4)).toBe('/loading-4.avif')
   })
 
   it('getIllustration handles custom path string', () => {

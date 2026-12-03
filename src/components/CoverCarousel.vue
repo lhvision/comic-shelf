@@ -1,28 +1,35 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { defineAsyncComponent, ref, useTemplateRef } from 'vue'
+import { useDebounceFn, useEventListener } from '@vueuse/core'
 import AppButton from '@/components/AppButton.vue'
 import { coverSrcset } from '@/api/client'
+import { prefersReducedMotion } from '@/utils/is'
 import { clamp } from '@/utils/math'
 
-defineProps<{
+const CoverParallaxModal = defineAsyncComponent(() => import('@/components/CoverParallaxModal.vue'))
+
+const props = defineProps<{
   covers: string[]
   title: string
 }>()
 
 const track = useTemplateRef<HTMLElement>('track')
+const activeIndex = ref(0)
+const parallaxOpen = ref(false)
+const parallaxEverOpened = ref(false)
 
-function scrollToSlide(slide: HTMLElement | null) {
-  if (!slide) return
-  slide.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+function openParallaxModal() {
+  syncActiveIndexFromScroll()
+  parallaxEverOpened.value = true
+  parallaxOpen.value = true
 }
 
-function scrollByStep(direction: number) {
+function findClosestSlideIndex(): number {
   const el = track.value
-  if (!el) return
+  if (!el) return activeIndex.value
   const slides = Array.from(el.querySelectorAll<HTMLElement>('.cover-slide'))
-  if (!slides.length) return
+  if (!slides.length) return 0
 
-  // 计算视口当前的水平几何中心，找出物理距离中心最近的卡片
   const trackCenter = el.scrollLeft + el.clientWidth / 2
   let closestIndex = 0
   let minDistance = Number.POSITIVE_INFINITY
@@ -38,11 +45,42 @@ function scrollByStep(direction: number) {
     }
   }
 
-  const targetIndex = clamp(closestIndex + direction, 0, slides.length - 1)
+  return closestIndex
+}
+
+function syncActiveIndexFromScroll() {
+  const el = track.value
+  if (!el || el.clientWidth <= 0) return
+  activeIndex.value = findClosestSlideIndex()
+}
+
+const debouncedSyncActiveIndex = useDebounceFn(syncActiveIndexFromScroll, 120)
+useEventListener(track, 'scrollend', syncActiveIndexFromScroll)
+useEventListener(track, 'scroll', debouncedSyncActiveIndex, { passive: true })
+
+function scrollToSlide(slide: HTMLElement | null) {
+  if (!slide) return
+  slide.scrollIntoView({
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    inline: 'center',
+    block: 'nearest',
+  })
+}
+
+function scrollByStep(direction: number) {
+  const el = track.value
+  if (!el) return
+  const slides = Array.from(el.querySelectorAll<HTMLElement>('.cover-slide'))
+  if (!slides.length) return
+
+  const baseIndex = el.clientWidth > 0 ? findClosestSlideIndex() : activeIndex.value
+  const targetIndex = clamp(baseIndex + direction, 0, slides.length - 1)
+  activeIndex.value = targetIndex
   scrollToSlide(slides[targetIndex] ?? null)
 }
 
 function onSlideClick(index: number) {
+  activeIndex.value = index
   const el = track.value
   if (!el) return
   const slides = el.querySelectorAll<HTMLElement>('.cover-slide')
@@ -59,6 +97,7 @@ function onSlideClick(index: number) {
         variant="ghost"
         size="md"
         icon="arrow-left"
+        :disabled="activeIndex <= 0"
         aria-label="上一张封面"
         title="上一张封面"
         @click="scrollByStep(-1)"
@@ -69,6 +108,7 @@ function onSlideClick(index: number) {
         variant="ghost"
         size="md"
         icon="arrow-right"
+        :disabled="activeIndex >= covers.length - 1"
         aria-label="下一张封面"
         title="下一张封面"
         @click="scrollByStep(1)"
@@ -101,7 +141,7 @@ function onSlideClick(index: number) {
             class="cover-image"
             :src="cover"
             :srcset="coverSrcset(cover)"
-            sizes="(max-width: 680px) 120px, 240px"
+            sizes="(max-width: 680px) 120px, 360px"
             :alt="`${title} 第 ${index + 1} 页封面`"
             :loading="index < 2 ? 'eager' : 'lazy'"
             :fetchpriority="index === 0 ? 'high' : undefined"
@@ -115,6 +155,27 @@ function onSlideClick(index: number) {
         </figcaption>
       </figure>
     </div>
+
+    <div v-if="props.covers.length > 0" class="carousel-toolbar">
+      <AppButton
+        class="parallax-trigger"
+        variant="ghost"
+        size="xs"
+        icon="eye"
+        title="按需开启封面立体视差鉴赏"
+        @click="openParallaxModal"
+      >
+        立体鉴赏
+      </AppButton>
+    </div>
+
+    <CoverParallaxModal
+      v-if="parallaxEverOpened"
+      v-model:open="parallaxOpen"
+      :covers="covers"
+      :title="title"
+      :initial-index="activeIndex"
+    />
   </div>
 </template>
 
@@ -136,7 +197,7 @@ function onSlideClick(index: number) {
     var(--space-4);
   padding-inline: max(var(--space-4), calc((100% - 16rem) / 2));
   scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
+  scroll-behavior: if(media(prefers-reduced-motion: reduce): auto; else: smooth);
 }
 
 .cover-slide {
@@ -170,8 +231,8 @@ function onSlideClick(index: number) {
   right: var(--space-2);
   bottom: var(--space-2);
   padding: var(--space-0-5) var(--space-2);
-  background: --mix(var(--ink-0), 78%);
-  color: var(--paper-0);
+  background: var(--reader-scrim-strong);
+  color: var(--reader-ink);
   border-radius: var(--radius-1);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -183,13 +244,13 @@ function onSlideClick(index: number) {
   display: flex;
   justify-content: space-between;
   margin-top: var(--space-2);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
 
 .cover-no {
-  color: var(--accent);
+  color: var(--accent-strong);
   letter-spacing: 0.1em;
 }
 
@@ -207,6 +268,20 @@ function onSlideClick(index: number) {
 
 .carousel-arrow {
   pointer-events: auto;
+}
+
+.carousel-toolbar {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-1);
+}
+
+.parallax-trigger {
+  color: var(--ink-2);
+}
+
+.parallax-trigger:hover {
+  color: var(--ink-0);
 }
 
 /* Scroll-driven cover-flow. Browsers without animation-timeline still get
@@ -275,17 +350,21 @@ function onSlideClick(index: number) {
     display: inline-block;
     width: 0.5rem;
     height: 0.5rem;
+    padding: if(media(pointer: coarse): 0.625rem; else: 0);
+    background-clip: content-box;
     border-radius: var(--radius-pill);
-    background: var(--line-strong);
+    background-color: var(--line-strong);
     cursor: pointer;
-    transition:
-      background-color var(--duration-2) var(--ease-out),
-      transform var(--duration-2) var(--ease-out);
+    transition: if(
+      media(prefers-reduced-motion: reduce): background-color var(--duration-1) var(--ease-out);
+        else: background-color var(--duration-2) var(--ease-out),
+      transform var(--duration-2) var(--ease-out)
+    );
   }
 
   .cover-slide::scroll-marker:target-current {
-    background: var(--accent);
-    transform: scale(1.25);
+    background-color: var(--accent);
+    transform: if(media(prefers-reduced-motion: reduce): none; else: scale(1.25));
   }
 
   .cover-slide::scroll-marker:focus-visible {
@@ -296,7 +375,7 @@ function onSlideClick(index: number) {
   ::scroll-marker-group {
     display: flex;
     justify-content: center;
-    gap: var(--space-2);
+    gap: if(media(pointer: coarse): var(--space-1); else: var(--space-2));
     margin-top: var(--space-3);
   }
 }

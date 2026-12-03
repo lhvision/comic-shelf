@@ -101,4 +101,20 @@ describe('CoverCarousel', () => {
     expect(wrapper.findAll('.cover-slide').length).toBe(1)
     expect(wrapper.find('.carousel-actions').exists()).toBe(false)
   })
+
+  it('uses mobile-fast / desktop-sharp sizes and renders on-demand parallax trigger', () => {
+    const wrapper = mount(CoverCarousel, {
+      props: {
+        covers,
+        title: '测试漫画',
+      },
+    })
+
+    const img = wrapper.find('.cover-image')
+    expect(img.attributes('sizes')).toBe('(max-width: 680px) 120px, 360px')
+
+    const trigger = wrapper.find('.parallax-trigger')
+    expect(trigger.exists()).toBe(true)
+    expect(trigger.text()).toContain('立体鉴赏')
+  })
 })

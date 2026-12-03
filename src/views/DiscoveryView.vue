@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router'
 import DiscoveryCard from '@/components/discovery/DiscoveryCard.vue'
 import SegmentedTabs from '@/components/SegmentedTabs.vue'
 import AppButton from '@/components/AppButton.vue'
-import AppIcon from '@/components/AppIcon.vue'
 import { useDiscovery } from '@/composables/useDiscovery'
 import { useDiscoveryWebMCP } from '@/composables/useDiscoveryWebMCP'
 import { useAuth } from '@/composables/useAuth'
@@ -94,10 +93,7 @@ onMounted(() => {
   <div class="discovery-view container">
     <header class="discovery-header">
       <div class="discovery-title-area">
-        <div class="title-with-pill">
-          <h1 class="page-title">发现 · 官方精选</h1>
-          <span class="pill pill--accent">馆长专属雷达</span>
-        </div>
+        <h1 class="page-title">发现 · 官方精选</h1>
         <p class="page-subtitle">
           {{ pageSubtitle }}
         </p>
@@ -137,23 +133,27 @@ onMounted(() => {
           <AppButton
             variant="ghost"
             size="sm"
+            icon="refresh"
             :loading="refreshing"
             :disabled="loading"
             class="refresh-btn"
             @click="refreshCurrent"
           >
-            <template #prefix>
-              <AppIcon v-if="!refreshing" class="refresh-svg" name="refresh" size="sm" />
-            </template>
-            <span>{{ refreshing ? '刷新中…' : '刷新榜单' }}</span>
+            {{ refreshing ? '刷新中…' : '刷新榜单' }}
           </AppButton>
         </div>
       </div>
     </header>
 
+    <!-- Inline Error Banner when switching timeframe fails with stale list -->
+    <div v-if="error && items.length" class="inline-error-banner" role="alert">
+      <span>更新发现榜单失败：{{ error }}</span>
+      <AppButton variant="ghost" size="xs" @click="refreshCurrent">重试</AppButton>
+    </div>
+
     <!-- Error State -->
-    <section v-if="error && !items.length" class="state-card error-card">
-      <p class="state-msg">获取排行榜失败：{{ error }}</p>
+    <section v-if="error && !items.length" class="state-card error-card" role="alert">
+      <p class="state-msg">获取发现榜单失败：{{ error }}</p>
       <AppButton variant="primary" size="md" @click="refreshCurrent"> 重新尝试 </AppButton>
     </section>
 
@@ -170,7 +170,12 @@ onMounted(() => {
     </section>
 
     <!-- Content Grid -->
-    <section v-else-if="items.length" class="discovery-grid">
+    <section
+      v-else-if="items.length"
+      class="discovery-grid"
+      :class="{ 'is-updating': loading || refreshing }"
+      :aria-busy="loading || refreshing"
+    >
       <DiscoveryCard
         v-for="(item, index) in items"
         :key="item.id"
@@ -212,12 +217,6 @@ onMounted(() => {
   gap: var(--space-1);
 }
 
-.title-with-pill {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 .page-title {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
@@ -256,13 +255,22 @@ onMounted(() => {
 }
 
 .update-time {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-xs);
   color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.refresh-svg {
-  display: block;
+.inline-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-4);
+  border: 1px solid --mix(var(--danger), 35%, var(--line));
+  border-radius: var(--radius-2);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-xs);
 }
 
 .discovery-grid {
@@ -272,6 +280,12 @@ onMounted(() => {
       else: repeat(auto-fill, minmax(200px, 1fr));
   );
   gap: if(media(width <= 680px): var(--space-3); else: var(--space-5));
+  transition: opacity var(--duration-1) var(--ease-out);
+}
+
+.discovery-grid.is-updating {
+  opacity: 0.62;
+  pointer-events: none;
 }
 
 .state-card {

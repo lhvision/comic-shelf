@@ -15,7 +15,7 @@ describe('AmbientWatermark.vue', () => {
     const wrapper = mount(AmbientWatermark, {
       props: {
         variant: 'modal',
-        src: '/loading-2.webp',
+        src: '/loading-2.avif',
       },
     })
     expect(wrapper.classes()).toContain('is-modal')

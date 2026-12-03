@@ -1,17 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  defineAsyncComponent,
-  nextTick,
-  onMounted,
-  ref,
-  useTemplateRef,
-  watch,
-} from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { useClipboard, useEventListener, useFileDialog } from '@vueuse/core'
-
-const ImportPanel = defineAsyncComponent(() => import('@/components/ImportPanel.vue'))
+import { defineAsyncComponent, useTemplateRef } from 'vue'
 import LibraryHero from '@/components/library/LibraryHero.vue'
 import TagFilterBar from '@/components/library/TagFilterBar.vue'
 import ComicGrid from '@/components/library/ComicGrid.vue'
@@ -23,111 +11,40 @@ import SearchHistoryMenu from '@/components/library/SearchHistoryMenu.vue'
 import ThemeSelect from '@/components/ThemeSelect.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
-import { useLibraryStore } from '@/stores/library'
-import { useLibraryFilter } from '@/composables/useLibraryFilter'
-import { useLibrarySync } from '@/composables/useLibrarySync'
-import { useShelfState } from '@/composables/useShelfState'
-import { useImageSearch } from '@/composables/useImageSearch'
-import { useShelfSearch } from '@/composables/useShelfSearch'
-import { useShelfWebMCP } from '@/composables/useShelfWebMCP'
+import { useLibraryPage } from '@/composables/useLibraryPage'
 import { AVAILABLE_COMMANDS } from '@/composables/useSearchCommands'
-import { useToast } from '@/composables/useToast'
-import { useAuth } from '@/composables/useAuth'
-import { useSystemEvents } from '@/composables/useSystemEvents'
-import { useOfflineSync } from '@/composables/useOfflineSync'
-import { useReadingSession } from '@/composables/useReadingSession'
-import { isComicSource } from '@/utils/is'
-import { ALL_LIBRARY_SOURCES } from '@/utils/source'
-import { api, DEFAULT_PROVIDERS } from '@/api/client'
-import type { ComicSource, ProviderInfo } from '@/types'
 
-const store = useLibraryStore()
-const route = useRoute()
-const router = useRouter()
-useShelfWebMCP({ router })
-const { toast } = useToast()
-const { canWrite, userId } = useAuth()
-const { broadcastLocalChange } = useSystemEvents()
-const { isOnline } = useOfflineSync()
-const { copy: copyToClipboard, isSupported: isClipboardSupported } = useClipboard({
-  legacy: true,
-})
-const providers = ref<ProviderInfo[]>(DEFAULT_PROVIDERS)
+const ImportPanel = defineAsyncComponent(() => import('@/components/ImportPanel.vue'))
 
-async function onCopyShareLink() {
-  const shareUrl = shelf.buildShareUrl(undefined, activeSource.value)
-  try {
-    if (isClipboardSupported.value) {
-      await copyToClipboard(shareUrl)
-      toast('已复制筛选直达链接到剪贴板', 'success')
-    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(shareUrl)
-      toast('已复制筛选直达链接到剪贴板', 'success')
-    } else {
-      toast('当前浏览器不支持剪贴板，请手动复制地址栏', 'error')
-    }
-  } catch {
-    toast('复制直达链接失败，请重试', 'error')
-  }
-}
-
-function onClearAllFilters() {
-  activeTags.value = []
-  favoritesOnly.value = false
-  readingStatus.value = 'all'
-}
-
-const shelf = useShelfState()
-const { activeUnfoldCount, archiveOpen, archiveUnfoldCount, unifiedUnfoldCount, tagTrayExpanded } =
-  shelf
-
-const activeSource = computed(() =>
-  typeof route.query.source === 'string' ? route.query.source : ALL_LIBRARY_SOURCES,
-)
-const activeComicSource = computed<ComicSource | undefined>(() =>
-  isComicSource(activeSource.value) ? activeSource.value : undefined,
-)
-const shelfTitle = computed(
-  () =>
-    ({
-      jm: '禁漫天堂藏书',
-      picacg: '哔咔漫画藏书',
-      local: '本地自建图集',
-      copymanga: '拷贝漫画藏书',
-    })[activeSource.value] ?? '全部藏书',
-)
-
-const imageSearch = useImageSearch()
-const cameraBtnTooltip = computed(() =>
-  imageSearch.isChecking.value
-    ? '正在探测识图服务...'
-    : imageSearch.isAvailable.value
-      ? '上传图片以图搜图'
-      : '识图服务未连接，点击重新探测',
-)
-
-const { open: openFileDialog, onChange: onFileDialogChange } = useFileDialog({
-  accept: 'image/*',
-  multiple: false,
-})
-onFileDialogChange((files) => {
-  if (files?.[0]) void imageSearch.searchWithFile(files[0])
-})
-
-async function onCameraClick() {
-  if (imageSearch.isChecking.value) return
-  if (imageSearch.isAvailable.value || (await imageSearch.checkStatus(true))) {
-    openFileDialog()
-  } else {
-    toast('识图服务未启动或无法连接，请确认后台服务已开启', 'error')
-  }
-}
-
-useEventListener(window, 'paste', imageSearch.handlePaste)
+const searchContainerEl = useTemplateRef<HTMLElement>('searchContainerEl')
+const searchInputEl = useTemplateRef<HTMLInputElement>('searchInputEl')
 
 const {
+  store,
+  canWrite,
+  isOnline,
+  providers,
+  activeSource,
+  activeComicSource,
+  shelfTitle,
+  activeUnfoldCount,
+  archiveOpen,
+  archiveUnfoldCount,
+  unifiedUnfoldCount,
+  tagTrayExpanded,
+  imageSearchPreviewUrl,
+  isImageSearching,
+  isImageSearchAvailable,
+  isImageSearchChecking,
+  handleImageDrop,
+  clearImageSearch,
+  cameraBtnTooltip,
+  onCameraClick,
+  onCopyShareLink,
+  onClearAllFilters,
+  onFavoriteToggled,
+  openComic,
   search,
-  searchScope,
   activeTags,
   favoritesOnly,
   readingStatus,
@@ -138,35 +55,6 @@ const {
   tagCounts,
   imageSearchMatchMap,
   filtered,
-} = useLibraryFilter(
-  computed(() => store.items || []),
-  activeSource,
-  imageSearch.searchResults,
-  {
-    search: shelf.search,
-    activeTags: shelf.activeTags,
-    favoritesOnly: shelf.favoritesOnly,
-    readingStatus: shelf.readingStatus,
-    sortBy: shelf.sortBy,
-    facets: computed(() => store.facets),
-  },
-)
-
-const { fetchLibrary } = useLibrarySync({
-  activeSource,
-  search,
-  searchScope,
-  activeTags,
-  favoritesOnly,
-  readingStatus,
-  sortBy,
-  imageSearchResults: imageSearch.searchResults,
-})
-
-const searchContainerEl = useTemplateRef<HTMLElement>('searchContainerEl')
-const searchInputEl = useTemplateRef<HTMLInputElement>('searchInputEl')
-
-const {
   searchInput,
   searchActiveCommand,
   searchPlaceholder,
@@ -192,97 +80,17 @@ const {
   handleSelectHistory,
   handleRemoveHistory,
   handleClearHistory,
-  commitSearchHistory,
   onSearchFocus,
   onSearchKeydown,
   navigateToResult,
-} = useShelfSearch({
-  activeSource,
-  shelfSearch: search,
-  shelfScope: searchScope,
-  shelfCommand: shelf.searchActiveCommand,
-  filteredItems: filtered,
-  allItems: computed(() => store.items || []),
-  router,
-  toast,
+} = useLibraryPage({
   searchContainerRef: searchContainerEl,
   searchInputRef: searchInputEl,
-})
-
-const { tryResumeSession } = useReadingSession()
-
-onBeforeRouteLeave(() => shelf.saveScrollPosition(window.scrollY))
-
-let isHydratingSource = false
-
-watch(activeSource, (newSource, oldSource) => {
-  if (isHydratingSource) {
-    isHydratingSource = false
-    return
-  }
-  if (oldSource !== undefined && newSource !== oldSource) {
-    shelf.resetAllShelfState()
-    const hasHydrated = shelf.hydrateFromQuery(route.query)
-    searchInput.value = hasHydrated ? shelf.search.value : ''
-    shelf.persistedSource.value = newSource
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  }
-})
-
-onMounted(async () => {
-  // PWA 独立窗口启动接续上次未读完的藏书
-  if (Object.keys(route.query).length === 0) {
-    const resumed = await tryResumeSession(router, toast)
-    if (resumed) return
-  }
-
-  // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）
-  const hasHydrated = shelf.hydrateFromQuery(route.query)
-  if (hasHydrated && shelf.search.value && !searchInput.value) {
-    searchInput.value = shelf.search.value
-  } else if (!hasHydrated && route.query.source === undefined && shelf.persistedSource.value) {
-    isHydratingSource = true
-    void router
-      .replace({ query: { ...route.query, source: shelf.persistedSource.value } })
-      .finally(() => {
-        isHydratingSource = false
-      })
-  }
-  if (shelf.shelfScrollY.value > 0) {
-    nextTick(() => window.scrollTo({ top: shelf.shelfScrollY.value, behavior: 'instant' }))
-  }
-  void fetchLibrary(true, true)
-  store.startPollingIfActive()
-  api
-    .providers()
-    .then((res) => (providers.value = res))
-    .catch(() => {})
-})
-
-function onFavoriteToggled(source: string, sourceId: string, favorite: boolean) {
-  store.setFavoriteLocal(source, sourceId, favorite, userId.value)
-  broadcastLocalChange({
-    action: 'favorite_changed',
-    source,
-    source_id: sourceId,
-    favorite,
-    timestamp: Date.now(),
-  })
-}
-
-const openComic = (s: string, id: string) => {
-  commitSearchHistory()
-  void router.push(`/comic/${s}/${id}`)
-}
-
-watch([() => store.error, imageSearch.error], ([err1, err2]) => {
-  const err = err1 || err2
-  if (err) toast(err, 'error')
 })
 </script>
 
 <template>
-  <div class="library-view" @drop.prevent="imageSearch.handleDrop" @dragover.prevent>
+  <div class="library-view" @drop.prevent="handleImageDrop" @dragover.prevent>
     <LibraryHero
       :book-count="totalBooks"
       :cached-pages="totalCachedPages"
@@ -314,10 +122,10 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
               @clear="handleClearCommand"
             />
             <ImageSearchChip
-              v-if="imageSearch.searchImagePreviewUrl.value"
-              :preview-url="imageSearch.searchImagePreviewUrl.value"
-              :is-searching="imageSearch.isSearching.value"
-              @clear="imageSearch.clearImage"
+              v-if="imageSearchPreviewUrl"
+              :preview-url="imageSearchPreviewUrl"
+              :is-searching="isImageSearching"
+              @clear="clearImageSearch"
               class="search-lens-pill"
             />
             <input
@@ -343,9 +151,9 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
               size="sm"
               icon="camera"
               :class="{
-                'is-muted': !imageSearch.isAvailable.value,
+                'is-muted': !isImageSearchAvailable,
               }"
-              :loading="imageSearch.isChecking.value"
+              :loading="isImageSearchChecking"
               :title="cameraBtnTooltip"
               :aria-label="cameraBtnTooltip"
               @click="onCameraClick"
@@ -435,9 +243,7 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
         :has-any-items="totalBooks > 0 || store.items.length > 0"
         :live-cache="store.liveCache"
         :search-match-map="imageSearchMatchMap"
-        :is-recent-sort="
-          sortBy === 'recent' && !imageSearch.searchImagePreviewUrl.value && !search.trim()
-        "
+        :is-recent-sort="sortBy === 'recent' && !imageSearchPreviewUrl && !search.trim()"
         :has-more="store.hasMore"
         :loading-more="store.loadingMore"
         :total-count="store.total"
@@ -469,7 +275,7 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
 }
 
 .shelf {
-  padding-top: if(media(width <= 680px): var(--space-4); else: var(--space-6));
+  padding-top: if(media(width <= 680px): var(--space-3); else: var(--space-4));
 }
 
 .shelf-head {
@@ -487,7 +293,7 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
 }
 
 .shelf-head h2 {
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
 }
 
 .shelf-head h2.is-source-scoped {
@@ -559,7 +365,6 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
   border-radius: var(--radius-2);
   background: --mix(var(--paper-0), 85%, var(--accent-soft));
   color: var(--ink-1);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
@@ -581,8 +386,8 @@ watch([() => store.error, imageSearch.error], ([err1, err2]) => {
   border-radius: var(--radius-pill);
   background: --mix(var(--paper-0), 72%, var(--paper-1));
   color: var(--ink-2);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .cache-active-note__dot {

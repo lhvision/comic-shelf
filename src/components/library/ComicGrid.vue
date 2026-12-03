@@ -528,7 +528,7 @@ watch(
           <div class="archive-drawer-title">
             <AppIcon name="archive" size="sm" class="archive-title-icon" />
             <span class="archive-title-text">
-              卷末归档 · 已读完 {{ completedComics.length }} 本
+              卷末归档 · 已读 {{ completedComics.length }} 本
             </span>
             <span class="archive-title-hint">
               {{ archiveOpen ? '点击收拢典藏抽屉' : '点击拉开典藏抽屉' }}
@@ -548,6 +548,7 @@ watch(
                 :key="`archive-${item.source}/${item.source_id}`"
                 :comic="item"
                 :cache="liveCache?.[keyOf(item.source, item.source_id)]"
+                hide-completed-stamp
                 @favorite-toggled="
                   (source, sourceId, value) => emit('favoriteToggled', source, sourceId, value)
                 "

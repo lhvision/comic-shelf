@@ -13,8 +13,8 @@ const props = withDefaults(
   },
 )
 
-const { getRandomIllustration } = useIllustrationPool()
-const illustrationSrc = computed(() => props.src || getRandomIllustration())
+const { getRandomStaticIllustration } = useIllustrationPool()
+const illustrationSrc = computed(() => props.src || getRandomStaticIllustration())
 const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
 </script>
 
@@ -56,7 +56,6 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
   );
   contain: strict;
   transform: translateZ(0);
-  will-change: opacity;
 }
 
 /* 弹窗级别背景：撑满整个弹窗卡片 100% 区域，全幅舒展铺满 */

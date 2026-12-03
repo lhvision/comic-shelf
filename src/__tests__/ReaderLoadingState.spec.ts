@@ -7,7 +7,7 @@ describe('ReaderLoadingState.vue', () => {
     const wrapper = mount(ReaderLoadingState)
     const img = wrapper.find('img')
     expect(img.exists()).toBe(true)
-    expect(img.attributes('src')).toMatch(/^\/loading-[^/]+\.webp$/)
+    expect(img.attributes('src')).toMatch(/^\/loading-[^/]+\.(avif|webp)$/)
     expect(wrapper.text()).toContain('正在装订书页…')
     expect(wrapper.attributes('role')).toBe('status')
   })
@@ -19,7 +19,7 @@ describe('ReaderLoadingState.vue', () => {
       },
     })
     const img = wrapper.find('img')
-    expect(img.attributes('src')).toBe('/loading-1.webp')
+    expect(img.attributes('src')).toBe('/loading-1.avif')
   })
 
   it('renders variant 3 with custom text', () => {
@@ -30,7 +30,7 @@ describe('ReaderLoadingState.vue', () => {
       },
     })
     const img = wrapper.find('img')
-    expect(img.attributes('src')).toBe('/loading-3.webp')
+    expect(img.attributes('src')).toBe('/loading-3.avif')
     expect(wrapper.text()).toContain('正在整理书页…')
   })
 

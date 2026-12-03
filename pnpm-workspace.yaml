@@ -23,9 +23,12 @@ catalog:
   vite-plus: 1.8.0
 allowBuilds:
   '@ffmpeg-installer/linux-x64': true
+  '@vgpu/adapter-node': false
   esbuild: true
+  protobufjs: false
   puppeteer: true
   sharp: true
+  webgpu: false
 minimumReleaseAgeExclude:
   - '@oxc-project/runtime@0.159.0'
   - '@oxc-project/types@0.159.0'

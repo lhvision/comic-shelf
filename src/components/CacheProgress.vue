@@ -72,8 +72,8 @@ const label = computed(() => {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--ink-2);
   white-space: nowrap;

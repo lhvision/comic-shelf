@@ -348,9 +348,9 @@
 
 ## 7.5 每页 loading 兜底与视觉
 
-- 采用 4 张现代化轻量 WebP 插画（`/loading-1.webp` ~ `/loading-4.webp`）。
-- `ReaderView` 每次进入一本漫画时随机选定一个 variant（1~4），并把同一个值传给该本
-  所有 `ComicPageImage`；因此整本书 loading 插画一致，不会逐页乱跳。
+- 通过 Vite 虚拟模块插件 `virtual:illustrations`（`plugins/illustrations.ts`）自动发现 `public/loading-*.{avif,webp,png,jpg,jpeg}` 资产池，当前包含 11 张离线 AVIF 静态彩插（`/loading-1.avif` ~ `/loading-11.avif`）与 1 张动态 WebP（`/loading-tiya.webp`），由 Workbox `CacheFirst` 运行时按需缓存（排除出首屏预缓存）。
+- `useIllustrationPool` 同时暴露全量池与静态子池 `getRandomStaticIllustration()`：全屏水印 `AmbientWatermark.vue` 仅从静态子池抽取，杜绝背景层拉取大体积动图。
+- `ReaderView` 每次进入一本漫画时随机选定一个插画路径，并把同一个值传给该本所有 `ComicPageImage`；因此整本书 loading 插画一致，不会逐页乱跳。
 - `ReaderLoadingState.vue` 封装磨砂框、轻柔斜向光斑（`shimmer-sweep`）、呼吸微动与朱砂色呼吸指示点，
   统一用于整本首屏加载与单页渐进式加载（`compact` 模式）；动效在 `prefers-reduced-motion` 下自动关闭。
 - `ComicPageImage.vue` 给普通 `<img>` 页面提供：居中动态 loading、加载后淡入渐显与失败重试。

@@ -4,9 +4,29 @@
 支持 JMComic 禁漫收录与反混淆解密、哔咔漫画（PicAcg）原生集成与容灾分流、拷贝漫画（CopyManga）动态解密与全分组支持、PDF 漫画画卷无损解包与多卷合订，同时提供本地图集与视频拆帧自建工坊。第一次收录后元数据和高清图片全部落在本机；之后浏览、重读、封面都走本地持久化缓存，**0 外部网络冗余请求**。
 
 - **前端**：Vite+（`vp` 工具链 / Vite 8 / Rolldown / Vitest 4 / Oxlint / Oxfmt）+ Vue 3 + TypeScript + Vue Router + Pinia + VueUse
-- **样式**：现代原生 CSS（`@layer`、Nesting、`color-mix()`、`oklch()`、`clamp()`）
+- **样式**：现代原生 CSS（`@layer`、Nesting、`@function`、`if()`、`progress()`、`color-mix()`、`oklch()`、`clamp()`、CSS Anchor Positioning、Scroll-Driven Animations）
 - **后端**：FastAPI + PyMuPDF + Pillow + SQLite (FTS5) + jmcomic + curl_cffi + pycryptodome（基于 Provider 抽象，内置禁漫、哔咔、拷贝、PDF 与本地图集多源支持）
 - **搜图**：`imsearch`（独立 Docker Sidecar，基于 OpenCV ORB 局部特征点 + Faiss 倒排索引）
+
+---
+
+## 浏览器支持与运行环境
+
+纸间面向现代浏览器前沿标准构建，原生采用了 CSS `@function`、`if()`、`progress()`、`color-mix(in oklab)`、HTML Popover API、CSS Anchor Positioning、View Transitions 与 Scroll-Driven Animations 等特性（详见 [CSS 技术雷达](docs/CSS_RADAR.md) 与 [JS 技术雷达](docs/JS_RADAR.md)）。
+
+| 浏览器 / 平台                     | 最低要求     | 说明                                                                                |
+| :-------------------------------- | :----------- | :---------------------------------------------------------------------------------- |
+| **Chrome / Edge / Chromium 内核** | **139+**     | 完整体验（含 `::scroll-marker`、Document PiP、WebMCP 与 WebGPU 封面立体鉴赏）       |
+| **Safari / iOS / iPadOS**         | **27.3+**    | 完整支持双引擎核心 CSS 与阅读器排版；部分 Chrome 专属特性自动优雅降级               |
+| **Firefox**                       | **暂不支持** | 显式不考虑 Firefox 兼容，核心 `@function` / `if()` 等特性未就绪会导致配色与布局异常 |
+
+> **🔒 安全上下文（HTTPS / `localhost`）增强说明**
+>
+> 常规浏览、收录与阅读在纯内网 HTTP 下即可正常工作；以下浏览器安全上下文专属能力需要通过 **HTTPS**（如反向代理配证书或本地 `vpr dev:all` 自签证书）或 `localhost` 访问，普通 HTTP 下会自动静默降级：
+>
+> - **PWA 独立窗口安装与端侧离线缓存**（Service Worker）
+> - **详情页按需「封面立体鉴赏」**（基于 WebGPU 端侧估深与移动端陀螺仪，0 外部网络依赖；不支持时自动展示高清静态封面）
+> - **桌面悬浮阅览窗**（Document Picture-in-Picture）
 
 ---
 
@@ -33,11 +53,11 @@
   - **域名严格隔离**：基于 Chrome 扩展 `documentUrlPatterns` 机制，在普通日常网站（百度/Google/B站等）右键菜单彻底隐形，0 视觉污染；支持选项页动态增补新分流域名；
   - **极简无打扰与深层直达**：纯原生 Manifest V3 标准，0 框架包袱，打包体积仅 49KB；系统原生通知（`chrome.notifications`）与角标反馈，点击直达纸间阅览室详情页；
   - 源码内聚于 [`extension/`](extension/)（详见 [扩展使用指南](extension/README.md)），浏览器开发者模式直接加载解压即可使用，支持通过 `vpr build:ext` 生成 Release 离线包。
-- **来源导航单一真理源与收录工作台解耦架构（Source SSOT）**：
-  - 彻底解耦顶栏来源导航（`全部 | 01 禁漫 | 02 本地 | 03 哔咔 | 04 拷贝`）与 Hero 收录表单，废除“嵌套 Tab”反模式与认知冗余；
-  - **「全部」视图**：Hero 回归单栏典藏大片版式（`hero--single`），不常驻录入卡片，聚焦书房总揽、诗意导语与藏书统计，配备轻巧的「录入新卷」动态药丸直达对应源；
-  - **「单源」专属视图**：Hero 右侧专精呈现对应站点的收录/自建面板（`.is-source-locked` 紧凑单列），消除 961~1180px 视口轨道溢出；
-  - **完备逃生通道与无障碍防护**：Hero 左上方常驻 `〔 ← 返回全部藏书 〕` 面包屑锚点，移动端折叠抽屉严格挂载 `:inert` 与 `visibility: hidden` 杜绝幽灵焦点，快捷药丸严格保底 `min-height: 44px;` 触控物理判定区。
+- **来源导航单一真理源与紧凑案头报头架构（Source SSOT）**：
+  - 顶栏来源导航（`全部 | 禁漫 | 本地 | 哔咔 | 拷贝 | 发现`）与收录工作台解耦，废除“嵌套 Tab”反模式与视觉装饰噪音；馆长退出升级为 Popover 会话浮层防止移动端误触登出；
+  - **「全部」视图**：收敛为紧凑单行案头报头（`hero--masthead`），内联展示藏书/缓存统计与单一「收录新卷」下拉菜单，首屏直达藏书封面；
+  - **「单源」专属视图**：右侧专精呈现对应站点的收录/自建面板（`.is-source-locked` 紧凑单列），左上方常驻 `← 返回全部藏书` 返回通道；
+  - **详情页按需「封面立体鉴赏」**：基于 `img-auto-parallax` Web Component，默认关闭零首屏开销，点击后按需懒加载本地模型在端侧 WebGPU 估算封面景深并响应指针/陀螺仪视差，支持切换深度图并在弱能力或减弱动效下优雅回退高清静态封面。
 - **本地自建图集与拆帧工坊（`/create`）**：
   - 支持收录本地图片合集与视频拆帧（如 `public/tiya-frames`）作为自建漫画，与禁漫元数据、阅读器、以图搜图 100% 格式对齐；
   - 网页端多图上传采用 3 路受限并发队列（`useUploadQueue`），平稳保护服务器 IO；
@@ -342,6 +362,7 @@ $COMIC_SHELF_DATA/
 - [imsearch](https://github.com/lolishinshi/imsearch) (GPL-3.0 License) by @aloxaf — 高性能二次元局部特征点图片搜索引擎。
 - [FastAPI](https://fastapi.tiangolo.com/) & [Uvicorn](https://www.uvicorn.org/) — 高性能 Python 异步后端。
 - [Vue.js](https://vuejs.org/) / [VueUse](https://vueuse.org/) / [Pinia](https://pinia.vuejs.org/) — 优雅轻盈的前端生态。
+- [img-auto-parallax](https://github.com/antfu/img-auto-parallax) (MIT License; bundled depth models Apache-2.0) by @antfu — 端侧 WebGPU 图像景深估计与视差 Web Component，支撑详情页按需「封面立体鉴赏」。
 - [Vite+](https://viteplus.dev/) — 现代化统一前端工具链。
 
 ---

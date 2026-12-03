@@ -379,7 +379,6 @@ defineExpose({
   .tooltip__tip.is-visible,
   .tooltip__tip:popover-open,
   .tooltip__tip:interest-target,
-  .tooltip-wrapper:hover .tooltip__tip,
   .tooltip-wrapper:focus-within .tooltip__tip
 ) {
   opacity: 1;
@@ -391,13 +390,24 @@ defineExpose({
     visibility var(--duration-1) step-start;
 }
 
+@media (hover: hover) {
+  .tooltip-wrapper:hover .tooltip__tip {
+    opacity: 1;
+    visibility: visible;
+    translate: 0 0;
+    transition:
+      opacity var(--duration-1) var(--ease-out),
+      translate var(--duration-1) var(--ease-out),
+      visibility var(--duration-1) step-start;
+  }
+}
+
 /* 现代 @starting-style 原生离散入场补间 */
 @starting-style {
   :is(
     .tooltip__tip.is-visible,
     .tooltip__tip:popover-open,
     .tooltip__tip:interest-target,
-    .tooltip-wrapper:hover .tooltip__tip,
     .tooltip-wrapper:focus-within .tooltip__tip
   ) {
     opacity: 0;

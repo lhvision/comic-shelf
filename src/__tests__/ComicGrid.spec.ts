@@ -173,7 +173,7 @@ describe('ComicGrid', () => {
     // Archive drawer exists
     const drawer = wrapper.find('.shelf-archive-drawer')
     expect(drawer.exists()).toBe(true)
-    expect(drawer.text()).toContain('卷末归档 · 已读完 15 本')
+    expect(drawer.text()).toContain('卷末归档 · 已读 15 本')
     expect(drawer.classes()).not.toContain('is-open')
 
     // Click header to open drawer
