@@ -1292,6 +1292,14 @@
   1. **触控链路严禁同步改变 `<RouterLink>` 内部 DOM**：`ComicCard.vue` 的 `@touchstart.passive.once` 只做纯网络预取 `prefetchRoute()`，`loadDeck()` 仅在 `pointerenter`（`event.pointerType === 'mouse'`）或非触屏 `focusin` 时触发；
   2. **卡片级 `:hover` 与气泡必须按输入能力隔离**：`ComicCard.vue` 与 `AppTooltip.vue` 的悬停样式收敛进 `@media (hover: hover)`，键盘聚焦使用 `:focus-visible`（不用泛化 `:focus-within`），并在触控设备下禁用卡片内 `AppTextClamp` Tooltip。
 
+### 186. 图片端点任意后缀别名绕过防盗链与访客翻页限速
+
+- **症状**：访客把画页地址从 `.../pages/1/file.webp` 改成 `file.avif`、`file.x` 或 `file.webp.x`，仍能正常取图，且不再受 180 页/分钟限速约束；跨站引用同样不再被 403 拦截。
+- **根因**：路由 `file.{ext}` / `thumbnail.{ext}` / `cover.{ext}` 的 `{ext}` 接受任意值，而 `auth_and_security_middleware` 只剥离 `webp/jpg/jpeg/png` 四种后缀再判断路径是否以 `/file`、`/thumbnail`、`/cover` 结尾；白名单外的后缀使判定落空，请求跳过防盗链与访客限速（鉴权与单本沙箱不受影响）。
+- **红线**：
+  1. 中间件对路径末段取首个 `.` 之前的部分判定端点类型，禁止再用后缀白名单；与路由通配度保持一致，而不是和前端当前使用的后缀保持一致；
+  2. 新增带 `{ext}` 的二进制端点时，`backend/tests/test_auth.py` 的防盗链与访客限速用例须同时覆盖白名单外后缀与双后缀变体。
+
 ---
 
 ## 🚦 交付门禁

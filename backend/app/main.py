@@ -238,12 +238,11 @@ async def auth_and_security_middleware(request: Request, call_next):
     except HTTPException as exc:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
-    # Check hotlink protection for image binary endpoints (including static extension aliases)
-    clean_stem = path
-    if "." in path:
-        stem, ext = path.rsplit(".", 1)
-        if ext.lower() in {"webp", "jpg", "jpeg", "png"}:
-            clean_stem = stem
+    # Check hotlink protection for image binary endpoints (including static extension aliases).
+    # 路由的 `file.{ext}` / `thumbnail.{ext}` / `cover.{ext}` 接受任意后缀，故按末段首个 "." 之前判定，
+    # 否则 `file.avif`、`file.webp.x` 之类可绕过防盗链与访客限速
+    head, _, last_segment = path.rpartition("/")
+    clean_stem = f"{head}/{last_segment.split('.', 1)[0]}"
     if clean_stem.endswith(("/file", "/thumbnail", "/cover")):
         try:
             check_hotlink_protection(request)

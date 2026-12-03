@@ -362,6 +362,12 @@ def test_auth_and_security_middleware():
             "/api/library/jm/1/pages/1/thumbnail.webp",
             "/api/library/jm/1/chapters/chap1/cover.jpg",
             "/api/library/jm/1/chapters/chap1/cover.webp",
+            # 任意后缀别名不得绕过防盗链（路由 `{ext}` 接受任意值）
+            "/api/library/jm/1/pages/1/file.avif",
+            "/api/library/jm/1/pages/1/file.webp.x",
+            "/api/library/jm/1/pages/1/thumbnail.gif",
+            "/api/library/jm/1/covers/1/file.AVIF",
+            "/api/library/jm/1/chapters/chap1/cover.bmp",
         ):
             call_next.reset_mock()
             req_img_cross = make_mock_request(
@@ -376,6 +382,30 @@ def test_auth_and_security_middleware():
             assert getattr(res_cross, "status_code", None) == 403, (
                 f"Cross-site access to {img_ext_path} should be blocked (403)"
             )
+
+        # 2h. 访客翻页限速同样不得被任意后缀绕过
+        from unittest.mock import patch
+
+        with (
+            patch("app.main.get_user_context", return_value=("guest:1", "MidGuest", "guest")),
+            patch("app.main.check_guest_rate_limit", return_value=False) as rate_limit,
+        ):
+            for limited_path in (
+                "/api/library/jm/1/pages/1/file",
+                "/api/library/jm/1/pages/1/file.avif",
+                "/api/library/jm/1/pages/1/file.webp.x",
+                "/api/library/jm/1/pages/1/thumbnail.gif",
+            ):
+                call_next.reset_mock()
+                rate_limit.reset_mock()
+                req_limited = make_mock_request(limited_path)
+                req_limited.method = "GET"
+                res_limited = await auth_and_security_middleware(req_limited, call_next)
+                assert getattr(res_limited, "status_code", None) == 429, (
+                    f"Guest rate limit must apply to {limited_path}"
+                )
+                rate_limit.assert_called_once_with(1)
+                call_next.assert_not_called()
 
     asyncio.run(run_cases())
 
