@@ -661,4 +661,48 @@ describe('ReaderPipWindow', () => {
 
     wrapper.unmount()
   })
+
+  it('scopes fetchpriority="high" to the active PiP continuous page and lazy-loads distant pages', () => {
+    const targetDoc = document.implementation.createHTMLDocument('pip-host-6')
+    const mountTarget = targetDoc.createElement('div')
+    targetDoc.body.appendChild(mountTarget)
+
+    const wrapper = mount(ReaderPipWindow, {
+      props: {
+        open: true,
+        mountTarget,
+        title: 'PiP 优先级测试',
+        currentSource: 'jm',
+        currentSourceId: 'comic-3',
+        pageSrc: '/api/library/jm/comic-3/pages/2/file',
+        currentPage: 2,
+        currentLocalPage: 2,
+        total: 4,
+        scopedPages: [1, 2, 3, 4],
+        canPrev: true,
+        canNext: true,
+        rtlHorizontal: false,
+        readerMode: 'vertical-continuous',
+        fit: 'width',
+        seamless: true,
+      },
+    })
+
+    const imgFor = (page: number) =>
+      mountTarget.querySelector(`[data-pip-page="${page}"] img.comic-page-img`)
+
+    // Active page (page 2): eager + high
+    expect(imgFor(2)?.getAttribute('loading')).toBe('eager')
+    expect(imgFor(2)?.getAttribute('fetchpriority')).toBe('high')
+
+    // Next page (page 3): eager + browser default priority
+    expect(imgFor(3)?.getAttribute('loading')).toBe('eager')
+    expect(imgFor(3)?.getAttribute('fetchpriority')).toBeNull()
+
+    // Previous/distant pages (page 1 & page 4): lazy
+    expect(imgFor(1)?.getAttribute('loading')).toBe('lazy')
+    expect(imgFor(4)?.getAttribute('loading')).toBe('lazy')
+
+    wrapper.unmount()
+  })
 })

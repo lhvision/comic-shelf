@@ -47,38 +47,38 @@
 
 > 数据来源：MDN BCD (Browser Compatibility Data) + Can I Use，更新于 2026-09。
 
-| 特性 / API                                  | Chrome | Firefox | Safari |   规范状态 / Baseline   |                                 本项目落地状态                                 |
-| :------------------------------------------ | :----: | :-----: | :----: | :---------------------: | :----------------------------------------------------------------------------: |
-| **`Promise.withResolvers()`**               |  119+  |  121+   | 17.4+  |    ✅ Baseline 2024     |         ✅ 已落地（`useViewTransition` / `router` / IDB 清理 / 单测）          |
-| **`Promise.try()`**                         |  128+  |  134+   | 18.2+  |    ✅ Baseline 2025     |                ✅ 已落地（`useViewTransition.ts` 安全执行门面）                |
-| **`AbortSignal.any()`**                     |  116+  |  124+   | 17.4+  |    ✅ Baseline 2024     |                   ✅ 已落地（`api/client.ts` 复合超时取消）                    |
-| **`AbortSignal.timeout()`**                 |  124+  |  100+   |  16+   |    ✅ Baseline 2024     |   ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）    |
-| **`Set` 集合运算 (`intersection` 等)**      |  122+  |  127+   |  17+   |    ✅ Baseline 2024     |                ✅ 已落地（`TagFilterBar` / `useLibraryFilter`）                |
-| **`Map.groupBy` / `Object.groupBy`**        |  117+  |  119+   | 17.4+  |    ✅ Baseline 2024     |                  ✅ 已落地（漫画多章节切片与 Provider 分组）                   |
-| **`Array.prototype.toSorted()`**            |  110+  |  115+   |  16+   |    ✅ Baseline 2023     |     ✅ 已落地（`useUploadQueue.ts` / `useFileStaging.ts` 不可变自然排序）      |
-| **`crypto.randomUUID()`**                   |  92+   |   95+   | 15.4+  |    ✅ Baseline 2021     |            ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）             |
-| **`HTMLImageElement.decode()`**             |  65+   |   68+   |  11+   |    ✅ Baseline 2020     |                 ✅ 已落地（阅读器大图预载管道 / 离线画页解码）                 |
-| **`Element.setPointerCapture()`**           |  55+   |   59+   |  13+   |    ✅ Baseline 2020     | ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`） |
-| **`Document Picture-in-Picture API`**       | 116+💻 | 151+💻  |   ❌   |  🔶 Limited (仅桌面端)  |     ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）     |
-| **`Intl.Collator`**                         |  24+   |   29+   |  10+   |    ✅ Baseline 2020     |            ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）             |
-| **`WeakMap` 弱引用缓存模式**                |  36+   |   6+    |   8+   |       ✅ Baseline       |        ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）         |
-| **Module Web Workers (`type: 'module'`)**   |  80+   |  114+   |  15+   |    ✅ Baseline 2023     |  ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）   |
-| **`Math.sumPrecise()` 高精求和**            |  135+  | Nightly | 18.2TP | 🔶 Newly Available 2025 |              ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计）              |
-| **WebMCP (`document.modelContext`)**        | 140+OT |   ❌    |   ❌   |  🔶 Origin Trial 2026   | ✅ 已落地（`useReaderWebMCP` / `useShelfWebMCP`，VueUse 15 生命周期安全降级）  |
-| **Import Attributes (`with { type }`)**     |  125+  |  137+   | 17.2+  |    ✅ Baseline 2024     |                  📋 路线图（模块化 JSON 元数据与多语言字典）                   |
-| **OPFS (`getDirectory()`)**                 |  86+   |  111+   | 15.2+  |    ✅ Baseline 2023     |   📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）   |
-| **Iterator Helpers (`.map()/.take()`)**     |  122+  |  131+   | 18.4+  |    ✅ Baseline 2025     |                  📋 路线图（IndexedDB 游标与分批上传流水线）                   |
-| **`using` (Explicit Resource Mgmt)**        |  134+  |  141+   |   TP   | 🔶 Newly Available 2025 |                 📋 路线图（Canvas Context / ObjectURL 作用域）                 |
-| **`Temporal API`**                          |  144+  |  139+   |   TP   | 🔶 Newly Available 2026 |                 ⚠️ 审慎评估（待 iOS 稳定版就绪前暂不全量采用）                 |
-| **Vue 3.6 Vapor Mode (`<template vapor>`)** | 全支持 | 全支持  | 全支持 |      🔶 Vue 3.6 RC      |                      ✅ 局部探针已落地（`PageTile.vue`）                       |
-| **Vue `useTemplateRef()` 模板引用**         | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.5+ GA      |     ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）      |
-| **Vue `defineModel()` 声明式双向绑定**      | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.4+ GA      |    ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）     |
-| **WICG HTML-in-Canvas (`drawElement`)**     |  155+  |   ❌    |   ❌   |      🧪 WICG Draft      |          ⚠️ 前瞻雷达（严禁用于长列表；储备于未来富排版气泡/AVG合图）           |
-| **模式匹配 (`match / when`)**               |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                        🚫 严禁引入转译插件，纯草案观测                         |
-| **管道运算符 (`\|>`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                        🚫 严禁引入转译插件，纯草案观测                         |
-| **`Record & Tuple` (`#{} / #[]`)**          |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                        🚫 严禁引入转译插件，纯草案观测                         |
-| **`Decimal` (`0.1m`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                       🚫 纸间无浮点货币场景，纯草案观测                        |
-| **安全赋值 (`?=`) / Try 表达式**            |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                           🚫 语法尚未定稿，暂不采用                            |
+| 特性 / API                                  | Chrome | Firefox | Safari |   规范状态 / Baseline   |                                    本项目落地状态                                    |
+| :------------------------------------------ | :----: | :-----: | :----: | :---------------------: | :----------------------------------------------------------------------------------: |
+| **`Promise.withResolvers()`**               |  119+  |  121+   | 17.4+  |    ✅ Baseline 2024     |            ✅ 已落地（`useViewTransition` / `router` / IDB 清理 / 单测）             |
+| **`Promise.try()`**                         |  128+  |  134+   | 18.2+  |    ✅ Baseline 2025     |                   ✅ 已落地（`useViewTransition.ts` 安全执行门面）                   |
+| **`AbortSignal.any()`**                     |  116+  |  124+   | 17.4+  |    ✅ Baseline 2024     |                      ✅ 已落地（`api/client.ts` 复合超时取消）                       |
+| **`AbortSignal.timeout()`**                 |  124+  |  100+   |  16+   |    ✅ Baseline 2024     |      ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）       |
+| **`Set` 集合运算 (`intersection` 等)**      |  122+  |  127+   |  17+   |    ✅ Baseline 2024     |                   ✅ 已落地（`TagFilterBar` / `useLibraryFilter`）                   |
+| **`Map.groupBy` / `Object.groupBy`**        |  117+  |  119+   | 17.4+  |    ✅ Baseline 2024     |                     ✅ 已落地（漫画多章节切片与 Provider 分组）                      |
+| **`Array.prototype.toSorted()`**            |  110+  |  115+   |  16+   |    ✅ Baseline 2023     |        ✅ 已落地（`useUploadQueue.ts` / `useFileStaging.ts` 不可变自然排序）         |
+| **`crypto.randomUUID()`**                   |  92+   |   95+   | 15.4+  |    ✅ Baseline 2021     |               ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）                |
+| **`HTMLImageElement.decode()`**             |  65+   |   68+   |  11+   |    ✅ Baseline 2020     | ✅ 已落地（`ComicPageImage` 解码门控揭示 + `useReaderNavigation` 有界 LRU 预解码池） |
+| **`Element.setPointerCapture()`**           |  55+   |   59+   |  13+   |    ✅ Baseline 2020     |    ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`）    |
+| **`Document Picture-in-Picture API`**       | 116+💻 | 151+💻  |   ❌   |  🔶 Limited (仅桌面端)  |        ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）        |
+| **`Intl.Collator`**                         |  24+   |   29+   |  10+   |    ✅ Baseline 2020     |               ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）                |
+| **`WeakMap` 弱引用缓存模式**                |  36+   |   6+    |   8+   |       ✅ Baseline       |           ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）            |
+| **Module Web Workers (`type: 'module'`)**   |  80+   |  114+   |  15+   |    ✅ Baseline 2023     |     ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）      |
+| **`Math.sumPrecise()` 高精求和**            |  135+  | Nightly | 18.2TP | 🔶 Newly Available 2025 |                 ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计）                 |
+| **WebMCP (`document.modelContext`)**        | 140+OT |   ❌    |   ❌   |  🔶 Origin Trial 2026   |    ✅ 已落地（`useReaderWebMCP` / `useShelfWebMCP`，VueUse 15 生命周期安全降级）     |
+| **Import Attributes (`with { type }`)**     |  125+  |  137+   | 17.2+  |    ✅ Baseline 2024     |                     📋 路线图（模块化 JSON 元数据与多语言字典）                      |
+| **OPFS (`getDirectory()`)**                 |  86+   |  111+   | 15.2+  |    ✅ Baseline 2023     |      📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）      |
+| **Iterator Helpers (`.map()/.take()`)**     |  122+  |  131+   | 18.4+  |    ✅ Baseline 2025     |                     📋 路线图（IndexedDB 游标与分批上传流水线）                      |
+| **`using` (Explicit Resource Mgmt)**        |  134+  |  141+   |   TP   | 🔶 Newly Available 2025 |                    📋 路线图（Canvas Context / ObjectURL 作用域）                    |
+| **`Temporal API`**                          |  144+  |  139+   |   TP   | 🔶 Newly Available 2026 |                    ⚠️ 审慎评估（待 iOS 稳定版就绪前暂不全量采用）                    |
+| **Vue 3.6 Vapor Mode (`<template vapor>`)** | 全支持 | 全支持  | 全支持 |      🔶 Vue 3.6 RC      |                         ✅ 局部探针已落地（`PageTile.vue`）                          |
+| **Vue `useTemplateRef()` 模板引用**         | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.5+ GA      |        ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）         |
+| **Vue `defineModel()` 声明式双向绑定**      | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.4+ GA      |       ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）        |
+| **WICG HTML-in-Canvas (`drawElement`)**     |  155+  |   ❌    |   ❌   |      🧪 WICG Draft      |             ⚠️ 前瞻雷达（严禁用于长列表；储备于未来富排版气泡/AVG合图）              |
+| **模式匹配 (`match / when`)**               |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                           🚫 严禁引入转译插件，纯草案观测                            |
+| **管道运算符 (`\|>`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
+| **`Record & Tuple` (`#{} / #[]`)**          |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
+| **`Decimal` (`0.1m`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                          🚫 纸间无浮点货币场景，纯草案观测                           |
+| **安全赋值 (`?=`) / Try 表达式**            |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                              🚫 语法尚未定稿，暂不采用                               |
 
 **图例**：✅ 已落地 · 🔶 部分/最新可用 · 🧪 实验草案 · ❌ 未原生支持 · 🚫 本项目不采用
 
@@ -283,26 +283,31 @@ function combineSignals(
 
 **MDN**：[HTMLImageElement.decode()](https://developer.mozilla.org/en-US/docs/Web/API/HTMLImageElement/decode)  
 **Baseline**：2020 · 全主流浏览器通用  
-**本项目落地位置**：漫画阅读器大图预载管道与离线画页解码
+**本项目落地位置**：
+
+- `src/components/ComicPageImage.vue`（单页加载完成后先 `img.decode().catch(() => {})`，配合单调递增代次号拦截切页/重试竞态后再切换 `data-state="ready"`，消除首帧白闪与解码卡顿）
+- `src/composables/useReaderNavigation.ts`（`preloadAround` 有界 LRU 后台预解码池：桌面端上限 8 张、移动端/高 DPR 上限 4 张，`fetchPriority = 'low'`，最大并发 2 个 `img.decode()`，随翻屏与 `scrollend` 触发，切书与卸载时清空）
 
 #### 核心痛点与优化
 
-在漫画阅读器渲染超大分辨率画页时，如果直接把已下载的 `<img>` 挂载入 DOM，浏览器主线程会在栅格化（Rasterization）帧同步阶段执行昂贵的图片解码计算，导致 16ms 丢帧卡顿。
+在漫画阅读器渲染高分辨率 WebP / AVIF 画页时，如果仅凭 `onload` 就将 `<img>` 揭示到前台，浏览器仍可能在首次绘制帧同步执行昂贵的光栅解码，导致翻页闪白或 16ms 丢帧；而无界预取 `new Image()` 则会在长卷浏览时无限堆积已解码位图内存。
 
-`img.decode()` 将图像解码调度到后台合成线程：
+`img.decode()` 配合代次取消与有界 LRU 池将解码调度到后台线程并严格封顶显存：
 
 ```ts
-// 等待关键大图离屏异步解码就绪，彻底杜绝主线程阻塞与白屏硬闪
-await Promise.all(
-  images.map(async (img) => {
-    if (img.complete) return
-    try {
-      await img.decode()
-    } catch {
-      // 容错：遇到损坏图片不阻塞整体绘制
-    }
-  }),
-)
+// 1. ComicPageImage.vue：解码门控揭示（带 src 变更/重试代次守卫）
+const gen = loadGeneration
+if (img && typeof img.decode === 'function') {
+  void img
+    .decode()
+    .catch(() => {})
+    .then(() => finalizeReady(gen))
+}
+
+// 2. useReaderNavigation.ts：有界 LRU 预解码池（fetchPriority='low'，并发 ≤2）
+image.decoding = 'async'
+image.fetchPriority = 'low'
+image.src = pageFileUrl(source, sourceId, targetPage, { ext: rec?.ext, v: cacheVersion })
 ```
 
 ---

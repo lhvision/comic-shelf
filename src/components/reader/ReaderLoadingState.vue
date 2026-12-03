@@ -36,6 +36,7 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
           alt="加载中插画"
           aria-hidden="true"
           loading="lazy"
+          fetchpriority="low"
           decoding="async"
         />
       </div>
@@ -126,11 +127,20 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
 }
 
 .pulse-indicator {
+  position: relative;
   width: 0.45rem;
   height: 0.45rem;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  box-shadow: 0 0 0 0 --mix(var(--accent), 40%);
+}
+
+.pulse-indicator::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  pointer-events: none;
   animation: if(
     media(prefers-reduced-motion: reduce): none; else: pulse-ring 1.8s var(--ease-out) infinite;
   );

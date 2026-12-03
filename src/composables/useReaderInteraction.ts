@@ -358,6 +358,11 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onScroll()
   }
 
+  function onContainerScrollEnd() {
+    if (isZoomed.value) return
+    options.navigation.onScrollEnd?.()
+  }
+
   let clickDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   tryOnScopeDispose(() => {
@@ -525,6 +530,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onViewportTouchEnd,
     onUserInteract,
     onContainerScroll,
+    onContainerScrollEnd,
     onReaderClick,
     onSelectChapter,
     toggleFullscreen,

@@ -1,6 +1,6 @@
 import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
 import { clamp } from '@/utils/math'
-import type { ComicDetail, Chapter } from '@/types'
+import type { ComicDetail, Chapter, PageRecord } from '@/types'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 import type { IconName } from '@/components/icons'
 
@@ -36,6 +36,24 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
       pages.push(p)
     }
     return pages
+  })
+
+  /** O(1) 全局页号 -> PageRecord 映射（供阅读器按页读取 ext / w / h） */
+  const pageRecordsMap = computed<Map<number, PageRecord>>(() => {
+    const map = new Map<number, PageRecord>()
+    const records = detail.value?.meta.pages
+    if (records) {
+      for (const rec of records) {
+        map.set(rec.index, rec)
+      }
+    }
+    return map
+  })
+
+  /** 自定义重装页后的缓存穿透版本（仅 custom_pages 且含 updated_at 时附带 ?v=） */
+  const pageCacheVersion = computed<string | undefined>(() => {
+    const meta = detail.value?.meta
+    return meta?.custom_pages && meta.updated_at ? meta.updated_at : undefined
   })
 
   const total = computed(() => scopedPages.value.length)
@@ -186,6 +204,8 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
   return {
     scopedChapter,
     scopedPages,
+    pageRecordsMap,
+    pageCacheVersion,
     total,
     clampToScope,
     currentChapter,

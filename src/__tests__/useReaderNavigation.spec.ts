@@ -517,7 +517,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(currentPage.value).toBe(1)
   })
 
-  it('downgrades long-distance smooth scroll (>5 groups) to auto behavior', () => {
+  it('downgrades long-distance smooth scroll (>5 groups) to instant behavior', () => {
     const spread10 = document.createElement('section')
     spread10.dataset.groupIndex = '10'
     Object.defineProperty(spread10, 'offsetLeft', { value: 8000, configurable: true })
@@ -529,7 +529,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(mockScrollTo).toHaveBeenCalledWith(
       expect.objectContaining({
         left: 8000,
-        behavior: 'auto',
+        behavior: 'instant',
       }),
     )
   })
@@ -960,5 +960,161 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     vi.advanceTimersByTime(100)
     nav.onViewportTouchEnd({ changedTouches: [{ clientY: 320 }] } as unknown as TouchEvent)
     expect(mockReplace).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses instant behavior when advanceAutoTurn runs under reduced motion', () => {
+    const nav = createNavigation()
+    nav.advanceAutoTurn(true)
+    expect(mockScrollTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        behavior: 'instant',
+      }),
+    )
+  })
+
+  it('caches spread DOM nodes in O(1) map across repeated scroll frames', () => {
+    settings.mode = 'vertical-continuous'
+    Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollHeight', { value: 3000, configurable: true })
+    const spreads = mockContainer.querySelectorAll('section')
+    spreads.forEach((spread, idx) => {
+      Object.defineProperty(spread, 'offsetTop', { value: idx * 900, configurable: true })
+      Object.defineProperty(spread, 'offsetHeight', { value: 900, configurable: true })
+    })
+
+    const querySpy = vi.spyOn(mockContainer, 'querySelector')
+    const nav = createNavigation()
+
+    Object.defineProperty(mockContainer, 'scrollTop', { value: 100, configurable: true })
+    nav.onScroll()
+    vi.advanceTimersByTime(16)
+    const firstCalls = querySpy.mock.calls.length
+    expect(firstCalls).toBe(1)
+
+    // Subsequent scroll frames on the same spread hit O(1) cache with 0 querySelector calls
+    Object.defineProperty(mockContainer, 'scrollTop', { value: 120, configurable: true })
+    nav.onScroll()
+    vi.advanceTimersByTime(16)
+    Object.defineProperty(mockContainer, 'scrollTop', { value: 140, configurable: true })
+    nav.onScroll()
+    vi.advanceTimersByTime(16)
+    expect(querySpy.mock.calls.length).toBe(firstCalls)
+  })
+
+  it('skips 60Hz progressValue writes during scroll when native scroll-timeline is supported and syncs on scrollend without unlocking programmatic lock', () => {
+    const originalCSS = globalThis.CSS
+    globalThis.CSS = {
+      supports: (prop: string, value?: string) =>
+        prop === 'animation-timeline' && value === 'scroll()',
+    } as typeof CSS
+
+    try {
+      settings.mode = 'vertical-continuous'
+      Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
+      Object.defineProperty(mockContainer, 'scrollHeight', { value: 3000, configurable: true })
+      const spreads = mockContainer.querySelectorAll('section')
+      spreads.forEach((spread, idx) => {
+        Object.defineProperty(spread, 'offsetTop', { value: idx * 900, configurable: true })
+        Object.defineProperty(spread, 'offsetHeight', { value: 900, configurable: true })
+      })
+
+      const nav = createNavigation()
+      expect(nav.progressValue.value).toBe(0)
+
+      // Intra-group scroll should NOT churn progressValue when CSS scroll-timeline is active
+      Object.defineProperty(mockContainer, 'scrollTop', { value: 200, configurable: true })
+      nav.onScroll()
+      vi.advanceTimersByTime(16)
+      expect(nav.progressValue.value).toBe(0)
+
+      // Lock programmatic scroll and fire onScrollEnd: must sync progressValue WITHOUT releasing lock
+      nav.lockProgrammaticScroll(480)
+      nav.onScrollEnd()
+      expect(nav.progressValue.value).toBeCloseTo(0.1)
+      expect(nav.isProgrammaticScrolling.value).toBe(true)
+    } finally {
+      globalThis.CSS = originalCSS
+    }
+  })
+
+  it('enforces low priority, bounded LRU cap, and max-2 concurrent img.decode() in preloadAround', async () => {
+    const OriginalImage = globalThis.Image
+    const instances: Array<{ src: string; fetchPriority?: string; decoding?: string }> = []
+    let activeDecodes = 0
+    let peakDecodes = 0
+    const pendingResolvers: Array<() => void> = []
+
+    class DecodeMockImage {
+      decoding = ''
+      fetchPriority = ''
+      private _src = ''
+      set src(val: string) {
+        this._src = val
+        instances.push({ src: val, fetchPriority: this.fetchPriority, decoding: this.decoding })
+      }
+      get src() {
+        return this._src
+      }
+      decode() {
+        activeDecodes += 1
+        peakDecodes = Math.max(peakDecodes, activeDecodes)
+        return new Promise<void>((resolve) => {
+          pendingResolvers.push(() => {
+            activeDecodes -= 1
+            resolve()
+          })
+        })
+      }
+    }
+
+    globalThis.Image = DecodeMockImage as unknown as typeof Image
+
+    try {
+      const pageGroups = computed(() =>
+        Array.from({ length: 12 }, (_, idx) => [idx * 2 + 1, idx * 2 + 2]),
+      )
+      const pageRecords = ref(
+        new Map<number, { index: number; file: string; ext: string; cached: boolean }>(),
+      )
+      const nav = createNavigation({
+        pageGroups,
+        lastGroupIndex: computed(() => 11),
+        groupIndexForPage: (p: number) => Math.floor((p - 1) / 2),
+        pageRecords: computed(() => pageRecords.value),
+      })
+
+      // Preload around group 1 -> enqueues forward group [5, 6] BEFORE backward group [1, 2]
+      void nav.preloadAround(3)
+      vi.advanceTimersByTime(200)
+
+      expect(instances).toHaveLength(4)
+      expect(instances[0]?.src).toContain('/pages/5/file')
+      expect(instances[1]?.src).toContain('/pages/6/file')
+      expect(instances[2]?.src).toContain('/pages/1/file')
+      expect(instances[3]?.src).toContain('/pages/2/file')
+      expect(instances.every((i) => i.fetchPriority === 'low')).toBe(true)
+      expect(instances.every((i) => i.decoding === 'async')).toBe(true)
+      // Concurrency strictly capped at 2
+      expect(peakDecodes).toBe(2)
+      expect(activeDecodes).toBe(2)
+
+      // Resolving first 2 starts next 2
+      pendingResolvers.shift()?.()
+      pendingResolvers.shift()?.()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(peakDecodes).toBe(2)
+      expect(activeDecodes).toBe(2)
+
+      // Once pageRecords arrives with .webp ext, URL-keyed pool preloads the exact .webp URL instead of sticking on bare /file
+      pageRecords.value = new Map([
+        [5, { index: 5, file: '00005.webp', ext: '.webp', cached: true }],
+      ])
+      void nav.preloadAround(3)
+      vi.advanceTimersByTime(200)
+      expect(instances.some((i) => i.src.endsWith('/pages/5/file.webp'))).toBe(true)
+    } finally {
+      globalThis.Image = OriginalImage
+    }
   })
 })

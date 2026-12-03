@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { api, buildQueryString, coverFileUrl, chapterCoverUrl } from '@/api/client'
+import { api, buildQueryString, coverFileUrl, chapterCoverUrl, pageFileUrl } from '@/api/client'
 
 function mockJsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -252,6 +252,21 @@ describe('api client query assembly', () => {
     )
     expect(chapterCoverUrl('jm', '12345', 'c1', 720)).toBe(
       '/api/library/jm/12345/chapters/c1/cover.webp?w=720',
+    )
+  })
+
+  it('normalizes ext leading dots, falls back to /file, and appends cache version in pageFileUrl', () => {
+    expect(pageFileUrl('jm', '12345', 1)).toBe('/api/library/jm/12345/pages/1/file')
+    expect(pageFileUrl('jm', '12345', 1, '.webp')).toBe('/api/library/jm/12345/pages/1/file.webp')
+    expect(pageFileUrl('jm', '12345', 2, 'AVIF')).toBe('/api/library/jm/12345/pages/2/file.avif')
+    expect(pageFileUrl('jm', '12345', 3, { ext: '.jpg', v: '2026-12-04' })).toBe(
+      '/api/library/jm/12345/pages/3/file.jpg?v=2026-12-04',
+    )
+    expect(pageFileUrl('jm', '12345', 4, { ext: '  ', v: '123' })).toBe(
+      '/api/library/jm/12345/pages/4/file?v=123',
+    )
+    expect(pageFileUrl('jm', '12345', 5, { ext: '../bad' })).toBe(
+      '/api/library/jm/12345/pages/5/file',
     )
   })
 

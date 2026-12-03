@@ -97,6 +97,66 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   // 记录放大画页的物理尺寸以计算防脱轨平移最大边界
   const currentFrameDim = ref<PageFrameDimensions>({ w: 0, h: 0 })
 
+  // 高频平移热路径：直接经 rAF 向当前激活的 .page-frame 写入 CSS 变量，避免 O(N) VDOM 重渲染
+  let zoomedFrameEl: HTMLElement | null = null
+  let panRafId: number | null = null
+  let pendingPanX = 0
+  let pendingPanY = 0
+
+  function resolveZoomedFrameEl(page: number, hint?: HTMLElement | null): HTMLElement | null {
+    if (hint) {
+      if (typeof hint.closest === 'function') {
+        const frame = hint.closest<HTMLElement>('.page-frame')
+        if (frame) return frame
+      }
+      if (hint.style && typeof hint.style.setProperty === 'function') {
+        return hint
+      }
+    }
+    if (typeof document !== 'undefined') {
+      return document.querySelector<HTMLElement>(`#page-${page} .page-frame`)
+    }
+    return null
+  }
+
+  function applyPanVars(el: HTMLElement | null, x: number, y: number) {
+    if (!el?.style || typeof el.style.setProperty !== 'function') return
+    el.style.setProperty('--pan-x', `${x}px`)
+    el.style.setProperty('--pan-y', `${y}px`)
+  }
+
+  function clearPanVars(el: HTMLElement | null) {
+    if (panRafId !== null) {
+      cancelAnimationFrame(panRafId)
+      panRafId = null
+    }
+    if (!el?.style || typeof el.style.removeProperty !== 'function') return
+    el.style.removeProperty('--pan-x')
+    el.style.removeProperty('--pan-y')
+  }
+
+  function schedulePanVars(x: number, y: number) {
+    pendingPanX = x
+    pendingPanY = y
+    if (panRafId !== null) return
+    if (typeof requestAnimationFrame !== 'function') {
+      const target =
+        zoomedFrameEl ?? (zoomedPage.value !== null ? resolveZoomedFrameEl(zoomedPage.value) : null)
+      zoomedFrameEl = target
+      applyPanVars(target, pendingPanX, pendingPanY)
+      return
+    }
+    panRafId = requestAnimationFrame(() => {
+      panRafId = null
+      const activePage = zoomedPage.value
+      if (activePage === null) return
+      if (!zoomedFrameEl || (zoomedFrameEl instanceof Node && !zoomedFrameEl.isConnected)) {
+        zoomedFrameEl = resolveZoomedFrameEl(activePage) ?? zoomedFrameEl
+      }
+      applyPanVars(zoomedFrameEl, pendingPanX, pendingPanY)
+    })
+  }
+
   // 拖拽起始点追踪
   let dragStartClientX = 0
   let dragStartClientY = 0
@@ -128,6 +188,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
    */
   function resetZoom() {
     if (zoomedPage.value === null) return
+    clearPanVars(zoomedFrameEl)
+    zoomedFrameEl = null
     zoomedPage.value = null
     panOffset.value = { x: 0, y: 0 }
     isDragging.value = false
@@ -146,7 +208,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   function panBy(deltaX: number, deltaY: number, instant = false) {
     if (!isZoomed.value) return
     if (instant) {
-      isInstantPanning.value = true
+      if (!isInstantPanning.value) {
+        isInstantPanning.value = true
+      }
       if (instantPanResetTimer) {
         clearTimeout(instantPanResetTimer)
       }
@@ -154,15 +218,15 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
         isInstantPanning.value = false
         instantPanResetTimer = null
       }, INSTANT_PAN_RESET_MS)
-    } else {
+    } else if (isInstantPanning.value) {
       isInstantPanning.value = false
     }
 
     const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-    panOffset.value = {
-      x: clamp(panOffset.value.x + deltaX, -maxX, maxX),
-      y: clamp(panOffset.value.y + deltaY, -maxY, maxY),
-    }
+    const nextX = clamp(panOffset.value.x + deltaX, -maxX, maxX)
+    const nextY = clamp(panOffset.value.y + deltaY, -maxY, maxY)
+    panOffset.value = { x: nextX, y: nextY }
+    schedulePanVars(nextX, nextY)
   }
 
   function wasRecentlyToggled(threshold = ZOOM_TOGGLE_COOLDOWN_MS): boolean {
@@ -252,8 +316,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       }
     }
 
+    clearPanVars(zoomedFrameEl)
+    zoomedFrameEl = resolveZoomedFrameEl(page, frameEl)
     currentFrameDim.value = { w, h }
     panOffset.value = { x: initialPanX, y: initialPanY }
+    applyPanVars(zoomedFrameEl, initialPanX, initialPanY)
     isDragging.value = false
     zoomedPage.value = page
     options.onZoomChange?.(true)
@@ -294,6 +361,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       dragStartPanY = panOffset.value.y
 
       const target = event.currentTarget as HTMLElement | null
+      zoomedFrameEl = resolveZoomedFrameEl(page, target) ?? zoomedFrameEl
       try {
         target?.setPointerCapture(event.pointerId)
       } catch {
@@ -309,10 +377,10 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       const deltaY = event.clientY - dragStartClientY
 
       const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-      panOffset.value = {
-        x: clamp(dragStartPanX + deltaX, -maxX, maxX),
-        y: clamp(dragStartPanY + deltaY, -maxY, maxY),
-      }
+      const nextX = clamp(dragStartPanX + deltaX, -maxX, maxX)
+      const nextY = clamp(dragStartPanY + deltaY, -maxY, maxY)
+      panOffset.value = { x: nextX, y: nextY }
+      schedulePanVars(nextX, nextY)
       event.stopPropagation?.()
     }
   }
@@ -420,7 +488,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       const w = currentFrameDim.value.w > 0 ? currentFrameDim.value.w : FALLBACK_FRAME_WIDTH_PX
       const h = currentFrameDim.value.h > 0 ? currentFrameDim.value.h : FALLBACK_FRAME_HEIGHT_PX
       return {
-        transform: `translate3d(${panOffset.value.x}px, ${panOffset.value.y}px, 0)`,
+        // 位移由 rAF 直接写入当前 .page-frame 的 --pan-x / --pan-y CSS 变量，避免拖动时触发全卷 VDOM 重渲染
+        transform: 'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
         transition:
           isDragging.value || isInstantPanning.value
             ? 'none'
@@ -451,6 +520,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   }
 
   tryOnScopeDispose(() => {
+    clearPanVars(zoomedFrameEl)
+    zoomedFrameEl = null
     if (instantPanResetTimer) {
       clearTimeout(instantPanResetTimer)
       instantPanResetTimer = null

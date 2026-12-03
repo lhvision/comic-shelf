@@ -208,4 +208,69 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     expect(firstTileImg.exists()).toBe(true)
     expect(firstTileImg.attributes('src')).toContain('/31')
   })
+
+  it('hydrates group 0 accurately in RTL reversed orderedGroups (>24 groups)', () => {
+    // RTL mode reverses orderedGroups: index 59 is at array slot 0, index 0 is at array slot 59
+    const rtlGroups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    })).toReversed()
+
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: rtlGroups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 60,
+        pagesPerView: 1,
+        rtlHorizontal: true,
+      },
+    })
+
+    const group0 = wrapper.find('.filmstrip-group[data-group-index="0"]')
+    expect(group0.exists()).toBe(true)
+    expect(group0.find('img.tile-thumb').exists()).toBe(true)
+    expect(group0.find('img.tile-thumb').attributes('src')).toContain('/pages/1/thumbnail.webp')
+
+    // Distant group 59 should remain quiescent
+    const group59 = wrapper.find('.filmstrip-group[data-group-index="59"]')
+    expect(group59.find('img.tile-thumb').exists()).toBe(false)
+  })
+
+  it('hydrates distant thumbnails around dragged viewport on rail scrollend', async () => {
+    const largeGroups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: largeGroups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 60,
+        pagesPerView: 1,
+      },
+    })
+
+    // Initially group 45 (page 46) is outside ±12 window and unhydrated
+    expect(wrapper.find('.filmstrip-group[data-group-index="45"] img.tile-thumb').exists()).toBe(
+      false,
+    )
+
+    const rail = wrapper.find('.filmstrip-rail')
+    const railEl = rail.element as HTMLElement
+    Object.defineProperty(railEl, 'scrollWidth', { value: 6000, configurable: true })
+    Object.defineProperty(railEl, 'clientWidth', { value: 600, configurable: true })
+    // Scroll to ~76% of maxScroll (5400 * 45/59 ≈ 4118)
+    Object.defineProperty(railEl, 'scrollLeft', { value: 4118, configurable: true })
+
+    await rail.trigger('scrollend')
+
+    expect(wrapper.find('.filmstrip-group[data-group-index="45"] img.tile-thumb').exists()).toBe(
+      true,
+    )
+  })
 })

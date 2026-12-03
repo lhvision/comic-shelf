@@ -20,7 +20,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
-import type { LibrarySummary, Chapter } from '@/types'
+import type { LibrarySummary, Chapter, PageRecord } from '@/types'
 
 export type { OrderedGroup }
 
@@ -64,6 +64,10 @@ export interface ReaderViewportProps {
   zoomedPage?: number | null
   /** 获取画页放大变换样式 */
   getPageZoomStyle?: (page: number) => CSSProperties | undefined
+  /** 按全局页码索引的画页元数据（ext / w / h），缺省时安全回退 */
+  pageRecords?: Map<number, PageRecord>
+  /** 自定义重装页缓存穿透版本（附带至 ?v=） */
+  pageCacheVersion?: string
 }
 
 const props = defineProps<ReaderViewportProps>()
@@ -71,6 +75,8 @@ const props = defineProps<ReaderViewportProps>()
 const emit = defineEmits<{
   /** 容器滚动事件 */
   scroll: [event: Event]
+  /** 容器滚动结束事件（用于同步 ARIA 进度与触发邻域预解码） */
+  scrollend: [event: Event]
   /** 容器滚轮事件 */
   wheel: [event: WheelEvent]
   /** 鼠标滑移事件（唤醒顶栏） */
@@ -114,13 +120,53 @@ const emit = defineEmits<{
 const scrollEl = useTemplateRef<HTMLElement>('scrollEl')
 
 const comicKey = computed(() => `${props.source}/${props.sourceId}`)
+const activeGroupIndex = computed(() =>
+  typeof props.currentGroupIndex === 'number' && Number.isFinite(props.currentGroupIndex)
+    ? props.currentGroupIndex
+    : 0,
+)
 
-const { isGroupHydrated, getPageStyle, onPageImageReady } = useReaderHydration({
+const { isGroupHydrated, getPageRatio, onPageImageReady } = useReaderHydration({
   orderedGroups: computed(() => props.orderedGroups),
   currentGroupIndex: computed(() => props.currentGroupIndex),
   comicKey,
   targetBubble: computed(() => props.targetBubble),
 })
+
+function getPageSrc(page: number): string {
+  const rec = props.pageRecords?.get(page)
+  return pageFileUrl(props.source, props.sourceId, page, {
+    ext: rec?.ext,
+    v: props.pageCacheVersion,
+  })
+}
+
+function getFrameStyle(page: number): CSSProperties | undefined {
+  // 仅向下传递 --quiescent-ratio CSS 变量供静默占位 (.quiescent-paper) 与加载态 (.comic-page-image[data-state='loading']) 继承，
+  // 绝不在 .page-frame 上写死 aspect-ratio，既保证异构比例加载后自由撑开，又实现批量解码零父级 VDOM 重算
+  const rec = props.pageRecords?.get(page)
+  const ratio =
+    rec?.w && rec?.h && rec.w > 0 && rec.h > 0 ? `${rec.w} / ${rec.h}` : getPageRatio(page)
+  return ratio ? ({ '--quiescent-ratio': ratio } as CSSProperties) : undefined
+}
+
+function isPageEager(groupIndex: number): boolean {
+  return groupIndex === activeGroupIndex.value || groupIndex === activeGroupIndex.value + 1
+}
+
+function getPagePriority(
+  groupIndex: number,
+  pageIndexInGroup: number,
+): 'high' | 'default' | undefined {
+  if (groupIndex === activeGroupIndex.value) {
+    // 仅当前视口活跃屏最多前 2 页享有 fetchpriority="high"，避免多图争抢 LCP 带宽
+    return pageIndexInGroup < 2 ? 'high' : 'default'
+  }
+  if (groupIndex === activeGroupIndex.value + 1) {
+    return 'default'
+  }
+  return undefined
+}
 
 function handlePageImageReady(page: number, ratio?: string | null) {
   onPageImageReady(page, ratio)
@@ -147,6 +193,7 @@ defineExpose({
     "
     tabindex="0"
     @scroll.passive="$emit('scroll', $event)"
+    @scrollend.passive="$emit('scrollend', $event)"
     @wheel="$emit('wheel', $event)"
     @touchstart.passive="
       $emit('userInteract');
@@ -179,9 +226,10 @@ defineExpose({
       :data-group-index="group.index"
     >
       <article
-        v-for="page in group.pages"
+        v-for="(page, pageIdx) in group.pages"
         :key="page"
         class="reader-page"
+        :class="{ 'is-hydrated': isGroupHydrated(group.index) }"
         :data-page="page"
         :id="`page-${page}`"
       >
@@ -189,7 +237,7 @@ defineExpose({
           class="page-frame"
           :data-fit="settings.fit"
           :data-zoomed="zoomedPage === page ? 'true' : undefined"
-          :style="[getPageStyle(page), getPageZoomStyle?.(page)]"
+          :style="[getFrameStyle(page), getPageZoomStyle?.(page)]"
           @dblclick="$emit('pageDblClick', page, $event)"
           @pointerdown="$emit('pagePointerDown', page, $event)"
           @pointermove="$emit('pagePointerMove', page, $event)"
@@ -199,9 +247,12 @@ defineExpose({
         >
           <ComicPageImage
             v-if="isGroupHydrated(group.index)"
-            :src="pageFileUrl(source, sourceId, page)"
+            :src="getPageSrc(page)"
             :alt="`第 ${toLocalPage(page)} 页`"
-            :eager="toLocalPage(page) <= settings.pagesPerView * 3"
+            :eager="isPageEager(group.index)"
+            :priority="getPagePriority(group.index, pageIdx)"
+            :width="pageRecords?.get(page)?.w"
+            :height="pageRecords?.get(page)?.h"
             :loading-variant="loadingVariant"
             @ready="handlePageImageReady(page, $event)"
             v-slot="{ ready: imageReady }"
@@ -300,6 +351,10 @@ defineExpose({
 .reader-scroll.is-zoom-locked .reader-spread,
 .reader-scroll.is-zoom-locked .reader-page {
   overflow: visible !important;
+}
+
+.reader-scroll.is-zoom-locked .reader-page {
+  animation: none !important;
 }
 
 .reader-scroll.is-zoom-locked .reader-spread {
@@ -565,7 +620,6 @@ defineExpose({
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
   scroll-timeline-axis: inline;
 }
 
@@ -652,9 +706,12 @@ defineExpose({
    并在 prefers-reduced-motion: reduce 下秒级静默禁用。 */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
-    .reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true'])
-      .reader-page:has(.comic-page-image) {
-      animation: reader-page-appear 1ms var(--ease-out) both;
+    .reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true']):not(.is-zoom-locked)
+      .reader-page.is-hydrated {
+      animation-name: reader-page-appear;
+      animation-duration: auto;
+      animation-timing-function: var(--ease-out);
+      animation-fill-mode: both;
       animation-timeline: view();
       animation-range: entry 0% entry 100%;
     }

@@ -11,15 +11,45 @@
 import { BASE, buildQueryString } from './http'
 
 /**
+ * 单页高清原图 URL 可选构造参数
+ */
+export interface PageFileUrlOptions {
+  /** 图片文件扩展名（兼容带点或无点格式，如 `'.webp'` / `'webp'` / `'.avif'`） */
+  ext?: string | null
+  /** 缓存版本标识（如 `custom_pages` 重新装订后的 `updated_at`），用于穿透 immutable 缓存 */
+  v?: string | number | null
+}
+
+const SAFE_PAGE_EXT_RE = /^[a-z0-9]{1,8}$/
+
+function normalizePageExt(ext?: string | null): string {
+  if (!ext) return ''
+  const cleaned = ext.trim().replace(/^\.+/, '').toLowerCase()
+  return SAFE_PAGE_EXT_RE.test(cleaned) ? cleaned : ''
+}
+
+/**
  * 获取指定漫画画页的高清原图文件 URL
  *
  * @param source 图源平台标识（如 'jm' | 'picacg' | 'local' | 'copymanga'）
  * @param sourceId 图源作品唯一 ID
  * @param index 全局画页序号（1-indexed）
- * @returns 完整文件访问路径（如 `/api/library/jm/12345/pages/1/file`）
+ * @param options 可选扩展名字符串或 `{ ext, v }` 配置；自动剥离扩展名前导点，无效时回退至 `/file`
+ * @returns 完整文件访问路径（如 `/api/library/jm/12345/pages/1/file.webp` 或 `/file`）
  */
-export const pageFileUrl = (source: string, sourceId: string, index: number): string =>
-  `${BASE}/library/${source}/${sourceId}/pages/${index}/file`
+export const pageFileUrl = (
+  source: string,
+  sourceId: string,
+  index: number,
+  options?: string | PageFileUrlOptions | null,
+): string => {
+  const opts = typeof options === 'string' ? { ext: options } : options
+  const ext = normalizePageExt(opts?.ext)
+  const suffix = ext ? `file.${ext}` : 'file'
+  const base = `${BASE}/library/${source}/${sourceId}/pages/${index}/${suffix}`
+  const qs = buildQueryString({ v: opts?.v })
+  return qs ? `${base}?${qs}` : base
+}
 
 /**
  * 获取指定漫画画页的 WebP 压缩缩略图 URL

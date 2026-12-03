@@ -1,5 +1,7 @@
 import { ref, watch, type Ref } from 'vue'
-import { useTimeoutFn } from '@vueuse/core'
+import { useThrottleFn, useTimeoutFn } from '@vueuse/core'
+
+const CHROME_MOUSE_REVEAL_THROTTLE_MS = 180
 
 export interface UseReaderChromeOptions {
   settingsOpen: Ref<boolean>
@@ -53,6 +55,11 @@ export function useReaderChrome(options: UseReaderChromeOptions) {
     startChromeHide()
   }
 
+  /** 鼠标移动高频唤醒节流门面（180ms），避免每像素移动反复清除/重建延时隐藏定时器 */
+  const showChromeOnMouseMove = useThrottleFn(() => {
+    showChromeTemporarily()
+  }, CHROME_MOUSE_REVEAL_THROTTLE_MS)
+
   function scheduleChromeHide() {
     stopChromeHide()
     startChromeHide()
@@ -70,6 +77,7 @@ export function useReaderChrome(options: UseReaderChromeOptions) {
   return {
     chromeVisible,
     showChromeTemporarily,
+    showChromeOnMouseMove,
     scheduleChromeHide,
     toggleChrome,
   }

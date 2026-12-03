@@ -4,14 +4,14 @@
  * 负责滑动注水视窗（useReaderHydration）、rAF 局部邻域 + O(log N) 二分页码探测、
  * 外部跳页同步定位与程序化滚动锁保护。
  */
-import { computed, nextTick, onScopeDispose, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, useTemplateRef, watch, type CSSProperties } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { pageFileUrl } from '@/api/client'
 import AppButton from '@/components/AppButton.vue'
 import ComicPageImage from '@/components/ComicPageImage.vue'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import { CONTINUOUS_READING_LINE_RATIO } from '@/composables/useReaderNavigation'
-import type { Chapter } from '@/types'
+import type { Chapter, PageRecord } from '@/types'
 import { binarySearchNearestIndex } from '@/utils/math'
 
 const PIP_SCROLL_EDGE_TOLERANCE_PX = 16
@@ -32,10 +32,14 @@ const props = withDefaults(
     reducedMotion: boolean
     nextChapter: Chapter | null
     loadingVariant?: string | number
+    pageRecords?: Map<number, PageRecord>
+    pageCacheVersion?: string
   }>(),
   {
     toLocalPage: undefined,
     loadingVariant: undefined,
+    pageRecords: undefined,
+    pageCacheVersion: undefined,
   },
 )
 
@@ -54,11 +58,26 @@ const continuousActiveIndex = computed(() => {
   const idx = props.scopedPages.indexOf(props.currentPage)
   return idx >= 0 ? idx : Math.max(0, props.currentLocalPage - 1)
 })
-const { isGroupHydrated, getPageStyle, onPageImageReady } = useReaderHydration({
+const { isGroupHydrated, getPageRatio, onPageImageReady } = useReaderHydration({
   orderedGroups: continuousGroups,
   currentGroupIndex: continuousActiveIndex,
   comicKey,
 })
+
+function getPageSrc(page: number): string {
+  const rec = props.pageRecords?.get(page)
+  return pageFileUrl(props.currentSource, props.currentSourceId, page, {
+    ext: rec?.ext,
+    v: props.pageCacheVersion,
+  })
+}
+
+function getContinuousPageStyle(page: number): CSSProperties | undefined {
+  const rec = props.pageRecords?.get(page)
+  const ratio =
+    rec?.w && rec?.h && rec.w > 0 && rec.h > 0 ? `${rec.w} / ${rec.h}` : getPageRatio(page)
+  return ratio ? ({ '--quiescent-ratio': ratio } as CSSProperties) : undefined
+}
 
 function formatLocalPage(page: number): number {
   return props.toLocalPage ? props.toLocalPage(page) : page
@@ -231,13 +250,22 @@ defineExpose({
       :key="`${currentSource}/${currentSourceId}/${group.pages[0]}`"
       class="pip-continuous-page"
       :data-pip-page="group.pages[0]"
-      :style="getPageStyle(group.pages[0]!)"
+      :style="getContinuousPageStyle(group.pages[0]!)"
     >
       <ComicPageImage
         v-if="isGroupHydrated(idx)"
-        :src="pageFileUrl(currentSource, currentSourceId, group.pages[0]!)"
+        :src="getPageSrc(group.pages[0]!)"
         :alt="`第 ${formatLocalPage(group.pages[0]!)} 页`"
-        :eager="idx <= 2"
+        :eager="idx === continuousActiveIndex || idx === continuousActiveIndex + 1"
+        :priority="
+          idx === continuousActiveIndex
+            ? 'high'
+            : idx === continuousActiveIndex + 1
+              ? 'default'
+              : undefined
+        "
+        :width="pageRecords?.get(group.pages[0]!)?.w"
+        :height="pageRecords?.get(group.pages[0]!)?.h"
         :loading-variant="loadingVariant"
         @ready="onPageImageReady(group.pages[0]!, $event)"
       />
@@ -326,7 +354,7 @@ defineExpose({
 
 .pip-continuous-placeholder {
   width: 100%;
-  aspect-ratio: 0.72;
+  aspect-ratio: var(--quiescent-ratio, 0.72);
   display: grid;
   place-items: center;
   font-family: var(--font-mono);

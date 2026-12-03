@@ -441,4 +441,65 @@ describe('usePageZoom', () => {
       expect(isZoomed.value).toBe(false)
     })
   })
+
+  it('writes --pan-x/--pan-y directly to zoomed .page-frame via rAF without reactive panOffset coupling in getPageZoomStyle', () => {
+    vi.useFakeTimers()
+    scope.run(() => {
+      const { toggleZoom, onPagePointerDown, onPagePointerMove, resetZoom, getPageZoomStyle } =
+        usePageZoom({ scale: 2.5 })
+
+      const frameEl = document.createElement('div')
+      frameEl.className = 'page-frame'
+      Object.defineProperty(frameEl, 'getBoundingClientRect', {
+        value: () => ({
+          left: 0,
+          top: 0,
+          width: 400,
+          height: 600,
+          right: 400,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }),
+      })
+
+      toggleZoom(1, { clientX: 200, clientY: 300 }, frameEl)
+      expect(getPageZoomStyle(1)?.transform).toBe(
+        'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
+      )
+      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('0px')
+      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('0px')
+
+      onPagePointerDown(1, {
+        button: 0,
+        clientX: 200,
+        clientY: 300,
+        pointerId: 1,
+        currentTarget: frameEl,
+      } as unknown as PointerEvent)
+
+      onPagePointerMove(1, {
+        clientX: 245,
+        clientY: 260,
+        pointerId: 1,
+        currentTarget: frameEl,
+      } as unknown as PointerEvent)
+
+      // rAF coalesces DOM CSS variable writes onto the single active frame
+      vi.advanceTimersByTime(16)
+      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('45px')
+      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('-40px')
+
+      // getPageZoomStyle still does not interpolate raw panOffset coordinates
+      expect(getPageZoomStyle(1)?.transform).toBe(
+        'translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0)',
+      )
+
+      resetZoom()
+      expect(frameEl.style.getPropertyValue('--pan-x')).toBe('')
+      expect(frameEl.style.getPropertyValue('--pan-y')).toBe('')
+    })
+    vi.useRealTimers()
+  })
 })

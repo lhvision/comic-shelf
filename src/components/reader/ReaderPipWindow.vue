@@ -13,7 +13,7 @@ import ReaderPipBookItem from '@/components/reader/pip/ReaderPipBookItem.vue'
 import ReaderPipContinuousStage from '@/components/reader/pip/ReaderPipContinuousStage.vue'
 import ReaderPipSwitcherPanel from '@/components/reader/pip/ReaderPipSwitcherPanel.vue'
 import type { FitMode, ReaderMode } from '@/composables/useReaderSettings'
-import type { Chapter, LibrarySummary } from '@/types'
+import type { Chapter, LibrarySummary, PageRecord } from '@/types'
 
 const props = withDefaults(
   defineProps<{
@@ -50,6 +50,8 @@ const props = withDefaults(
     recommendations?: LibrarySummary[]
     libraryItems?: LibrarySummary[]
     isDirectPass?: boolean
+    pageRecords?: Map<number, PageRecord>
+    pageCacheVersion?: string
   }>(),
   {
     loading: false,
@@ -76,6 +78,8 @@ const props = withDefaults(
     recommendations: () => [],
     libraryItems: () => [],
     isDirectPass: false,
+    pageRecords: undefined,
+    pageCacheVersion: undefined,
   },
 )
 
@@ -437,6 +441,8 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
           :reduced-motion="reducedMotion"
           :next-chapter="nextChapter"
           :loading-variant="loadingVariant"
+          :page-records="pageRecords"
+          :page-cache-version="pageCacheVersion"
           @sync-page="(page) => $emit('syncPage', page)"
           @select-chapter="pickChapter"
           @open-end="$emit('openEnd')"
@@ -452,6 +458,9 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
                 :src="pageSrc"
                 :alt="`第 ${currentLocalPage} 页`"
                 eager
+                priority="high"
+                :width="pageRecords?.get(currentPage)?.w"
+                :height="pageRecords?.get(currentPage)?.h"
                 :loading-variant="loadingVariant"
               />
             </div>

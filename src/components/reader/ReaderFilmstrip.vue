@@ -123,19 +123,69 @@ const scopedGroups = computed<OrderedGroup[]>(() => {
 })
 
 const scopedCurrentGroupIndex = computed<number>(() => {
-  const curGroup = props.orderedGroups[props.currentGroupIndex]
+  const curGroup = props.orderedGroups.find((g) => g.index === props.currentGroupIndex)
   if (!curGroup) return 0
   const idx = scopedGroups.value.findIndex((g) => g.index === curGroup.index)
   return idx >= 0 ? idx : 0
 })
 
-// 3. 胶片轨注水视窗：始终死死锚定当前实际阅读页，保证阅读上下文 100% 同步
+/** 用户拖拽/滚轮漫游胶片轨后的视口中心组索引（scrollend 更新，切页或重开抽屉时重置回当前页） */
+const scrolledAnchorIndex = ref<number | null>(null)
+const hydrationAnchorIndex = computed<number>(
+  () => scrolledAnchorIndex.value ?? scopedCurrentGroupIndex.value,
+)
+
+watch(
+  [() => props.currentGroupIndex, () => props.currentChapterId, comicKey, () => props.open],
+  () => {
+    scrolledAnchorIndex.value = null
+  },
+)
+
+// 3. 胶片轨注水视窗：默认锚定当前阅读页，漫游至远端缩略图时随 scrollend 视口中心平滑迁移注水窗
 const { isGroupHydrated, getPageStyle } = useReaderHydration({
   orderedGroups: scopedGroups,
-  currentGroupIndex: scopedCurrentGroupIndex,
+  currentGroupIndex: hydrationAnchorIndex,
   comicKey,
   bufferOverride: { forward: 12, backward: 12 },
 })
+
+function syncHydrationToRailViewport() {
+  const rail = railEl.value
+  const count = scopedGroups.value.length
+  if (!rail || count === 0) return
+
+  const railRect = rail.getBoundingClientRect()
+  if (railRect.width > 0) {
+    const railCenter = railRect.left + railRect.width / 2
+    const groupEls = rail.querySelectorAll<HTMLElement>('.filmstrip-group')
+    let bestIdx = -1
+    let bestDist = Number.POSITIVE_INFINITY
+    for (let i = 0; i < groupEls.length; i += 1) {
+      const rect = groupEls[i]!.getBoundingClientRect()
+      if (rect.width <= 0) continue
+      const dist = Math.abs(rect.left + rect.width / 2 - railCenter)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestIdx = i
+      }
+    }
+    if (bestIdx >= 0) {
+      scrolledAnchorIndex.value = bestIdx
+      return
+    }
+  }
+
+  const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth)
+  if (maxScroll > 0) {
+    const ratio = clamp(Math.abs(rail.scrollLeft) / maxScroll, 0, 1)
+    scrolledAnchorIndex.value = clamp(Math.round(ratio * (count - 1)), 0, count - 1)
+  }
+}
+
+function onRailScrollEnd() {
+  syncHydrationToRailViewport()
+}
 
 // 4. 视口滚动居中锚定（精确物理像素居中，杜绝 scrollIntoView 在 absolute 抽屉中的失效偏差）
 let isClickNavigating = false
@@ -341,6 +391,7 @@ function onRailPointerUp() {
   }
   activePointerId = null
   if (hasDragged) {
+    syncHydrationToRailViewport()
     startDragResetTimer()
   }
 }
@@ -451,6 +502,7 @@ function handleThumbLoad(page: number, e: Event) {
         :dir="rtlHorizontal ? 'rtl' : 'ltr'"
         tabindex="0"
         aria-label="微缩胶片列表"
+        @scrollend.passive="onRailScrollEnd"
         @wheel.prevent.stop="onRailWheel"
         @pointerdown="onRailPointerDown"
         @pointermove="onRailPointerMove"

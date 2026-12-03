@@ -51,4 +51,10 @@ describe('ReaderLoadingState.vue', () => {
     })
     expect(wrapper.classes()).toContain('is-full-frame')
   })
+
+  it('marks decorative illustration with fetchpriority="low"', () => {
+    const wrapper = mount(ReaderLoadingState)
+    const img = wrapper.find('.illustration-img')
+    expect(img.attributes('fetchpriority')).toBe('low')
+  })
 })

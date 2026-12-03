@@ -102,4 +102,88 @@ describe('ComicPageImage.vue', () => {
     expect(wrapper.attributes('data-state')).toBe('loading')
     expect(wrapper.find('.page-error').exists()).toBe(false)
   })
+
+  it('passes intrinsic width/height and respects priority="default" vs priority="high"', () => {
+    const activeWrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/1/file.webp',
+        alt: '第 1 页',
+        eager: true,
+        priority: 'high',
+        width: 800,
+        height: 1200,
+      },
+    })
+    const activeImg = activeWrapper.find('img')
+    expect(activeImg.attributes('loading')).toBe('eager')
+    expect(activeImg.attributes('fetchpriority')).toBe('high')
+    expect(activeImg.attributes('width')).toBe('800')
+    expect(activeImg.attributes('height')).toBe('1200')
+    expect(activeWrapper.attributes('style')).toContain('aspect-ratio: 800 / 1200')
+
+    const nextWrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/2/file.webp',
+        alt: '第 2 页',
+        eager: true,
+        priority: 'default',
+      },
+    })
+    const nextImg = nextWrapper.find('img')
+    expect(nextImg.attributes('loading')).toBe('eager')
+    expect(nextImg.attributes('fetchpriority')).toBeUndefined()
+  })
+
+  it('waits for img.decode() before marking ready and ignores stale decode after src change', async () => {
+    let resolveDecode1!: () => void
+    let resolveDecode2!: () => void
+    const decode1 = new Promise<void>((r) => {
+      resolveDecode1 = r
+    })
+    const decode2 = new Promise<void>((r) => {
+      resolveDecode2 = r
+    })
+
+    const wrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/1/file.webp',
+        alt: '第 1 页',
+      },
+    })
+
+    const imgEl = wrapper.find('img').element as HTMLImageElement
+    const decodeSpy = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(decode1)
+      .mockReturnValueOnce(decode2)
+    imgEl.decode = decodeSpy
+
+    await wrapper.find('img').trigger('load')
+    // Still loading until decode() settles
+    expect(wrapper.attributes('data-state')).toBe('loading')
+    expect(wrapper.emitted('ready')).toBeFalsy()
+
+    // Change src before first decode resolves
+    await wrapper.setProps({ src: '/api/library/jm/123/pages/2/file.webp' } as Record<
+      string,
+      unknown
+    >)
+    resolveDecode1()
+    await Promise.resolve()
+    await nextTick()
+
+    // Stale decode must NOT flip new src to ready
+    expect(wrapper.attributes('data-state')).toBe('loading')
+    expect(wrapper.emitted('ready')).toBeFalsy()
+
+    // Now second image loads and decodes
+    await wrapper.find('img').trigger('load')
+    resolveDecode2()
+    await Promise.resolve()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(wrapper.attributes('data-state')).toBe('ready')
+    expect(wrapper.emitted('ready')).toHaveLength(1)
+  })
 })

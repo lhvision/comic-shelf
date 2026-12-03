@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import ReaderLoadingState from '@/components/reader/ReaderLoadingState.vue'
@@ -13,9 +13,21 @@ const props = withDefaults(
     src: string
     alt: string
     eager?: boolean
+    /** 网络抓取优先级：仅当前视口活跃页传 `'high'`，下一屏预热传 `'default'` */
+    priority?: 'high' | 'default' | 'low'
+    /** 后端已知的自然像素宽度（用于加载前预留真实宽高比） */
+    width?: number
+    /** 后端已知的自然像素高度（用于加载前预留真实宽高比） */
+    height?: number
     loadingVariant?: number | string
   }>(),
-  { eager: false, loadingVariant: undefined },
+  {
+    eager: false,
+    priority: undefined,
+    width: undefined,
+    height: undefined,
+    loadingVariant: undefined,
+  },
 )
 
 const imageEl = useTemplateRef<HTMLImageElement>('imageEl')
@@ -29,8 +41,11 @@ const naturalRatio = ref<string | null>(null)
 
 const { isOnline } = useOfflineSync()
 
+let loadGeneration = 0
+
 const { start: startAutoRetry, stop: stopAutoRetry } = useTimeoutFn(
   () => {
+    loadGeneration += 1
     hasEmittedReady = false
     retryKey.value += 1
   },
@@ -42,6 +57,32 @@ const displaySrc = computed(() => {
   if (retryKey.value === 0) return props.src
   const sep = props.src.includes('?') ? '&' : '?'
   return `${props.src}${sep}retry=${retryKey.value}`
+})
+
+const imgLoading = computed<'eager' | 'lazy'>(() =>
+  props.eager || props.priority === 'high' || retryKey.value > 0 ? 'eager' : 'lazy',
+)
+
+const imgFetchPriority = computed<'high' | 'low' | undefined>(() => {
+  if (retryKey.value > 0 || props.priority === 'high') return 'high'
+  if (props.priority === 'low') return 'low'
+  if (props.priority === 'default') return undefined
+  return props.eager ? 'high' : undefined
+})
+
+const intrinsicWidth = computed(() =>
+  props.width && Number.isFinite(props.width) && props.width > 0 ? props.width : undefined,
+)
+const intrinsicHeight = computed(() =>
+  props.height && Number.isFinite(props.height) && props.height > 0 ? props.height : undefined,
+)
+
+const resolvedRatio = computed<string | null>(() => {
+  if (naturalRatio.value) return naturalRatio.value
+  if (intrinsicWidth.value && intrinsicHeight.value) {
+    return `${intrinsicWidth.value} / ${intrinsicHeight.value}`
+  }
+  return null
 })
 
 const emit = defineEmits<{
@@ -57,25 +98,8 @@ function updateImageRatio() {
   }
 }
 
-function checkReadyState() {
-  const img = imageEl.value
-  if (!img || !img.complete) return
-  if (img.naturalWidth > 0) {
-    updateImageRatio()
-    stopAutoRetry()
-    autoRetryCount.value = 0
-    loading.value = false
-    failed.value = false
-    if (!hasEmittedReady) {
-      hasEmittedReady = true
-      emit('ready', naturalRatio.value)
-    }
-  } else {
-    handleError()
-  }
-}
-
-function onLoad() {
+function finalizeReady(generation: number) {
+  if (generation !== loadGeneration) return
   updateImageRatio()
   stopAutoRetry()
   autoRetryCount.value = 0
@@ -85,6 +109,32 @@ function onLoad() {
     hasEmittedReady = true
     emit('ready', naturalRatio.value)
   }
+}
+
+async function decodeAndFinalize(img: HTMLImageElement | null) {
+  const gen = loadGeneration
+  if (img && typeof img.decode === 'function') {
+    try {
+      await img.decode()
+    } catch {
+      // 容错：部分浏览器在缓存命中或异常格式下 reject decode()，仍允许按已加载画页揭示
+    }
+  }
+  finalizeReady(gen)
+}
+
+function checkReadyState() {
+  const img = imageEl.value
+  if (!img || !img.complete) return
+  if (img.naturalWidth > 0) {
+    void decodeAndFinalize(img)
+  } else {
+    handleError()
+  }
+}
+
+function onLoad() {
+  void decodeAndFinalize(imageEl.value)
 }
 
 function handleError() {
@@ -114,6 +164,7 @@ function onError() {
 }
 
 function retry() {
+  loadGeneration += 1
   stopAutoRetry()
   autoRetryCount.value = 0
   hasEmittedReady = false
@@ -124,9 +175,14 @@ function retry() {
 
 onMounted(checkReadyState)
 
+onScopeDispose(() => {
+  loadGeneration += 1
+})
+
 watch(
   () => props.src,
   () => {
+    loadGeneration += 1
     naturalRatio.value = null
     stopAutoRetry()
     autoRetryCount.value = 0
@@ -149,19 +205,21 @@ watch(isOnline, (online, wasOnline) => {
   <div
     class="comic-page-image"
     :data-state="loading ? 'loading' : failed ? 'error' : 'ready'"
-    :style="naturalRatio ? { aspectRatio: naturalRatio } : undefined"
+    :style="resolvedRatio ? { aspectRatio: resolvedRatio } : undefined"
   >
     <div
       class="comic-page-img-frame"
-      :style="naturalRatio ? { aspectRatio: naturalRatio } : undefined"
+      :style="resolvedRatio ? { aspectRatio: resolvedRatio } : undefined"
     >
       <img
         ref="imageEl"
         class="comic-page-img"
         :src="displaySrc"
         :alt="alt"
-        :loading="eager || retryKey > 0 ? 'eager' : 'lazy'"
-        :fetchpriority="eager || retryKey > 0 ? 'high' : undefined"
+        :width="intrinsicWidth"
+        :height="intrinsicHeight"
+        :loading="imgLoading"
+        :fetchpriority="imgFetchPriority"
         decoding="async"
         draggable="false"
         @load="onLoad"
@@ -221,7 +279,7 @@ watch(isOnline, (online, wasOnline) => {
 .comic-page-image[data-state='loading'] {
   width: 100%;
   min-height: clamp(16rem, 55dvh, 48rem);
-  aspect-ratio: 0.72;
+  aspect-ratio: var(--quiescent-ratio, 0.72);
 }
 
 .comic-page-img {
@@ -248,6 +306,7 @@ watch(isOnline, (online, wasOnline) => {
   inset: 0;
   z-index: 3;
   contain: strict;
+  content-visibility: auto;
 }
 
 .page-error {

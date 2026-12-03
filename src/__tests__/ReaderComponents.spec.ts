@@ -4,7 +4,7 @@ import ReaderViewport from '@/components/reader/ReaderViewport.vue'
 import ReaderChapterBanners from '@/components/reader/ReaderChapterBanners.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
 import { DEFAULT_SETTINGS } from '@/composables/useReaderSettings'
-import type { Chapter, LibrarySummary } from '@/types'
+import type { Chapter, LibrarySummary, PageRecord } from '@/types'
 
 describe('ReaderViewport', () => {
   const defaultProps = {
@@ -197,6 +197,76 @@ describe('ReaderViewport', () => {
     const nextBtn = wrapper.find('.webtoon-next-btn')
     expect(nextBtn.exists()).toBe(true)
     expect(nextBtn.attributes('disabled')).toBeDefined()
+  })
+
+  it('assigns fetchpriority="high" only to active viewport group, eager default to next group, and lazy to rest', () => {
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        orderedGroups: [
+          { pages: [1, 2], index: 0 },
+          { pages: [3, 4], index: 1 },
+          { pages: [5, 6], index: 2 },
+        ],
+        currentGroupIndex: 0,
+      },
+    })
+
+    const imgFor = (page: number) => wrapper.find(`#page-${page} img.comic-page-img`)
+
+    // Active group (index 0): pages 1 & 2 get eager + high
+    expect(imgFor(1).attributes('loading')).toBe('eager')
+    expect(imgFor(1).attributes('fetchpriority')).toBe('high')
+    expect(imgFor(2).attributes('loading')).toBe('eager')
+    expect(imgFor(2).attributes('fetchpriority')).toBe('high')
+
+    // Next group (index 1): eager with browser default priority
+    expect(imgFor(3).attributes('loading')).toBe('eager')
+    expect(imgFor(3).attributes('fetchpriority')).toBeUndefined()
+
+    // Group index 2+: lazy
+    expect(imgFor(5).attributes('loading')).toBe('lazy')
+    expect(imgFor(5).attributes('fetchpriority')).toBeUndefined()
+
+    // Explicit hydration state class replaces :has() selector
+    expect(wrapper.find('#page-1').classes()).toContain('is-hydrated')
+  })
+
+  it('passes pageRecords ext/w/h and cache version and releases frame aspect-ratio once page is ready', async () => {
+    const pageRecords = new Map<number, PageRecord>([
+      [1, { index: 1, file: '00001.webp', ext: '.webp', cached: true, w: 800, h: 1200 }],
+      [2, { index: 2, file: '00002.avif', ext: 'avif', cached: true, w: 800, h: 3200 }],
+    ])
+
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        orderedGroups: [
+          { pages: [1], index: 0 },
+          { pages: [2], index: 1 },
+        ],
+        currentGroupIndex: 0,
+        pageRecords,
+        pageCacheVersion: '2026-12-04',
+      },
+    })
+
+    const img1 = wrapper.find('#page-1 img.comic-page-img')
+    const img2 = wrapper.find('#page-2 img.comic-page-img')
+    expect(img1.attributes('src')).toBe('/api/library/jm/123456/pages/1/file.webp?v=2026-12-04')
+    expect(img2.attributes('src')).toBe('/api/library/jm/123456/pages/2/file.avif?v=2026-12-04')
+    expect(img2.attributes('width')).toBe('800')
+    expect(img2.attributes('height')).toBe('3200')
+
+    // Frame passes --quiescent-ratio via CSS custom property without locking inline aspect-ratio
+    const frame2El = wrapper.find('#page-2 .page-frame').element as HTMLElement
+    expect(frame2El.style.getPropertyValue('--quiescent-ratio')).toBe('800 / 3200')
+    expect(frame2El.style.aspectRatio).toBe('')
+
+    // Once page 1 & page 2 load, frame still does NOT lock aspect-ratio inline
+    await img1.trigger('load')
+    await img2.trigger('load')
+    expect(frame2El.style.aspectRatio).toBe('')
   })
 })
 

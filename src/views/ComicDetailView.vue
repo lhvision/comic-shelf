@@ -57,8 +57,16 @@ const { detail, loading, load } = useComicDetail({
     const pageCount = data.meta.page_count ?? 0
     if (pageCount > 0) {
       const targetPage = lastReadPage.value || 1
+      const targetRecord = data.meta.pages?.find((p) => p.index === targetPage)
+      const cacheVersion =
+        data.meta.custom_pages && data.meta.updated_at ? data.meta.updated_at : undefined
       const preloadImg = new Image()
-      preloadImg.src = pageFileUrl(source.value, sourceId.value, targetPage)
+      preloadImg.decoding = 'async'
+      preloadImg.fetchPriority = 'low'
+      preloadImg.src = pageFileUrl(source.value, sourceId.value, targetPage, {
+        ext: targetRecord?.ext,
+        v: cacheVersion,
+      })
     }
   },
   onSyncJobState: (job) => syncJobStateDelegate?.(job),

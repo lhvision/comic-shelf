@@ -9,6 +9,10 @@ export interface PageRecord {
   cached: boolean
   /** Chapter id this page belongs to; empty for single-chapter albums. */
   chapter?: string
+  /** Natural image width in pixels (optional, populated when cached). */
+  w?: number
+  /** Natural image height in pixels (optional, populated when cached). */
+  h?: number
 }
 
 export interface Chapter {

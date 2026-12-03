@@ -80,11 +80,20 @@ const label = computed(() => {
 }
 
 .cache-progress__dot {
+  position: relative;
   width: 0.45rem;
   height: 0.45rem;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  box-shadow: 0 0 0 0 --mix(var(--accent), 35%);
+}
+
+.cache-progress__dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  pointer-events: none;
   animation: if(
     media(prefers-reduced-motion: reduce): none; else: pulse-ring var(--duration-2) var(--ease-out)
       infinite;

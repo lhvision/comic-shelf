@@ -76,4 +76,26 @@ describe('useComicRatioPool - Cross-View Aspect Ratio Sharing Pool', () => {
     const p2 = useComicRatioPool(ref('lru-comic-2'))
     expect(p2.getPageRatio(1)).toBeNull()
   })
+
+  it('keeps getPageStyle strictly read-only without mutating LRU order during render', () => {
+    // Fill 24 entries: readonly-1 .. readonly-24
+    const pools = Array.from({ length: 24 }, (_, idx) => {
+      const p = useComicRatioPool(ref(`readonly-${idx + 1}`))
+      p.setPageRatio(1, `1 / ${idx + 1}`)
+      return p
+    })
+
+    // Calling getPageStyle on the oldest entry (readonly-1) must NOT refresh its LRU position
+    expect(pools[0]!.getPageStyle(1)).toEqual({
+      '--quiescent-ratio': '1 / 1',
+      aspectRatio: '1 / 1',
+    })
+
+    // Writing a 25th entry should still evict readonly-1 (not readonly-2)
+    const p25 = useComicRatioPool(ref('readonly-25'))
+    p25.setPageRatio(1, '1 / 25')
+
+    expect(pools[0]!.getPageRatio(1)).toBeNull()
+    expect(pools[1]!.getPageRatio(1)).toBe('1 / 2')
+  })
 })

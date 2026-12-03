@@ -61,14 +61,14 @@ const { detail, loading, loadingVariant, source, sourceId, scopeId, backToDetail
 const readerPaging = useReaderPaging({ detail, scopeId, settings, currentPage, currentGroupIndex })
 // prettier-ignore
 const {
-  scopedPages, total, chapterLabel, chapterShortLabel, nextChapter, prevChapter,
+  scopedPages, pageRecordsMap, pageCacheVersion, total, chapterLabel, chapterShortLabel, nextChapter, prevChapter,
   atChapterEnd, atChapterStart, showEndCard, orderedGroups, isVertical,
   rtlHorizontal, prevIcon, nextIcon, toLocalPage, currentGroupLabel,
   lastGroupIndex, atLastGroup, atFinalPage,
 } = readerPaging
 
 const readerChrome = useReaderChrome({ settingsOpen, filmstripOpen, pipOpen })
-const { chromeVisible, showChromeTemporarily } = readerChrome
+const { chromeVisible, showChromeTemporarily, showChromeOnMouseMove } = readerChrome
 
 // prettier-ignore
 const readerNavigation = useReaderNavigation({
@@ -78,6 +78,7 @@ const readerNavigation = useReaderNavigation({
   groupFirstPage: readerPaging.groupFirstPage, showChromeTemporarily,
   resetAutoTurnCountdown: () => readerAutoTurn.resetAutoTurnCountdown(),
   source, sourceId, nextChapter, prevChapter, scopeId, router,
+  pageRecords: pageRecordsMap, pageCacheVersion,
 })
 const { progressValue, pillActive, isSwitchingChapter } = readerNavigation
 
@@ -95,7 +96,7 @@ const { isAutoTurnActive, autoTurnRemaining, autoTurnPaused, toggleAutoTurnPause
 const {
   initReaderView, advanceAutoTurn, onPageReady, onViewportWheel,
   onViewportTouchStart, onViewportTouchEnd, onUserInteract,
-  onContainerScroll, onReaderClick, onSelectChapter, toggleFullscreen,
+  onContainerScroll, onContainerScrollEnd, onReaderClick, onSelectChapter, toggleFullscreen,
   prevGroup, nextGroup, goToPage, goNextChapter, goPrevChapter,
   isZoomed, zoomedPage, resetZoom, getPageZoomStyle, onPageDblClick,
   onPagePointerDown, onPagePointerMove, onPagePointerUp, onPagePointerCancel,
@@ -198,13 +199,16 @@ onUnmounted(() => {
       :is-zoomed="isZoomed"
       :zoomed-page="zoomedPage"
       :get-page-zoom-style="getPageZoomStyle"
+      :page-records="pageRecordsMap"
+      :page-cache-version="pageCacheVersion"
       @scroll="onContainerScroll"
+      @scrollend="onContainerScrollEnd"
       @wheel="onViewportWheel"
       @touch-start="onViewportTouchStart"
       @touch-end="onViewportTouchEnd"
       @user-interact="onUserInteract"
       @page-ready="onPageReady"
-      @mousemove="showChromeTemporarily"
+      @mousemove="showChromeOnMouseMove"
       @reader-click="onReaderClick"
       @page-dbl-click="onPageDblClick"
       @page-pointer-down="onPagePointerDown"
@@ -302,7 +306,14 @@ onUnmounted(() => {
       :current-chapter-id="scopeId"
       :current-source="source"
       :current-source-id="sourceId"
-      :page-src="pageFileUrl(source, sourceId, currentPage)"
+      :page-src="
+        pageFileUrl(source, sourceId, currentPage, {
+          ext: pageRecordsMap.get(currentPage)?.ext,
+          v: pageCacheVersion,
+        })
+      "
+      :page-records="pageRecordsMap"
+      :page-cache-version="pageCacheVersion"
       :current-page="currentPage"
       :current-local-page="toLocalPage(currentPage)"
       :total="total"
@@ -454,7 +465,10 @@ onUnmounted(() => {
   /* 纵向与横向 LTR 模式：从左向右生长 */
   .reader-view :deep(.reader-progress span) {
     transform: none;
-    animation: reader-progress 1ms linear both;
+    animation-name: reader-progress;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
     animation-timeline: --reader-scroll;
     transform-origin: 0 50%;
   }
@@ -462,7 +476,10 @@ onUnmounted(() => {
   /* 横向 RTL 日漫模式：从右向左生长 */
   .reader-view[data-mode='horizontal'] :deep(.reader-progress.is-rtl span) {
     transform: none;
-    animation: reader-progress-rtl 1ms linear both;
+    animation-name: reader-progress-rtl;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
     animation-timeline: --reader-scroll;
     transform-origin: 100% 50%;
   }
