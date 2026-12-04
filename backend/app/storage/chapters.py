@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import logging
 import shutil
 from pathlib import Path
@@ -11,7 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from ..models import ComicMeta, PageRecord, RemotePage
-from .utils import CURRENT_DECODE_VERSION, _write_json_atomic
+from .utils import CURRENT_DECODE_VERSION, _next_monotonic_timestamp, _write_json_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +71,7 @@ class ComicStoreChapterMixin:
             chapter.title = new_title.strip() or f"第 {chapter.index} 话"
             if source != "local":
                 meta.custom_pages = True
-            meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
             _write_json_atomic(self.album_path(source, source_id), meta.model_dump())
             self._invalidate_cache(source, source_id)
             return meta
@@ -92,7 +91,7 @@ class ComicStoreChapterMixin:
             safe_cid = self._safe(chapter_id)
             chap_dir = self.pages_dir(source, source_id) / safe_cid
             thumb_dir = self.thumbs_dir(source, source_id) / safe_cid
-            chap_cover = self.chapter_cover_path(meta, chapter)
+            old_pages = [p.model_copy() for p in meta.pages]
 
             meta.pages = [p for p in meta.pages if p.chapter != chapter_id]
             remote_pages = [rp for rp in remote_pages if rp.chapter != chapter_id]
@@ -128,7 +127,7 @@ class ComicStoreChapterMixin:
             meta.pages = reindexed_pages
             meta.page_count = len(reindexed_pages)
             meta.custom_pages = True
-            meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
 
             album_path = self.album_path(source, source_id)
             remote_path = self.remote_path(source, source_id)
@@ -151,5 +150,12 @@ class ComicStoreChapterMixin:
                 shutil.rmtree(chap_dir, ignore_errors=True)
             if thumb_dir.exists():
                 shutil.rmtree(thumb_dir, ignore_errors=True)
-            chap_cover.unlink(missing_ok=True)
+            self._reindex_chapter_thumbs(
+                source,
+                source_id,
+                old_pages,
+                reindexed_pages,
+                skipped_chapters={chapter_id},
+            )
+            self._unlink_chapter_cover_variants(meta, chapter)
             return meta

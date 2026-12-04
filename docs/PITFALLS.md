@@ -963,6 +963,12 @@
 - **根因**：路由 `{ext}` 接受任意值，中间件却仅剥离 `webp/jpg/jpeg/png` 白名单后缀再判定端点类型，白名单外后缀使判定落空。
 - **红线**：中间件对路径末段取首个 `.` 之前的部分判定端点类型（与路由通配度对齐，禁止后缀白名单）；新增带 `{ext}` 的二进制端点时，`backend/tests/test_auth.py` 须覆盖白名单外后缀与双后缀变体。
 
+### 187. `immutable` 媒体强缓存与 Workbox `ignoreSearch` 导致的改章/重装页旧图残留
+
+- **症状**：重装单话、删章、本地追加画页或切换章节分组后，阅读器缩略图轨、详情页瓦片或 PWA 封面仍长期显示旧图，甚至 `360w` 缩略图串入详情页大图。
+- **根因**：① 缩略图/章节封面 URL 未随 `custom_pages` 或分组重组附带 `?v=`，同秒连续修改 `updated_at` 未单调递增，且平移章节的 `{index:05d}.webp` 未同步重排；② Workbox `manga-images-covers-cache` 开启 `ignoreSearch: true` 吞掉了 `?v=` 与 `?w=360`，并把 `private` 隐藏本封面写入共享 `CacheStorage`。
+- **红线**：重装订统一用 `_next_monotonic_timestamp` 推进 `updated_at`，分组平移写 `raw.groups_revision`（跨 `save_fetched(refresh=True)` 保留），并对平移章节缩略图做两阶段重命名；前端原图、缩略图、章节封面统一经 `resolvePageCacheVersion` 透传 `?v=`；Workbox 封面桶严禁开 `ignoreSearch: true` 且须过滤 `private`/`no-store` 响应。
+
 ---
 
 ## 🚦 交付门禁

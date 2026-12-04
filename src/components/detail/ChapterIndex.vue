@@ -34,6 +34,8 @@ const props = withDefaults(
     initialVisibleChapter?: number
     /** 是否拥有编辑权限（馆长在线） */
     canWrite?: boolean
+    /** 缓存穿透版本标识（重装页或分组调整后附带至章节封面 URL） */
+    cacheVersion?: string
   }>(),
   {
     chapterCache: () => ({}),
@@ -41,6 +43,7 @@ const props = withDefaults(
     runningChapterId: null,
     initialVisibleChapter: 1,
     canWrite: false,
+    cacheVersion: undefined,
   },
 )
 
@@ -122,6 +125,7 @@ watch(
         :cached-pages="chapterCache?.[chapter.id] ?? 0"
         :running="running && (!runningChapterId || runningChapterId === chapter.id)"
         :busy="running"
+        :cache-version="cacheVersion"
         @cache="emit('cacheChapter', $event)"
       />
     </div>

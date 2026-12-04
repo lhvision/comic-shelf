@@ -789,6 +789,90 @@ class TestReplacePages(unittest.TestCase):
         )
         self.assertEqual([(p.w, p.h) for p in replaced_all.pages], [(333, 444)])
 
+    def test_chapter_mutations_monotonic_version_and_thumb_reindex(self):
+        import os
+
+        from app.models import LocalPathImportRequest
+
+        src_dir = self.tmp_dir / "reindex_src"
+        (src_dir / "ch1").mkdir(parents=True, exist_ok=True)
+        (src_dir / "ch2").mkdir(parents=True, exist_ok=True)
+        (src_dir / "ch1" / "01.webp").write_bytes(self._create_sample_img("red"))
+        (src_dir / "ch2" / "01.webp").write_bytes(self._create_sample_img("blue"))
+
+        os.environ["COMIC_SHELF_ALLOWED_DIRS"] = str(self.tmp_dir)
+        try:
+            meta0 = self.store.import_local_path(
+                LocalPathImportRequest(path=str(src_dir), id="reindex_book", title="Reindex")
+            )
+        finally:
+            os.environ.pop("COMIC_SHELF_ALLOWED_DIRS", None)
+
+        ch1_id = meta0.chapters[0].id
+        ch2_id = meta0.chapters[1].id
+        thumbs_ch2 = self.store.thumbs_dir("local", "reindex_book") / self.store._safe(ch2_id)
+        thumbs_ch2.mkdir(parents=True, exist_ok=True)
+        # Initially ch2 starts at global index 2
+        (thumbs_ch2 / "00002.webp").write_bytes(b"ch2_page_thumb")
+
+        chap_covers = self.store.chapter_covers_dir("local", "reindex_book")
+        chap_covers.mkdir(parents=True, exist_ok=True)
+        for name in (f"{self.store._safe(ch1_id)}.webp", f"{self.store._safe(ch1_id)}_360.webp"):
+            (chap_covers / name).write_bytes(b"ch1_cover")
+
+        # 1) Append 1 page to ch1 on local comic -> sets custom_pages=True, advances updated_at, shifts ch2 thumb 2 -> 3
+        meta1 = self.store.append_pages(
+            "reindex_book",
+            source="local",
+            files=[("02.webp", self._create_sample_img("green"))],
+            target_chapter=ch1_id,
+        )
+        self.assertTrue(meta1.custom_pages)
+        self.assertFalse((thumbs_ch2 / "00002.webp").exists())
+        self.assertEqual((thumbs_ch2 / "00003.webp").read_bytes(), b"ch2_page_thumb")
+
+        # 2) Immediate sub-second replace_pages on ch1 (back to 1 page) -> strictly monotonic updated_at, shifts ch2 thumb 3 -> 2
+        meta2 = self.store.replace_pages(
+            "local",
+            "reindex_book",
+            files=[("01.webp", self._create_sample_img("yellow"))],
+            target_chapter=ch1_id,
+        )
+        self.assertGreater(meta2.updated_at, meta1.updated_at)
+        self.assertFalse((thumbs_ch2 / "00003.webp").exists())
+        self.assertEqual((thumbs_ch2 / "00002.webp").read_bytes(), b"ch2_page_thumb")
+
+        # 3) Immediate sub-second delete_chapter(ch1) -> strictly monotonic updated_at, shifts ch2 thumb 2 -> 1, cleans ch1 cover variants
+        meta3 = self.store.delete_chapter("local", "reindex_book", ch1_id)
+        self.assertGreater(meta3.updated_at, meta2.updated_at)
+        self.assertFalse((thumbs_ch2 / "00002.webp").exists())
+        self.assertEqual((thumbs_ch2 / "00001.webp").read_bytes(), b"ch2_page_thumb")
+        self.assertFalse((chap_covers / f"{self.store._safe(ch1_id)}.webp").exists())
+        self.assertFalse((chap_covers / f"{self.store._safe(ch1_id)}_360.webp").exists())
+
+    def test_read_uploaded_files_caps_read_size_and_closes_handles(self):
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+
+        from app.routers.local_comic import MAX_UPLOAD_PAGE_SIZE, _read_uploaded_files
+
+        oversized = MagicMock()
+        oversized.filename = "huge.webp"
+        oversized.read = AsyncMock(return_value=b"x" * (MAX_UPLOAD_PAGE_SIZE + 1))
+        oversized.close = AsyncMock()
+
+        trailing = MagicMock()
+        trailing.filename = "second.webp"
+        trailing.read = AsyncMock(return_value=b"ok")
+        trailing.close = AsyncMock()
+
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(_read_uploaded_files([oversized, trailing]))
+        self.assertEqual(ctx.exception.status_code, 413)
+        oversized.read.assert_awaited_once_with(MAX_UPLOAD_PAGE_SIZE + 1)
+        oversized.close.assert_awaited_once()
+        trailing.close.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

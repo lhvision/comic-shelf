@@ -657,6 +657,26 @@ class TestCopyMangaProvider(unittest.TestCase):
                 self.assertTrue((vol1_dir / "00003.jpg").exists())
                 # ch1 is now removed
                 self.assertFalse(ch1_dir.exists())
+                self.assertFalse(detail3.meta.custom_pages)
+                self.assertTrue(detail3.meta.raw.get("groups_revision"))
+                self.assertGreater(detail3.meta.raw["groups_revision"], detail2.meta.raw["groups_revision"])
+
+                # 6. Prepend default group back before tankobon (removed_cids is empty, vol1 shifts 1 -> 3)
+                vol1_thumbs = test_store.thumbs_dir("copymanga", "test_slug") / "vol1"
+                vol1_thumbs.mkdir(parents=True, exist_ok=True)
+                (vol1_thumbs / "00001.webp").write_bytes(b"vol1_thumb")
+                detail4 = update_comic_groups("copymanga", "test_slug", req_add, request)
+                self.assertGreater(detail4.meta.raw["groups_revision"], detail3.meta.raw["groups_revision"])
+                self.assertFalse((vol1_thumbs / "00001.webp").exists())
+                self.assertEqual((vol1_thumbs / "00003.webp").read_bytes(), b"vol1_thumb")
+
+                # 7. Subsequent metadata refresh preserves raw["groups_revision"] when provider returns fresh raw dict
+                refreshed_fetched = self.provider.fetch(
+                    "test_slug", existing=test_store.load_fetched("copymanga", "test_slug")
+                )
+                self.assertNotIn("groups_revision", refreshed_fetched.meta.raw)
+                refreshed_meta = test_store.save_fetched(refreshed_fetched, refresh=True)
+                self.assertEqual(refreshed_meta.raw.get("groups_revision"), detail4.meta.raw["groups_revision"])
 
 
 if __name__ == "__main__":

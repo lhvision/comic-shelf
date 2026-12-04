@@ -88,33 +88,24 @@ describe('useReaderHydration - Permanent DOM Shell & Hysteresis Hydration Window
     })
 
     // Initially no ratio is recorded
-    expect(hydration.getPageStyle(1)).toBeUndefined()
+    expect(hydration.getPageRatio(1)).toBeNull()
 
     // Page 1 decodes first with ratio '800 / 1200'
     hydration.onPageImageReady(1, '800 / 1200')
     expect(hydration.defaultComicRatio.value).toBe('800 / 1200')
-    expect(hydration.getPageStyle(1)).toEqual({
-      '--quiescent-ratio': '800 / 1200',
-      aspectRatio: '800 / 1200',
-    })
+    expect(hydration.getPageRatio(1)).toBe('800 / 1200')
 
     // Unhydrated page 40 inherits defaultComicRatio
-    expect(hydration.getPageStyle(40)).toEqual({
-      '--quiescent-ratio': '800 / 1200',
-      aspectRatio: '800 / 1200',
-    })
+    expect(hydration.getPageRatio(40)).toBe('800 / 1200')
 
     // Page 2 decodes with a specific ratio (e.g. double spread '1600 / 1200')
     hydration.onPageImageReady(2, '1600 / 1200')
-    expect(hydration.getPageStyle(2)).toEqual({
-      '--quiescent-ratio': '1600 / 1200',
-      aspectRatio: '1600 / 1200',
-    })
+    expect(hydration.getPageRatio(2)).toBe('1600 / 1200')
 
     // Switching comics resets recorded ratios
     comicKey.value = 'local/another-comic'
     await nextTick()
     expect(hydration.defaultComicRatio.value).toBeNull()
-    expect(hydration.getPageStyle(1)).toBeUndefined()
+    expect(hydration.getPageRatio(1)).toBeNull()
   })
 })

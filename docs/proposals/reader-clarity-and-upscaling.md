@@ -41,7 +41,7 @@
 | `77071f4f` | `src/components/reader/ReaderViewport.vue` 在 `.reader-scroll.is-zoom-locked .reader-spread` 强制 `content-visibility: visible !important; contain: none !important`，根除条漫 `contain: layout` 遮挡 `z-index: 20` 放大页；`imsearch` AVIF 搜图加 16MP / 8192 边上限 + 并发槽/IP 令牌桶限流；切本/切话同步 `preloadAround.cancel?.()`。 |
 
 - **给 Track B / C 的关键接口启示**：
-  1. 缩放沙箱层叠上下文遮挡已彻底消除，B1/B2/C 覆层可安全挂在 `.page-frame[data-zoomed='true']` 内；
+  1. 缩放沙箱层叠上下文已通过 `.reader-spread:has(.page-frame[data-zoomed='true'])` 按单屏精确解除（外层 `.comic-page-image` 继承 `min-height` 且释放 `contain`），屏外画页保持渲染隔离，B1/B2/C 覆层可安全挂在 `.page-frame[data-zoomed='true']` 内；
   2. `usePageZoom` 平移已脱离高频响应式 `panOffset`，**Track C 3A 必须订阅平移落定钩子（`pointerup` / 去抖 `panEnd`）**，不可 watch 高频坐标；
   3. `PageRecord.w / h` 已随详情接口下发，B1/B2 无需等图片解码即可预判 `w <= 900px` 低清源图。
 

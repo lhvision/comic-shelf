@@ -35,12 +35,15 @@ const props = withDefaults(
     chapterId?: string
     /** 是否处于已展开状态（支持收起） */
     canCollapse?: boolean
+    /** 缓存穿透版本标识（重装页或分组调整后附带至缩略图 URL） */
+    cacheVersion?: string
   }>(),
   {
     chapterLabel: '',
     chapterStart: undefined,
     chapterId: '',
     canCollapse: false,
+    cacheVersion: undefined,
   },
 )
 
@@ -98,6 +101,7 @@ function handleCollapse() {
         :cached="page.cached"
         :label="localLabel(page)"
         :chapter-id="chapterId"
+        :cache-version="cacheVersion"
         @cached="(idx) => emit('pageCached', idx)"
       />
 

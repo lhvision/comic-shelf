@@ -34,21 +34,25 @@ MAX_PDF_UPLOAD_SIZE = 1024 * 1024 * 1024  # 1GB per PDF upload
 
 
 async def _read_uploaded_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
-    """Reads uploaded files asynchronously into filename and byte-content tuples."""
+    """Reads uploaded files asynchronously with bounded size checks and guaranteed file handle cleanup."""
     file_tuples: list[tuple[str, bytes]] = []
-    for f in files:
-        content = await f.read()
-        if content:
+    try:
+        for f in files:
             is_pdf = (f.filename or "").lower().endswith(".pdf")
             max_size = MAX_PDF_UPLOAD_SIZE if is_pdf else MAX_UPLOAD_PAGE_SIZE
-            if len(content) > max_size:
-                limit_str = "1GB" if is_pdf else "50MB"
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"文件过大（超过 {limit_str}）：{f.filename or 'upload'}",
-                )
-            file_tuples.append((f.filename or ("upload.pdf" if is_pdf else "page.webp"), content))
-    return file_tuples
+            content = await f.read(max_size + 1)
+            if content:
+                if len(content) > max_size:
+                    limit_str = "1GB" if is_pdf else "50MB"
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"文件过大（超过 {limit_str}）：{f.filename or 'upload'}",
+                    )
+                file_tuples.append((f.filename or ("upload.pdf" if is_pdf else "page.webp"), content))
+        return file_tuples
+    finally:
+        for f in files:
+            await f.close()
 
 
 def _finish_pages_update(source: str, source_id: str, meta: ComicMeta, request: Request) -> ComicDetail:

@@ -114,14 +114,14 @@ flowchart TD
 > 针对同时提供连载正文与单行本等衍生分组的图源（如拷贝漫画），默认策略仅收录连载正文（`default` 分组），
 > 避免因单行本与连载 100% 重复导致画页膨胀；`meta.raw` 记录 `available_groups` 与 `selected_groups`。
 > 详情页提供单本分组管理接口（`POST /api/library/{source}/{source_id}/groups`），追加分组将增量拉取单话画页并追加至末尾；
-> 反选取消分组时，严格遵循「事务落盘优先」原则（先原子落盘新元数据，再物理删除被剔除章节的画页与缩略图目录及单话封面缓存），
-> 并自动取消后台排队任务与同步 FTS 台词索引；定时追更巡检（`auto_update_worker`）严格继承用户保存的 `selected_groups`。
+> 反选取消分组或前置追加分组导致既有章节页码平移时，严格遵循「事务落盘优先」原则（先写入单调递增的 `raw.groups_revision` 缓存穿透版本并原子落盘新元数据，随后物理删除被剔除章节的画页/缩略图目录及单话封面全尺寸变体，并对保留章节平移后的缩略图执行无碰撞两阶段重命名），
+> 并自动取消后台排队任务与同步 FTS 台词索引；定时追更巡检与刷新元数据（`save_fetched(refresh=True)`）严格继承用户保存的 `selected_groups` 与 `groups_revision`。
 
 ### 客户端离线缓存与服务端数据边界（正交隔离）
 
 - **端侧 CacheStorage（PWA 离线运行）**：
   - `workbox-precache`：HTML/JS/CSS/WebP 应用外壳预缓存（严格控制在 ~1MB 预算内）；
-  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，严格匹配尺寸保真）；
+  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `private` / `no-store` 隐私封面）；
   - 正文画页不入持久 CacheStorage（阅后即走）：由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存，保证前后翻页零延迟的同时彻底规避客户端存储膨胀；
   - `illustration-pool-cache`：全站看板角色与加载插画运行时懒加载缓存（30 张上限）；
   - **API 离线缓存红线（PITFALLS #14）**：严禁在 Service Worker 中缓存任何 `/api/` 动态端点（防鉴权劫持与脏状态）；动态元数据统一走前端内存 SWR（`useMemoize`）直连后端；
@@ -253,7 +253,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
   2. **API 拦截**：`POST /api/library/import` 若传入 `refresh=true` 且目标画卷 `custom_pages=true`，立即拒绝并响应 HTTP 400；
   3. **存储底线**：`save_fetched` 始终强行保留已有的 `custom_pages`、`chapters` 与 `pages`，彻底阻断外部上游刷新冲垮本地画卷。
 - **自定义画卷防穿透保护（Zero 502 Cascade）**：重新装订或本地图集的 `remote_pages` 中的 `url` 为空字符串。在画页或封面服务层（`ensure_page` / `page_file`），若磁盘文件因外部原因缺失且 `page.url == ""` 时，存储层立即中断并抛出 `FileNotFoundError`，路由层统一捕获并返回 HTTP 404 Not Found，彻底阻断向下游 Provider 发送空 URL 下载请求导致网络层抛出 `ValueError` 并串联为 502 Bad Gateway 异常。
-- **单话靶向替换与缩略图局部失效**：支持单话替换（`chapter_id` 显式指定）与整本全量重新装订。单话替换时仅清理本话及后续章节的画页与封面缩略图，保护未变动章节缩略图缓存，翻阅秒开无损。
+- **单话靶向替换与缩略图无碰撞重排**：支持单话替换（`chapter_id` 显式指定）、单话追加与单话删除。仅清理目标话自身的缩略图与单话封面全尺寸变体，未变动但发生全局页码平移的后续章节通过两阶段重命名（`_reindex_chapter_thumbs`）就地迁移 `{index:05d}.webp`，配合严格单调递增时间戳 `_next_monotonic_timestamp` 驱动前端 `?v=` 穿透 `immutable` 缓存。
 - **平铺复合文件名自然排序与自动聚类分话**：针对长篇漫画平铺单目录复合文件名（如 `1-1.avif`, `1-2.avif`, `2-1.avif` ...），后端内置自适应聚类正则与自然排序，无需手动建子文件夹，丢入即可自动归整切分为「第 1 话」、「第 2 话」... 并平滑升阶为多章节体系。
 - **前置二进制魔数防伪**：服务端采用 `PIL.Image.open().verify()` 前置校验，严格阻断伪装扩展名或损坏二进制注入。
 
@@ -344,8 +344,8 @@ JmImageTool.decode_and_save(num, source_image, save_path)
   - **SSE 传输（`GET /api/mcp/sse`、`GET /mcp/sse`）**：面向局域网 NAS / 远程 Agent（如 Claude Desktop / Cursor），采用标准 Server-Sent Events 流式握手；
     - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由 `_require_mcp_auth` 验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
     - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
-  - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求；
-  - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；
+  - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
+  - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
   - **本地 Stdio 管道（`backend/app/mcp_server.py`）**：面向本地 IDE / 命令行 Agent，零网络端口暴露，跨进程管道直连。
 - **解耦注册表分发设计（Registry Dispatch Pattern）**：
   - 协议路由与具体工具/资源实现解耦：工具执行由 `TOOL_HANDLERS` 字典映射，资源读取由 `RESOURCE_HANDLERS` 字典映射，杜绝庞大单体 `if/elif` 堆砌；
@@ -454,7 +454,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - `GET /api/library/{source}/{id}/covers/{n}/file`（封面取 `cover_indices` 或前 N 页，带防盗链校验，支持 `Accept: image/webp` 内容协商、360 规格 `?w=360` 与 `.{ext}` 别名，带 `Vary: Accept`；资源缺失响应 404，由 `_serve_negotiated_image` 统一服务）
 - `GET /api/library/{source}/{id}/chapters/{chapterId}/cover`（章节封面端点，带防盗链校验，支持 WebP 内容协商与 360 规格，支持 `.{ext}` 别名；资源缺失响应 404）
 - `GET /api/search/image/status`（以图搜图 Sidecar 服务健康探测，仅暴露 `{"available": bool}`，内置 3s TTL 缓存，不泄露内网地址）
-- `POST /api/search/image`（以图搜图，单图上限 15MB，带 Magic Bytes 校验、离线 503 快速失败与句柄闭环；过滤访客不可见藏书）
+- `POST /api/search/image`（以图搜图，单图上限 15MB，全格式头部校验 `≤ 8192px / 16MP` 防解压炸弹、透明 AVIF 纯白纸底合成转码、全局 ≤2 并发闸门 + 按 IP 令牌桶限频、离线 503 快速失败与句柄闭环；过滤访客不可见藏书）
 - `GET /api/search/dialogue?q=`（台词关键词检索，按页聚合，`rank_score` 为调用者可见候选内的归一相关度；`q` ≤200 字，不足 2 字不检索）
 - `GET /api/search/dialogue-semantic?q=`（台词语义召回，独立 `similarity`，没走检索时带 `reason`，ADR 0028）
 - `GET /api/search/dialogue-context`（按页区间取原始台词物料，仅馆长与机器密钥；机器密钥看不到隐藏本；页跨度 ≤200、行预算 ≤400，撞顶回报 `truncated`）

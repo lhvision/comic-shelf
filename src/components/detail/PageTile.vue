@@ -24,8 +24,10 @@ const props = withDefaults(
     label?: number
     /** 来源章节 id：阅读器返回时回到该章节子路由 */
     chapterId?: string
+    /** 缓存穿透版本标识（重装页或分组调整后附带至缩略图 URL） */
+    cacheVersion?: string
   }>(),
-  { label: undefined, chapterId: '' },
+  { label: undefined, chapterId: '', cacheVersion: undefined },
 )
 
 const emit = defineEmits<{
@@ -70,7 +72,7 @@ function onThumbLoad() {
   <a :href="readerLink()" class="page-tile" :data-cached="cached" @click="handleClick">
     <div class="page-image">
       <img
-        :src="pageThumbUrl(source, sourceId, index)"
+        :src="pageThumbUrl(source, sourceId, index, cacheVersion)"
         :alt="`第 ${displayNumber()} 页`"
         loading="lazy"
         decoding="async"

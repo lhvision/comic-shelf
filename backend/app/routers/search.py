@@ -26,6 +26,7 @@ from ..imsearch import (
     check_imsearch_status,
     is_valid_search_image,
     search_imsearch,
+    try_acquire_image_search_slot,
 )
 from ..models import (
     DialogueSearchResponse,
@@ -41,7 +42,6 @@ from .common import _require_meta, store
 
 router = APIRouter(tags=["search"])
 
-_IMAGE_SEARCH_SLOTS = threading.BoundedSemaphore(2)
 _IMAGE_RATE_LOCK = threading.Lock()
 _IMAGE_RATE_BUCKETS: OrderedDict[str, _TokenBucket] = OrderedDict()
 _IMAGE_RATE_MAX_BUCKETS = 4096
@@ -59,13 +59,13 @@ def reset_image_search_limits() -> None:
 @contextmanager
 def _image_search_slot(request: Request) -> Generator[None]:
     """非阻塞并发闸门（≤2）与按 IP 令牌桶限频，防止 AVIF 解码与搜图并发击穿内存/CPU。"""
-    if not _IMAGE_SEARCH_SLOTS.acquire(blocking=False):
-        raise HTTPException(
-            status_code=429,
-            detail="以图搜图服务繁忙，请稍后重试",
-            headers={"Retry-After": "2"},
-        )
-    try:
+    with try_acquire_image_search_slot() as acquired:
+        if not acquired:
+            raise HTTPException(
+                status_code=429,
+                detail="以图搜图服务繁忙，请稍后重试",
+                headers={"Retry-After": "2"},
+            )
         client_ip = get_client_ip(request)
         with _IMAGE_RATE_LOCK:
             now = time.monotonic()
@@ -90,8 +90,6 @@ def _image_search_slot(request: Request) -> Generator[None]:
                     headers={"Retry-After": "2"},
                 )
         yield
-    finally:
-        _IMAGE_SEARCH_SLOTS.release()
 
 
 @router.get("/api/search/image/status", response_model=ImageSearchStatusResponse)

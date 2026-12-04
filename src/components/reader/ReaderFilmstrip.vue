@@ -9,8 +9,8 @@
  * 2. 章节专注轨与自适应跨度（Adaptive Scope）：
  *    - 单章节漫画一轨到底；多章节作品自动锁定当前话并提供跨话快速切换；
  * 3. 视窗注水与物理宽高比共享：
- *    - 实例化 useReaderHydration 并设定 bufferOverride 为 ±8，仅加载本地 WebP 缩略图；
- *    - 共享 useComicRatioPool 宽高比池，未就绪单元格由极简静默纸印骨架（quiescent-paper）撑高；
+ *    - 实例化 useReaderHydration 并设定 bufferOverride 为 ±12，结合 O(log N) 二分收敛仅加载视窗邻近 WebP 缩略图；
+ *    - 共享 useComicRatioPool 只读比例池供悬停画中画定盘，定尺寸胶片单元格未注水时由静默纸印骨架渲染；
  * 4. 组级光标框（Group-level Framing Cursor）：
  *    - 针对 1/2/4 页分屏，单页微缩独立平铺，通过朱砂金色高亮外框整体圈定当前分屏组；
  * 5. RTL 镜像流向（RTL Inverted Filmstrip Flow）：
@@ -27,7 +27,7 @@ import type { Chapter } from '@/types'
 import type { ReaderMode } from '@/composables/useReaderSettings'
 import AppIcon from '@/components/AppIcon.vue'
 import ReaderHoverPreview from '@/components/reader/ReaderHoverPreview.vue'
-import { clamp } from '@/utils/math'
+import { binarySearchNearestIndex, clamp } from '@/utils/math'
 
 const CLICK_NAVIGATION_LOCK_MS = 500
 const ACTIVE_TILE_CENTER_DEBOUNCE_MS = 80
@@ -64,11 +64,14 @@ const props = withDefaults(
     currentChapterId?: string | null
     /** 章节相对页码转换函数 */
     toLocalPage?: (p: number) => number
+    /** 画页重装或分组变更后的缓存穿透版本标识 */
+    pageCacheVersion?: string
   }>(),
   {
     chapters: () => [],
     currentChapterId: undefined,
     toLocalPage: undefined,
+    pageCacheVersion: undefined,
   },
 )
 
@@ -145,7 +148,7 @@ watch(
 )
 
 // 2. 胶片轨注水视窗与宽高比共享池：默认锚定当前阅读页，漫游至远端缩略图时随 scrollend 视口中心平滑迁移注水窗
-const { isGroupHydrated, getPageStyle, getPageRatio, onPageImageReady } = useReaderHydration({
+const { isGroupHydrated, getPageRatio, onPageImageReady } = useReaderHydration({
   orderedGroups: scopedGroups,
   currentGroupIndex: hydrationAnchorIndex,
   comicKey,
@@ -158,22 +161,26 @@ function syncHydrationToRailViewport() {
   if (!rail || count === 0) return
 
   const railRect = rail.getBoundingClientRect()
-  if (railRect.width > 0) {
+  const children = rail.children
+  if (railRect.width > 0 && children.length > 0) {
     const railCenter = railRect.left + railRect.width / 2
-    const groupEls = rail.querySelectorAll<HTMLElement>('.filmstrip-group')
-    let bestIdx = -1
-    let bestDist = Number.POSITIVE_INFINITY
-    for (let i = 0; i < groupEls.length; i += 1) {
-      const rect = groupEls[i]!.getBoundingClientRect()
-      if (rect.width <= 0) continue
-      const dist = Math.abs(rect.left + rect.width / 2 - railCenter)
-      if (dist < bestDist) {
-        bestDist = dist
-        bestIdx = i
-      }
-    }
-    if (bestIdx >= 0) {
-      scrolledAnchorIndex.value = bestIdx
+    const rtl = props.rtlHorizontal
+    const fallbackIdx = clamp(hydrationAnchorIndex.value, 0, children.length - 1)
+    let measured = false
+    const nearest = binarySearchNearestIndex(children.length, fallbackIdx, (idx) => {
+      const child = children[idx]
+      if (!child) return null
+      const rect = child.getBoundingClientRect()
+      if (rect.width <= 0) return null
+      measured = true
+      const intersects = railCenter >= rect.left && railCenter <= rect.right
+      // RTL 下子元素从右向左排列（rect.right 随 idx 递减），取反投影为递增区间以复用 O(log N) 二分收敛
+      return rtl
+        ? { intersects, start: -rect.right, size: rect.width, target: -railCenter }
+        : { intersects, start: rect.left, size: rect.width, target: railCenter }
+    })
+    if (measured) {
+      scrolledAnchorIndex.value = clamp(nearest, 0, count - 1)
       return
     }
   }
@@ -450,6 +457,7 @@ function handleThumbLoad(page: number, e: Event) {
         :ratio="getPageRatio(hoverState.page)"
         :to-local-page="toLocalPage"
         :group-tip="hoverState.groupTip"
+        :cache-version="pageCacheVersion"
         @image-ready="(page, ratio) => onPageImageReady(page, ratio)"
       />
 
@@ -527,7 +535,6 @@ function handleThumbLoad(page: number, e: Event) {
             class="filmstrip-tile"
             :data-page="page"
             :data-page-active="page === currentPage"
-            :style="getPageStyle(page)"
             role="button"
             tabindex="0"
             :aria-label="`第 ${toLocalPage ? toLocalPage(page) : page} 页`"
@@ -540,7 +547,7 @@ function handleThumbLoad(page: number, e: Event) {
           >
             <img
               v-if="isGroupHydrated(gIdx)"
-              :src="pageThumbUrl(source, sourceId, page)"
+              :src="pageThumbUrl(source, sourceId, page, pageCacheVersion)"
               :alt="`第 ${toLocalPage ? toLocalPage(page) : page} 页缩略图`"
               class="tile-thumb"
               draggable="false"

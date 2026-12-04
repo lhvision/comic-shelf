@@ -357,6 +357,7 @@ onUnmounted(() => {
       :chapters="detail?.meta.chapters"
       :current-chapter-id="scopeId"
       :to-local-page="toLocalPage"
+      :page-cache-version="pageCacheVersion"
       @select-page="goToPage"
       @select-chapter="onSelectChapter"
       @close="filmstripOpen = false"

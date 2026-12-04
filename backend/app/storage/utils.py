@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import re
@@ -47,6 +48,19 @@ def acquire_library_writer_lock(library_dir: Path) -> int:
     os.write(fd, str(os.getpid()).encode("ascii"))
     os.fsync(fd)
     return fd
+
+
+def _next_monotonic_timestamp(prev: str = "") -> str:
+    """Return a ``YYYY-MM-DD HH:MM:SS`` timestamp strictly greater than ``prev`` when formatted identically."""
+    now_dt = datetime.datetime.now().replace(microsecond=0)
+    if prev and len(prev) == 19 and prev[10] == " ":
+        try:
+            prev_dt = datetime.datetime.strptime(prev, "%Y-%m-%d %H:%M:%S")
+            if now_dt <= prev_dt:
+                now_dt = prev_dt + datetime.timedelta(seconds=1)
+        except ValueError:
+            pass
+    return now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _is_path_allowed(path: Path) -> bool:

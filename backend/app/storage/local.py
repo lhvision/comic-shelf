@@ -36,6 +36,7 @@ from .utils import (
     CURRENT_DECODE_VERSION,
     IMAGE_EXTS,
     _is_path_allowed,
+    _next_monotonic_timestamp,
     _write_json_atomic,
 )
 
@@ -853,7 +854,8 @@ class ComicStoreLocalMixin:
             except Exception as e:
                 logger.warning("Failed to generate cover for new chapter %s: %s", new_chap_id, e)
 
-        meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        meta.custom_pages = True
+        meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
         self.save_fetched(fetched, refresh=False)
         return meta
 
@@ -963,6 +965,7 @@ class ComicStoreLocalMixin:
                 target_pages_dir = self.pages_dir(source, source_id)
                 target_pages_dir.mkdir(parents=True, exist_ok=True)
 
+                old_pages_for_thumbs: list[PageRecord] = []
                 is_new_chapter = bool(new_chapter_title)
                 if is_new_chapter:
                     self._promote_flat_to_first_chapter(fetched)
@@ -1080,6 +1083,7 @@ class ComicStoreLocalMixin:
                             )
                         meta.page_count = len(meta.pages)
                     else:
+                        old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
                         chap_page_map: dict[str, list[PageRecord]] = {}
                         for ch in meta.chapters:
                             chap_page_map[ch.id] = [p for p in meta.pages if p.chapter == ch.id]
@@ -1094,11 +1098,11 @@ class ComicStoreLocalMixin:
 
                         self._renumber_by_chapter(fetched, chap_page_map)
 
-                if source != "local":
-                    meta.custom_pages = True
-
-                meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                meta.custom_pages = True
+                meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                 self.save_fetched(fetched, refresh=False)
+                if old_pages_for_thumbs:
+                    self._reindex_chapter_thumbs(source, source_id, old_pages_for_thumbs, meta.pages)
                 return meta
             finally:
                 for d in pdf_temp_dirs:
@@ -1386,6 +1390,7 @@ class ComicStoreLocalMixin:
                         shutil.rmtree(staging_dir, ignore_errors=True)
                         raise
 
+                    old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
                     chap_page_map: dict[str, list[PageRecord]] = {}
                     for ch in meta.chapters:
                         if ch.id == target_chapter:
@@ -1399,7 +1404,7 @@ class ComicStoreLocalMixin:
                     self._renumber_by_chapter(fetched, chap_page_map)
                     meta.custom_pages = True
 
-                    meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                     try:
                         self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
                     except Exception:
@@ -1409,6 +1414,13 @@ class ComicStoreLocalMixin:
                     chap_thumbs_dir = self.thumbs_dir(source, source_id) / self._safe(target_chapter)
                     if chap_thumbs_dir.exists():
                         shutil.rmtree(chap_thumbs_dir, ignore_errors=True)
+                    self._reindex_chapter_thumbs(
+                        source,
+                        source_id,
+                        old_pages_for_thumbs,
+                        meta.pages,
+                        skipped_chapters={target_chapter},
+                    )
 
                     try:
                         self.ensure_webp_chapter_cover(meta, fetched, target_ch)
@@ -1531,7 +1543,7 @@ class ComicStoreLocalMixin:
                     meta.custom_pages = True
                     meta.cover_count = min(4, meta.page_count)
                     meta.cover_indices = []
-                    meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                     try:
                         self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
                     except Exception:

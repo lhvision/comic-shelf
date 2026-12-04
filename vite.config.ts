@@ -188,19 +188,21 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'manga-images-covers-cache',
-              matchOptions: {
-                ignoreSearch: true,
-              },
               expiration: {
                 maxEntries: 1000,
                 maxAgeSeconds: 30 * 24 * 60 * 60,
-                matchOptions: {
-                  ignoreSearch: true,
-                },
               },
               cacheableResponse: {
-                statuses: [0, 200],
+                statuses: [200],
               },
+              plugins: [
+                {
+                  cacheWillUpdate: async ({ response }: { response: Response }) => {
+                    const cc = (response.headers.get('cache-control') || '').toLowerCase()
+                    return cc.includes('private') || cc.includes('no-store') ? null : response
+                  },
+                },
+              ],
             },
           },
           {

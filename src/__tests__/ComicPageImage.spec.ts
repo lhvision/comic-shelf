@@ -118,7 +118,11 @@ describe('ComicPageImage.vue', () => {
     expect(activeImg.attributes('fetchpriority')).toBe('high')
     expect(activeImg.attributes('width')).toBe('800')
     expect(activeImg.attributes('height')).toBe('1200')
-    expect(activeWrapper.attributes('style')).toContain('aspect-ratio: 800 / 1200')
+    expect(activeWrapper.attributes('style')).toContain('--page-ratio: 800 / 1200')
+    expect(activeWrapper.attributes('style')).not.toContain('aspect-ratio')
+    expect(activeWrapper.find('.comic-page-img-frame').attributes('style')).toContain(
+      'aspect-ratio: 800 / 1200',
+    )
 
     const nextWrapper = mount(ComicPageImage, {
       props: {

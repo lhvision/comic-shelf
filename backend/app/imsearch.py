@@ -5,10 +5,13 @@ import json
 import logging
 import re
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 from PIL import Image, ImageOps
@@ -27,24 +30,39 @@ _STATUS_CACHE_TTL = 3.0  # seconds
 _STATUS_CACHE_MAX_ENTRIES = 16
 
 MAX_SEARCH_IMAGE_SIZE = 15 * 1024 * 1024  # 15MB
-_MAX_SEARCH_AVIF_PIXELS = 16_000_000
-_MAX_SEARCH_AVIF_SIDE = 8192
+_IMAGE_SEARCH_SLOTS = threading.BoundedSemaphore(2)
+_MAX_SEARCH_IMAGE_PIXELS = 16_000_000
+_MAX_SEARCH_IMAGE_SIDE = 8192
 _AVIF_TRANSCODE_ERROR_DETAIL = "无法解析上传的 AVIF 图片或尺寸超出限制"
+_SEARCH_IMAGE_ERROR_DETAIL = "无法解析上传的图片或尺寸超出限制"
+
+
+def _check_search_image_bounds(img: Image.Image, error_detail: str) -> None:
+    w, h = int(img.size[0]), int(img.size[1])
+    max_pixels = (
+        min(_MAX_SEARCH_IMAGE_PIXELS, Image.MAX_IMAGE_PIXELS) if Image.MAX_IMAGE_PIXELS else _MAX_SEARCH_IMAGE_PIXELS
+    )
+    if not (1 <= w <= _MAX_SEARCH_IMAGE_SIDE and 1 <= h <= _MAX_SEARCH_IMAGE_SIDE and w * h <= max_pixels):
+        logger.warning("Rejected oversized search image: %dx%d (limit=%d px)", w, h, max_pixels)
+        raise ValueError(error_detail)
+
+
+@contextmanager
+def try_acquire_image_search_slot() -> Generator[bool]:
+    """非阻塞获取全局以图搜图并发槽（≤2），防止 REST 与 MCP 并发 AVIF 解码击穿内存。"""
+    acquired = _IMAGE_SEARCH_SLOTS.acquire(blocking=False)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            _IMAGE_SEARCH_SLOTS.release()
 
 
 def _transcode_avif_for_imsearch(image_bytes: bytes) -> bytes:
     """Transcode AVIF bytes to RGB JPEG in memory so OpenCV-backed imsearch can decode them."""
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
-            w, h = int(img.size[0]), int(img.size[1])
-            max_pixels = (
-                min(_MAX_SEARCH_AVIF_PIXELS, Image.MAX_IMAGE_PIXELS)
-                if Image.MAX_IMAGE_PIXELS
-                else _MAX_SEARCH_AVIF_PIXELS
-            )
-            if not (1 <= w <= _MAX_SEARCH_AVIF_SIDE and 1 <= h <= _MAX_SEARCH_AVIF_SIDE and w * h <= max_pixels):
-                logger.warning("Rejected oversized AVIF for imsearch: %dx%d (limit=%d px)", w, h, max_pixels)
-                raise ValueError(_AVIF_TRANSCODE_ERROR_DETAIL)
+            _check_search_image_bounds(img, _AVIF_TRANSCODE_ERROR_DETAIL)
             if getattr(img, "is_animated", False):
                 img.seek(0)
             try:
@@ -53,7 +71,13 @@ def _transcode_avif_for_imsearch(image_bytes: bytes) -> bytes:
                     img = transposed
             except (KeyError, AttributeError, IndexError, OSError, ValueError, TypeError, struct.error) as exc:
                 logger.debug("Ignoring corrupt EXIF during AVIF imsearch transcode: %s", exc)
-            if img.mode != "RGB":
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                white_bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                white_bg.paste(rgba, mask=rgba.getchannel("A"))
+                rgba.close()
+                img = white_bg
+            elif img.mode != "RGB":
                 img = img.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=92)
@@ -137,10 +161,31 @@ def check_imsearch_status(base_url: str = IMSEARCH_URL, use_cache: bool = True) 
         return {"available": False}
 
 
+def _validate_search_image_dimensions(image_bytes: bytes) -> None:
+    """Validate non-AVIF search image dimensions from header without full pixel decode."""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            _check_search_image_bounds(img, _SEARCH_IMAGE_ERROR_DETAIL)
+    except (
+        Image.DecompressionBombError,
+        OSError,
+        SyntaxError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        struct.error,
+    ) as exc:
+        if not (isinstance(exc, ValueError) and str(exc) == _SEARCH_IMAGE_ERROR_DETAIL):
+            logger.warning("Failed to inspect search image header: %s", exc)
+        raise ValueError(_SEARCH_IMAGE_ERROR_DETAIL) from exc
+
+
 def search_imsearch(image_bytes: bytes, base_url: str = IMSEARCH_URL) -> list[ImageSearchItem]:
     """Send image query to imsearch server and parse results."""
     if is_avif_bytes(image_bytes):
         image_bytes = _transcode_avif_for_imsearch(image_bytes)
+    else:
+        _validate_search_image_dimensions(image_bytes)
     try:
         boundary = f"----PaperRoomBoundary{uuid.uuid4().hex}"
         header = (

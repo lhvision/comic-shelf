@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { pageFileUrl } from '@/api/client'
+import { pageFileUrl, resolvePageCacheVersion } from '@/api/client'
 import { useLastRead } from '@/composables/useLastRead'
 import { useChapterNavigation } from '@/composables/useChapterNavigation'
 import { useIdlePrefetch } from '@/composables/useIdlePrefetch'
@@ -15,7 +15,6 @@ import { useComicDetailActions } from '@/composables/useComicDetailActions'
 import CoverCarousel from '@/components/CoverCarousel.vue'
 import AppButton from '@/components/AppButton.vue'
 import { calculateProgressPercent } from '@/utils/progress'
-
 import DetailActionBar from '@/components/detail/DetailActionBar.vue'
 import ChapterIndex from '@/components/detail/ChapterIndex.vue'
 import MetadataPanel from '@/components/MetadataPanel.vue'
@@ -58,14 +57,12 @@ const { detail, loading, load } = useComicDetail({
     if (pageCount > 0) {
       const targetPage = lastReadPage.value || 1
       const targetRecord = data.meta.pages?.find((p) => p.index === targetPage)
-      const cacheVersion =
-        data.meta.custom_pages && data.meta.updated_at ? data.meta.updated_at : undefined
       const preloadImg = new Image()
       preloadImg.decoding = 'async'
       preloadImg.fetchPriority = 'low'
       preloadImg.src = pageFileUrl(source.value, sourceId.value, targetPage, {
         ext: targetRecord?.ext,
-        v: cacheVersion,
+        v: resolvePageCacheVersion(data.meta),
       })
     }
   },
@@ -222,6 +219,7 @@ onMounted(async () => {
         :running-chapter-id="runningChapterId"
         :initial-visible-chapter="lastReadChapter?.index"
         :can-write="canWrite && isOnline && !store.isOffline"
+        :cache-version="resolvePageCacheVersion(detail.meta)"
         @cache-chapter="handleCacheChapter"
         @add-chapter="
           () => {
@@ -240,6 +238,7 @@ onMounted(async () => {
         :page-step="pageStep"
         :showing-range="showingRange"
         :can-collapse="canCollapse"
+        :cache-version="resolvePageCacheVersion(detail.meta)"
         @page-cached="onPageCached"
         @load-more="loadMore"
         @load-all="loadAll"

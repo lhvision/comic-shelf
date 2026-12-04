@@ -14,6 +14,7 @@ from ..events import broadcast_event
 from ..jobs import cancel_job, start_job
 from ..models import CacheProgress, ChapterUpdateRequest, ComicDetail, UpdateGroupsRequest
 from ..providers import get_provider
+from ..storage.utils import _next_monotonic_timestamp
 from .common import (
     _client_accepts_webp,
     _detail_for_reader,
@@ -199,6 +200,16 @@ def update_comic_groups(
     }
     removed_cids = existing_cids - new_cids
 
+    old_pages = list(existing.meta.pages or [])
+    old_pos = {(p.chapter, p.file): p.index for p in old_pages if p.chapter}
+    indices_shifted = bool(removed_cids) or any(
+        old_pos.get((p.chapter, p.file)) not in (None, p.index) for p in (fetched.meta.pages or [])
+    )
+    if indices_shifted:
+        prev_rev = str((existing.meta.raw or {}).get("groups_revision") or existing.meta.updated_at or "")
+        fetched.meta.raw = dict(fetched.meta.raw or {})
+        fetched.meta.raw["groups_revision"] = _next_monotonic_timestamp(prev_rev)
+
     # 2. Transactionally save updated metadata and remote page index first
     meta = store.save_fetched(fetched, refresh=True, reset_custom_pages=True)
 
@@ -212,11 +223,18 @@ def update_comic_groups(
         if thumb_dir.exists():
             shutil.rmtree(thumb_dir, ignore_errors=True)
 
+    store._reindex_chapter_thumbs(
+        source,
+        source_id,
+        old_pages,
+        meta.pages,
+        skipped_chapters=removed_cids,
+    )
+
     for ch in existing.meta.chapters or []:
         if ch.id in removed_cids:
             try:
-                chap_cover = store.chapter_cover_path(existing.meta, ch)
-                chap_cover.unlink(missing_ok=True)
+                store._unlink_chapter_cover_variants(existing.meta, ch)
             except Exception:
                 pass
 

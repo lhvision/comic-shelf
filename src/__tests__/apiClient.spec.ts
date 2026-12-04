@@ -4,7 +4,15 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { api, buildQueryString, coverFileUrl, chapterCoverUrl, pageFileUrl } from '@/api/client'
+import {
+  api,
+  buildQueryString,
+  coverFileUrl,
+  chapterCoverUrl,
+  pageFileUrl,
+  pageThumbUrl,
+  resolvePageCacheVersion,
+} from '@/api/client'
 
 function mockJsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -253,6 +261,39 @@ describe('api client query assembly', () => {
     expect(chapterCoverUrl('jm', '12345', 'c1', 720)).toBe(
       '/api/library/jm/12345/chapters/c1/cover.webp?w=720',
     )
+    expect(chapterCoverUrl('jm', '12345', 'c1', 360, '2026-12-04 16:00:00')).toBe(
+      '/api/library/jm/12345/chapters/c1/cover.webp?w=360&v=2026-12-04+16%3A00%3A00',
+    )
+
+    expect(pageThumbUrl('jm', '12345', 3)).toBe('/api/library/jm/12345/pages/3/thumbnail.webp')
+    expect(pageThumbUrl('jm', '12345', 3, '2026-12-04')).toBe(
+      '/api/library/jm/12345/pages/3/thumbnail.webp?v=2026-12-04',
+    )
+  })
+
+  it('resolves page cache version from custom_pages updated_at or raw.groups_revision', () => {
+    expect(resolvePageCacheVersion(undefined)).toBeUndefined()
+    expect(
+      resolvePageCacheVersion({
+        custom_pages: false,
+        updated_at: '2026-12-04 12:00:00',
+        raw: {},
+      }),
+    ).toBeUndefined()
+    expect(
+      resolvePageCacheVersion({
+        custom_pages: true,
+        updated_at: '2026-12-04 12:00:01',
+        raw: {},
+      }),
+    ).toBe('2026-12-04 12:00:01')
+    expect(
+      resolvePageCacheVersion({
+        custom_pages: false,
+        updated_at: '2026-12-04 12:00:00',
+        raw: { groups_revision: '2026-12-04 12:05:00' },
+      }),
+    ).toBe('2026-12-04 12:05:00')
   })
 
   it('normalizes ext leading dots, falls back to /file, and appends cache version in pageFileUrl', () => {

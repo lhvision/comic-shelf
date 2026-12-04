@@ -1,4 +1,5 @@
 import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
+import { resolvePageCacheVersion } from '@/api/client'
 import { clamp } from '@/utils/math'
 import type { ComicDetail, Chapter, PageRecord } from '@/types'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
@@ -50,11 +51,10 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
     return map
   })
 
-  /** 自定义重装页后的缓存穿透版本（仅 custom_pages 且含 updated_at 时附带 ?v=） */
-  const pageCacheVersion = computed<string | undefined>(() => {
-    const meta = detail.value?.meta
-    return meta?.custom_pages && meta.updated_at ? meta.updated_at : undefined
-  })
+  /** 画页重装或分组变更后的缓存穿透版本（附带至 ?v= 穿透 immutable 强缓存） */
+  const pageCacheVersion = computed<string | undefined>(() =>
+    resolvePageCacheVersion(detail.value?.meta),
+  )
 
   const total = computed(() => scopedPages.value.length)
 

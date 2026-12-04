@@ -288,6 +288,7 @@ class ComicStoreMediaMixin:
             if not isinstance(pages_data, list):
                 return
             changed = False
+            cached_flipped = False
             for item in pages_data:
                 if not isinstance(item, dict):
                     continue
@@ -296,6 +297,8 @@ class ComicStoreMediaMixin:
                 key = (item.get("index"), item.get("file"), item.get("chapter") or "")
                 dims = dims_by_key.get(key)
                 if dims is not None:
+                    if not item.get("cached"):
+                        cached_flipped = True
                     item["cached"] = True
                     item["w"], item["h"] = dims
                     changed = True
@@ -307,6 +310,14 @@ class ComicStoreMediaMixin:
                 logger.warning("Could not persist page dimensions for %s/%s: %s", source, source_id, exc)
                 return
             self._invalidate_cache(source, source_id)
+            if cached_flipped:
+                try:
+                    from ..db import update_comic_cached_pages
+
+                    cached_count = sum(1 for it in pages_data if isinstance(it, dict) and it.get("cached"))
+                    update_comic_cached_pages(source, source_id, cached_count)
+                except Exception:
+                    pass
 
     def reconcile_cached_pages(self: Any, meta: ComicMeta) -> int:
         """Self-heal page.cached and backfill missing (w, h) against disk files in at most one album.json write."""

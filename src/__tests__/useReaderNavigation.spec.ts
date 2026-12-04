@@ -1353,4 +1353,58 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       globalThis.Image = OriginalImage
     }
   })
+
+  it('keeps forward predecode pages at MRU end so constrained pool evicts backward pages first', () => {
+    const OriginalImage = globalThis.Image
+    const OriginalDpr = window.devicePixelRatio
+    const byInitialPage = new Map<number, { src: string }>()
+
+    class LruMockImage {
+      decoding = ''
+      fetchPriority = ''
+      complete = false
+      naturalWidth = 0
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      set src(val: string) {
+        this._src = val
+        const m = val.match(/\/pages\/(\d+)\//)
+        if (m) byInitialPage.set(Number(m[1]), this)
+      }
+      get src() {
+        return this._src
+      }
+    }
+
+    globalThis.Image = LruMockImage as unknown as typeof Image
+    Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true })
+
+    try {
+      // Constrained pool limit = 4 (DPR >= 2.5): 3 spreads of 2 pages + 1 tail page [7]
+      const pageGroups = computed(() => [[1, 2], [3, 4], [5, 6], [7]])
+      const nav = createNavigation({
+        pageGroups,
+        lastGroupIndex: computed(() => 3),
+        groupIndexForPage: (p: number) => Math.floor((p - 1) / 2),
+      })
+
+      // At group 1 ([3, 4]): candidates are forward [5, 6] then backward [1, 2] -> fills 4 slots
+      void nav.preloadAround(3)
+      vi.advanceTimersByTime(200)
+      expect([1, 2, 5, 6].every((p) => byInitialPage.get(p)?.src !== '')).toBe(true)
+
+      // Advance to group 2 ([5, 6]): 3 new pages ([7, 3, 4]) enter the 4-slot pool ->
+      // backward pages 1 & 2 MUST be evicted first while forward page 5 survives at MRU end
+      void nav.preloadAround(5)
+      vi.advanceTimersByTime(200)
+      expect(byInitialPage.get(1)?.src).toBe('')
+      expect(byInitialPage.get(2)?.src).toBe('')
+      expect(byInitialPage.get(5)?.src).not.toBe('')
+      expect(byInitialPage.get(7)?.src).not.toBe('')
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: OriginalDpr, configurable: true })
+      globalThis.Image = OriginalImage
+    }
+  })
 })

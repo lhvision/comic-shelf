@@ -40,6 +40,7 @@ from ..imsearch import (
     check_imsearch_status,
     is_valid_search_image,
     search_imsearch,
+    try_acquire_image_search_slot,
 )
 from ..providers import provider_list
 from .common import store
@@ -388,20 +389,29 @@ def _tool_search_by_image(arguments: dict[str, Any]) -> dict[str, Any]:
     raw_b64 = str(arguments.get("image_base64", ""))
     if not raw_b64:
         raise ValueError("image_base64 不能为空")
+    max_b64_chars = (MAX_SEARCH_IMAGE_SIZE * 4) // 3 + 4096
+    if len(raw_b64) > max_b64_chars:
+        raise ValueError("图片体积超过 15MB 限制")
     if "," in raw_b64:
         raw_b64 = raw_b64.split(",", 1)[1]
     try:
         img_bytes = base64.b64decode(raw_b64)
-    except Exception as e:
-        raise ValueError(f"Base64 解码失败: {e}")
+    except Exception as exc:
+        raise ValueError("Base64 解码失败") from exc
 
     if len(img_bytes) > MAX_SEARCH_IMAGE_SIZE:
         raise ValueError(f"图片体积超过 15MB 限制（当前 {len(img_bytes)} 字节）")
     if not is_valid_search_image(img_bytes):
         raise ValueError("不支持的图片格式，请提供 JPG、PNG、WebP、AVIF、GIF 或 BMP 图片")
 
-    limit = int(arguments.get("limit", 5))
-    raw_results = search_imsearch(img_bytes)
+    limit = max(1, min(int(arguments.get("limit", 5)), 50))
+    with try_acquire_image_search_slot() as acquired:
+        if not acquired:
+            return {
+                "content": [{"type": "text", "text": "以图搜图服务繁忙，请稍后重试"}],
+                "isError": True,
+            }
+        raw_results = search_imsearch(img_bytes)
 
     hits = []
     for item in raw_results[:limit]:
@@ -904,10 +914,16 @@ async def execute_tool(name: str | None, arguments: dict[str, Any]) -> dict[str,
         # 工具里全是同步阻塞调用（识图 urllib 超时 10 秒、SQLite、numpy），服务又只有一个 worker：
         # 留在事件循环上跑，一次慢调用就卡住全站请求与所有 SSE。与 REST 识图端点一样丢进线程池
         return await asyncio.to_thread(handler, arguments)
-    except Exception as exc:
+    except ValueError as exc:
         logger.warning("MCP tool execution error for '%s': %s", name, exc)
         return {
             "content": [{"type": "text", "text": f"工具执行异常: {exc}"}],
+            "isError": True,
+        }
+    except Exception:
+        logger.exception("Unexpected MCP tool execution error for '%s'", name)
+        return {
+            "content": [{"type": "text", "text": "工具执行异常: 内部处理失败，请稍后重试"}],
             "isError": True,
         }
 
@@ -1268,6 +1284,33 @@ async def mcp_sse_endpoint(request: Request) -> StreamingResponse:
     )
 
 
+_MAX_MCP_BODY_BYTES = (MAX_SEARCH_IMAGE_SIZE * 4) // 3 + 64 * 1024
+
+
+class _McpBodyTooLargeError(Exception):
+    pass
+
+
+async def _read_bounded_mcp_json(request: Request, max_bytes: int | None = None) -> Any:
+    """Read and parse MCP JSON-RPC body with a hard byte ceiling before buffering into RAM."""
+    ceiling = _MAX_MCP_BODY_BYTES if max_bytes is None else max_bytes
+    raw_cl = request.headers.get("content-length", "")
+    if raw_cl:
+        try:
+            if int(raw_cl) > ceiling:
+                raise _McpBodyTooLargeError
+        except ValueError:
+            pass
+    if not isinstance(request, Request):
+        return await request.json()
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > ceiling:
+            raise _McpBodyTooLargeError
+    return json.loads(bytes(buf))
+
+
 @router.post("/api/mcp/messages")
 @router.post("/mcp/messages")
 async def mcp_messages_endpoint(
@@ -1289,7 +1332,9 @@ async def mcp_messages_endpoint(
         raise HTTPException(status_code=404, detail="MCP session not found or expired")
 
     try:
-        payload = await request.json()
+        payload = await _read_bounded_mcp_json(request)
+    except _McpBodyTooLargeError:
+        raise HTTPException(status_code=413, detail="MCP 请求体超过体积上限")
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON-RPC payload")
 
@@ -1309,7 +1354,12 @@ async def mcp_direct_rpc_endpoint(request: Request) -> JSONResponse:
     """Direct HTTP JSON-RPC 2.0 endpoint for stateless or simple MCP tool callers."""
     _require_mcp_auth(request)
     try:
-        payload = await request.json()
+        payload = await _read_bounded_mcp_json(request)
+    except _McpBodyTooLargeError:
+        return JSONResponse(
+            status_code=413,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request payload too large"}},
+        )
     except Exception:
         return JSONResponse(
             status_code=400,

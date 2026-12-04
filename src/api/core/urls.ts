@@ -8,7 +8,23 @@
  * 3. 【章节封面定位】：为多章节画集提供基于章节 ID 的动态池化封面端点 URL。
  */
 
+import type { ComicMeta } from '@/types'
 import { BASE, buildQueryString } from './http'
+
+/**
+ * 解析画页、缩略图与章节封面的缓存穿透版本标识（用于穿透 `immutable` 强缓存）。
+ * - 当作品发生手动重装页、追加页或删章（`custom_pages === true`）时返回 `updated_at`；
+ * - 当多分组漫画切换分组导致画页平移或删减时返回 `raw.groups_revision`；
+ * - 常规未篡改作品返回 `undefined`，保持无参数纯净 URL 享满 1 年强缓存。
+ */
+export const resolvePageCacheVersion = (
+  meta?: Pick<ComicMeta, 'custom_pages' | 'updated_at' | 'raw'> | null,
+): string | undefined => {
+  if (!meta) return undefined
+  if (meta.custom_pages && meta.updated_at) return meta.updated_at
+  const groupsRev = meta.raw?.groups_revision
+  return typeof groupsRev === 'string' && groupsRev ? groupsRev : undefined
+}
 
 /**
  * 单页高清原图 URL 可选构造参数
@@ -57,10 +73,19 @@ export const pageFileUrl = (
  * @param source 图源平台标识（如 'jm' | 'picacg' | 'local' | 'copymanga'）
  * @param sourceId 图源作品唯一 ID
  * @param index 全局画页序号（1-indexed）
+ * @param v 可选缓存穿透版本标识（如重装页或分组调整后的时间戳）
  * @returns 缩略图访问路径（如 `/api/library/jm/12345/pages/1/thumbnail.webp`）
  */
-export const pageThumbUrl = (source: string, sourceId: string, index: number): string =>
-  `${BASE}/library/${source}/${sourceId}/pages/${index}/thumbnail.webp`
+export const pageThumbUrl = (
+  source: string,
+  sourceId: string,
+  index: number,
+  v?: string | number | null,
+): string => {
+  const base = `${BASE}/library/${source}/${sourceId}/pages/${index}/thumbnail.webp`
+  const qs = buildQueryString({ v })
+  return qs ? `${base}?${qs}` : base
+}
 
 /**
  * 获取指定作品封面的 WebP URL（支持指定缩放宽度）
@@ -96,9 +121,10 @@ export const chapterCoverUrl = (
   sourceId: string,
   chapterId: string,
   width?: number,
+  v?: string | number | null,
 ): string => {
   const base = `${BASE}/library/${source}/${sourceId}/chapters/${chapterId}/cover.webp`
-  const qs = buildQueryString({ w: width })
+  const qs = buildQueryString({ w: width, v })
   return qs ? `${base}?${qs}` : base
 }
 

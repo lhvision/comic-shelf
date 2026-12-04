@@ -372,6 +372,55 @@ def test_mcp_tool_execution():
                 assert match_data["total_matched"] == 1
                 assert match_data["hits"][0]["source_id"] == "mcp_test_comic"
                 assert match_data["hits"][0]["title"] == "MCP 测试漫画特刊"
+
+                # Negative limit is clamped to >= 1 instead of Python negative-slice raw_results[:-1]
+                res_neg_limit = asyncio.run(
+                    execute_tool(
+                        "search_by_image",
+                        {"image_base64": base64.b64encode(b"\xff\xd8\xff\xe0fake").decode(), "limit": -1},
+                    )
+                )
+                assert not res_neg_limit["isError"]
+                assert json.loads(res_neg_limit["content"][0]["text"])["total_matched"] == 1
+
+                # Unexpected internal RuntimeError is sanitized without leaking internal trace text
+                mock_im_search.side_effect = RuntimeError("internal-secret-db-path:/var/secret")
+                res_internal_err = asyncio.run(
+                    execute_tool(
+                        "search_by_image",
+                        {"image_base64": base64.b64encode(b"\xff\xd8\xff\xe0fake").decode()},
+                    )
+                )
+                assert res_internal_err["isError"]
+                assert "internal-secret-db-path" not in res_internal_err["content"][0]["text"]
+
+            # 5d. Oversized Base64 string rejected BEFORE base64.b64decode runs
+            from app.imsearch import MAX_SEARCH_IMAGE_SIZE, try_acquire_image_search_slot
+
+            oversized_chars = (MAX_SEARCH_IMAGE_SIZE * 4) // 3 + 5000
+            with patch("app.routers.mcp.base64.b64decode") as spy_b64:
+                res_huge = asyncio.run(execute_tool("search_by_image", {"image_base64": "A" * oversized_chars}))
+                assert res_huge["isError"]
+                assert "图片体积超过" in res_huge["content"][0]["text"]
+                assert spy_b64.call_count == 0
+
+            # 5e. Busy concurrency gate returns friendly busy error without invoking search_imsearch
+            import threading
+
+            with (
+                patch("app.imsearch._IMAGE_SEARCH_SLOTS", threading.BoundedSemaphore(2)),
+                patch("app.routers.mcp.search_imsearch") as spy_imsearch,
+            ):
+                with try_acquire_image_search_slot(), try_acquire_image_search_slot():
+                    res_busy = asyncio.run(
+                        execute_tool(
+                            "search_by_image",
+                            {"image_base64": base64.b64encode(b"\xff\xd8\xff\xe0fake").decode()},
+                        )
+                    )
+                    assert res_busy["isError"]
+                    assert "繁忙" in res_busy["content"][0]["text"]
+                    assert spy_imsearch.call_count == 0
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -482,6 +531,43 @@ def test_http_direct_rpc_and_sandbox_middleware():
         rpc_json = json.loads(rpc_resp.body.decode("utf-8"))
         assert rpc_json["id"] == 42
         assert "result" in rpc_json
+
+        # 1b2. Oversized HTTP body (via Content-Length or chunked stream) returns 413 before json.loads
+        from starlette.requests import Request as StarletteRequest
+
+        req_huge_cl = make_mock_request(
+            path="/api/mcp/rpc",
+            method="POST",
+            headers={
+                "Authorization": "Bearer super-secret-curator-key",
+                "Content-Length": str(50 * 1024 * 1024),
+            },
+        )
+        resp_huge_cl = asyncio.run(mcp_direct_rpc_endpoint(req_huge_cl))
+        assert resp_huge_cl.status_code == 413
+
+        chunks_read = 0
+
+        async def _chunked_bomb_receive():
+            nonlocal chunks_read
+            chunks_read += 1
+            return {"type": "http.request", "body": b"x" * 1024, "more_body": True}
+
+        chunked_req = StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/mcp/rpc",
+                "headers": [(b"authorization", b"Bearer super-secret-curator-key")],
+                "query_string": b"",
+                "client": ("127.0.0.1", 12345),
+            },
+            receive=_chunked_bomb_receive,
+        )
+        with patch("app.routers.mcp._MAX_MCP_BODY_BYTES", 2048):
+            resp_chunked = asyncio.run(mcp_direct_rpc_endpoint(chunked_req))
+            assert resp_chunked.status_code == 413
+            assert chunks_read == 3  # stops immediately after exceeding 2048 bytes!
 
         # 1c. Direct JSON-RPC endpoint with X-Machine-Token -> 401：机器密钥只给 OCR 流水线用
         from fastapi import HTTPException

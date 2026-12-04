@@ -889,12 +889,16 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     }
   }
 
-  function enqueuePredecode(targetPage: number) {
+  function resolvePredecodeUrl(targetPage: number): string {
     const rec = pageRecords?.value.get(targetPage)
-    const url = pageFileUrl(source.value, sourceId.value, targetPage, {
+    return pageFileUrl(source.value, sourceId.value, targetPage, {
       ext: rec?.ext,
       v: pageCacheVersion?.value,
     })
+  }
+
+  function enqueuePredecode(targetPage: number) {
+    const url = resolvePredecodeUrl(targetPage)
     const existing = predecodePool.get(url)
     if (existing) {
       // 命中 LRU：刷新至末尾
@@ -969,9 +973,18 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       prioritizedPages.push(...(pageGroups.value[groupIndex - 1] ?? []))
     }
 
-    const limit = getPredecodePoolLimit()
-    for (const targetPage of prioritizedPages.slice(0, limit)) {
+    const candidates = [...new Set(prioritizedPages)].slice(0, getPredecodePoolLimit())
+    for (const targetPage of candidates) {
       enqueuePredecode(targetPage)
+    }
+    // 按优先级逆序刷新 LRU 位序：前向画页既最先抢占 decodeQueue 槽位，又处于 Map 末尾最后被淘汰
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      const url = resolvePredecodeUrl(candidates[i]!)
+      const img = predecodePool.get(url)
+      if (img) {
+        predecodePool.delete(url)
+        predecodePool.set(url, img)
+      }
     }
   }, ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS)
 

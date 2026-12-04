@@ -210,7 +210,7 @@ watch(isOnline, (online, wasOnline) => {
   <div
     class="comic-page-image"
     :data-state="loading ? 'loading' : failed ? 'error' : 'ready'"
-    :style="resolvedRatio ? { aspectRatio: resolvedRatio } : undefined"
+    :style="resolvedRatio ? { '--page-ratio': resolvedRatio } : undefined"
   >
     <div
       class="comic-page-img-frame"
@@ -285,7 +285,7 @@ watch(isOnline, (online, wasOnline) => {
 .comic-page-image[data-state='error'] {
   width: 100%;
   min-height: clamp(16rem, 55dvh, 48rem);
-  aspect-ratio: var(--quiescent-ratio, 0.72);
+  aspect-ratio: var(--page-ratio, var(--quiescent-ratio, 0.72));
 }
 
 .comic-page-img {

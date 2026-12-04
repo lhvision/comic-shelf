@@ -318,4 +318,90 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
       false,
     )
   })
+
+  it('appends pageCacheVersion to thumbnail URLs and converges in O(log N) via binarySearchNearestIndex (LTR & RTL)', async () => {
+    const groups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+
+    // 1) LTR with mocked DOM geometry + pageCacheVersion
+    const ltrWrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: groups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 60,
+        pagesPerView: 1,
+        rtlHorizontal: false,
+        pageCacheVersion: '2026-12-04 16:30:00',
+      },
+    })
+
+    const firstThumb = ltrWrapper.find('.filmstrip-group[data-group-index="0"] img.tile-thumb')
+    expect(firstThumb.attributes('src')).toContain('v=2026-12-04+16%3A30%3A00')
+
+    const ltrRail = ltrWrapper.find('.filmstrip-rail')
+    const ltrRailEl = ltrRail.element as HTMLElement
+    Object.defineProperty(ltrRailEl, 'getBoundingClientRect', {
+      value: () => ({ left: 0, right: 400, width: 400, top: 0, bottom: 80, height: 80 }),
+      configurable: true,
+    })
+    let ltrRectCalls = 0
+    Array.from(ltrRailEl.children).forEach((child, idx) => {
+      // Viewport center is 200; place child 42 across [180, 240]
+      const left = (idx - 42) * 60 + 180
+      Object.defineProperty(child, 'getBoundingClientRect', {
+        value: () => {
+          ltrRectCalls += 1
+          return { left, right: left + 60, width: 60, top: 0, bottom: 80, height: 80 }
+        },
+        configurable: true,
+      })
+    })
+
+    await ltrRail.trigger('scrollend')
+    expect(ltrRectCalls).toBeLessThanOrEqual(8)
+    expect(ltrWrapper.find('.filmstrip-group[data-group-index="42"] img.tile-thumb').exists()).toBe(
+      true,
+    )
+
+    // 2) RTL with descending child coordinates (idx 0 rightmost, idx 59 leftmost)
+    const rtlWrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: groups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 60,
+        pagesPerView: 1,
+        rtlHorizontal: true,
+      },
+    })
+    const rtlRail = rtlWrapper.find('.filmstrip-rail')
+    const rtlRailEl = rtlRail.element as HTMLElement
+    Object.defineProperty(rtlRailEl, 'getBoundingClientRect', {
+      value: () => ({ left: 0, right: 400, width: 400, top: 0, bottom: 80, height: 80 }),
+      configurable: true,
+    })
+    let rtlRectCalls = 0
+    Array.from(rtlRailEl.children).forEach((child, idx) => {
+      // RTL: as idx increases, x decreases! Place child 38 across [170, 230] (covering center 200)
+      const left = (38 - idx) * 60 + 170
+      Object.defineProperty(child, 'getBoundingClientRect', {
+        value: () => {
+          rtlRectCalls += 1
+          return { left, right: left + 60, width: 60, top: 0, bottom: 80, height: 80 }
+        },
+        configurable: true,
+      })
+    })
+
+    await rtlRail.trigger('scrollend')
+    expect(rtlRectCalls).toBeLessThanOrEqual(8)
+    expect(rtlWrapper.find('.filmstrip-group[data-group-index="38"] img.tile-thumb').exists()).toBe(
+      true,
+    )
+  })
 })

@@ -33,11 +33,14 @@ const props = withDefaults(
     toLocalPage?: (p: number) => number
     /** 所属分屏组提示文案（如 "第 2 屏 [3-4]"） */
     groupTip?: string
+    /** 缓存穿透版本标识（重装页或分组调整后附带至缩略图 URL） */
+    cacheVersion?: string
   }>(),
   {
     ratio: null,
     toLocalPage: undefined,
     groupTip: undefined,
+    cacheVersion: undefined,
   },
 )
 
@@ -52,7 +55,7 @@ const loadedRatio = ref<string | null>(null)
 
 const thumbUrl = computed(() => {
   if (!props.source || !props.sourceId || props.page <= 0) return ''
-  return pageThumbUrl(props.source, props.sourceId, props.page)
+  return pageThumbUrl(props.source, props.sourceId, props.page, props.cacheVersion)
 })
 
 const effectiveRatio = computed(() => loadedRatio.value || props.ratio || '3 / 4')
@@ -75,7 +78,7 @@ function checkImageComplete() {
 }
 
 watch(
-  () => [props.page, props.show],
+  () => [props.page, props.show, props.cacheVersion],
   () => {
     imgLoaded.value = false
     imgFailed.value = false

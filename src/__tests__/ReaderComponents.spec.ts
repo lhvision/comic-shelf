@@ -289,11 +289,12 @@ describe('ReaderViewport', () => {
     expect(wrapper.find('#page-1 .page-frame').attributes('data-zoomed')).toBe('true')
 
     const zoomSpreadRule = readerViewportSource.match(
-      /\.reader-scroll\.is-zoom-locked\s+\.reader-spread\s*\{([^}]*)\}/,
+      /\.reader-scroll\.is-zoom-locked\s+\.reader-spread:has\(\.page-frame\[data-zoomed='true'\]\)\s*\{([^}]*)\}/,
     )
     expect(zoomSpreadRule).not.toBeNull()
     expect(zoomSpreadRule?.[1]).toContain('content-visibility: visible !important;')
     expect(zoomSpreadRule?.[1]).toContain('contain: none !important;')
+    expect(zoomSpreadRule?.[1]).toContain('overflow: visible !important;')
   })
 })
 

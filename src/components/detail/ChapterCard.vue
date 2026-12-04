@@ -24,8 +24,10 @@ const props = withDefaults(
     running?: boolean
     /** 是否全书有任何缓存任务在进行（控制下载按钮禁用状态） */
     busy?: boolean
+    /** 缓存穿透版本标识（重装页或分组调整后附带至章节封面 URL） */
+    cacheVersion?: string
   }>(),
-  { cachedPages: 0, running: false, busy: false },
+  { cachedPages: 0, running: false, busy: false, cacheVersion: undefined },
 )
 
 const emit = defineEmits<{
@@ -33,7 +35,9 @@ const emit = defineEmits<{
 }>()
 
 const coverFailed = ref(false)
-const coverUrl = computed(() => chapterCoverUrl(props.source, props.sourceId, props.chapter.id))
+const coverUrl = computed(() =>
+  chapterCoverUrl(props.source, props.sourceId, props.chapter.id, undefined, props.cacheVersion),
+)
 
 watch(
   () => props.chapter.id,

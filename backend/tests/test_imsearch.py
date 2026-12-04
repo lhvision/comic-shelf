@@ -67,7 +67,9 @@ def test_search_imsearch():
         ).encode("utf-8")
         mock_open.return_value.__enter__.return_value = mock_resp
 
-        results = search_imsearch(b"fake-image-bytes", base_url="http://localhost:8765")
+        jpg_buf = io.BytesIO()
+        Image.new("RGB", (16, 16), color=(64, 128, 192)).save(jpg_buf, format="JPEG")
+        results = search_imsearch(jpg_buf.getvalue(), base_url="http://localhost:8765")
         assert len(results) == 2
         assert results[0].source == "jm"
         assert results[0].source_id == "1242163"
@@ -241,6 +243,22 @@ def test_search_imsearch_avif_transcoding_and_error_handling():
         except ValueError as exc:
             assert "AVIF" in str(exc)
 
+    # (d) Transparent RGBA AVIF composites onto white paper (255, 255, 255) instead of black (0, 0, 0)
+    transparent_buf = io.BytesIO()
+    Image.new("RGBA", (32, 32), color=(0, 0, 0, 0)).save(transparent_buf, format="AVIF")
+    with patch("app.imsearch._opener.open") as mock_open:
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = json.dumps({"time": 4, "result": []}).encode("utf-8")
+        mock_open.return_value.__enter__.return_value = mock_resp
+
+        search_imsearch(transparent_buf.getvalue(), base_url="http://localhost:8765")
+        req_sent = mock_open.call_args.args[0]
+        sent_jpeg = req_sent.data.partition(b"\r\n\r\n")[2].rsplit(b"\r\n----PaperRoomBoundary", 1)[0]
+        with Image.open(io.BytesIO(sent_jpeg)) as composited:
+            r, g, b = composited.getpixel((16, 16))
+            assert r > 250 and g > 250 and b > 250
+
 
 def test_is_valid_search_image_avif():
     assert is_valid_search_image(b"\x00\x00\x00\x10ftypavif\x00\x00\x00\x00")
@@ -346,12 +364,31 @@ def test_avif_security_limits_exif_and_sanitized_errors():
                 assert res == []
                 assert mock_open.call_count == 1
 
+        # (e) Non-AVIF PNG decompression bomb (>16 MP or >8192 px side, tiny compressed size) is blocked before hitting sidecar
+        reset_image_search_limits()
+        png_bomb_buf = io.BytesIO()
+        Image.new("L", (9000, 2000), color=255).save(png_bomb_buf, format="PNG")
+        png_bomb_bytes = png_bomb_buf.getvalue()
+        assert len(png_bomb_bytes) < 64 * 1024  # tiny compressed bomb (<64 KB)
+        mock_upload_bomb = MagicMock()
+        mock_upload_bomb.read = AsyncMock(return_value=png_bomb_bytes)
+        mock_upload_bomb.close = AsyncMock()
+        with patch("app.imsearch._opener.open") as mock_open:
+            try:
+                asyncio.run(image_search(mock_req, mock_upload_bomb))
+                assert False, "Should reject >8192px / >16MP PNG decompression bomb with HTTP 400"
+            except HTTPException as exc:
+                assert exc.status_code == 400
+            assert mock_open.call_count == 0
+            assert mock_upload_bomb.close.call_count == 1
+
 
 def test_image_search_concurrency_and_rate_limits():
     import threading
 
     from fastapi import HTTPException
 
+    from app.imsearch import try_acquire_image_search_slot
     from app.routers import search
 
     search.reset_image_search_limits()
@@ -368,12 +405,13 @@ def test_image_search_concurrency_and_rate_limits():
         return up
 
     with (
-        patch.object(search, "_IMAGE_SEARCH_SLOTS", threading.BoundedSemaphore(2)),
+        patch("app.imsearch._IMAGE_SEARCH_SLOTS", threading.BoundedSemaphore(2)),
         patch("app.routers.search.check_imsearch_status", return_value={"available": True}),
         patch("app.routers.search.search_imsearch", return_value=[]) as mock_search,
     ):
-        # (a) Concurrency gate: holding both slots forces immediate HTTP 429 with Retry-After
-        with search._image_search_slot(mock_req), search._image_search_slot(mock_req):
+        # (a) Shared concurrency gate: holding 1 REST slot + 1 MCP/imsearch slot forces immediate HTTP 429
+        with search._image_search_slot(mock_req), try_acquire_image_search_slot() as mcp_slot:
+            assert mcp_slot is True
             busy_upload = _make_jpg_upload()
             try:
                 asyncio.run(search.image_search(mock_req, busy_upload))

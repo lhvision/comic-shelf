@@ -35,6 +35,7 @@ from .media import read_image_size
 from .utils import (
     _SAFE,
     CURRENT_DECODE_VERSION,
+    _next_monotonic_timestamp,
     _write_json_atomic,
 )
 
@@ -128,6 +129,64 @@ class ComicStoreBase:
         if width and 0 < width <= COVER_THUMB_WIDTH:
             return self.chapter_covers_dir(meta.source, meta.source_id) / f"{self._safe(chapter.id)}_{width}{suffix}"
         return self.chapter_covers_dir(meta.source, meta.source_id) / f"{self._safe(chapter.id)}{suffix}"
+
+    def _unlink_chapter_cover_variants(self, meta: ComicMeta, chapter: Chapter) -> None:
+        for ext in ("jpg", "webp"):
+            for width in (None, COVER_THUMB_WIDTH):
+                self.chapter_cover_path(meta, chapter, width, ext=ext).unlink(missing_ok=True)
+
+    def _reindex_chapter_thumbs(
+        self,
+        source: str,
+        source_id: str,
+        old_pages: list[PageRecord],
+        new_pages: list[PageRecord],
+        skipped_chapters: set[str] | None = None,
+    ) -> None:
+        """Two-phase rename of existing chapter thumbnails whose global ``page.index`` shifted."""
+        skip = skipped_chapters or set()
+        old_index_map: dict[tuple[str, str], int] = {
+            (p.chapter, Path(p.file).name): p.index for p in old_pages if p.chapter and p.chapter not in skip
+        }
+        if not old_index_map:
+            return
+
+        moves: list[tuple[str, int, int]] = []
+        for p in new_pages:
+            if not p.chapter or p.chapter in skip:
+                continue
+            old_idx = old_index_map.get((p.chapter, Path(p.file).name))
+            if old_idx is not None and old_idx != p.index:
+                moves.append((p.chapter, old_idx, p.index))
+        if not moves:
+            return
+
+        thumbs_root = self.thumbs_dir(source, source_id)
+        if not thumbs_root.is_dir():
+            return
+
+        pid = os.getpid()
+        staged: list[tuple[Path, Path]] = []
+        for cid, old_idx, new_idx in moves:
+            chap_thumb_dir = thumbs_root / self._safe(cid)
+            if not chap_thumb_dir.is_dir():
+                continue
+            for ext in ("webp", "jpg"):
+                src_thumb = chap_thumb_dir / f"{old_idx:05d}.{ext}"
+                if src_thumb.exists():
+                    tmp_thumb = chap_thumb_dir / f".reindex.{pid}.{new_idx:05d}.{ext}"
+                    dst_thumb = chap_thumb_dir / f"{new_idx:05d}.{ext}"
+                    try:
+                        os.replace(src_thumb, tmp_thumb)
+                        staged.append((tmp_thumb, dst_thumb))
+                    except OSError:
+                        pass
+
+        for tmp_thumb, dst_thumb in staged:
+            try:
+                os.replace(tmp_thumb, dst_thumb)
+            except OSError:
+                tmp_thumb.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # polymorphic mixin hooks & defaults
@@ -481,6 +540,12 @@ class ComicStoreBase:
                     meta.page_count = existing.page_count
                     fetched.remote_pages = existing_bundle.remote_pages
 
+                existing_groups_rev = (existing.raw or {}).get("groups_revision")
+                if isinstance(existing_groups_rev, str) and existing_groups_rev:
+                    meta.raw = dict(meta.raw or {})
+                    if not meta.raw.get("groups_revision"):
+                        meta.raw["groups_revision"] = existing_groups_rev
+
                 meta.imported_at = existing.imported_at or meta.imported_at
                 meta.favorite = existing.favorite
                 meta.hidden_from_guest = existing.hidden_from_guest
@@ -758,12 +823,13 @@ class ComicStoreBase:
             return fetched
 
     def detail(self, meta: ComicMeta) -> ComicDetail:
-        cached = self.reconcile_cached_pages(meta)
+        meta_copy = meta.model_copy(deep=True)
+        cached = self.reconcile_cached_pages(meta_copy)
         return ComicDetail(
-            meta=meta,
+            meta=meta_copy,
             cached_pages=cached,
-            cache_complete=cached >= meta.page_count,
-            cover_paths=meta.cover_paths(),
+            cache_complete=cached >= meta_copy.page_count,
+            cover_paths=meta_copy.cover_paths(),
         )
 
     def delete(self, source: str, source_id: str) -> bool:
@@ -812,7 +878,7 @@ class ComicStoreBase:
                 if field in updates and updates[field] is not None:
                     setattr(meta, field, updates[field])
 
-            meta.updated_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
 
             if "cover_indices" in updates and updates["cover_indices"] is not None:
                 raw_indices = updates["cover_indices"]

@@ -28,10 +28,7 @@ describe('useComicRatioPool - Cross-View Aspect Ratio Sharing Pool', () => {
 
     // Unrecorded page inherits the default ratio
     expect(filmstripPool.getPageRatio(99)).toBe('800 / 1200')
-    expect(popoverPool.getPageStyle(99)).toEqual({
-      '--quiescent-ratio': '800 / 1200',
-      aspectRatio: '800 / 1200',
-    })
+    expect(popoverPool.getPageRatio(99)).toBe('800 / 1200')
   })
 
   it('isolates different comics and switches cleanly', async () => {
@@ -77,7 +74,7 @@ describe('useComicRatioPool - Cross-View Aspect Ratio Sharing Pool', () => {
     expect(p2.getPageRatio(1)).toBeNull()
   })
 
-  it('keeps getPageStyle strictly read-only without mutating LRU order during render', () => {
+  it('keeps getPageRatio strictly read-only without mutating LRU order during render', () => {
     // Fill 24 entries: readonly-1 .. readonly-24
     const pools = Array.from({ length: 24 }, (_, idx) => {
       const p = useComicRatioPool(ref(`readonly-${idx + 1}`))
@@ -85,11 +82,8 @@ describe('useComicRatioPool - Cross-View Aspect Ratio Sharing Pool', () => {
       return p
     })
 
-    // Calling getPageStyle on the oldest entry (readonly-1) must NOT refresh its LRU position
-    expect(pools[0]!.getPageStyle(1)).toEqual({
-      '--quiescent-ratio': '1 / 1',
-      aspectRatio: '1 / 1',
-    })
+    // Calling getPageRatio on the oldest entry (readonly-1) must NOT refresh its LRU position
+    expect(pools[0]!.getPageRatio(1)).toBe('1 / 1')
 
     // Writing a 25th entry should still evict readonly-1 (not readonly-2)
     const p25 = useComicRatioPool(ref('readonly-25'))

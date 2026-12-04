@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { resolvePageCacheVersion } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useLastRead } from '@/composables/useLastRead'
@@ -291,6 +292,7 @@ onMounted(() => {
         :page-step="pageStep"
         :showing-range="showingRange"
         :can-collapse="canCollapse"
+        :cache-version="resolvePageCacheVersion(detail.meta)"
         @page-cached="onPageCached"
         @load-more="loadMore"
         @load-all="loadAll"

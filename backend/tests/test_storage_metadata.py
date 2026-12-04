@@ -953,6 +953,43 @@ class TestStorageMetadata(unittest.TestCase):
             write_spy4.assert_not_called()
             size_spy.assert_not_called()
 
+    def test_detail_does_not_mutate_cached_meta_in_place_and_syncs_db_cached_pages(self):
+        meta = ComicMeta(
+            source="jm",
+            source_id="99887",
+            display_id="JM99887",
+            title="Immutable Cache Meta",
+            page_count=1,
+            pages=[PageRecord(index=1, file="00001.webp", ext=".webp", cached=False)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp")],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(create_sample_image(size=(320, 480)))
+
+        cached_ref = self.store.load_meta("jm", "99887")
+        assert cached_ref is not None
+        self.assertFalse(cached_ref.pages[0].cached)
+        self.assertIsNone(cached_ref.pages[0].w)
+
+        with patch("app.db.update_comic_cached_pages") as sync_cached_spy:
+            detail_res = self.store.detail(cached_ref)
+            sync_cached_spy.assert_called_once_with("jm", "99887", 1)
+
+        # Caller's / _meta_cache's original ComicMeta instance was NOT mutated unlocked in-place
+        self.assertFalse(cached_ref.pages[0].cached)
+        self.assertIsNone(cached_ref.pages[0].w)
+        # Returned detail reflects reconciled state and persisted dimensions
+        self.assertEqual(detail_res.cached_pages, 1)
+        self.assertTrue(detail_res.meta.pages[0].cached)
+        self.assertEqual((detail_res.meta.pages[0].w, detail_res.meta.pages[0].h), (320, 480))
+
 
 if __name__ == "__main__":
     unittest.main()

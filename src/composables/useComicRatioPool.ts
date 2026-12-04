@@ -12,7 +12,7 @@
  *    - 切换漫画时自动隔离不同作品的比例池，防止跨作品尺寸污染与内存泄漏。
  */
 
-import { computed, ref, watch, type CSSProperties, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 
 interface ComicRatioPoolEntry {
   pageRatios: Map<number, string>
@@ -21,7 +21,7 @@ interface ComicRatioPoolEntry {
 
 const MAX_POOL_ENTRIES = 24
 const pool = new Map<string, ComicRatioPoolEntry>()
-/** 仅在新漫画条目首次写入 pool 时递增，确保只读 getPageStyle/defaultComicRatio 能建立响应式依赖 */
+/** 仅在新漫画条目首次写入 pool 时递增，确保只读 getPageRatio/defaultComicRatio 能建立响应式依赖 */
 const poolVersion = ref(0)
 
 /**
@@ -101,25 +101,6 @@ export function useComicRatioPool(comicKey: Ref<string>) {
   }
 
   /**
-   * 纯只读获取指定页码或默认漫画宽高比计算得出的 CSSProperties 样式（渲染热路径零 Map 写操作）
-   * @param page 全局页码
-   */
-  function getPageStyle(page: number): CSSProperties | undefined {
-    const entry = pool.get(comicKey.value)
-    if (!entry) {
-      void poolVersion.value
-      return undefined
-    }
-    const ratio = entry.pageRatios.get(page) ?? entry.defaultRatio.value
-    return ratio
-      ? ({
-          '--quiescent-ratio': ratio,
-          aspectRatio: ratio,
-        } as CSSProperties)
-      : undefined
-  }
-
-  /**
    * 纯只读获取指定页码已记录的物理比例，若未命中则回退默认比例
    * @param page 全局页码
    */
@@ -136,6 +117,5 @@ export function useComicRatioPool(comicKey: Ref<string>) {
     defaultComicRatio,
     setPageRatio,
     getPageRatio,
-    getPageStyle,
   }
 }

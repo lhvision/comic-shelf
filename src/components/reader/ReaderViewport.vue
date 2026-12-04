@@ -343,18 +343,15 @@ defineExpose({
   user-select: none !important;
 }
 
-.reader-scroll.is-zoom-locked .reader-spread,
-.reader-scroll.is-zoom-locked .reader-page {
+.reader-scroll.is-zoom-locked .reader-spread:has(.page-frame[data-zoomed='true']) {
+  content-visibility: visible !important;
+  contain: none !important;
   overflow: visible !important;
 }
 
-.reader-scroll.is-zoom-locked .reader-page {
+.reader-scroll.is-zoom-locked .reader-page:has(.page-frame[data-zoomed='true']) {
+  overflow: visible !important;
   animation: none !important;
-}
-
-.reader-scroll.is-zoom-locked .reader-spread {
-  content-visibility: visible !important;
-  contain: none !important;
 }
 
 .reader-scroll.is-zoom-locked .reader-webtoon-chapter-end,
@@ -402,6 +399,11 @@ defineExpose({
 .page-frame[data-zoomed='true'] {
   z-index: 20;
   touch-action: none;
+}
+
+.page-frame[data-zoomed='true'] :deep(.comic-page-image) {
+  min-height: inherit;
+  contain: none;
 }
 
 .page-frame[data-zoomed='true'] :deep(.comic-page-img-frame) {
@@ -573,6 +575,18 @@ defineExpose({
   height: auto;
   display: flex;
   justify-content: center;
+}
+
+.reader-scroll[data-mode='vertical-continuous'] .page-frame[data-fit='height'] .quiescent-paper,
+.reader-scroll[data-mode='vertical-continuous']
+  .page-frame[data-fit='height']
+  :deep(.comic-page-image[data-state='loading']),
+.reader-scroll[data-mode='vertical-continuous']
+  .page-frame[data-fit='height']
+  :deep(.comic-page-image[data-state='error']) {
+  height: auto;
+  min-height: 0;
+  max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
 }
 
 .reader-scroll[data-mode='vertical-continuous']
