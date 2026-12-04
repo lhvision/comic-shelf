@@ -1,42 +1,83 @@
-import { describe, it, expect, vi, afterEach } from 'vite-plus/test'
-import { isDrawElementSupported, isLayoutSubtreeSupported } from '@/utils/canvasProbe'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import {
+  isDrawElementSupported,
+  isHtmlInCanvasSupported,
+  isWebGL2DrawElementSupported,
+  isWebGpuDrawElementSupported,
+} from '@/utils/canvasProbe'
 
-describe('canvasProbe', () => {
+describe('canvasProbe (Chrome/Edge 157 HTML-in-Canvas alignment)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('detects drawElementImage capability correctly', () => {
-    // In JSDOM / standard Vitest, drawElementImage is not implemented by default
-    expect(isDrawElementSupported()).toBe(false)
+  it('detects formal <canvas content="drawable"> support via HTMLCanvasElement.prototype', () => {
+    expect(isHtmlInCanvasSupported()).toBe(false)
 
-    // Mock presence
-    const origCtx = (window as unknown as { CanvasRenderingContext2D?: unknown })
-      .CanvasRenderingContext2D
-    const mockCtxClass = class {} as unknown as { prototype: { drawElementImage?: () => void } }
-    mockCtxClass.prototype.drawElementImage = () => {}
-    ;(window as unknown as { CanvasRenderingContext2D?: unknown }).CanvasRenderingContext2D =
-      mockCtxClass
+    const hadContent = 'content' in HTMLCanvasElement.prototype
+    const origDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'content')
+    try {
+      Object.defineProperty(HTMLCanvasElement.prototype, 'content', {
+        value: '',
+        configurable: true,
+      })
+      expect(isHtmlInCanvasSupported()).toBe(true)
+    } finally {
+      if (hadContent && origDesc) {
+        Object.defineProperty(HTMLCanvasElement.prototype, 'content', origDesc)
+      } else {
+        delete (HTMLCanvasElement.prototype as unknown as Record<string, unknown>).content
+      }
+    }
 
-    expect(isDrawElementSupported()).toBe(true)
-
-    ;(window as unknown as { CanvasRenderingContext2D?: unknown }).CanvasRenderingContext2D =
-      origCtx
+    expect(isHtmlInCanvasSupported()).toBe(false)
   })
 
-  it('detects layoutsubtree property correctly', () => {
-    // Standard JSDOM does not have layoutSubtree
-    expect(isLayoutSubtreeSupported()).toBe(false)
+  it('detects Canvas 2D drawElementImage capability correctly', () => {
+    expect(isDrawElementSupported()).toBe(false)
 
-    const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
-      const el = origCreateElement(tagName)
-      if (tagName === 'canvas') {
-        Object.defineProperty(el, 'layoutSubtree', { value: true, configurable: true })
+    const win = window as unknown as { CanvasRenderingContext2D?: unknown }
+    const origCtx = win.CanvasRenderingContext2D
+    try {
+      class MockCtx2D {
+        drawElementImage() {}
       }
-      return el
-    })
+      win.CanvasRenderingContext2D = MockCtx2D
+      expect(isDrawElementSupported()).toBe(true)
+    } finally {
+      win.CanvasRenderingContext2D = origCtx
+    }
+  })
 
-    expect(isLayoutSubtreeSupported()).toBe(true)
+  it('detects WebGL2 texElementSubImage2D capability correctly', () => {
+    expect(isWebGL2DrawElementSupported()).toBe(false)
+
+    const g = globalThis as unknown as { WebGL2RenderingContext?: unknown }
+    const orig = g.WebGL2RenderingContext
+    try {
+      class MockWebGL2 {
+        texElementSubImage2D() {}
+      }
+      g.WebGL2RenderingContext = MockWebGL2
+      expect(isWebGL2DrawElementSupported()).toBe(true)
+    } finally {
+      g.WebGL2RenderingContext = orig
+    }
+  })
+
+  it('detects WebGPU GPUQueue.drawElementImageToTexture capability correctly', () => {
+    expect(isWebGpuDrawElementSupported()).toBe(false)
+
+    const g = globalThis as unknown as { GPUQueue?: unknown }
+    const orig = g.GPUQueue
+    try {
+      class MockGPUQueue {
+        drawElementImageToTexture() {}
+      }
+      g.GPUQueue = MockGPUQueue
+      expect(isWebGpuDrawElementSupported()).toBe(true)
+    } finally {
+      g.GPUQueue = orig
+    }
   })
 })

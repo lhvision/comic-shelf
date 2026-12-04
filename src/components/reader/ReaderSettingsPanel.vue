@@ -15,7 +15,7 @@ import {
   MODE_OPTIONS,
   useReaderSettings,
 } from '@/composables/useReaderSettings'
-import { CLARITY_OPTIONS, useZoomClarity } from '@/composables/useZoomClarity'
+import { useZoomClarity, type ClarityLevel } from '@/composables/useZoomClarity'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -43,17 +43,35 @@ const {
   resetGlobalBaseline,
   pagesPerViewOptions,
 } = useReaderSettings()
-const { clarityLevel, setClarityLevel } = useZoomClarity()
+const { effectiveClarityLevel, availableClarityOptions, aiUpscaleStatus, setClarityLevel } =
+  useZoomClarity()
 
 const clarityDescription = computed(() => {
-  if (clarityLevel.value === 'soft') {
-    return '已开启柔和增强：放大画页时轻度锐化文字边缘并保护细网点，不影响本作排版继承状态。'
+  if (effectiveClarityLevel.value === 'soft') {
+    return '已开启柔和增强：画页放大时轻度锐化文字边缘并保护细网点，不影响本作排版继承，不改动书库数据。'
   }
-  if (clarityLevel.value === 'sharp') {
-    return '已开启清晰增强：放大画页时强化密排小字与线条轮廓，不影响本作排版继承状态。'
+  if (effectiveClarityLevel.value === 'sharp') {
+    return '已开启清晰增强：画页放大时强化密排小字与线条轮廓，不影响本作排版继承，不改动书库数据。'
   }
-  return '仅在画页放大时补偿低清原图细节，默认关闭；仅记忆于本作，不影响排版继承全局设置。'
+  if (effectiveClarityLevel.value === 'ai') {
+    if (aiUpscaleStatus.value === 'downloading') {
+      return '画页高清修复：正在本机离线载入修复模型，就绪后于画页放大时执行本机离线 2× 细节重建（常规页整页重建、平移零延迟复现），不联网、不改动书库数据。'
+    }
+    if (aiUpscaleStatus.value === 'processing') {
+      return '画页高清修复：正在本机离线重建当前画页 2× 细节（常规页整页重建、平移零延迟复现），异常时静默回退至柔和增强，不联网、不改动书库数据。'
+    }
+    if (aiUpscaleStatus.value === 'fallback') {
+      return '画页高清修复：当前已静默回退至柔和增强（画页清晰度增强），不联网、不改动书库数据。'
+    }
+    return '已开启画页高清修复：本机离线 2× 细节重建，常规页放大后一次整页重建、平移即刻复现，超长条漫按可视区局部重建，异常时静默回退至柔和增强，不联网、不改动书库数据。'
+  }
+  return '仅在画页放大时补偿低清原图细节，默认关闭；仅记忆于本作，不影响排版继承全局设置，绝不改动书库数据。'
 })
+
+function selectClarity(level: ClarityLevel) {
+  if (level === effectiveClarityLevel.value) return
+  setClarityLevel(level)
+}
 
 const activeScopeTab = ref<'comic' | 'global'>('comic')
 const currentTargetSettings = computed(() =>
@@ -431,18 +449,21 @@ function onCustomBlur() {
           <h3>画页清晰度增强</h3>
           <span class="clarity-scope-badge">仅本作独立 · 不脱离全局排版</span>
         </div>
-        <p class="setting-desc">{{ clarityDescription }}</p>
         <div class="segmented" role="group" aria-label="画页清晰度增强">
           <button
-            v-for="option in CLARITY_OPTIONS"
+            v-for="option in availableClarityOptions"
             :key="option.value"
             type="button"
-            :aria-pressed="clarityLevel === option.value"
-            @click="setClarityLevel(option.value)"
+            :data-level="option.value"
+            :aria-label="option.value === 'ai' ? '画页高清修复' : undefined"
+            :aria-pressed="effectiveClarityLevel === option.value"
+            @click="selectClarity(option.value)"
           >
-            {{ option.label }}
+            <AppIcon v-if="option.value === 'ai'" name="upscale" size="xs" />
+            <span>{{ option.label }}</span>
           </button>
         </div>
+        <p class="setting-desc clarity-setting-desc" aria-live="polite">{{ clarityDescription }}</p>
       </div>
     </div>
 
@@ -684,6 +705,12 @@ function onCustomBlur() {
   margin-bottom: var(--space-2);
 }
 
+.clarity-setting-desc {
+  margin-top: var(--space-2);
+  margin-bottom: 0;
+  font-family: var(--font-body);
+}
+
 .is-disabled-group .segmented button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -695,6 +722,11 @@ function onCustomBlur() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+}
+
+.setting-copy {
+  flex: 1;
+  min-width: 0;
 }
 
 .setting-copy h3 {
@@ -763,6 +795,12 @@ function onCustomBlur() {
 .switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::after {
+    transition: background-color var(--duration-1) var(--ease-out);
+  }
 }
 
 .auto-turn-options {
@@ -836,16 +874,27 @@ function onCustomBlur() {
     background-color var(--duration-1) var(--ease-out);
 }
 
+.segmented button:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
 @media (hover: hover) {
-  .segmented button:hover {
+  .segmented button:not([aria-pressed='true']):not(:disabled):hover {
     border-color: var(--reader-line-strong);
     background: var(--reader-surface-hover);
   }
 }
 
 .segmented button[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: --mix(var(--accent), 20%);
+  border-color: var(--reader-accent);
+  background: --mix(var(--reader-accent), 20%);
+  font-weight: 600;
+}
+
+.clarity-setting-group .segmented button[data-level='off'][aria-pressed='true'] {
+  border-color: --mix(var(--reader-ink), 42%);
+  background: var(--reader-surface-hover);
 }
 
 .custom-chip-btn {

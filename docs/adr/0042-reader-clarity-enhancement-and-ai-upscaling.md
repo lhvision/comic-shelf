@@ -1,4 +1,4 @@
-# ADR 0042 — 阅读器画页清晰度增强、对白点读与端侧 AI 高清修复架构
+# ADR 0042 — 阅读器画页清晰度增强、对白点读与端侧画页高清修复架构
 
 - **日期**：2026-12-04
 - **状态**：Accepted
@@ -66,6 +66,15 @@
    - **静止触发高精度重绘 + 显式显存释放**：高开销 Tile SR 仅在 `panEnd` / `zoomEnd` 后执行；退出放大（`resetZoom`）或组件卸载时立即显式销毁纹理/缓冲/张量并将 `canvas.width = 0`（JS GC 不追踪 GPU 显存）；
    - **离屏回收组合防线**：不单独依赖 `contentvisibilityautostatechange`（部分浏览器不冒泡，且纸间条漫模式不设 `content-visibility: auto`、放大态亦强制 `content-visibility: visible !important`），改由 `resetZoom` + `onScopeDispose` + `IntersectionObserver` 组合触发 GPU 资源回收。
 5. **视图层编排边界**：清晰度偏好、GPU/Worker 生命周期、放大悬浮栏分别下沉至独立 composable 与子组件（`ReaderZoomBar.vue`、`ZoomClarityCanvas.vue`），经 `useReaderInteraction.ts` / `ReaderViewport.vue` 衔接，确保 `ReaderView.vue` `<script setup>` 净增 **`≤ +5` 行**（稳守 `≤ 250` 行硬上限）。
+
+### 五、Phase 3 修订补遗（统一四档交互、自适应整页超分与全链路显存回收）
+
+在首版 Track C 落地后，针对用户心智负担、平移重复推理停顿与空闲资源驻留三项实测痛点，对上述第三、四节作如下修订：
+
+1. **四档统一交互与单一持久化键**：取消「清晰度三档 + 独立高清修复开关」双控件分裂，合并为单一渐进式分段控制「**关 / 柔和 / 清晰 / 高清修复**」（内部持久化枚举维持 `ClarityLevel = 'off' | 'soft' | 'sharp' | 'ai'` 以保障兼容与零存储破坏；按钮 `aria-label` 与说明坚持规范术语「画页高清修复」并明确标注「本机离线 2× 细节重建，不联网、不改动书库数据」，杜绝与云端 AI API 混淆），全部写入唯一按本隔离有界 LRU 键 `CLARITY_STORAGE_KEY`（上限 100 本，与排版 `OVERRIDES_KEY` 保持物理隔离）。`高清修复`（`'ai'`）选项仅在探测到 `WebGPU + shader-f16` 时展示；跨设备读取到已落盘的 `'ai'` 偏好时，不支持硬件经 `effectiveClarityLevel` 无感按 `'soft'` RCAS 渲染，不覆写用户原偏好且零 Worker / 零模型请求。
+2. **最终随仓自托管权重与构建边界**：实际入仓权重为 **MIT License**、体积仅 **1.40 MiB**（`1,465,825` 字节，远低于 `≤ 4 MB` 预算）的 FP16 2× SPAN 模型 `src/assets/models/2x_ModernSpanimationV1.onnx`（完整溯源与输出符号维度元数据补丁见 `src/assets/models/NOTICE.md`）；由独立 Module Worker（`src/workers/tileSrWorker.ts`）经同源拉取与 Worker Cache API（`comic-shelf:sr-models:v2`）持久缓存，运行时通过 `{ wasm }` 对象式 `wasmPaths` 仅随产物打包单份 `ort-wasm-simd-threaded.asyncify.wasm`、`worker.rollupOptions.output.manualChunks` 独立拆分 `ort-webgpu-worker`，并在 `vite.config.ts` Workbox `globIgnores` 中彻底排除 `**/*.onnx`、`**/*.wasm`、`**/tileSr*`、`**/ort-webgpu-worker*`（首屏零预缓存、零外部 CDN）。
+3. **自适应整页 2× 超分与 0ms 平移 UV 重投影**：`planSrSourceCrop()` 对满足 2× 输出单边 `<= min(maxTextureDimension2D, 4096)`、总像素 `<= 10 MP` 且瓦片总数 `<= 36`（桌面）/ `<= 16`（粗指针移动端）的常规单页，一次性规划整页 2× 推理并常驻为单张 GPU 纹理；后续放大态任意平移通过 `runtime.renderBitmap({ bitmap: null, cacheKey, uvRect })` 直接重投影采样（`0ms`，零重复推理、零闪烁）。对超限长条漫或超大扫图自动回退至约 15% 四边过扫描的视口裁剪（桌面 `<= 12` / 移动端 `<= 6` 瓦片），小幅漫游同样 0ms 复用；可见区域原生像素已达画布物理像素 95% 以上的高清页继续短路跳过。
+4. **全链路确定性资源回收**：退出放大、切离 `'ai'`、画页离屏或画布卸载时即刻驱逐常驻 2× GPU 纹理并调用 `upscaler.releaseSession()`；会话释放后若 **30s**（`IDLE_WORKER_TERMINATE_MS = 30_000`）内无新推理任务，主线程自动 `worker.terminate()` 回收 Worker 线程、WASM 堆与 WebGPU 设备句柄；离开阅读器返回书架时在 `useReaderInteraction.ts` 作用域销毁钩子中同步调用 `destroySharedTileUpscaler()` 与 `destroySharedRcasRuntime()`，保证书架态零后台 Worker 与零 GPU 显存驻留。
 
 ## 否决的备选方案（Lock-in）
 

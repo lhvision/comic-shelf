@@ -15,6 +15,8 @@ import { useReaderSync } from '@/composables/useReaderSync'
 import { useReaderWebMCP } from '@/composables/useReaderWebMCP'
 import { usePageZoom } from '@/composables/usePageZoom'
 import { makeClarityComicKey, useZoomClarity } from '@/composables/useZoomClarity'
+import { destroySharedTileUpscaler } from '@/composables/useTileUpscaler'
+import { destroySharedRcasRuntime } from '@/utils/rcasShaders'
 import { useReaderPip } from '@/composables/useReaderPip'
 import { isFiniteNumber } from '@/utils/is'
 import type { useReaderSettings } from '@/composables/useReaderSettings'
@@ -117,7 +119,14 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onPageLostPointerCapture,
   } = pageZoom
 
-  const { clarityLevel, setClarityLevel, setActiveComic: setClarityComic } = useZoomClarity()
+  const {
+    clarityLevel,
+    setClarityLevel,
+    setActiveComic: setClarityComic,
+    refreshAiUpscaleCapability,
+  } = useZoomClarity()
+
+  void refreshAiUpscaleCapability()
 
   watch(
     [source, sourceId],
@@ -374,6 +383,8 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
 
   tryOnScopeDispose(() => {
     setClarityComic(null)
+    destroySharedTileUpscaler()
+    destroySharedRcasRuntime()
     if (clickDebounceTimer) {
       clearTimeout(clickDebounceTimer)
       clickDebounceTimer = null

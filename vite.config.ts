@@ -175,7 +175,14 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
-        globIgnores: ['**/loading-*', '**/*.onnx', '**/*.wasm', '**/parallax-runtime*'],
+        globIgnores: [
+          '**/loading-*',
+          '**/*.onnx',
+          '**/*.wasm',
+          '**/parallax-runtime*',
+          '**/tileSr*',
+          '**/ort-webgpu-worker*',
+        ],
         navigateFallbackDenylist: [/^\/api/],
         clientsClaim: true,
         skipWaiting: false,
@@ -224,6 +231,18 @@ export default defineConfig({
       },
     }),
   ]),
+  worker: {
+    format: 'es',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/\/node_modules\/onnxruntime-web\//.test(id) && !/\.wasm(?:$|\?)/.test(id)) {
+            return 'ort-webgpu-worker'
+          }
+        },
+      },
+    },
+  },
   build: {
     rollupOptions: {
       output: {

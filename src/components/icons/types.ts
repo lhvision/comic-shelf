@@ -40,3 +40,4 @@ export type IconName =
   | 'film'
   | 'tag'
   | 'picture-in-picture'
+  | 'upscale'

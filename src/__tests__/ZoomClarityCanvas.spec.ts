@@ -7,6 +7,8 @@ import {
   FSR_RCAS_LIMIT,
   IOS_SAFE_MAX_CANVAS_PIXELS,
   MAX_CANVAS_DIMENSION,
+  RCAS_GLSL_FRAG_SHADER,
+  RCAS_WGSL_SHADER,
   clampCanvasBackingSize,
   computeSourceUploadRegion,
   destroySharedRcasRuntime,
@@ -16,6 +18,12 @@ import {
   resetCanvasBlankProbeMemo,
   type RgbSample,
 } from '@/utils/rcasShaders'
+import {
+  destroySharedTileUpscaler,
+  getSharedTileUpscaler,
+  resetWebGpuF16SupportCache,
+} from '@/composables/useTileUpscaler'
+import { useZoomClarity } from '@/composables/useZoomClarity'
 import type { ZoomSettledViewport } from '@/composables/usePageZoom'
 import { flushAsync } from './testUtils'
 
@@ -1262,6 +1270,876 @@ describe('ZoomClarityCanvas & rcasShaders GPU guardrails', () => {
       { w: 900, h: 600 },
       { w: 600, h: 400 },
     ])
+
+    wrapper.unmount()
+  })
+})
+
+describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan UV re-projection)', () => {
+  const origGpu = (navigator as Navigator & { gpu?: unknown }).gpu
+  const origWorker = globalThis.Worker
+  const origOffscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas
+  const origCreateImageBitmap = globalThis.createImageBitmap
+
+  beforeEach(() => {
+    destroySharedRcasRuntime()
+    destroySharedTileUpscaler()
+    resetCanvasBlankProbeMemo()
+    resetWebGpuF16SupportCache()
+    const clarity = useZoomClarity()
+    clarity.setAiUpscaleSupported(false)
+    clarity.setAiUpscaleStatus('idle')
+  })
+
+  afterEach(() => {
+    destroySharedRcasRuntime()
+    destroySharedTileUpscaler()
+    resetCanvasBlankProbeMemo()
+    resetWebGpuF16SupportCache()
+    const clarity = useZoomClarity()
+    clarity.setAiUpscaleSupported(false)
+    clarity.setAiUpscaleStatus('idle')
+    Object.defineProperty(navigator, 'gpu', { value: origGpu, configurable: true })
+    ;(globalThis as { Worker?: unknown }).Worker = origWorker
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreen
+    globalThis.createImageBitmap = origCreateImageBitmap
+    vi.restoreAllMocks()
+  })
+
+  it('includes WGSL fsPassthrough and GLSL uniform early-out, caches 2x texture for 0ms UV re-projection, and evicts on clearCachedBitmap or Stage 1 return', async () => {
+    expect(RCAS_WGSL_SHADER).toContain('fn fsPassthrough(')
+    expect(RCAS_GLSL_FRAG_SHADER).toContain('if (uSharpness <= 0.0)')
+
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    const canvas = document.createElement('canvas')
+    const requestedContexts: string[] = []
+    const mockWebGpuCtx = {
+      configure: mockVoid(),
+      unconfigure: mockVoid(),
+      getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+        createView: mockObj(),
+      })),
+    }
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) => {
+      requestedContexts.push(id)
+      return id === 'webgpu' ? (mockWebGpuCtx as unknown as GPUCanvasContext) : null
+    })
+
+    const runtime = getSharedRcasRuntime()
+    const img = createReadyImage(800, 1200)
+    const stage1 = await runtime.render({
+      canvas,
+      image: img,
+      level: 'soft',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(stage1).toEqual({ ok: true, backend: 'webgpu' })
+
+    const fakeBitmap = {
+      width: 1600,
+      height: 2400,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+
+    const stage2 = await runtime.renderBitmap({
+      canvas,
+      bitmap: fakeBitmap,
+      cacheKey: 'page-1:full',
+      uvRect: { sx: 0.0, sy: 0.0, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(stage2).toEqual({ ok: true, backend: 'webgpu' })
+    expect(runtime.hasCachedBitmap('page-1:full')).toBe(true)
+    expect(runtime.hasCachedBitmap('other-key')).toBe(false)
+    // Context exclusivity: NEVER requests '2d' on the unified canvas
+    expect(requestedContexts).not.toContain('2d')
+    expect(requestedContexts).toEqual(['webgpu'])
+
+    // 0ms pan UV re-projection (bitmap: null) skips createTexture & copyExternalImageToTexture completely!
+    const texCountBeforePan = gpuMock.device.createTexture.mock.calls.length
+    const copyCountBeforePan = gpuMock.device.queue.copyExternalImageToTexture.mock.calls.length
+    const panRedraw = await runtime.renderBitmap({
+      canvas,
+      bitmap: null,
+      cacheKey: 'page-1:full',
+      uvRect: { sx: 0.25, sy: 0.35, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(panRedraw).toEqual({ ok: true, backend: 'webgpu' })
+    expect(gpuMock.device.createTexture.mock.calls.length).toBe(texCountBeforePan)
+    expect(gpuMock.device.queue.copyExternalImageToTexture.mock.calls.length).toBe(
+      copyCountBeforePan,
+    )
+
+    // Cache miss when cacheKey does not match
+    const missRes = await runtime.renderBitmap({
+      canvas,
+      bitmap: null,
+      cacheKey: 'missing-key',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(missRes).toEqual({ ok: false, backend: 'none', reason: 'bitmap-cache-miss' })
+
+    // Returning to Stage 1 RCAS immediately destroys the unreferenced Stage 2 SR GPUTexture & evicts cacheKey
+    const destroysBeforeStage1Return = gpuMock.mockTextureDestroy.mock.calls.length
+    const stage1Again = await runtime.render({
+      canvas,
+      image: img,
+      level: 'sharp',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(stage1Again).toEqual({ ok: true, backend: 'webgpu' })
+    expect(gpuMock.mockTextureDestroy.mock.calls.length).toBeGreaterThan(destroysBeforeStage1Return)
+    expect(runtime.hasCachedBitmap('page-1:full')).toBe(false)
+
+    // Re-upload and verify explicit clearCachedBitmap() destroys texture & triggers bitmap-cache-miss
+    await runtime.renderBitmap({
+      canvas,
+      bitmap: fakeBitmap,
+      cacheKey: 'page-1:full',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 800,
+      targetHeight: 1200,
+    })
+    expect(runtime.hasCachedBitmap('page-1:full')).toBe(true)
+    const destroysBeforeClear = gpuMock.mockTextureDestroy.mock.calls.length
+    runtime.clearCachedBitmap()
+    expect(gpuMock.mockTextureDestroy.mock.calls.length).toBeGreaterThan(destroysBeforeClear)
+    expect(runtime.hasCachedBitmap('page-1:full')).toBe(false)
+    expect(
+      await runtime.renderBitmap({
+        canvas,
+        bitmap: null,
+        cacheKey: 'page-1:full',
+        uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+        targetWidth: 800,
+        targetHeight: 1200,
+      }),
+    ).toEqual({ ok: false, backend: 'none', reason: 'bitmap-cache-miss' })
+  })
+
+  it('supports WebGL2 0ms cached bitmap UV re-projection without extra texImage2D and evicts cleanly', async () => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true })
+    const mockGl = createMockWebGL2()
+    const canvas = document.createElement('canvas')
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) =>
+      id === 'webgl2' ? (mockGl as unknown as WebGL2RenderingContext) : null,
+    )
+
+    const runtime = getSharedRcasRuntime()
+    const fakeBitmap = {
+      width: 1416,
+      height: 2000,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+
+    const first = await runtime.renderBitmap({
+      canvas,
+      bitmap: fakeBitmap,
+      cacheKey: 'gl-page-1',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 700,
+      targetHeight: 900,
+    })
+    expect(first).toEqual({ ok: true, backend: 'webgl2' })
+    expect(runtime.hasCachedBitmap('gl-page-1')).toBe(true)
+    expect(mockGl.texImage2D).toHaveBeenCalledTimes(1)
+
+    // Pan redraw with bitmap: null skips texImage2D completely and updates uUvRect
+    const second = await runtime.renderBitmap({
+      canvas,
+      bitmap: null,
+      cacheKey: 'gl-page-1',
+      uvRect: { sx: 0.3, sy: 0.4, sw: 0.5, sh: 0.5 },
+      targetWidth: 700,
+      targetHeight: 900,
+    })
+    expect(second).toEqual({ ok: true, backend: 'webgl2' })
+    expect(mockGl.texImage2D).toHaveBeenCalledTimes(1)
+    expect(mockGl.uniform4f).toHaveBeenLastCalledWith({ name: 'uUvRect' }, 0.3, 0.4, 0.5, 0.5)
+
+    // clearCachedBitmap deletes WebGL bitmap texture and causes cache miss
+    runtime.clearCachedBitmap()
+    expect(mockGl.deleteTexture).toHaveBeenCalledTimes(1)
+    expect(runtime.hasCachedBitmap('gl-page-1')).toBe(false)
+    expect(
+      await runtime.renderBitmap({
+        canvas,
+        bitmap: null,
+        cacheKey: 'gl-page-1',
+        uvRect: { sx: 0.1, sy: 0.1, sw: 0.5, sh: 0.5 },
+        targetWidth: 700,
+        targetHeight: 900,
+      }),
+    ).toEqual({ ok: false, backend: 'none', reason: 'bitmap-cache-miss' })
+  })
+
+  it('pairs pushErrorScope and popErrorScope exactly 2:2 even when popErrorScope rejects', async () => {
+    let popCount = 0
+    const gpuMock = createMockWebGpuDevice({
+      popErrorScope: async () => {
+        popCount += 1
+        if (popCount === 3) {
+          throw new Error('pop-validation-rejected')
+        }
+        return null
+      },
+    })
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    const canvas = document.createElement('canvas')
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) =>
+      id === 'webgpu'
+        ? ({
+            configure: mockVoid(),
+            unconfigure: mockVoid(),
+            getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+              createView: mockObj(),
+            })),
+          } as unknown as GPUCanvasContext)
+        : null,
+    )
+
+    const runtime = getSharedRcasRuntime()
+    await runtime.render({
+      canvas,
+      image: createReadyImage(800, 1200),
+      level: 'soft',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 400,
+      targetHeight: 600,
+    })
+
+    // 2 pushes for pipeline setup + 2 pushes for render = 4 pushes and strictly 4 pops (never 5-6)
+    expect(gpuMock.device.pushErrorScope).toHaveBeenCalledTimes(4)
+    expect(gpuMock.device.popErrorScope).toHaveBeenCalledTimes(4)
+  })
+
+  it('runs unified clarityLevel=ai Stage 1 soft RCAS -> Stage 2 full-page SR -> 0ms pan UV re-projection with 0 extra Worker calls, and evicts on switch/exit', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    globalThis.createImageBitmap = vi.fn<
+      () => Promise<ImageBitmap>
+    >() as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    const requestedContexts: string[] = []
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      requestedContexts.push(id)
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const srBitmapClose = mockVoid()
+    const srBitmap = {
+      width: 1416,
+      height: 2000,
+      close: srBitmapClose,
+    } as unknown as ImageBitmap
+
+    const runtime = getSharedRcasRuntime()
+    const renderSpy = vi.spyOn(runtime, 'render')
+    const renderBitmapSpy = vi.spyOn(runtime, 'renderBitmap')
+    const clearCachedBitmapSpy = vi.spyOn(runtime, 'clearCachedBitmap')
+
+    const upscaler = getSharedTileUpscaler()
+    let resolveSr!: (val: Awaited<ReturnType<typeof upscaler.upscale>>) => void
+    const upscaleSpy = vi.spyOn(upscaler, 'upscale').mockImplementation(
+      (req) =>
+        new Promise((resolve) => {
+          req.onStatus?.('processing')
+          resolveSr = resolve
+        }),
+    )
+    const releaseSpy = vi.spyOn(upscaler, 'releaseSession')
+
+    const img = createReadyImage(708, 1000)
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({
+          viewportWidth: 800,
+          viewportHeight: 1000,
+          srcRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+        }),
+        sourceImage: img,
+      },
+    })
+
+    await flushAsync()
+    // Stage 1 'soft' RCAS committed immediately while Stage 2 full-page SR is processing
+    expect(renderSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy.mock.calls[0]?.[0].level).toBe('soft')
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+
+    // Complete Stage 2 full-page SR -> upgrades seamlessly to 'sr', caches 2x GPU texture, and closes bitmap
+    resolveSr({
+      ok: true,
+      bitmap: srBitmap,
+      localUvRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+      coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      mode: 'full-page',
+      tileCount: 15,
+    })
+    await flushAsync()
+
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
+    expect(srBitmapClose).toHaveBeenCalledTimes(1)
+    expect(requestedContexts).not.toContain('2d')
+    expect(renderBitmapSpy).toHaveBeenCalledTimes(1)
+    const firstCacheKey = renderBitmapSpy.mock.calls[0]?.[0].cacheKey
+    expect(typeof firstCacheKey).toBe('string')
+    expect(runtime.hasCachedBitmap(firstCacheKey!)).toBe(true)
+
+    // Pan #1 & Pan #2 across the page -> 0ms cached UV re-projection:
+    // ZERO extra Worker upscale calls, ZERO RCAS re-runs, NEVER drops frameCommitted or activeStage!
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        viewportWidth: 800,
+        viewportHeight: 1000,
+        panX: -80,
+        panY: -120,
+        srcRect: { sx: 0.3, sy: 0.4, sw: 0.5, sh: 0.4 },
+      }),
+    } as Record<string, unknown>)
+    // Immediately after sync watcher (before async flush): frame stays committed at 'sr' (no flicker!)
+    expect((wrapper.vm as unknown as { frameCommitted: boolean }).frameCommitted).toBe(true)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    await flushAsync()
+
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy).toHaveBeenCalledTimes(1)
+    expect(renderBitmapSpy).toHaveBeenCalledTimes(2)
+    expect(renderBitmapSpy.mock.calls[1]?.[0]).toMatchObject({
+      bitmap: null,
+      cacheKey: firstCacheKey,
+      uvRect: { sx: 0.3, sy: 0.4, sw: 0.5, sh: 0.4 },
+    })
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
+
+    // Switching clarityLevel from 'ai' -> 'soft' evicts cached 2x texture, releases Worker session, and renders 'soft' RCAS
+    await wrapper.setProps({ clarityLevel: 'soft' } as Record<string, unknown>)
+    await flushAsync()
+    expect(clearCachedBitmapSpy).toHaveBeenCalled()
+    expect(runtime.hasCachedBitmap(firstCacheKey!)).toBe(false)
+    expect(releaseSpy).toHaveBeenCalledTimes(1)
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+
+    // Reset zoom (active=false) tears down canvas and releases session again cleanly
+    await wrapper.setProps({ active: false } as Record<string, unknown>)
+    expect(releaseSpy).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('none')
+
+    wrapper.unmount()
+  })
+
+  it('seamlessly renders soft RCAS without spawning Worker when clarityLevel=ai on unsupported hardware', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set<string>(), // NO shader-f16
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const runtime = getSharedRcasRuntime()
+    const renderSpy = vi.spyOn(runtime, 'render')
+    const upscaler = getSharedTileUpscaler()
+    const upscaleSpy = vi.spyOn(upscaler, 'upscale')
+
+    // Case 1: aiUpscaleSupported is false (saved 'ai' preference opened on unsupported device)
+    useZoomClarity().setAiUpscaleSupported(false)
+    const img = createReadyImage(800, 1200)
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({ viewportWidth: 800, viewportHeight: 1000 }),
+        sourceImage: img,
+      },
+    })
+
+    await flushAsync()
+    expect(renderSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy.mock.calls[0]?.[0].level).toBe('soft')
+    expect(upscaleSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+
+    // Case 2: capability flag flips true while actual supportsWebGpuF16() probes false -> stays on Stage 1 RCAS with 'fallback'
+    useZoomClarity().setAiUpscaleSupported(true)
+    await flushAsync()
+    expect(upscaleSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('fallback')
+
+    wrapper.unmount()
+  })
+
+  it('releases Worker ORT session on off-screen & unmount, maps tile-budget-exceeded to fallback, and resets status/stage on webglcontextlost', async () => {
+    const origIo = globalThis.IntersectionObserver
+    let ioCallback: IntersectionObserverCallback | null = null
+    class TrackingIO {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb
+      }
+      observe = mockVoid()
+      disconnect = mockVoid()
+      unobserve = mockVoid()
+    }
+    ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = TrackingIO
+
+    try {
+      Object.defineProperty(navigator, 'gpu', {
+        value: {
+          requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+            features: new Set(['shader-f16']),
+          })),
+        },
+        configurable: true,
+      })
+      ;(globalThis as { Worker?: unknown }).Worker = class {}
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+      globalThis.createImageBitmap = vi.fn<
+        () => Promise<ImageBitmap>
+      >() as unknown as typeof createImageBitmap
+
+      useZoomClarity().setAiUpscaleSupported(true)
+
+      const gl = createMockWebGL2()
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+        this: HTMLCanvasElement,
+        id: string,
+      ) {
+        return id === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null
+      } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+      const upscaler = getSharedTileUpscaler()
+      const upscaleSpy = vi
+        .spyOn(upscaler, 'upscale')
+        .mockImplementationOnce(async (req) => {
+          req.onStatus?.('processing')
+          return { ok: false, skipped: true, reason: 'tile-budget-exceeded' }
+        })
+        .mockImplementationOnce(
+          (req) =>
+            new Promise(() => {
+              req.onStatus?.('processing')
+            }),
+        )
+      const releaseSpy = vi.spyOn(upscaler, 'releaseSession')
+
+      const img = createReadyImage(800, 1200)
+      const wrapper = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 1,
+          settledViewport: makeViewport({ viewportWidth: 800, viewportHeight: 1000 }),
+          sourceImage: img,
+        },
+      })
+
+      await flushAsync()
+      // tile-budget-exceeded must transition status from 'processing' -> 'fallback' (never stuck!)
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('fallback')
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+
+      // webglcontextlost must also reset activeStage -> 'none'
+      const canvasEl = wrapper.find('canvas').element
+      canvasEl.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+      await nextTick()
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('none')
+
+      // Re-trigger via viewport change into an in-flight 'processing' state, then scroll off-screen
+      await wrapper.setProps({
+        settledViewport: makeViewport({
+          panX: 10,
+          srcRect: { sx: 0.15, sy: 0.1, sw: 0.4, sh: 0.4 },
+          viewportWidth: 800,
+          viewportHeight: 1000,
+        }),
+      } as Record<string, unknown>)
+      await flushAsync()
+      expect(upscaleSpy).toHaveBeenCalledTimes(2)
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+
+      ioCallback!(
+        [{ isIntersecting: false } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      )
+      await nextTick()
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+      expect(releaseSpy).toHaveBeenCalledTimes(1)
+
+      // Unmounting while active=true (production v-if path) MUST call releaseSession()
+      wrapper.unmount()
+      expect(releaseSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIo
+    }
+  })
+
+  it('sizes WebGPU canvas non-zero BEFORE context.configure() and calls unconfigure() BEFORE zeroing dimensions on both render and renderBitmap', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    const canvas = document.createElement('canvas')
+    canvas.width = 0
+    canvas.height = 0
+
+    const configureDims: Array<{ w: number; h: number }> = []
+    const unconfigureDims: Array<{ w: number; h: number }> = []
+    const mockWebGpuCtx = {
+      configure: vi.fn<() => void>(() => {
+        configureDims.push({ w: canvas.width, h: canvas.height })
+      }),
+      unconfigure: vi.fn<() => void>(() => {
+        unconfigureDims.push({ w: canvas.width, h: canvas.height })
+      }),
+      getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+        createView: mockObj(),
+      })),
+    }
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) =>
+      id === 'webgpu' ? (mockWebGpuCtx as unknown as GPUCanvasContext) : null,
+    )
+
+    const runtime = getSharedRcasRuntime()
+    const img = createReadyImage(800, 1200)
+
+    // 1. Stage 1 RCAS starting from a 0x0 canvas must resize BEFORE configure()
+    const rcasRes = await runtime.render({
+      canvas,
+      image: img,
+      level: 'soft',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 640,
+      targetHeight: 800,
+    })
+    expect(rcasRes).toEqual({ ok: true, backend: 'webgpu' })
+    expect(configureDims).toEqual([{ w: 640, h: 800 }])
+
+    // 2. releaseCanvas must call unconfigure() WHILE canvas still has non-zero dimensions, THEN zero it
+    runtime.releaseCanvas(canvas)
+    expect(unconfigureDims).toEqual([{ w: 640, h: 800 }])
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
+
+    // 3. Stage 2 standalone renderBitmap starting from 0x0 canvas must ALSO resize BEFORE configure()
+    const bmpRes = await runtime.renderBitmap({
+      canvas,
+      bitmap: { width: 800, height: 1000, close: mockVoid() } as unknown as ImageBitmap,
+      uvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      targetWidth: 720,
+      targetHeight: 900,
+    })
+    expect(bmpRes).toEqual({ ok: true, backend: 'webgpu' })
+    expect(configureDims).toEqual([
+      { w: 640, h: 800 },
+      { w: 720, h: 900 },
+    ])
+
+    // 4. destroy() must unconfigure tracked WebGPU canvases cleanly and clear pending shrink timers
+    vi.useFakeTimers()
+    try {
+      const onBackingShrunk = mockVoid()
+      const shrunkRes = await runtime.renderBitmap({
+        canvas,
+        bitmap: { width: 800, height: 1000, close: mockVoid() } as unknown as ImageBitmap,
+        uvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        targetWidth: 400,
+        targetHeight: 500,
+        onBackingShrunk,
+      })
+      expect(shrunkRes).toEqual({ ok: true, backend: 'webgpu' })
+
+      runtime.destroy()
+      expect(unconfigureDims).toEqual([
+        { w: 640, h: 800 },
+        { w: 720, h: 900 },
+      ])
+
+      // Advancing past hysteresis window MUST NOT fire onBackingShrunk after destroy()
+      vi.advanceTimersByTime(1500)
+      expect(onBackingShrunk).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not overwrite aiUpscaleStatus to ready and evicts cached bitmap when clarityLevel switches from ai to soft mid-renderBitmap', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    globalThis.createImageBitmap = vi.fn<
+      () => Promise<ImageBitmap>
+    >() as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const runtime = getSharedRcasRuntime()
+    let resolveRenderBitmap!: (res: { ok: true; backend: 'webgpu' }) => void
+    const renderBitmapSpy = vi.spyOn(runtime, 'renderBitmap').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRenderBitmap = resolve
+        }),
+    )
+    const clearCachedBitmapSpy = vi.spyOn(runtime, 'clearCachedBitmap')
+
+    const upscaler = getSharedTileUpscaler()
+    vi.spyOn(upscaler, 'upscale').mockResolvedValueOnce({
+      ok: true,
+      bitmap: { width: 1600, height: 2400, close: mockVoid() } as unknown as ImageBitmap,
+      localUvRect: { sx: 0, sy: 0.2, sw: 1, sh: 0.6 },
+      coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      mode: 'full-page',
+      tileCount: 24,
+    })
+
+    const img = createReadyImage(800, 1200)
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({ viewportWidth: 800, viewportHeight: 1000 }),
+        sourceImage: img,
+      },
+    })
+
+    await vi.waitFor(() => {
+      expect(renderBitmapSpy).toHaveBeenCalledTimes(1)
+    })
+
+    // Switch clarityLevel from 'ai' -> 'soft' while renderBitmap() is still pending
+    await wrapper.setProps({ clarityLevel: 'soft' } as Record<string, unknown>)
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+
+    resolveRenderBitmap({ ok: true, backend: 'webgpu' })
+    await flushAsync()
+
+    // Status MUST remain 'idle', cached bitmap evicted, and canvas stays on Stage 1 RCAS
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+    expect(clearCachedBitmapSpy).toHaveBeenCalled()
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+
+    wrapper.unmount()
+  })
+
+  it('never leaves aiUpscaleStatus stuck on processing when Stage 2 is preempted, skipped, or rejects', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    globalThis.createImageBitmap = vi.fn<
+      () => Promise<ImageBitmap>
+    >() as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const upscaler = getSharedTileUpscaler()
+    const upscaleSpy = vi
+      .spyOn(upscaler, 'upscale')
+      // Call 1: enters processing and stays pending until preempted
+      .mockImplementationOnce(
+        (req) =>
+          new Promise(() => {
+            req.onStatus?.('processing')
+          }),
+      )
+      // Call 2: after pan, enters processing then returns generic skipped reason
+      .mockImplementationOnce(async (req) => {
+        req.onStatus?.('processing')
+        return { ok: false, skipped: true, reason: 'image-not-ready' }
+      })
+      // Call 3: enters processing then rejects unexpectedly
+      .mockImplementationOnce(async (req) => {
+        req.onStatus?.('processing')
+        throw new Error('unexpected-upscaler-crash')
+      })
+
+    const img = createReadyImage(800, 1200)
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({ viewportWidth: 800, viewportHeight: 1000 }),
+        sourceImage: img,
+      },
+    })
+
+    await flushAsync()
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+
+    // Pan triggers call 2 -> generic skipped MUST clear processing to idle (never stuck)
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        panX: 24,
+        srcRect: { sx: 0.12, sy: 0.1, sw: 0.4, sh: 0.4 },
+        viewportWidth: 800,
+        viewportHeight: 1000,
+      }),
+    } as Record<string, unknown>)
+    await flushAsync()
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
+
+    // Pan again triggers call 3 -> unexpected rejection MUST transition to fallback (never stuck)
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        panX: 48,
+        srcRect: { sx: 0.18, sy: 0.1, sw: 0.4, sh: 0.4 },
+        viewportWidth: 800,
+        viewportHeight: 1000,
+      }),
+    } as Record<string, unknown>)
+    await flushAsync()
+    expect(upscaleSpy).toHaveBeenCalledTimes(3)
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('fallback')
 
     wrapper.unmount()
   })

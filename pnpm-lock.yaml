@@ -197,6 +197,9 @@ importers:
       img-auto-parallax:
         specifier: ^0.3.1
         version: 0.3.1(supports-color@7.2.0)
+      onnxruntime-web:
+        specifier: 1.31.1
+        version: 1.31.1
       pinia:
         specifier: ^4.1.0
         version: 4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.6.0-rc.17(typescript@6.0.3))

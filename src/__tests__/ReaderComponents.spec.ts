@@ -372,6 +372,40 @@ describe('ReaderViewport', () => {
     expect(wrapper.findAll('canvas').length).toBe(0)
     wrapper.unmount()
   })
+
+  it('mounts ZoomClarityCanvas on zoomed page when clarityLevel is ai while keeping unzoomed pages pure img', async () => {
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        isZoomed: false,
+        zoomedPage: null,
+        clarityLevel: 'ai',
+      },
+    })
+
+    await flushPromises()
+    // Unzoomed pages remain 100% pure native <img> even when clarityLevel is 'ai'
+    expect(wrapper.findAll('canvas').length).toBe(0)
+
+    await wrapper.setProps({
+      isZoomed: true,
+      zoomedPage: 1,
+      clarityLevel: 'ai',
+    } as Record<string, unknown>)
+    await vi.dynamicImportSettled()
+    await flushPromises()
+
+    expect(
+      wrapper.find('#page-1 .page-frame[data-zoomed="true"] canvas.zoom-clarity-canvas').exists(),
+    ).toBe(true)
+    expect(wrapper.find('#page-2 canvas').exists()).toBe(false)
+    expect(wrapper.findAll('canvas').length).toBe(1)
+
+    await wrapper.setProps({ clarityLevel: 'off' } as Record<string, unknown>)
+    await flushPromises()
+    expect(wrapper.findAll('canvas').length).toBe(0)
+    wrapper.unmount()
+  })
 })
 
 describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
@@ -382,15 +416,18 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     const { clearActiveComic, reset } = useReaderSettings()
     clearActiveComic()
     reset()
-    const { setActiveComic, clearClarity } = useZoomClarity()
+    const { setActiveComic, clearClarity, setAiUpscaleSupported, setAiUpscaleStatus } =
+      useZoomClarity()
     setActiveComic('jm:999001')
     clearClarity('jm:999001')
+    setAiUpscaleSupported(false)
+    setAiUpscaleStatus('idle')
   })
 
   it('toggles per-comic clarity in comic scope without detaching layout global inheritance and hides it in global tab', async () => {
     const { applyComicPreferences, hasActiveOverride, isInheritingGlobal, clearActiveComic } =
       useReaderSettings()
-    const { clarityLevel, setActiveComic } = useZoomClarity()
+    const { clarityLevel, setActiveComic, setClarityLevel } = useZoomClarity()
 
     applyComicPreferences('jm', '999001', ['同人'])
     setActiveComic('jm:999001')
@@ -403,10 +440,12 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     const clarityGroup = wrapper.find('.clarity-setting-group')
     expect(clarityGroup.exists()).toBe(true)
     expect(clarityGroup.text()).toContain('画页清晰度增强')
+    expect(wrapper.find('.ai-upscale-setting-group').exists()).toBe(false)
 
     const buttons = clarityGroup.findAll('[role="group"] button')
     expect(buttons.map((b) => b.text())).toEqual(['关', '柔和', '清晰'])
     expect(buttons[0]!.attributes('aria-pressed')).toBe('true')
+    expect(clarityGroup.findComponent({ name: 'IconUpscale' }).exists()).toBe(false)
 
     // Selecting '柔和' updates useZoomClarity but leaves layout inheritance 100% untouched
     await buttons[1]!.trigger('click')
@@ -422,6 +461,13 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     expect(buttons[2]!.attributes('aria-pressed')).toBe('true')
     expect(hasActiveOverride.value).toBe(false)
 
+    // Saved 'ai' on unsupported hardware highlights fallback '柔和' cleanly without leaking AI copy
+    setClarityLevel('ai')
+    await wrapper.vm.$nextTick()
+    expect(buttons[1]!.attributes('aria-pressed')).toBe('true')
+    expect(clarityGroup.find('.clarity-setting-desc').text()).toContain('柔和增强')
+    expect(clarityGroup.find('.clarity-setting-desc').text()).not.toContain('AI')
+
     // Switching to global scope tab hides the per-comic clarity control
     const scopeTabs = wrapper.findAll('[role="tab"]')
     await scopeTabs[1]!.trigger('click')
@@ -430,6 +476,86 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     wrapper.unmount()
     clearActiveComic()
     setActiveComic(null)
+  })
+
+  it('unifies 4th 高清修复 option inside single clarity segmented group when aiUpscaleSupported is true and reflects runtime states truthfully', async () => {
+    const { applyComicPreferences, hasActiveOverride, isInheritingGlobal, clearActiveComic } =
+      useReaderSettings()
+    const { clarityLevel, setActiveComic, setAiUpscaleSupported, setAiUpscaleStatus } =
+      useZoomClarity()
+
+    applyComicPreferences('jm', '999001', ['同人'])
+    setActiveComic('jm:999001')
+    setAiUpscaleSupported(false)
+
+    const wrapper = mount(ReaderSettingsPanel, {
+      props: { open: true },
+      global: { stubs: { Teleport: true } },
+    })
+
+    // Only 3 options when unsupported, and no legacy second AI switch section
+    expect(wrapper.find('.ai-upscale-setting-group').exists()).toBe(false)
+    expect(wrapper.findAll('.clarity-setting-group [role="group"] button')).toHaveLength(3)
+
+    // Becomes a unified 4-option segmented control once capability probe succeeds
+    setAiUpscaleSupported(true)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.ai-upscale-setting-group').exists()).toBe(false)
+    const clarityGroup = wrapper.find('.clarity-setting-group')
+    const buttons = clarityGroup.findAll('[role="group"] button')
+    expect(buttons).toHaveLength(4)
+    expect(buttons.map((b) => b.text())).toEqual(['关', '柔和', '清晰', '高清修复'])
+
+    const aiBtn = buttons[3]!
+    expect(aiBtn.attributes('data-level')).toBe('ai')
+    expect(aiBtn.attributes('aria-label')).toBe('画页高清修复')
+    expect(aiBtn.attributes('aria-pressed')).toBe('false')
+    expect(aiBtn.findComponent({ name: 'IconUpscale' }).exists()).toBe(true)
+
+    await aiBtn.trigger('click')
+    expect(clarityLevel.value).toBe('ai')
+    expect(aiBtn.attributes('aria-pressed')).toBe('true')
+    // Must not detach per-comic layout inheritance
+    expect(hasActiveOverride.value).toBe(false)
+    expect(isInheritingGlobal.value).toBe(true)
+    expect(JSON.parse(localStorage.getItem(OVERRIDES_KEY) || '{}')).toEqual({})
+
+    // Dynamic description below segmented control exposes polite live region and explains local offline 2× rebuild, full-page instant pan, fallback & library immutability
+    const desc = clarityGroup.find('.clarity-setting-desc')
+    expect(desc.exists()).toBe(true)
+    expect(desc.attributes('aria-live')).toBe('polite')
+    expect(desc.text()).toContain('画页高清修复')
+    expect(desc.text()).toContain('本机离线 2× 细节重建')
+    expect(desc.text()).toContain('不联网')
+    expect(desc.text()).toContain('整页重建')
+    expect(desc.text()).toContain('平移')
+    expect(desc.text()).toContain('静默回退')
+    expect(desc.text()).toContain('书库数据')
+
+    // Runtime states surface truthful copy in panel (crucial on touch devices without hover tooltips)
+    setAiUpscaleStatus('downloading')
+    await wrapper.vm.$nextTick()
+    expect(desc.text()).toContain('载入修复模型')
+
+    setAiUpscaleStatus('processing')
+    await wrapper.vm.$nextTick()
+    expect(desc.text()).toContain('正在本机离线重建')
+
+    setAiUpscaleStatus('fallback')
+    await wrapper.vm.$nextTick()
+    expect(desc.text()).toContain('当前已静默回退至柔和增强')
+    setAiUpscaleStatus('idle')
+
+    // Switching to global default tab hides the per-comic clarity section
+    const scopeTabs = wrapper.findAll('[role="tab"]')
+    await scopeTabs[1]!.trigger('click')
+    expect(wrapper.find('.clarity-setting-group').exists()).toBe(false)
+
+    wrapper.unmount()
+    clearActiveComic()
+    setActiveComic(null)
+    setAiUpscaleSupported(false)
   })
 })
 

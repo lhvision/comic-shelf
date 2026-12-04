@@ -1,19 +1,26 @@
 <script setup lang="ts">
 /**
  * @file ZoomClarityCanvas.vue
- * @description 阅读器单页放大沙箱统一清晰度覆层画布（ADR 0042 Track B1，按需 `defineAsyncComponent` 懒加载）。
+ * @description 阅读器单页放大沙箱统一清晰度覆层画布（ADR 0042 Track B1 + Track C 纯 3A，按需 `defineAsyncComponent` 懒加载）。
  *
  * 架构边界与 GPU 工程护栏：
  * 1. **非破坏性覆层**：仅在唯一激活的 `.page-frame[data-zoomed='true']` 内的 `.comic-page-img-frame`
  *    上叠放单个 `<canvas>`，声明 `pointer-events: none` 与 `aria-hidden="true"`，原生 `<img>` 与气泡层留在底层；
- * 2. **首帧落盘揭示 + 异常瞬时露底**：默认 `opacity: 0`，仅在首个有效帧提交后显现；一旦发生
+ * 2. **统一四档清晰度驱动（`off / soft / sharp / ai`）**：
+ *    - `'soft'` / `'sharp'`：直接走 Stage 1 B1 防振铃 RCAS（`< 1–3ms`）；
+ *    - `'ai'` 在不支持 `WebGPU + shader-f16` 的设备上无感按 `'soft'` RCAS 渲染（零 Worker、零模型请求）；
+ *    - `'ai'` 在支持设备上先以 Stage 1 `'soft'` RCAS 即时预览，随后由独立 Module Worker 自适应规划整页（普通页）
+ *      或 15% 过扫描视口裁剪（长条漫）执行 2× Tile SR 并常驻 2× GPU 纹理；后续覆盖区内的任意平移走 0ms UV 重投影直出，
+ *      绝不反复拉起 Worker 或闪烁；
+ * 3. **首帧落盘揭示 + 异常瞬时露底**：默认 `opacity: 0`，仅在首个有效帧提交后显现；一旦发生
  *    `device.lost`、`webglcontextlost` 或绘制失败，立即置 `opacity: 0` 瞬时露回原生 `<img>`；
- * 3. **Canvas 上下文互斥与节点重建**：依托响应式 `canvasKey`，在 WebGPU 回退 WebGL2 或 `device.lost`
+ * 4. **Canvas 上下文互斥与节点重建**：依托响应式 `canvasKey`，在 WebGPU 回退 WebGL2 或 `device.lost`
  *    恢复时卸载并重建全新 `<canvas>` DOM 节点，彻底避免已绑定 WebGPU 的画布调用 `getContext('webgl2')` 返回 `null`；
- * 4. **视口物理尺寸硬钳制**：优先通过 `ResizeObserver` `{ box: 'device-pixel-content-box' }` 测量物理像素
+ * 5. **视口物理尺寸硬钳制**：优先通过 `ResizeObserver` `{ box: 'device-pixel-content-box' }` 测量物理像素
  *    （不支持时平滑回退 `contentRect * devicePixelRatio`），严格钳制于可见视口、4096 边长与 16.7 MP 红线之内；
- * 5. **确定性显存释放防线**：退出放大（`!active`）、切换为 `'off'`、组件卸载（`onBeforeUnmount` / `onScopeDispose`）
- *    或 `IntersectionObserver` 离屏时，即刻销毁 GPU 纹理/缓冲并强制 `canvas.width = 0; canvas.height = 0`。
+ * 6. **确定性显存释放防线**：退出放大（`!active`）、切离 `'ai'` / 切回 `'off'`、组件卸载（`onBeforeUnmount` / `onScopeDispose`）
+ *    或 `IntersectionObserver` 离屏时，即刻中止在途 Worker 推理、驱逐常驻 2× GPU 纹理、释放 ORT 会话（触发 30s 空闲终止）
+ *    并强制 `canvas.width = 0; canvas.height = 0`。
  */
 
 import {
@@ -28,19 +35,35 @@ import {
   type CSSProperties,
 } from 'vue'
 import { round } from '@/utils/math'
-import type { ClarityLevel } from '@/composables/useZoomClarity'
+import { useZoomClarity, type ClarityLevel } from '@/composables/useZoomClarity'
+import {
+  getSharedTileUpscaler,
+  isCoarsePointerDevice,
+  supportsWebGpuF16,
+} from '@/composables/useTileUpscaler'
 import type { ZoomSettledViewport, ZoomSrcRect } from '@/composables/usePageZoom'
 import {
   clampCanvasBackingSize,
   getSharedRcasRuntime,
   type ClarityBackend,
+  type NormalizedUvRect,
+  type RcasClarityLevel,
 } from '@/utils/rcasShaders'
+import {
+  isSrcRectCovered,
+  mapSubRectToCoverage,
+  planSrSourceCrop,
+  type SrSourceCropMode,
+} from '@/utils/tileSrMath'
+
+/** 覆层画布当前呈现阶段 */
+export type ClarityRenderStage = 'none' | 'rcas' | 'sr'
 
 /** 单次渲染周期最多允许的 `<canvas>` 节点替换次数（防循环重建） */
 const MAX_CANVAS_SWAPS = 2
 
 export interface ZoomClarityCanvasProps {
-  /** 画页清晰度增强档位（`'off'` 时隐藏画布并立即释放 GPU 资源） */
+  /** 画页清晰度增强档位（`'off'` 隐藏并释放资源；`'ai'` 启用自适应 2× 超分并在不支持硬件上无感降级 `'soft'`） */
   clarityLevel: ClarityLevel
   /** 当前画页是否处于放大激活态（变为 `false` 时同步清空纹理与 backing buffer） */
   active?: boolean
@@ -65,6 +88,8 @@ const props = withDefaults(defineProps<ZoomClarityCanvasProps>(), {
 const emit = defineEmits<{
   /** 有效帧提交或后端切换时通知外部 */
   backendChange: [backend: ClarityBackend]
+  /** 当前画布阶段切换（`'none' | 'rcas' | 'sr'`）时通知外部 */
+  stageChange: [stage: ClarityRenderStage]
   /** 发生设备丢失、上下文丢失或渲染降级露回原生 `<img>` 时通知 */
   fallback: [reason: string]
 }>()
@@ -75,15 +100,37 @@ const canvasEl = useTemplateRef<HTMLCanvasElement>('canvasEl')
 const canvasKey = ref(0)
 const frameCommitted = ref(false)
 const activeBackend = ref<ClarityBackend>('none')
+const activeStage = ref<ClarityRenderStage>('none')
 const isIntersecting = ref(true)
 const isDisposed = ref(false)
 
 const runtime = getSharedRcasRuntime()
+const upscaler = getSharedTileUpscaler()
+const { aiUpscaleSupported, aiUpscaleStatus, setAiUpscaleStatus } = useZoomClarity()
+
+interface PendingSrPresentation {
+  gen: number
+  bitmap: ImageBitmap
+  cacheKey: string
+  imageIdentity: string
+  coverageNorm: ZoomSrcRect
+  localUvRect: NormalizedUvRect
+}
+
+interface CachedSrRecord {
+  key: string
+  imageIdentity: string
+  coverageNorm: ZoomSrcRect
+}
 
 let renderGeneration = 0
 let isRendering = false
 let pendingRender = false
+let srAbortController: AbortController | null = null
+let pendingSrPresentation: PendingSrPresentation | null = null
+let cachedSr: CachedSrRecord | null = null
 let lastRenderedTarget: { width: number; height: number } | null = null
+let lastScheduledTarget: { width: number; height: number } | null = null
 let observedDevicePx: { width: number; height: number } | null = null
 let observedCssSize: { width: number; height: number } | null = null
 let resizeObserver: ResizeObserver | null = null
@@ -113,6 +160,16 @@ const overlayBoxStyle = computed<CSSProperties>(() => {
   }
 })
 
+/** 当前是否真正激活端侧 AI 2× 超分管线（需同时选中 `'ai'` 且本机具备 `WebGPU + shader-f16`） */
+const isAiMode = computed(() => props.clarityLevel === 'ai' && aiUpscaleSupported.value)
+
+/** Stage 1 / 常规 RCAS 渲染档位（`'ai'` 无论预览还是硬件降级均采用 `'soft'` RCAS） */
+const rcasLevel = computed<RcasClarityLevel>(() => {
+  if (props.clarityLevel === 'off') return 'off'
+  if (props.clarityLevel === 'sharp') return 'sharp'
+  return 'soft'
+})
+
 const shouldRender = computed(
   () =>
     !isDisposed.value &&
@@ -121,6 +178,67 @@ const shouldRender = computed(
     props.imageReady &&
     isIntersecting.value,
 )
+
+function getImageIdentity(img: HTMLImageElement): string {
+  return `${img.currentSrc || img.src}|${img.naturalWidth}x${img.naturalHeight}`
+}
+
+function makeSrCacheKey(
+  imageIdentity: string,
+  mode: SrSourceCropMode,
+  coverageNorm: ZoomSrcRect,
+): string {
+  return `${imageIdentity}|${mode}|${round(coverageNorm.sx, 6)},${round(coverageNorm.sy, 6)},${round(coverageNorm.sw, 6)},${round(coverageNorm.sh, 6)}`
+}
+
+function clearCachedSr(evictGpu = true) {
+  cachedSr = null
+  if (evictGpu) {
+    runtime.clearCachedBitmap()
+  }
+}
+
+function matchCachedSr(img: HTMLImageElement | null, rect: ZoomSrcRect): CachedSrRecord | null {
+  if (!isAiMode.value || !cachedSr || !img) return null
+  if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null
+  if (cachedSr.imageIdentity !== getImageIdentity(img)) return null
+  if (!runtime.hasCachedBitmap(cachedSr.key)) return null
+  if (!isSrcRectCovered(rect, cachedSr.coverageNorm)) return null
+  return cachedSr
+}
+
+function updateStage(next: ClarityRenderStage) {
+  if (activeStage.value !== next) {
+    activeStage.value = next
+    emit('stageChange', next)
+  }
+}
+
+function clearPendingSrPresentation() {
+  if (pendingSrPresentation) {
+    try {
+      pendingSrPresentation.bitmap.close()
+    } catch {
+      // ignore
+    }
+    pendingSrPresentation = null
+  }
+}
+
+function resetInFlightAiStatus() {
+  if (aiUpscaleStatus.value === 'downloading' || aiUpscaleStatus.value === 'processing') {
+    setAiUpscaleStatus('idle')
+  }
+}
+
+function abortPendingSr() {
+  if (srAbortController) {
+    srAbortController.abort()
+    srAbortController = null
+  }
+  clearPendingSrPresentation()
+  resetInFlightAiStatus()
+}
 
 function clearPendingImageListener() {
   if (pendingImageLoadCleanup) {
@@ -182,16 +300,33 @@ function measureClampedTarget(img: HTMLImageElement): { width: number; height: n
   return { width: clamped.width, height: clamped.height }
 }
 
+function handleBackingShrunk() {
+  // 缩容清零 backing buffer 后先立即隐去旧画布，避免异步重绘前闪白
+  frameCommitted.value = false
+  lastRenderedTarget = null
+  lastScheduledTarget = null
+  if (!matchCachedSr(resolveSourceImage(), activeSrcRect.value)) {
+    updateStage('none')
+  }
+  if (shouldRender.value) {
+    requestRender()
+  }
+}
+
 /**
- * 立即中止在途渲染、隐藏覆层画布、销毁 GPU 资源并将 `<canvas>` 物理尺寸清零。
+ * 立即中止在途渲染与 Worker 超分任务、驱逐常驻 2× 纹理、隐藏覆层画布并将 `<canvas>` 物理尺寸清零。
  */
 function teardownResources() {
   renderGeneration += 1
   pendingRender = false
+  abortPendingSr()
+  clearCachedSr(true)
   lastRenderedTarget = null
+  lastScheduledTarget = null
   clearPendingImageListener()
   frameCommitted.value = false
   activeBackend.value = 'none'
+  updateStage('none')
   const canvas = canvasEl.value
   if (canvas) {
     runtime.releaseCanvas(canvas)
@@ -201,8 +336,8 @@ function teardownResources() {
 }
 
 /**
- * 单飞渲染调度：确保同一 `<canvas>` 绝不并发重入 `runtime.render()`（避免 WebGPU error scopes 交错与
- * `ResizeObserver` 初始回调撞车），在途渲染结束后自动补跑一次最新状态。
+ * 单飞渲染调度：确保同一 `<canvas>` 绝不并发重入 `runtime.render()` / `runtime.renderBitmap()`
+ * （避免 WebGPU error scopes 交错与 `ResizeObserver` 初始回调撞车），在途渲染结束后自动补跑最新状态。
  */
 function requestRender() {
   if (!shouldRender.value) {
@@ -210,8 +345,8 @@ function requestRender() {
     teardownResources()
     return
   }
+  pendingRender = true
   if (isRendering) {
-    pendingRender = true
     return
   }
   void runRenderLoop()
@@ -221,11 +356,235 @@ async function runRenderLoop(): Promise<void> {
   isRendering = true
   try {
     do {
-      pendingRender = false
-      await renderCurrentFrame(0, 0)
-    } while (pendingRender && shouldRender.value && !isDisposed.value)
+      if (pendingRender) {
+        pendingRender = false
+        clearPendingSrPresentation()
+        await renderCurrentFrame(0, 0)
+      } else if (pendingSrPresentation) {
+        const item = pendingSrPresentation
+        pendingSrPresentation = null
+        try {
+          await presentSrBitmap(item, 0, 0)
+        } finally {
+          try {
+            item.bitmap.close()
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } while (
+      (pendingRender || pendingSrPresentation !== null) &&
+      shouldRender.value &&
+      !isDisposed.value
+    )
   } finally {
     isRendering = false
+    if (!shouldRender.value || isDisposed.value) {
+      clearPendingSrPresentation()
+    }
+  }
+}
+
+/**
+ * Stage 2：在独立 Module Web Worker 中执行自适应整页/过扫描视口 2× Tile SR，并在完成后序列化移交主线程画布直通呈现。
+ * 任意不支持、OOM 或推理异常均静默维持 Stage 1 `'soft'` RCAS，绝不弹窗或阻塞主线程。
+ */
+async function scheduleStage2TileSr(
+  gen: number,
+  img: HTMLImageElement,
+  uvRect: ZoomSrcRect,
+  targetWidth: number,
+  targetHeight: number,
+): Promise<void> {
+  if (!isAiMode.value || !shouldRender.value || gen !== renderGeneration) {
+    return
+  }
+
+  let controller: AbortController | null = null
+  try {
+    const supported = await supportsWebGpuF16()
+    if (gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+      return
+    }
+    if (!supported) {
+      setAiUpscaleStatus('fallback')
+      return
+    }
+
+    const maxTextureDimension2D = runtime.getMaxTextureDimension2D()
+    const cropPlan = planSrSourceCrop(img.naturalWidth, img.naturalHeight, uvRect, {
+      maxTextureDimension2D,
+      isCoarsePointer: isCoarsePointerDevice(),
+    })
+    const imageIdentity = getImageIdentity(img)
+
+    controller = new AbortController()
+    srAbortController = controller
+
+    const result = await upscaler.upscale({
+      image: img,
+      uvRect,
+      targetWidth,
+      targetHeight,
+      maxTextureDimension2D,
+      cropPlan,
+      signal: controller.signal,
+      onStatus: (status) => {
+        if (gen === renderGeneration && shouldRender.value && isAiMode.value) {
+          setAiUpscaleStatus(status)
+        }
+      },
+    })
+
+    if (srAbortController === controller) {
+      srAbortController = null
+    }
+
+    if (controller.signal.aborted || gen !== renderGeneration || !shouldRender.value) {
+      if (result.ok) {
+        try {
+          result.bitmap.close()
+        } catch {
+          // ignore
+        }
+      }
+      return
+    }
+
+    if (!isAiMode.value) {
+      if (result.ok) {
+        try {
+          result.bitmap.close()
+        } catch {
+          // ignore
+        }
+      }
+      setAiUpscaleStatus('idle')
+      return
+    }
+
+    if (!result.ok) {
+      if (result.skipped && result.reason === 'native-res-sufficient') {
+        setAiUpscaleStatus('ready')
+        return
+      }
+      if (!result.skipped || result.reason === 'tile-budget-exceeded') {
+        setAiUpscaleStatus('fallback')
+        return
+      }
+      resetInFlightAiStatus()
+      return
+    }
+
+    const coverageNorm = result.coverageNorm ?? cropPlan.coverageNorm
+    const mode = result.mode ?? cropPlan.mode
+    const cacheKey = makeSrCacheKey(imageIdentity, mode, coverageNorm)
+
+    clearPendingSrPresentation()
+    pendingSrPresentation = {
+      gen,
+      bitmap: result.bitmap,
+      cacheKey,
+      imageIdentity,
+      coverageNorm,
+      localUvRect: result.localUvRect,
+    }
+    if (!isRendering) {
+      void runRenderLoop()
+    }
+  } catch {
+    if (controller && srAbortController === controller) {
+      srAbortController = null
+    }
+    if (gen === renderGeneration && shouldRender.value && isAiMode.value) {
+      setAiUpscaleStatus('fallback')
+    }
+  }
+}
+
+async function presentSrBitmap(
+  item: PendingSrPresentation,
+  swapAttempt = 0,
+  blankRetryAttempt = 0,
+): Promise<void> {
+  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+    return
+  }
+
+  await nextTick()
+  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+    return
+  }
+
+  const canvas = canvasEl.value
+  const img = resolveSourceImage()
+  if (!canvas || !img) {
+    setAiUpscaleStatus('fallback')
+    return
+  }
+
+  const { width: targetWidth, height: targetHeight } = measureClampedTarget(img)
+  const result = await runtime.renderBitmap({
+    canvas,
+    bitmap: item.bitmap,
+    cacheKey: item.cacheKey,
+    uvRect: item.localUvRect,
+    targetWidth,
+    targetHeight,
+    onBackingShrunk: handleBackingShrunk,
+  })
+
+  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+    if (!shouldRender.value) {
+      runtime.releaseCanvas(canvas)
+      teardownResources()
+    } else if (!isAiMode.value) {
+      clearCachedSr(true)
+    }
+    return
+  }
+
+  if (result.ok) {
+    cachedSr = {
+      key: item.cacheKey,
+      imageIdentity: item.imageIdentity,
+      coverageNorm: item.coverageNorm,
+    }
+    lastRenderedTarget = { width: targetWidth, height: targetHeight }
+    if (activeBackend.value !== result.backend) {
+      activeBackend.value = result.backend
+      emit('backendChange', result.backend)
+    }
+    updateStage('sr')
+    frameCommitted.value = true
+    setAiUpscaleStatus('ready')
+    return
+  }
+
+  if (result.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
+    runtime.releaseCanvas(canvas)
+    canvasKey.value += 1
+    await nextTick()
+    if (item.gen === renderGeneration && shouldRender.value && isAiMode.value) {
+      await presentSrBitmap(item, swapAttempt + 1, blankRetryAttempt)
+    }
+    return
+  }
+
+  if (result.reason === 'silent-blank-detected' && blankRetryAttempt < 1) {
+    await presentSrBitmap(item, swapAttempt, blankRetryAttempt + 1)
+    return
+  }
+
+  // Stage 2 呈现失败时静默维持 Stage 1 'soft' RCAS
+  clearCachedSr(false)
+  setAiUpscaleStatus('fallback')
+  if (activeStage.value !== 'rcas') {
+    frameCommitted.value = false
+    activeBackend.value = 'none'
+    updateStage('none')
+    emit('fallback', result.reason ?? 'sr-present-failed')
   }
 }
 
@@ -244,12 +603,16 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
   const canvas = canvasEl.value
   const img = resolveSourceImage()
   if (!canvas || !img) {
+    abortPendingSr()
     frameCommitted.value = false
+    updateStage('none')
     return
   }
 
   if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    abortPendingSr()
     frameCommitted.value = false
+    updateStage('none')
     if (!img.complete) {
       const onImgLoad = () => {
         pendingImageLoadCleanup = null
@@ -266,21 +629,75 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
   }
 
   const { width: targetWidth, height: targetHeight } = measureClampedTarget(img)
+  lastScheduledTarget = { width: targetWidth, height: targetHeight }
+
+  // 0ms 平移快速路径：当前视口完全落于常驻 2× 超分 GPU 纹理覆盖区内，直接 UV 重投影零推理零闪烁
+  const cachedHit = matchCachedSr(img, activeSrcRect.value)
+  if (cachedHit) {
+    const localUvRect = mapSubRectToCoverage(activeSrcRect.value, cachedHit.coverageNorm)
+    const fastRes = await runtime.renderBitmap({
+      canvas,
+      bitmap: null,
+      cacheKey: cachedHit.key,
+      uvRect: localUvRect,
+      targetWidth,
+      targetHeight,
+      onBackingShrunk: handleBackingShrunk,
+    })
+
+    if (gen !== renderGeneration || !shouldRender.value) {
+      if (!shouldRender.value) {
+        runtime.releaseCanvas(canvas)
+        teardownResources()
+      }
+      return
+    }
+
+    if (fastRes.ok) {
+      lastRenderedTarget = { width: targetWidth, height: targetHeight }
+      if (activeBackend.value !== fastRes.backend) {
+        activeBackend.value = fastRes.backend
+        emit('backendChange', fastRes.backend)
+      }
+      updateStage('sr')
+      frameCommitted.value = true
+      setAiUpscaleStatus('ready')
+      return
+    }
+
+    if (fastRes.reason === 'silent-blank-detected' && blankRetryAttempt < 1) {
+      await renderCurrentFrame(swapAttempt, blankRetryAttempt + 1)
+      return
+    }
+
+    // 缓存纹理丢失（如 device.lost / context reset）或画布异常：清除缓存并无缝降级到冷路径重建
+    cachedSr = null
+    if (fastRes.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
+      lastRenderedTarget = null
+      frameCommitted.value = false
+      updateStage('none')
+      runtime.releaseCanvas(canvas)
+      canvasKey.value += 1
+      await nextTick()
+      if (gen === renderGeneration && shouldRender.value) {
+        await renderCurrentFrame(swapAttempt + 1, blankRetryAttempt)
+      }
+      return
+    }
+  }
+
+  // 冷路径 / 常规清晰度路径：先中止残留 SR 并以 Stage 1 RCAS 即时落盘
+  abortPendingSr()
+  cachedSr = null
+
   const result = await runtime.render({
     canvas,
     image: img,
-    level: props.clarityLevel,
+    level: rcasLevel.value,
     uvRect: activeSrcRect.value,
     targetWidth,
     targetHeight,
-    onBackingShrunk: () => {
-      // 缩容清零 backing buffer 后先立即隐去旧画布，避免异步重绘前闪白
-      frameCommitted.value = false
-      lastRenderedTarget = null
-      if (shouldRender.value) {
-        requestRender()
-      }
-    },
+    onBackingShrunk: handleBackingShrunk,
   })
 
   if (gen !== renderGeneration || !shouldRender.value) {
@@ -298,13 +715,18 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
       activeBackend.value = result.backend
       emit('backendChange', result.backend)
     }
+    updateStage('rcas')
     frameCommitted.value = true
+    if (isAiMode.value) {
+      void scheduleStage2TileSr(gen, img, activeSrcRect.value, targetWidth, targetHeight)
+    }
     return
   }
 
   // 渲染失败：先瞬时隐藏画布露回原生 <img>，再决定是否重建新 <canvas> 节点走回退后端
   lastRenderedTarget = null
   frameCommitted.value = false
+  updateStage('none')
 
   if (result.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
     runtime.releaseCanvas(canvas)
@@ -323,15 +745,22 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
   }
 
   activeBackend.value = 'none'
+  if (isAiMode.value) {
+    setAiUpscaleStatus('fallback')
+  }
   emit('fallback', result.reason ?? 'render-failed')
 }
 
 // 监听 WebGPU device.lost / uncapturederror：瞬间露回原生 <img> 并换新 <canvas> 降级 WebGL2
 const unsubscribeDeviceLost = runtime.onDeviceLost((reason) => {
   renderGeneration += 1
+  abortPendingSr()
+  clearCachedSr(false)
   lastRenderedTarget = null
+  lastScheduledTarget = null
   frameCommitted.value = false
   activeBackend.value = 'none'
+  updateStage('none')
   emit('fallback', reason)
 
   const prevCanvas = canvasEl.value
@@ -362,8 +791,10 @@ watch(
     if (!canvas) return
     const onContextLost = (event: Event) => {
       event.preventDefault()
+      clearCachedSr(false)
       frameCommitted.value = false
       activeBackend.value = 'none'
+      updateStage('none')
       runtime.handleWebGLContextLost(canvas)
       emit('fallback', 'webglcontextlost')
     }
@@ -383,19 +814,32 @@ watch(
   { immediate: true },
 )
 
-// 同步守卫：一旦退出放大态或关闭清晰度，零延迟销毁纹理并清零 canvas.width / height
+// 同步守卫：退出放大态、切离 `'ai'` 或关闭清晰度时零延迟中止推理、驱逐常驻 2× 纹理并释放会话
 watch(
-  [() => props.active, () => props.clarityLevel],
-  ([isActive, level]) => {
-    if (!isActive || level === 'off') {
+  [() => props.active, () => props.clarityLevel, isAiMode],
+  ([isActive, level, aiActive], prev) => {
+    const wasAiActive = prev?.[2] ?? false
+    if (!isActive) {
       teardownResources()
+      setAiUpscaleStatus('idle')
+      upscaler.releaseSession()
+      return
+    }
+    if (!aiActive && wasAiActive) {
+      abortPendingSr()
+      clearCachedSr(true)
+      setAiUpscaleStatus('idle')
+      upscaler.releaseSession()
+    }
+    if (level === 'off') {
+      teardownResources()
+      setAiUpscaleStatus('idle')
     }
   },
   { flush: 'sync' },
 )
 
-// 裁剪矩形变化时：立即隐去旧帧防平移错位闪烁；仅当宽高比例变化时才重置 ResizeObserver 物理尺寸缓存，
-// 避免纯平移（sx/sy 变而 sw/sh 不变）时永久丢失 devicePixelContentBoxSize
+// 裁剪矩形变化时：若命中常驻 2× 纹理则保留已提交 SR 帧无缝 0ms 重投影；否则立即中止旧 SR 并隐去旧帧防错位闪烁
 watch(
   activeSrcRect,
   (next, prev) => {
@@ -408,7 +852,20 @@ watch(
     ) {
       return
     }
+    const img = resolveSourceImage()
+    if (matchCachedSr(img, next)) {
+      lastScheduledTarget = null
+      if (!prev || next.sw !== prev.sw || next.sh !== prev.sh) {
+        observedDevicePx = null
+        observedCssSize = null
+      }
+      return
+    }
+    abortPendingSr()
+    cachedSr = null
     frameCommitted.value = false
+    updateStage('none')
+    lastScheduledTarget = null
     if (!prev || next.sw !== prev.sw || next.sh !== prev.sh) {
       observedDevicePx = null
       observedCssSize = null
@@ -417,11 +874,12 @@ watch(
   { flush: 'sync' },
 )
 
-// 响应激活态、档位、静止落定视口与底图就绪变化触发重绘
+// 响应激活态、档位、硬件能力、静止落定视口与底图就绪变化触发重绘
 watch(
   [
     shouldRender,
     () => props.clarityLevel,
+    isAiMode,
     matchedViewport,
     () => props.sourceImage,
     () => props.pageIndex,
@@ -495,12 +953,10 @@ onMounted(() => {
 
       if (changed && shouldRender.value) {
         const img = resolveSourceImage()
-        if (!isRendering && frameCommitted.value && img && lastRenderedTarget) {
+        const refTarget = lastRenderedTarget ?? lastScheduledTarget
+        if (!isRendering && img && refTarget && frameCommitted.value) {
           const nextTarget = measureClampedTarget(img)
-          if (
-            nextTarget.width === lastRenderedTarget.width &&
-            nextTarget.height === lastRenderedTarget.height
-          ) {
+          if (nextTarget.width === refTarget.width && nextTarget.height === refTarget.height) {
             return
           }
         }
@@ -523,6 +979,8 @@ onMounted(() => {
         if (!entry.isIntersecting) {
           isIntersecting.value = false
           teardownResources()
+          setAiUpscaleStatus('idle')
+          upscaler.releaseSession()
         } else if (!isIntersecting.value) {
           isIntersecting.value = true
           if (shouldRender.value) {
@@ -549,6 +1007,8 @@ function cleanupAll() {
     intersectionObserver = null
   }
   teardownResources()
+  setAiUpscaleStatus('idle')
+  upscaler.releaseSession()
 }
 
 onBeforeUnmount(cleanupAll)
@@ -559,6 +1019,8 @@ defineExpose({
   canvasEl,
   /** 当前活跃渲染后端（`'webgpu' | 'webgl2' | 'none'`） */
   activeBackend,
+  /** 当前覆层呈现阶段（`'none' | 'rcas' | 'sr'`） */
+  activeStage,
   /** 首个有效帧是否已提交并显现 */
   frameCommitted,
 })
@@ -580,6 +1042,7 @@ defineExpose({
       height="0"
       :data-backend="activeBackend"
       :data-clarity="clarityLevel"
+      :data-stage="activeStage"
     />
   </div>
 </template>

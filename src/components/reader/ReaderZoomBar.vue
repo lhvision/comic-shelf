@@ -1,26 +1,32 @@
 <script setup lang="ts">
 /**
  * @file ReaderZoomBar.vue
- * @description 阅读器画页放大态底部悬浮控制条（ADR 0042 Phase 1）。
+ * @description 阅读器画页放大态底部悬浮控制条（ADR 0042 Phase 1 / Phase 3 修订）。
  *
  * 核心职责：
  * 1. 提供「还原视图」主操作按钮，退出画页放大并还原至原始比例；
- * 2. 提供与阅读设置面板双向联动的「画页清晰度增强」三档快切（「关 / 柔和 / 清晰」）；
- * 3. 当当前放大画页自然宽度 <= 900px 时展示克制、非侵入式低清原图轻提示，绝不弹窗或打断阅读；
- * 4. 严格遵循纸间暗室 Token 契约、单层 `.reader-glass` 质感与移动端 ≥44px 触控热区。
+ * 2. 提供与阅读设置面板双向联动的统一渐进式「画页清晰度增强」分段控制
+ *    （基础三档「关 / 柔和 / 清晰」，仅在设备支持 WebGPU + `shader-f16` 时追加第四档「高清修复」）；
+ * 3. 在开启「高清修复」且处于模型载入/本机离线重建瞬间提供非侵入式状态胶囊与常驻无障碍播报区（WCAG 4.1.3）；
+ * 4. 当当前放大画页自然宽度 <= 900px 时展示克制、非侵入式低清原图轻提示，绝不弹窗或打断阅读；
+ * 5. 严格遵循纸间暗室 Token 契约、单层 `.reader-glass` 质感与移动端 ≥44px 触控热区。
  */
 
 import { computed } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import {
+  AI_CLARITY_OPTION,
   CLARITY_OPTIONS,
   isLowResPageWidth,
   LOW_RES_WIDTH_THRESHOLD,
+  useZoomClarity,
+  type AiUpscaleStatus,
   type ClarityLevel,
+  type ClarityOption,
 } from '@/composables/useZoomClarity'
 
-const CLARITY_TOOLTIPS: Record<ClarityLevel, string> = {
+const STATIC_CLARITY_TOOLTIPS: Readonly<Record<Exclude<ClarityLevel, 'ai'>, string>> = {
   off: '关闭画页清晰度增强（显示原图）',
   soft: '柔和增强（保护细网点与自然笔触）',
   sharp: '清晰增强（强化密排小字与锐利线条）',
@@ -32,18 +38,24 @@ const CLARITY_TOOLTIPS: Record<ClarityLevel, string> = {
 export interface ReaderZoomBarProps {
   /** 是否显示放大态控制条（默认 true，便于独立挂载；在 ReaderView 中绑定 isZoomed） */
   visible?: boolean
-  /** 当前作品的画页清晰度增强档位 */
+  /** 当前作品的画页清晰度增强档位（统一四档：off / soft / sharp / ai） */
   clarityLevel: ClarityLevel
   /** 当前放大画页是否为低清原图（显式传入时优先；未传时按 pageWidth <= 900 自动判定） */
   isLowResPage?: boolean
   /** 当前放大画页的自然像素宽度（来自 PageRecord.w，未知时为 null/undefined） */
   pageWidth?: number | null
+  /** 当前浏览器是否支持 WebGPU + shader-f16（显式传入时优先；缺省读取全局状态） */
+  aiUpscaleSupported?: boolean
+  /** 端侧高清修复实时运行态（显式传入时优先；缺省读取全局状态） */
+  aiUpscaleStatus?: AiUpscaleStatus
 }
 
 const props = withDefaults(defineProps<ReaderZoomBarProps>(), {
   visible: true,
   isLowResPage: undefined,
   pageWidth: null,
+  aiUpscaleSupported: undefined,
+  aiUpscaleStatus: undefined,
 })
 
 const emit = defineEmits<{
@@ -52,6 +64,62 @@ const emit = defineEmits<{
   /** 切换当前作品的画页清晰度增强档位 */
   'update:clarityLevel': [level: ClarityLevel]
 }>()
+
+const { aiUpscaleSupported: storeAiUpscaleSupported, aiUpscaleStatus: storeAiUpscaleStatus } =
+  useZoomClarity()
+
+const effectiveAiUpscaleSupported = computed<boolean>(
+  () => props.aiUpscaleSupported ?? storeAiUpscaleSupported.value,
+)
+
+const effectiveAiUpscaleStatus = computed<AiUpscaleStatus>(
+  () => props.aiUpscaleStatus ?? storeAiUpscaleStatus.value,
+)
+
+const clarityOptions = computed<ReadonlyArray<ClarityOption>>(() =>
+  effectiveAiUpscaleSupported.value ? [...CLARITY_OPTIONS, AI_CLARITY_OPTION] : CLARITY_OPTIONS,
+)
+
+const effectiveClarityLevel = computed<ClarityLevel>(() =>
+  props.clarityLevel === 'ai' && !effectiveAiUpscaleSupported.value ? 'soft' : props.clarityLevel,
+)
+
+const isAiModeSelected = computed<boolean>(
+  () => effectiveAiUpscaleSupported.value && effectiveClarityLevel.value === 'ai',
+)
+
+const aiStatusLabel = computed<string>(() => {
+  if (!isAiModeSelected.value) return ''
+  if (effectiveAiUpscaleStatus.value === 'downloading') return '载入模型'
+  if (effectiveAiUpscaleStatus.value === 'processing') return '修复中'
+  return ''
+})
+
+const aiStatusAnnouncement = computed<string>(() => {
+  if (!isAiModeSelected.value) return ''
+  if (effectiveAiUpscaleStatus.value === 'downloading') return '画页高清修复：正在载入模型'
+  if (effectiveAiUpscaleStatus.value === 'processing') return '画页高清修复：修复中'
+  return ''
+})
+
+function getClarityTooltip(level: ClarityLevel): string {
+  if (level !== 'ai') {
+    return STATIC_CLARITY_TOOLTIPS[level]
+  }
+  if (!isAiModeSelected.value) {
+    return '画页高清修复（本机离线 2× 细节重建，常规页整页重建、平移即刻复现，不联网、不改动书库数据）'
+  }
+  if (effectiveAiUpscaleStatus.value === 'downloading') {
+    return '画页高清修复：正在本机离线载入修复模型（不联网、不改动书库数据）'
+  }
+  if (effectiveAiUpscaleStatus.value === 'processing') {
+    return '画页高清修复：正在本机离线重建 2× 画页细节（不联网、不改动书库数据）'
+  }
+  if (effectiveAiUpscaleStatus.value === 'fallback') {
+    return '画页高清修复：当前已静默回退至柔和增强，不联网、不改动书库数据'
+  }
+  return '已开启画页高清修复（本机离线 2× 细节重建，常规页整页重建、平移即刻复现，不联网、不改动书库数据）'
+}
 
 const validPageWidth = computed<number | null>(() => {
   if (typeof props.pageWidth !== 'number' || !Number.isFinite(props.pageWidth)) {
@@ -77,13 +145,19 @@ const lowResTitle = computed<string>(() => {
     validPageWidth.value !== null
       ? `当前画页原图宽 ${validPageWidth.value}px（≤ ${LOW_RES_WIDTH_THRESHOLD}px）`
       : '当前画页为低清原图'
-  return props.clarityLevel !== 'off'
+  if (isAiModeSelected.value) {
+    if (effectiveAiUpscaleStatus.value === 'fallback') {
+      return `${prefix}，当前已静默回退至画页清晰度增强`
+    }
+    return `${prefix}，已启用画页高清修复`
+  }
+  return effectiveClarityLevel.value !== 'off'
     ? `${prefix}，已启用画页清晰度增强`
     : `${prefix}，可开启画页清晰度增强改善放大细节`
 })
 
 function selectClarity(level: ClarityLevel) {
-  if (level === props.clarityLevel) return
+  if (level === effectiveClarityLevel.value) return
   emit('update:clarityLevel', level)
 }
 </script>
@@ -119,20 +193,40 @@ function selectClarity(level: ClarityLevel) {
 
           <div class="zoom-clarity-group" role="group" aria-label="画页清晰度增强">
             <button
-              v-for="option in CLARITY_OPTIONS"
+              v-for="option in clarityOptions"
               :key="option.value"
               type="button"
               class="zoom-clarity-btn touch-target--y"
               :data-level="option.value"
-              :aria-pressed="clarityLevel === option.value"
-              :title="CLARITY_TOOLTIPS[option.value]"
+              :aria-label="option.value === 'ai' ? '画页高清修复' : undefined"
+              :aria-pressed="effectiveClarityLevel === option.value"
+              :title="getClarityTooltip(option.value)"
               @click="selectClarity(option.value)"
             >
-              {{ option.label }}
+              <AppIcon v-if="option.value === 'ai'" name="upscale" size="xs" />
+              <span>{{ option.label }}</span>
             </button>
           </div>
         </div>
       </div>
+
+      <span
+        v-if="aiStatusLabel"
+        class="zoom-ai-status"
+        aria-hidden="true"
+        :data-status="effectiveAiUpscaleStatus"
+      >
+        <span class="zoom-ai-status-dot" />
+        <span>{{ aiStatusLabel }}</span>
+      </span>
+
+      <span
+        v-if="effectiveAiUpscaleSupported"
+        class="visually-hidden zoom-ai-live"
+        role="status"
+        aria-live="polite"
+        >{{ aiStatusAnnouncement }}</span
+      >
 
       <span v-if="showLowResBadge" class="zoom-low-res-badge" role="status" :title="lowResTitle">
         <AppIcon name="info" size="xs" />
@@ -170,7 +264,9 @@ function selectClarity(level: ClarityLevel) {
 
 .zoom-bar-primary {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -187,6 +283,7 @@ function selectClarity(level: ClarityLevel) {
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
+  max-width: 100%;
 }
 
 .zoom-clarity-label {
@@ -201,8 +298,11 @@ function selectClarity(level: ClarityLevel) {
 
 .zoom-clarity-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--space-0-5);
+  max-width: 100%;
   padding: var(--space-0-5);
   border: 1px solid var(--reader-line);
   border-radius: var(--radius-2);
@@ -214,6 +314,7 @@ function selectClarity(level: ClarityLevel) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-1);
   min-height: 1.75rem;
   padding: var(--space-0-5) var(--space-2-5);
   border: 1px solid transparent;
@@ -259,6 +360,32 @@ function selectClarity(level: ClarityLevel) {
   border-color: var(--reader-accent);
 }
 
+.zoom-ai-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-badge-y) var(--space-2);
+  border: 1px solid --mix(var(--reader-accent), 35%);
+  border-radius: var(--radius-pill);
+  background: --mix(var(--reader-accent), 14%);
+  color: --mix(var(--reader-ink), 86%);
+  font-family: var(--font-body);
+  font-size: var(--text-caption);
+  font-size-adjust: ch-width 0.48;
+  line-height: 1.3;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.zoom-ai-status-dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: var(--reader-accent);
+  flex-shrink: 0;
+  animation: pulse-fade 1.4s var(--ease-out) infinite;
+}
+
 .zoom-low-res-badge {
   display: inline-flex;
   align-items: center;
@@ -302,9 +429,13 @@ function selectClarity(level: ClarityLevel) {
   .zoom-pill-leave-to {
     translate: 0 0;
   }
+
+  .zoom-ai-status-dot {
+    animation: none;
+  }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 680px), (max-width: 42.5em) {
   .reader-zoom-bar {
     gap: var(--space-1-5);
     padding: var(--space-1-5);
@@ -314,12 +445,28 @@ function selectClarity(level: ClarityLevel) {
     gap: var(--space-1-5);
   }
 
+  .zoom-bar-divider {
+    display: none;
+  }
+
   .zoom-clarity-label-text {
     display: none;
   }
 
   .zoom-clarity-btn {
     padding: var(--space-0-5) var(--space-2);
+  }
+}
+
+@media (max-width: 480px) {
+  .reader-zoom-bar {
+    max-width: calc(100% - var(--space-2) * 2);
+  }
+}
+
+@media (max-width: 360px) {
+  .zoom-clarity-label {
+    display: none;
   }
 }
 

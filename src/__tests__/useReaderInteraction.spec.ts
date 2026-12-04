@@ -6,6 +6,8 @@ import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { useReaderInteraction } from '@/composables/useReaderInteraction'
 import { DEFAULT_SETTINGS, type ReaderSettings } from '@/composables/useReaderSettings'
 import { CLARITY_STORAGE_KEY, useZoomClarity } from '@/composables/useZoomClarity'
+import { destroySharedTileUpscaler, getSharedTileUpscaler } from '@/composables/useTileUpscaler'
+import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasShaders'
 import type { Chapter, ComicDetail } from '@/types'
 
 function mockNoop() {
@@ -288,34 +290,50 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
     }
   })
 
-  it('syncs useZoomClarity active comic with source/sourceId and clears it on unmount', async () => {
+  it('syncs unified 4-tier useZoomClarity active comic and destroys shared GPU & SR Worker singletons on unmount', async () => {
     localStorage.removeItem(CLARITY_STORAGE_KEY)
     const clarity = useZoomClarity()
     clarity.setActiveComic(null)
+    clarity.setAiUpscaleSupported(true)
+
+    const upscaler = getSharedTileUpscaler()
+    const rcasRuntime = getSharedRcasRuntime()
+    const destroyUpscalerSpy = vi.spyOn(upscaler, 'destroy')
+    const destroyRcasSpy = vi.spyOn(rcasRuntime, 'destroy')
 
     const ctx = setupInteraction()
 
-    expect(clarity.activeComicKey.value).toBe('jm:123')
-    expect(ctx.interaction.clarityLevel.value).toBe('off')
+    try {
+      expect(clarity.activeComicKey.value).toBe('jm:123')
+      expect(ctx.interaction.clarityLevel.value).toBe('off')
 
-    ctx.interaction.setClarityLevel('soft')
-    expect(ctx.interaction.clarityLevel.value).toBe('soft')
-    expect(clarity.clarityLevel.value).toBe('soft')
+      ctx.interaction.setClarityLevel('ai')
+      expect(ctx.interaction.clarityLevel.value).toBe('ai')
+      expect(clarity.clarityLevel.value).toBe('ai')
 
-    // Switching to another comic isolates clarity preference immediately
-    ctx.sourceId.value = '456'
-    await nextTick()
-    expect(clarity.activeComicKey.value).toBe('jm:456')
-    expect(ctx.interaction.clarityLevel.value).toBe('off')
+      // Switching to another comic isolates clarity preference immediately
+      ctx.sourceId.value = '456'
+      await nextTick()
+      expect(clarity.activeComicKey.value).toBe('jm:456')
+      expect(ctx.interaction.clarityLevel.value).toBe('off')
 
-    // Returning to comic 123 restores its persisted clarity level
-    ctx.sourceId.value = '123'
-    await nextTick()
-    expect(ctx.interaction.clarityLevel.value).toBe('soft')
+      // Returning to comic 123 restores its persisted 'ai' preference
+      ctx.sourceId.value = '123'
+      await nextTick()
+      expect(ctx.interaction.clarityLevel.value).toBe('ai')
 
-    // Unmounting clears active comic context
-    ctx.wrapper.unmount()
-    expect(clarity.activeComicKey.value).toBeNull()
-    localStorage.removeItem(CLARITY_STORAGE_KEY)
+      // Unmounting reader clears active comic context AND tears down shared SR Worker & GPU runtime
+      ctx.wrapper.unmount()
+      expect(clarity.activeComicKey.value).toBeNull()
+      expect(destroyUpscalerSpy).toHaveBeenCalledTimes(1)
+      expect(destroyRcasSpy).toHaveBeenCalledTimes(1)
+      expect(getSharedTileUpscaler()).not.toBe(upscaler)
+      expect(getSharedRcasRuntime()).not.toBe(rcasRuntime)
+    } finally {
+      destroySharedTileUpscaler()
+      destroySharedRcasRuntime()
+      clarity.setAiUpscaleSupported(false)
+      localStorage.removeItem(CLARITY_STORAGE_KEY)
+    }
   })
 })

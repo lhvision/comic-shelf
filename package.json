@@ -39,6 +39,7 @@
   "dependencies": {
     "@vueuse/core": "^15.0.0",
     "img-auto-parallax": "^0.3.1",
+    "onnxruntime-web": "1.31.1",
     "pinia": "^4.1.0",
     "vue": "catalog:",
     "vue-router": "^5.5.1"

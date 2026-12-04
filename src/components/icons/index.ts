@@ -38,6 +38,7 @@ import IconMessageSquare from './IconMessageSquare.vue'
 import IconFilm from './IconFilm.vue'
 import IconTag from './IconTag.vue'
 import IconPictureInPicture from './IconPictureInPicture.vue'
+import IconUpscale from './IconUpscale.vue'
 import type { IconName, IconSize } from './types'
 
 export {
@@ -80,6 +81,7 @@ export {
   IconFilm,
   IconTag,
   IconPictureInPicture,
+  IconUpscale,
 }
 export type { IconSize, IconName }
 
@@ -122,4 +124,5 @@ export const ICON_MAP: Record<IconName, Component> = {
   film: IconFilm,
   tag: IconTag,
   'picture-in-picture': IconPictureInPicture,
+  upscale: IconUpscale,
 }

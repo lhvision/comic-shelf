@@ -1,24 +1,37 @@
 /**
  * @file useZoomClarity.ts
- * @description 阅读器按本隔离的「画页清晰度增强」偏好状态机（ADR 0042 Track B1）。
+ * @description 阅读器按本隔离的四档统一「画页清晰度增强」偏好状态机（ADR 0042 Track B1 / Track C 融合）。
  *
  * 领域契约（GLOSSARY.md / ADR 0042）：
  * 1. 全局默认关闭（`'off'`），仅对低清或重压缩发软作品按本显式开启，绝不拖累原生高清本；
- * 2. 独立持久化于 `CLARITY_STORAGE_KEY` 有界 LRU 字典（上限 100 本），与 `useReaderSettings.ts` 的
- *    排版单本覆盖（`OVERRIDES_KEY`）彻底物理隔离——切换清晰度档位绝不触发排版 7 字段从全局基线分叉；
- * 3. 提供「关 / 柔和 / 清晰」三档切换与单本低清宽度阈值（`<= 900px`）判定工具。
+ * 2. 统一四档清晰度（`'off' | 'soft' | 'sharp' | 'ai'`）全部存储于单一按本有界 LRU 字典 `CLARITY_STORAGE_KEY`
+ *    （上限 100 本），与 `useReaderSettings.ts` 的排版单本覆盖（`OVERRIDES_KEY`）彻底物理隔离——
+ *    切换清晰度绝不触发排版 7 字段从全局基线分叉；
+ * 3. `高清修复`（`'ai'`）选项仅在探测到 `WebGPU + shader-f16` 硬件就绪时暴露；若本作此前在支持设备上落盘为 `'ai'`，
+ *    在不具备硬件能力的设备上通过 `effectiveClarityLevel` 无感降级渲染 `'soft'`，不覆盖既有持久化偏好；
+ * 4. 提供 WebGPU `shader-f16` 能力探针、实时运行态（`aiUpscaleStatus`）与单本低清宽度阈值（`<= 900px`）判定工具。
  */
 
 import { computed, ref } from 'vue'
 import { createGlobalState, useLocalStorage } from '@vueuse/core'
+import { supportsWebGpuF16 } from '@/composables/useTileUpscaler'
 
-/** 画页清晰度增强三档级别：关 / 柔和（默认开启档）/ 清晰 */
-export type ClarityLevel = 'off' | 'soft' | 'sharp'
+/** 画页清晰度增强统一四档：关 / 柔和（默认开启档）/ 清晰 / 高清修复（仅 WebGPU + shader-f16 设备可见） */
+export type ClarityLevel = 'off' | 'soft' | 'sharp' | 'ai'
 
 /** 非关闭态清晰度档位（仅非默认档落盘，节省存储槽位） */
-export type ActiveClarityLevel = Exclude<ClarityLevel, 'off'>
+type ActiveClarityLevel = Exclude<ClarityLevel, 'off'>
 
-/** 按本隔离清晰度偏好的独立 localStorage key（严禁混入 `OVERRIDES_KEY`） */
+/** 端侧 AI 画页高清修复实时运行态（供控制条与设置面板呈现非侵入式状态反馈） */
+export type AiUpscaleStatus = 'idle' | 'downloading' | 'processing' | 'ready' | 'fallback'
+
+/** 画页清晰度分段选项条目 */
+export interface ClarityOption {
+  readonly value: ClarityLevel
+  readonly label: string
+}
+
+/** 按本隔离清晰度偏好的唯一独立 localStorage key（严禁混入 `OVERRIDES_KEY`） */
 export const CLARITY_STORAGE_KEY = 'comic-shelf:reader-clarity:v1'
 
 /** 按本清晰度偏好最大有界 LRU 缓存条目 */
@@ -27,20 +40,21 @@ export const MAX_CLARITY_ENTRIES = 100
 /** 触发低清画页非侵入式轻提示的自然宽度阈值（单位：px） */
 export const LOW_RES_WIDTH_THRESHOLD = 900
 
-/** 画页清晰度三档静态选项（与 `GLOSSARY.md` / ADR 0042 文案对齐） */
-export const CLARITY_OPTIONS: ReadonlyArray<{ value: ClarityLevel; label: string }> = [
+/** 画页清晰度基础三档静态选项（与 `GLOSSARY.md` / ADR 0042 文案对齐） */
+export const CLARITY_OPTIONS: ReadonlyArray<ClarityOption> = [
   { value: 'off', label: '关' },
   { value: 'soft', label: '柔和' },
   { value: 'sharp', label: '清晰' },
 ]
 
-const CLARITY_CYCLE_ORDER: readonly ClarityLevel[] = ['off', 'soft', 'sharp']
+/** 本机离线 2× 画页高清修复档位选项（仅在 `aiUpscaleSupported` 为 `true` 时追加） */
+export const AI_CLARITY_OPTION: ClarityOption = { value: 'ai', label: '高清修复' }
 
 /**
- * 归一化清晰度取值：仅信任合法枚举，非法/脏数据安全回落至 `'off'`。
+ * 归一化清晰度取值：仅信任合法四档枚举，非法/脏数据安全回落至 `'off'`。
  */
 export function normalizeClarityLevel(value: unknown): ClarityLevel {
-  if (value === 'soft' || value === 'sharp') {
+  if (value === 'soft' || value === 'sharp' || value === 'ai') {
     return value
   }
   return 'off'
@@ -68,15 +82,17 @@ export function makeClarityComicKey(source: string, sourceId: string): string | 
 }
 
 /**
- * 全局单例的画页清晰度增强偏好状态机（VueUse `createGlobalState`）。
+ * 全局单例的四档统一画页清晰度增强状态机（VueUse `createGlobalState`）。
  *
  * - `activeComicKey`：当前活跃阅读的作品标识（如 `jm:12345`，无则为 `null`）
- * - `clarityLevel`：当前活跃作品的清晰度档位（默认 `'off'`）
- * - `isClarityEnabled`：当前是否已开启清晰度增强（`clarityLevel !== 'off'`）
+ * - `clarityLevel` / `isClarityEnabled`：当前活跃作品的持久化/暂态清晰度档位（默认 `'off'`）
+ * - `effectiveClarityLevel`：当前设备生效清晰度档位（若落盘为 `'ai'` 且本机不支持 `shader-f16`，无感映射为 `'soft'`）
+ * - `availableClarityOptions`：当前设备可见分段选项（仅 `aiUpscaleSupported` 为 `true` 时追加 `高清修复`）
+ * - `aiUpscaleSupported`：当前浏览器是否支持 `WebGPU + shader-f16`（不支持时 UI 隐藏 `'ai'` 入口）
+ * - `aiUpscaleStatus`：端侧高清修复实时状态（`'idle' | 'downloading' | 'processing' | 'ready' | 'fallback'`）
  * - `setActiveComic`：同步当前打开的作品键（切本或退出时传 `null`）
- * - `setClarityLevel`：为当前活跃作品设定清晰度档位（独立写入 LRU 映射，绝不触碰 `useReaderSettings`）
- * - `cycleClarity`：按 `off → soft → sharp → off` 循环切换档位
- * - `clearClarity`：清除指定作品（或当前活跃作品）的持久化清晰度记录并复位为 `'off'`
+ * - `setClarityLevel` / `cycleClarity` / `clearClarity`：按本四档清晰度管理
+ * - `refreshAiUpscaleCapability` / `setAiUpscaleSupported` / `setAiUpscaleStatus`：能力探针与运行态同步
  */
 export const useZoomClarity = createGlobalState(() => {
   const clarityMap = useLocalStorage<Record<string, ActiveClarityLevel>>(
@@ -93,6 +109,8 @@ export const useZoomClarity = createGlobalState(() => {
 
   const activeComicKey = ref<string | null>(null)
   const transientLevel = ref<ClarityLevel>('off')
+  const aiUpscaleSupported = ref(false)
+  const aiUpscaleStatus = ref<AiUpscaleStatus>('idle')
 
   const clarityLevel = computed<ClarityLevel>(() => {
     const key = activeComicKey.value
@@ -102,7 +120,18 @@ export const useZoomClarity = createGlobalState(() => {
     return normalizeClarityLevel(clarityMap.value[key])
   })
 
+  const effectiveClarityLevel = computed<ClarityLevel>(() => {
+    if (clarityLevel.value === 'ai' && !aiUpscaleSupported.value) {
+      return 'soft'
+    }
+    return clarityLevel.value
+  })
+
   const isClarityEnabled = computed<boolean>(() => clarityLevel.value !== 'off')
+
+  const availableClarityOptions = computed<ReadonlyArray<ClarityOption>>(() =>
+    aiUpscaleSupported.value ? [...CLARITY_OPTIONS, AI_CLARITY_OPTION] : CLARITY_OPTIONS,
+  )
 
   /** 维护按本清晰度有界 LRU 字典写入，超限时淘汰最早写入条目 */
   function writeComicClarity(key: string, level: ClarityLevel) {
@@ -132,13 +161,17 @@ export const useZoomClarity = createGlobalState(() => {
     const normalized = typeof key === 'string' && key.trim() ? key.trim() : null
     activeComicKey.value = normalized
     transientLevel.value = 'off'
+    aiUpscaleStatus.value = 'idle'
   }
 
   /**
-   * 设定当前作品的清晰度增强档位。
+   * 设定当前作品的清晰度增强档位（切换离开 `'ai'` 时同步复位运行态为 `'idle'`）。
    */
   function setClarityLevel(level: ClarityLevel) {
     const safeLevel = normalizeClarityLevel(level)
+    if (safeLevel !== 'ai') {
+      aiUpscaleStatus.value = 'idle'
+    }
     const key = activeComicKey.value
     if (!key) {
       transientLevel.value = safeLevel
@@ -148,11 +181,12 @@ export const useZoomClarity = createGlobalState(() => {
   }
 
   /**
-   * 循环切换清晰度档位：`off → soft → sharp → off`。
+   * 沿当前设备可用选项循环切换清晰度档位：`off → soft → sharp [→ ai] → off`。
    */
   function cycleClarity(): ClarityLevel {
-    const idx = CLARITY_CYCLE_ORDER.indexOf(clarityLevel.value)
-    const next = CLARITY_CYCLE_ORDER[(idx + 1) % CLARITY_CYCLE_ORDER.length] ?? 'off'
+    const options = availableClarityOptions.value
+    const idx = options.findIndex((item) => item.value === effectiveClarityLevel.value)
+    const next = options[(idx + 1) % options.length]?.value ?? 'off'
     setClarityLevel(next)
     return next
   }
@@ -164,6 +198,7 @@ export const useZoomClarity = createGlobalState(() => {
     const targetKey = typeof key === 'string' ? key.trim() : activeComicKey.value
     if (!targetKey) {
       transientLevel.value = 'off'
+      aiUpscaleStatus.value = 'idle'
       return
     }
     if (clarityMap.value[targetKey] !== undefined) {
@@ -173,16 +208,47 @@ export const useZoomClarity = createGlobalState(() => {
     }
     if (!key || targetKey === activeComicKey.value) {
       transientLevel.value = 'off'
+      aiUpscaleStatus.value = 'idle'
     }
+  }
+
+  /**
+   * 更新端侧高清修复硬件支持标记。
+   */
+  function setAiUpscaleSupported(supported: boolean) {
+    aiUpscaleSupported.value = Boolean(supported)
+  }
+
+  /**
+   * 更新端侧高清修复运行态（由 `ZoomClarityCanvas` 驱动，供悬浮条与面板呈现状态反馈）。
+   */
+  function setAiUpscaleStatus(status: AiUpscaleStatus) {
+    aiUpscaleStatus.value = status
+  }
+
+  /**
+   * 执行轻量 `WebGPU + shader-f16` 能力探测并同步 `aiUpscaleSupported`（不拉起 Worker、零模型开销）。
+   */
+  async function refreshAiUpscaleCapability(): Promise<boolean> {
+    const supported = await supportsWebGpuF16()
+    aiUpscaleSupported.value = supported
+    return supported
   }
 
   return {
     activeComicKey,
     clarityLevel,
+    effectiveClarityLevel,
     isClarityEnabled,
+    availableClarityOptions,
+    aiUpscaleSupported,
+    aiUpscaleStatus,
     setActiveComic,
     setClarityLevel,
     cycleClarity,
     clearClarity,
+    setAiUpscaleSupported,
+    setAiUpscaleStatus,
+    refreshAiUpscaleCapability,
   }
 })
