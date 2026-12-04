@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from app.models import ComicMeta, FetchedComic, RemotePage
-from app.providers.jm import JMProvider, _is_safe_remote_domain, _mask_sensitive
+from app.providers.base import safe_get_with_redirects
+from app.providers.jm import JMProvider, _is_safe_remote_domain, _mask_sensitive, _validate_jm_redirect_host
 
 
 class TestJMProvider(unittest.TestCase):
@@ -63,15 +64,20 @@ class TestJMProvider(unittest.TestCase):
         self.assertTrue(_is_safe_remote_domain("jmcomic.me"))
         self.assertTrue(_is_safe_remote_domain("img.example.com"))
 
-        # SSRF: loopback, link-local, private LAN, cloud metadata
+        # SSRF: loopback, link-local, private LAN, cloud metadata, CGNAT (100.64.0.0/10), unspecified
         self.assertFalse(_is_safe_remote_domain("127.0.0.1"))
         self.assertFalse(_is_safe_remote_domain("127.0.0.1:8080"))
+        self.assertFalse(_is_safe_remote_domain("0.0.0.0"))
         self.assertFalse(_is_safe_remote_domain("10.0.0.1"))
+        self.assertFalse(_is_safe_remote_domain("100.64.0.1"))
+        self.assertFalse(_is_safe_remote_domain("100.100.100.200"))
         self.assertFalse(_is_safe_remote_domain("172.16.0.1"))
         self.assertFalse(_is_safe_remote_domain("192.168.1.1:80"))
         self.assertFalse(_is_safe_remote_domain("169.254.169.254"))
         self.assertFalse(_is_safe_remote_domain("::1"))
+        self.assertFalse(_is_safe_remote_domain("::"))
         self.assertFalse(_is_safe_remote_domain("[::1]:8080"))
+        self.assertFalse(_is_safe_remote_domain("::ffff:100.64.0.1"))
         self.assertFalse(_is_safe_remote_domain("fe80::1"))
 
         # SSRF: octal / hex / obfuscated IP representations
@@ -518,7 +524,7 @@ class TestJMProvider(unittest.TestCase):
                 self.assertEqual(comic.meta.display_id, "JM1208546")
                 self.assertEqual(len(comic.remote_pages), 1)
                 self.assertEqual(comic.remote_pages[0].scramble_id, "220980")
-                mock_api_client.get_album_detail.assert_called_once_with("1208546")
+                mock_api_client.get_album_detail.assert_called_once_with("1208546", allow_redirect=False)
         finally:
             self.api_patcher.start()
 
@@ -1344,6 +1350,8 @@ class TestJMProvider(unittest.TestCase):
             mock_sess_cls.return_value.__enter__.return_value = mock_session
             cookies = self.provider._login_web("test_user", "test_pass")
             self.assertEqual(cookies.get("PHPSESSID"), "valid_web_session_cookie")
+            self.assertIs(mock_session.get.call_args.kwargs.get("allow_redirects"), False)
+            self.assertIs(mock_session.post.call_args.kwargs.get("allow_redirects"), False)
 
     def test_fetch_ranking_with_covers_and_client(self):
         mock_client = MagicMock()
@@ -1695,16 +1703,12 @@ class TestJMProvider(unittest.TestCase):
             self.assertEqual(len(requested_urls), 2)
 
     def test_resolve_html_domain_blocks_redirect_ssrf(self) -> None:
-        """域名探测遇 302 指向云元数据内网地址时必须拦截，不得发起内网请求。"""
+        """发布页与候选域名探测遇 302 指向云元数据内网地址时必须全部拦截，不得发起内网请求。"""
         requested_urls: list[str] = []
 
         def fake_get(url: str, **kwargs):
             requested_urls.append(url)
-            if "jmcomictt.site" in url:
-                resp = MagicMock()
-                resp.status_code = 404
-                resp.text = ""
-                return resp
+            self.assertIs(kwargs.get("allow_redirects"), False)
             resp = MagicMock()
             resp.status_code = 302
             resp.headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
@@ -1717,7 +1721,94 @@ class TestJMProvider(unittest.TestCase):
         with patch("app.providers.jm.curl_requests.Session", return_value=mock_session):
             with self.assertRaises(RuntimeError):
                 self.provider.resolve_html_domain()
+        self.assertTrue(any("jmcomictt.site" in u for u in requested_urls))
         self.assertFalse(any("169.254.169.254" in u for u in requested_urls))
+
+    def test_safe_get_with_redirects_boundaries(self) -> None:
+        """受控重定向应允许合法跨源跳转并剥离敏感头，同时拦截端口 0、畸形端口、非法协议、userinfo 与超跳数。"""
+        # 1. Valid 302 -> 200 cross-origin hop strips Authorization / Cookie / Proxy-Authorization
+        redirect_resp = MagicMock(status_code=302, headers={"Location": "  https://cdn-b.example.com/img.webp  "})
+        ok_resp = MagicMock(status_code=200, content=b"ok")
+        seen_calls: list[tuple[str, dict]] = []
+
+        def fake_valid_get(url: str, **kwargs):
+            seen_calls.append((url, dict(kwargs.get("headers") or {})))
+            return redirect_resp if len(seen_calls) == 1 else ok_resp
+
+        mock_session = MagicMock()
+        mock_session.get.side_effect = fake_valid_get
+        resp = safe_get_with_redirects(
+            mock_session,
+            "https://cdn-a.example.com/img.webp",
+            host_validator=_validate_jm_redirect_host,
+            headers={
+                "Accept": "image/webp",
+                "Authorization": "Bearer secret-token",
+                "Cookie": "sid=secret",
+                "Proxy-Authorization": "Basic abc",
+            },
+        )
+        self.assertIs(resp, ok_resp)
+        self.assertEqual(len(seen_calls), 2)
+        self.assertIn("Authorization", seen_calls[0][1])
+        self.assertNotIn("Authorization", seen_calls[1][1])
+        self.assertNotIn("Cookie", seen_calls[1][1])
+        self.assertNotIn("Proxy-Authorization", seen_calls[1][1])
+        self.assertEqual(seen_calls[1][1].get("Accept"), "image/webp")
+
+        # 2. Exceeding max_hops raises RuntimeError
+        loop_session = MagicMock()
+        loop_session.get.return_value = MagicMock(
+            status_code=302,
+            headers={"Location": "https://cdn-b.example.com/loop"},
+        )
+        with self.assertRaises(RuntimeError) as ctx_hops:
+            safe_get_with_redirects(
+                loop_session,
+                "https://cdn-a.example.com/start",
+                host_validator=_validate_jm_redirect_host,
+                max_hops=2,
+            )
+        self.assertIn("重定向次数过多", str(ctx_hops.exception))
+        self.assertEqual(loop_session.get.call_count, 3)
+
+        # 3. Port 0, malformed port, illegal scheme, embedded credentials all blocked before sending follow-up
+        for bad_target in (
+            "http://cdn-b.example.com:0/x.jpg",
+            "http://cdn-b.example.com:99999/x.jpg",
+            "file:///etc/passwd",
+            "https://alice:secret@cdn-b.example.com/x.jpg",
+        ):
+            bad_session = MagicMock()
+            bad_session.get.return_value = MagicMock(status_code=302, headers={"Location": bad_target})
+            with self.assertRaises(RuntimeError):
+                safe_get_with_redirects(
+                    bad_session,
+                    "https://cdn-a.example.com/start",
+                    host_validator=_validate_jm_redirect_host,
+                )
+            self.assertEqual(bad_session.get.call_count, 1)
+
+    def test_fetch_via_api_does_not_duplicate_request_on_jmcomic_exception(self) -> None:
+        """req_api 抛出 ResponseUnexpectedException 时不得吞掉并二次调用 get_album_detail。"""
+        self.api_patcher.stop()
+        try:
+            from jmcomic import ResponseUnexpectedException
+
+            mock_api_client = MagicMock()
+            mock_api_client.API_ALBUM = "/album"
+            mock_api_client.append_params_to_url.return_value = "/album?id=1495152"
+            mock_api_client.req_api.side_effect = ResponseUnexpectedException("upstream 403", {})
+
+            with (
+                patch.object(self.provider, "_make_api_client", return_value=mock_api_client),
+                patch.object(self.provider, "_fetch_via_html", side_effect=RuntimeError("html fallback err")),
+            ):
+                with self.assertRaises(RuntimeError):
+                    self.provider.fetch("1495152")
+                mock_api_client.get_album_detail.assert_not_called()
+        finally:
+            self.api_patcher.start()
 
     def test_download_cover_by_url_rejects_dynamic_untrusted_host(self) -> None:
         """即使上游 /setting 将任意公网域注入 DOMAIN_IMAGE_LIST，封面代理也必须拒绝非官方后缀。"""
@@ -1735,6 +1826,7 @@ class TestJMProvider(unittest.TestCase):
                 self.provider.fetch("1495152")
             self.assertNotIn("supersecret", str(ctx_fetch.exception))
             self.assertIn("http://alice:***@proxy.example.com:8080", str(ctx_fetch.exception))
+            self.assertIsNone(ctx_fetch.exception.__cause__)
 
         self.api_patcher.stop()
         try:
@@ -1749,6 +1841,7 @@ class TestJMProvider(unittest.TestCase):
                     self.provider.fetch_ranking("week")
                 self.assertNotIn("supersecret", str(ctx_rank.exception))
                 self.assertIn("http://alice:***@proxy.example.com:8080", str(ctx_rank.exception))
+                self.assertIsNone(ctx_rank.exception.__cause__)
         finally:
             self.api_patcher.start()
 

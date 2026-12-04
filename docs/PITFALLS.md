@@ -973,7 +973,7 @@
 
 - **症状**：① 旧版 `jmcomic==2.7.4` 收录新本子时 `/album` 有页数但 `/chapter` 返回 `images=[]`，系统未拦截直接落盘 0 页残缺作品；② `jmcomic>=2.7.5` 的 `RequestRetryAllFailException` 携带底层代理重试详情，未脱敏直接进 502；③ `test_incremental_update.py` 跑单测时真实外联 `18comic.vip`。
 - **根因**：上游 `APP_VERSION` 与 API/图床域名漂移，且 `JMProvider` 缺少 0 页守卫、HTML/榜单降级出口缺少 `_mask_sensitive`、`_do_download`/`resolve_html_domain` 仍用 `allow_redirects=True`、`download_cover_by_url` 信任了 `2.7.13` `/setting` 动态注入的 `DOMAIN_IMAGE_LIST`；增量单测只 mock 了 HTML 客户端而漏了 `_make_api_client`。
-- **红线**：锁定 `jmcomic==2.7.13` 同步新域名与空页切节点重试；`_assemble_fetched_comic` 强校验单话与全书非空画页（API 0 页自动降级 HTML，双端皆空拒绝收录）；画页下载与域名探测走 `_safe_get_with_redirects` 逐跳防 302 SSRF，封面代理仅认静态官方后缀白名单；所有降级异常出口统一 `_mask_sensitive`；JM 离线单测必须同时隔离 `_make_api_client`。
+- **红线**：锁定 `jmcomic==2.7.13` 同步新域名与空页切节点重试；`_assemble_fetched_comic` 强校验单话与全书非空画页（API 0 页自动降级 HTML，双端皆空拒绝收录）；画页下载与域名探测统一走 `providers/base.py` 的 `safe_get_with_redirects` 逐跳防 302 SSRF，登录请求禁用自动重定向，封面代理仅认静态官方后缀白名单；所有降级异常出口统一 `_mask_sensitive` 且 `from None` 截断原始异常链；JM 离线单测必须同时隔离 `_make_api_client`。
 
 ---
 

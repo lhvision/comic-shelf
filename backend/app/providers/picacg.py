@@ -12,7 +12,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 from curl_cffi import requests as curl_requests
 
@@ -28,7 +28,7 @@ from ..config import (
 from ..formatting import format_count
 from ..gate import download_gate
 from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, PageRecord, RemotePage
-from .base import ComicProvider, is_valid_image
+from .base import ComicProvider, is_valid_image, safe_get_with_redirects
 
 if TYPE_CHECKING:
     from curl_cffi.requests import ProxySpec
@@ -598,24 +598,16 @@ class PicacgProvider(ComicProvider):
         return cover
 
     def _get_image(self, url: str, *, headers: dict[str, str], proxies: ProxySpec | None, timeout: int) -> Any:
-        """GET 一张图，自己跟随至多 3 跳重定向，每一跳都重新校验协议、端口与主机白名单。
-
-        哔咔 CDN 平时就用 301 在节点间转发（storage1 → storage-b / img），所以不能一禁了之；
-        交给 curl 自动跟随则只校验了第一跳，白名单内的主机一个 302 就能把请求带到内网（SSRF）。
-        """
-        for _hop in range(4):
-            parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https"):
-                raise ValueError(f"非法的画页下载协议: {parsed.scheme}")
-            if parsed.port and parsed.port not in (80, 443):
-                raise ValueError(f"禁止访问非常规端口的画页目标: {parsed.port}")
-            _validate_download_host((parsed.hostname or "").lower())
-            resp = self._session().get(url, headers=headers, proxies=proxies, timeout=timeout, allow_redirects=False)
-            location = resp.headers.get("Location") if resp.status_code in (301, 302, 303, 307, 308) else None
-            if not location:
-                return resp
-            url = urljoin(url, location)
-        raise RuntimeError("哔咔图片重定向次数过多")
+        """GET 一张图，经公共受控重定向工具逐跳校验协议、端口、凭据与哔咔 CDN 主机白名单。"""
+        return safe_get_with_redirects(
+            self._session(),
+            url,
+            host_validator=_validate_download_host,
+            headers=headers,
+            proxies=proxies,
+            timeout=timeout,
+            max_hops=3,
+        )
 
     def download_cover_by_url(self, cover_url: str) -> bytes | None:
         """Downloads cover image bytes directly from a verified cover URL with candidate CDN fallbacks."""

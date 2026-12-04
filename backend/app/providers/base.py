@@ -5,8 +5,10 @@ import logging
 import os
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin, urlparse
 
 from ..models import DiscoveryItem, FetchedComic, RemotePage
 
@@ -15,6 +17,67 @@ logger = logging.getLogger("paper_room.provider.base")
 
 _AVIF_BRANDS = (b"avif", b"avis")
 _MAX_FTYP_BOX_SCAN = 4096
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_CROSS_ORIGIN_SENSITIVE_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+
+
+def safe_get_with_redirects(
+    session: Any,
+    url: str,
+    *,
+    host_validator: Callable[[str], None],
+    headers: dict[str, str] | None = None,
+    proxies: Any = None,
+    timeout: int = 10,
+    max_hops: int = 3,
+) -> Any:
+    """逐跳校验协议、端口、凭据与主机安全性的受控 GET，防 302 重定向绕过 SSRF 防护。
+
+    跨源跳转时自动剥离 ``Authorization`` / ``Cookie`` / ``Proxy-Authorization`` 敏感请求头。
+    ``host_validator`` 接收小写主机名，不合法时抛出 ``ValueError`` 或 ``RuntimeError``。
+    """
+    curr_url = url
+    curr_headers = dict(headers) if headers is not None else None
+    prev_origin: tuple[str, str, int] | None = None
+
+    for _ in range(max_hops + 1):
+        parsed = urlparse(curr_url)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise RuntimeError(f"禁止跳转至非法协议: {parsed.scheme}")
+        if parsed.username is not None or parsed.password is not None:
+            raise RuntimeError("禁止跳转至含嵌入式凭据的目标地址")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise RuntimeError(f"重定向目标端口非法: {exc}") from None
+        if port is not None and port not in (80, 443):
+            raise RuntimeError(f"禁止访问非常规端口目标: {port}")
+        host = (parsed.hostname or "").lower()
+        host_validator(host)
+
+        origin = (scheme, host, port if port is not None else (443 if scheme == "https" else 80))
+        if prev_origin is not None and origin != prev_origin and curr_headers:
+            curr_headers = {k: v for k, v in curr_headers.items() if k.lower() not in _CROSS_ORIGIN_SENSITIVE_HEADERS}
+        prev_origin = origin
+
+        kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": False}
+        if curr_headers is not None:
+            kwargs["headers"] = curr_headers
+        if proxies is not None:
+            kwargs["proxies"] = proxies
+        resp = session.get(curr_url, **kwargs)
+        if getattr(resp, "status_code", None) not in _REDIRECT_STATUS_CODES:
+            return resp
+        resp_headers = getattr(resp, "headers", None)
+        raw_location = (
+            (resp_headers.get("Location") or resp_headers.get("location")) if resp_headers is not None else None
+        )
+        location = str(raw_location).strip() if raw_location is not None else ""
+        if not location:
+            return resp
+        curr_url = urljoin(curr_url, location)
+    raise RuntimeError("远端请求重定向次数过多")
 
 
 def is_avif_bytes(data: bytes) -> bool:

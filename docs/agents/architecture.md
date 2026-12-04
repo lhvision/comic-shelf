@@ -335,8 +335,8 @@ JmImageTool.decode_and_save(num, source_image, save_path)
   - 端点：`GET /api/discovery/cover`（受 `require_curator` 权限保护）；
   - **零磁盘冗余机制（Zero Disk Waste）**：发现页属于高频流转榜单，严禁将未收录的临时条目图片下载落盘。后端采用线程安全的内存 `OrderedDict` 真实 LRU 缓存（上限 100 份、TTL 3600 秒），并配备轻量级在途 Singleflight 并发请求合并，当榜单轮换或自然淘汰时，相关内存随之释放，磁盘保持绝对纯净；
   - **多 CDN 自动容灾与 SSRF 深度防御**：
-    - 哔咔：通过 `_get_image` 逐跳校验远端主机名并跟随白名单内的重定向，在候选 CDN 节点（`PICA_STORAGE_FALLBACKS`）中依次重试；
-    - 禁漫：通过 `download_cover_by_url` 实施严格前置校验（路径限定 `/media/albums/` 与 `/media/photos/`，Host 仅认静态官方 CDN/站点后缀白名单而不盲信 `/setting` 动态注入，禁用重定向跟随 `allow_redirects=False` 防 302 跨域绕过），并在候选 CDN 集群中动态轮换，支持 `_3x4.jpg` 到 `.jpg` 兜底及全量二进制魔数防伪；画页下载（`_do_download`）与域名探测（`resolve_html_domain`）经 `_safe_get_with_redirects` 逐跳校验协议/端口/主机防 302 SSRF；收录解析若遇 API 节点返回 0 页自动降级 HTML，双端皆空则拒绝落盘，且异常出口统一经 `_mask_sensitive` 脱敏防代理凭据泄漏。
+    - 哔咔：通过 `_get_image` 委托 `providers/base.py` 的 `safe_get_with_redirects` 逐跳校验协议/端口/凭据与白名单主机并在跨源跳转时剥离敏感头，在候选 CDN 节点（`PICA_STORAGE_FALLBACKS`）中依次重试；
+    - 禁漫：通过 `download_cover_by_url` 实施严格前置校验（路径限定 `/media/albums/` 与 `/media/photos/`，Host 仅认静态官方 CDN/站点后缀白名单而不盲信 `/setting` 动态注入，禁用重定向跟随 `allow_redirects=False` 防 302 跨域绕过），并在候选 CDN 集群中动态轮换，支持 `_3x4.jpg` 到 `.jpg` 兜底及全量二进制魔数防伪；画页下载（`_do_download`）与域名探测（`resolve_html_domain`，含发布页与候选站）统一经 `providers/base.py` 的 `safe_get_with_redirects` 逐跳校验协议/端口/凭据/公网主机（`_is_safe_remote_domain` 强验 `ip.is_global`，封禁含 CGNAT `100.64.0.0/10` 在内的非公网 IP）并在跨源跳转时剥离敏感头，网页登录（`_login_web`）禁用重定向；收录解析若遇 API 节点返回 0 页自动降级 HTML，双端皆空则拒绝落盘，且异常出口统一经 `_mask_sensitive` 脱敏并以 `from None` 截断原始 `__cause__` 防代理凭据泄漏。
 
 ### 4.10 服务端 MCP 架构与传输流控规范（MCP Server & Transport Protocols）
 
