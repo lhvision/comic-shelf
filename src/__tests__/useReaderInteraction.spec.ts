@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { useReaderInteraction } from '@/composables/useReaderInteraction'
 import { DEFAULT_SETTINGS, type ReaderSettings } from '@/composables/useReaderSettings'
+import { CLARITY_STORAGE_KEY, useZoomClarity } from '@/composables/useZoomClarity'
 import type { Chapter, ComicDetail } from '@/types'
 
 function mockNoop() {
@@ -285,5 +286,36 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
       pageEl.remove()
       ctx.wrapper.unmount()
     }
+  })
+
+  it('syncs useZoomClarity active comic with source/sourceId and clears it on unmount', async () => {
+    localStorage.removeItem(CLARITY_STORAGE_KEY)
+    const clarity = useZoomClarity()
+    clarity.setActiveComic(null)
+
+    const ctx = setupInteraction()
+
+    expect(clarity.activeComicKey.value).toBe('jm:123')
+    expect(ctx.interaction.clarityLevel.value).toBe('off')
+
+    ctx.interaction.setClarityLevel('soft')
+    expect(ctx.interaction.clarityLevel.value).toBe('soft')
+    expect(clarity.clarityLevel.value).toBe('soft')
+
+    // Switching to another comic isolates clarity preference immediately
+    ctx.sourceId.value = '456'
+    await nextTick()
+    expect(clarity.activeComicKey.value).toBe('jm:456')
+    expect(ctx.interaction.clarityLevel.value).toBe('off')
+
+    // Returning to comic 123 restores its persisted clarity level
+    ctx.sourceId.value = '123'
+    await nextTick()
+    expect(ctx.interaction.clarityLevel.value).toBe('soft')
+
+    // Unmounting clears active comic context
+    ctx.wrapper.unmount()
+    expect(clarity.activeComicKey.value).toBeNull()
+    localStorage.removeItem(CLARITY_STORAGE_KEY)
   })
 })

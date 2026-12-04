@@ -15,7 +15,7 @@
  * 5. 支持悬浮还原胶囊按钮、再次双击、Escape 键或切页时自动还原。
  */
 
-import { computed, ref, type CSSProperties, type Ref } from 'vue'
+import { computed, ref, shallowRef, type CSSProperties, type Ref } from 'vue'
 import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
 import { clamp, toFiniteNumber } from '@/utils/math'
 
@@ -33,6 +33,39 @@ const DOUBLE_TAP_MAX_DISTANCE_PX = 28
 export interface PageFrameDimensions {
   w: number
   h: number
+}
+
+/**
+ * 放大视口在源图坐标系下的归一化可见裁剪矩形（值域均钳位在 `[0, 1]`）。
+ * - `sx` / `sy`：可见区域左上角相对原图的归一化起点；
+ * - `sw` / `sh`：可见区域占原图宽高的归一化比例（保证 `sx + sw <= 1`、`sy + sh <= 1`）。
+ */
+export interface ZoomSrcRect {
+  sx: number
+  sy: number
+  sw: number
+  sh: number
+}
+
+/**
+ * 画页放大平移落定后的视口快照（由 `usePageZoom` 在放大进入、指针拖拽结束或滚轮/键盘平移防抖落定时发布）。
+ * 供画页清晰度增强（Track B1）与后续端侧 Tile 超分（Track C）统一消费，彻底避免 watch 高频拖拽坐标。
+ */
+export interface ZoomSettledViewport {
+  /** 当前处于放大态的画页全局页码 */
+  pageIndex: number
+  /** 当前放大倍率（如 2.5） */
+  scale: number
+  /** 落定时的水平平移偏移量（CSS px） */
+  panX: number
+  /** 落定时的垂直平移偏移量（CSS px） */
+  panY: number
+  /** 归一化 `[0..1]` 源图可见裁剪矩形 */
+  srcRect: ZoomSrcRect
+  /** 当前可见阅读视口宽度（CSS px） */
+  viewportWidth: number
+  /** 当前可见阅读视口高度（CSS px） */
+  viewportHeight: number
 }
 
 export interface UsePageZoomOptions {
@@ -53,6 +86,10 @@ export interface UsePageZoomReturn {
   isDragging: Ref<boolean>
   /** 放大倍率数值 */
   scale: number
+  /** 最近一次落定的放大视口快照（退出放大时即刻清零为 null） */
+  settledViewport: Readonly<Ref<ZoomSettledViewport | null>>
+  /** 订阅放大视口落定事件（覆盖放大进入、拖拽结束/取消/失焦、panBy 120ms 防抖落定三路径），返回取消订阅函数 */
+  onPanEnd: (cb: (vp: ZoomSettledViewport) => void) => () => void
   /** 切换指定画页的放大/还原状态 */
   toggleZoom: (
     page: number,
@@ -93,9 +130,129 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   const isDragging = ref(false)
   const isInstantPanning = ref(false)
   let instantPanResetTimer: ReturnType<typeof setTimeout> | null = null
+  let panSettleTimer: ReturnType<typeof setTimeout> | null = null
 
-  // 记录放大画页的物理尺寸以计算防脱轨平移最大边界
+  // 记录放大画页的物理尺寸与未放大中心锚点，用于防脱轨平移边界及落定可见裁剪计算
   const currentFrameDim = ref<PageFrameDimensions>({ w: 0, h: 0 })
+  let baseFrameCenter: { x: number; y: number } | null = null
+
+  // 放大视口落定状态与事件监听器集合（只读对外暴露，避免高频坐标响应式风暴）
+  const settledViewportState = shallowRef<ZoomSettledViewport | null>(null)
+  const settledViewport: Readonly<Ref<ZoomSettledViewport | null>> = computed(
+    () => settledViewportState.value,
+  )
+  const panEndListeners = new Set<(vp: ZoomSettledViewport) => void>()
+
+  function clearPanSettleTimer() {
+    if (panSettleTimer) {
+      clearTimeout(panSettleTimer)
+      panSettleTimer = null
+    }
+  }
+
+  function resolveViewportBounds(): { left: number; top: number; width: number; height: number } {
+    if (zoomedFrameEl && typeof zoomedFrameEl.closest === 'function') {
+      const scrollContainer = zoomedFrameEl.closest<HTMLElement>('.reader-scroll')
+      if (scrollContainer && typeof scrollContainer.getBoundingClientRect === 'function') {
+        const rect = scrollContainer.getBoundingClientRect()
+        if (
+          Number.isFinite(rect.width) &&
+          rect.width > 0 &&
+          Number.isFinite(rect.height) &&
+          rect.height > 0
+        ) {
+          return {
+            left: toFiniteNumber(rect.left, 0),
+            top: toFiniteNumber(rect.top, 0),
+            width: rect.width,
+            height: rect.height,
+          }
+        }
+      }
+    }
+
+    if (
+      typeof window !== 'undefined' &&
+      Number.isFinite(window.innerWidth) &&
+      window.innerWidth > 0 &&
+      Number.isFinite(window.innerHeight) &&
+      window.innerHeight > 0
+    ) {
+      return {
+        left: 0,
+        top: 0,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }
+    }
+
+    return {
+      left: 0,
+      top: 0,
+      width: currentFrameDim.value.w > 0 ? currentFrameDim.value.w : FALLBACK_FRAME_WIDTH_PX,
+      height: currentFrameDim.value.h > 0 ? currentFrameDim.value.h : FALLBACK_FRAME_HEIGHT_PX,
+    }
+  }
+
+  function computeSettledViewport(page: number): ZoomSettledViewport {
+    const vp = resolveViewportBounds()
+    const w = currentFrameDim.value.w > 0 ? currentFrameDim.value.w : FALLBACK_FRAME_WIDTH_PX
+    const h = currentFrameDim.value.h > 0 ? currentFrameDim.value.h : FALLBACK_FRAME_HEIGHT_PX
+    const zoomedW = w * scale
+    const zoomedH = h * scale
+    const centerX = baseFrameCenter ? baseFrameCenter.x : vp.left + vp.width / 2
+    const centerY = baseFrameCenter ? baseFrameCenter.y : vp.top + vp.height / 2
+    const panX = toFiniteNumber(panOffset.value.x, 0)
+    const panY = toFiniteNumber(panOffset.value.y, 0)
+
+    const imgLeft = centerX + panX - zoomedW / 2
+    const imgRight = imgLeft + zoomedW
+    const imgTop = centerY + panY - zoomedH / 2
+    const imgBottom = imgTop + zoomedH
+
+    const visLeft = Math.max(imgLeft, vp.left)
+    const visRight = Math.min(imgRight, vp.left + vp.width)
+    const visTop = Math.max(imgTop, vp.top)
+    const visBottom = Math.min(imgBottom, vp.top + vp.height)
+
+    let srcRect: ZoomSrcRect = { sx: 0, sy: 0, sw: 1, sh: 1 }
+    if (zoomedW > 0 && zoomedH > 0 && visRight > visLeft && visBottom > visTop) {
+      const sx = clamp((visLeft - imgLeft) / zoomedW, 0, 1)
+      const sy = clamp((visTop - imgTop) / zoomedH, 0, 1)
+      const sw = clamp((visRight - visLeft) / zoomedW, 0, 1 - sx)
+      const sh = clamp((visBottom - visTop) / zoomedH, 0, 1 - sy)
+      if (sw > 0 && sh > 0) {
+        srcRect = { sx, sy, sw, sh }
+      }
+    }
+
+    return {
+      pageIndex: page,
+      scale,
+      panX,
+      panY,
+      srcRect,
+      viewportWidth: vp.width,
+      viewportHeight: vp.height,
+    }
+  }
+
+  function emitSettledViewport() {
+    const activePage = zoomedPage.value
+    if (activePage === null) return
+    const snapshot = computeSettledViewport(activePage)
+    settledViewportState.value = snapshot
+    for (const listener of Array.from(panEndListeners)) {
+      listener(snapshot)
+    }
+  }
+
+  function onPanEnd(cb: (vp: ZoomSettledViewport) => void): () => void {
+    panEndListeners.add(cb)
+    return () => {
+      panEndListeners.delete(cb)
+    }
+  }
 
   // 高频平移热路径：直接经 rAF 向当前激活的 .page-frame 写入 CSS 变量，避免 O(N) VDOM 重渲染
   let zoomedFrameEl: HTMLElement | null = null
@@ -206,8 +363,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   function resetZoom() {
     if (zoomedPage.value === null) return
     clearPanVars(zoomedFrameEl)
+    clearPanSettleTimer()
     zoomedFrameEl = null
+    baseFrameCenter = null
     zoomedPage.value = null
+    settledViewportState.value = null
     panOffset.value = { x: 0, y: 0 }
     isDragging.value = false
     isInstantPanning.value = false
@@ -246,6 +406,15 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     const nextY = clamp(toFiniteNumber(panOffset.value.y, 0) + safeDeltaY, -maxY, maxY)
     panOffset.value = { x: nextX, y: nextY }
     schedulePanVars(nextX, nextY)
+
+    // 路径 (c)：滚轮与键盘平移防抖 120ms 落定后发布视口快照
+    clearPanSettleTimer()
+    panSettleTimer = setTimeout(() => {
+      panSettleTimer = null
+      if (zoomedPage.value !== null) {
+        emitSettledViewport()
+      }
+    }, INSTANT_PAN_RESET_MS)
   }
 
   function wasRecentlyToggled(threshold = ZOOM_TOGGLE_COOLDOWN_MS): boolean {
@@ -302,6 +471,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     let h = FALLBACK_FRAME_HEIGHT_PX
     let initialPanX = 0
     let initialPanY = 0
+    let measuredCenter: { x: number; y: number } | null = null
 
     let el = frameEl
     if (typeof document !== 'undefined') {
@@ -323,6 +493,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       ) {
         w = rect.width
         h = rect.height
+        if (Number.isFinite(rect.left) && Number.isFinite(rect.top)) {
+          measuredCenter = {
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+          }
+        }
       }
 
       if (
@@ -349,13 +525,17 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
 
     clearPanVars(zoomedFrameEl)
+    clearPanSettleTimer()
     zoomedFrameEl = resolveZoomedFrameEl(page, frameEl)
+    baseFrameCenter = measuredCenter
     currentFrameDim.value = { w, h }
     panOffset.value = { x: initialPanX, y: initialPanY }
     applyPanVars(zoomedFrameEl, initialPanX, initialPanY)
     isDragging.value = false
     zoomedPage.value = page
     options.onZoomChange?.(true)
+    // 路径 (a)：进入放大态后立即发布首帧视口快照
+    emitSettledViewport()
   }
 
   function onPageDblClick(page: number, event: MouseEvent) {
@@ -386,6 +566,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     pointerDownClientY = event.clientY
 
     if (zoomedPage.value === page) {
+      clearPanSettleTimer()
       isDragging.value = true
       dragStartClientX = event.clientX
       dragStartClientY = event.clientY
@@ -441,7 +622,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
 
     let hadDrag = false
+    let wasDragging = false
     if (zoomedPage.value === page && isDragging.value) {
+      wasDragging = true
       isDragging.value = false
       const dragDist = Math.hypot(
         event.clientX - dragStartClientX,
@@ -462,6 +645,10 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     // 若刚刚发生了明显拖拽平移或滑动手势，不记录为 tap 候选，杜绝拖拽后误判双触
     if (hadDrag) {
       lastTapTime = 0
+      // 路径 (b)：指针拖拽抬起结束，立即发布落定视口
+      if (wasDragging && zoomedPage.value === page) {
+        emitSettledViewport()
+      }
       return
     }
 
@@ -490,6 +677,15 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       return
     }
 
+    // 极小幅度拖拽（<= 6px 但确实发生了位移且未触发双击还原）同样需要同步落定视口
+    if (
+      wasDragging &&
+      zoomedPage.value === page &&
+      (panOffset.value.x !== dragStartPanX || panOffset.value.y !== dragStartPanY)
+    ) {
+      emitSettledViewport()
+    }
+
     // 仅在点击发生在图像区域内部或当前已处于放大态时，才记录为双触候选 tap（放大态允许双击黑边自愈还原）
     if (isEventOnImage(event, page) || zoomedPage.value === page) {
       lastTapTime = now
@@ -506,6 +702,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     if (zoomedPage.value === page && isDragging.value) {
       isDragging.value = false
       releaseDragCapture(event.currentTarget as HTMLElement | null, event.pointerId)
+      // 路径 (b)：拖拽被系统手势取消时结算当前落定视口
+      emitSettledViewport()
     }
   }
 
@@ -515,6 +713,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   function onPageLostPointerCapture(page: number) {
     if (zoomedPage.value === page && isDragging.value) {
       isDragging.value = false
+      // 路径 (b)：捕获意外丢失结束拖拽时结算当前落定视口
+      emitSettledViewport()
     }
   }
 
@@ -556,7 +756,10 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   tryOnScopeDispose(() => {
     clearPanVars(zoomedFrameEl)
+    clearPanSettleTimer()
     zoomedFrameEl = null
+    baseFrameCenter = null
+    panEndListeners.clear()
     if (instantPanResetTimer) {
       clearTimeout(instantPanResetTimer)
       instantPanResetTimer = null
@@ -571,6 +774,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     panOffset,
     isDragging,
     scale,
+    settledViewport,
+    onPanEnd,
     toggleZoom,
     resetZoom,
     getPageZoomStyle,

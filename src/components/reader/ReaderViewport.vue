@@ -11,7 +11,7 @@
  * 5. 抛出滚动、滚轮、鼠标移动与视图点击等高频视口交互事件。
  */
 
-import { computed, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, defineAsyncComponent, useTemplateRef, type CSSProperties } from 'vue'
 import { pageFileUrl } from '@/api/client'
 import ComicPageImage from '@/components/ComicPageImage.vue'
 import ReaderBubbleOverlay, { type TargetBubble } from '@/components/ReaderBubbleOverlay.vue'
@@ -20,7 +20,13 @@ import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
+import type { ClarityLevel } from '@/composables/useZoomClarity'
+import type { ZoomSettledViewport } from '@/composables/usePageZoom'
 import type { LibrarySummary, Chapter, PageRecord } from '@/types'
+
+const ZoomClarityCanvas = defineAsyncComponent(
+  () => import('@/components/reader/ZoomClarityCanvas.vue'),
+)
 
 export type { OrderedGroup }
 
@@ -62,6 +68,10 @@ export interface ReaderViewportProps {
   isZoomed?: boolean
   /** 当前处于放大态的画页页号（无则为 null） */
   zoomedPage?: number | null
+  /** 当前放大画页平移落定后的视口快照（供 ZoomClarityCanvas 静态高精度重绘） */
+  settledViewport?: ZoomSettledViewport | null
+  /** 当前作品的画页清晰度增强档位（仅在放大态且非 'off' 时懒加载覆层画布） */
+  clarityLevel?: ClarityLevel
   /** 获取画页放大变换样式 */
   getPageZoomStyle?: (page: number) => CSSProperties | undefined
   /** 按全局页码索引的画页元数据（ext / w / h），缺省时安全回退 */
@@ -252,6 +262,14 @@ defineExpose({
             @ready="handlePageImageReady(page, $event)"
             v-slot="{ ready: imageReady }"
           >
+            <ZoomClarityCanvas
+              v-if="zoomedPage === page && clarityLevel && clarityLevel !== 'off'"
+              :clarity-level="clarityLevel"
+              :active="zoomedPage === page"
+              :page-index="page"
+              :settled-viewport="settledViewport"
+              :image-ready="imageReady"
+            />
             <ReaderBubbleOverlay
               v-if="targetBubble && targetBubble.page === page"
               :page-index="page"

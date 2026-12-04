@@ -1,10 +1,17 @@
-import { describe, it, expect, vi } from 'vite-plus/test'
-import { mount } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { flushPromises, mount } from '@vue/test-utils'
 import ReaderViewport from '@/components/reader/ReaderViewport.vue'
 import readerViewportSource from '@/components/reader/ReaderViewport.vue?raw'
 import ReaderChapterBanners from '@/components/reader/ReaderChapterBanners.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
-import { DEFAULT_SETTINGS } from '@/composables/useReaderSettings'
+import ReaderSettingsPanel from '@/components/reader/ReaderSettingsPanel.vue'
+import {
+  DEFAULT_SETTINGS,
+  OVERRIDES_KEY,
+  SETTINGS_KEY,
+  useReaderSettings,
+} from '@/composables/useReaderSettings'
+import { CLARITY_STORAGE_KEY, useZoomClarity } from '@/composables/useZoomClarity'
 import type { Chapter, LibrarySummary, PageRecord } from '@/types'
 
 describe('ReaderViewport', () => {
@@ -295,6 +302,134 @@ describe('ReaderViewport', () => {
     expect(zoomSpreadRule?.[1]).toContain('content-visibility: visible !important;')
     expect(zoomSpreadRule?.[1]).toContain('contain: none !important;')
     expect(zoomSpreadRule?.[1]).toContain('overflow: visible !important;')
+  })
+
+  it('keeps normal and clarity-off pages as pure native img and mounts ZoomClarityCanvas only on zoomed page when enabled', async () => {
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        isZoomed: false,
+        zoomedPage: null,
+        clarityLevel: 'soft',
+      },
+    })
+
+    await flushPromises()
+    // Unzoomed pages never mount canvas even when clarityLevel is enabled
+    expect(wrapper.findAll('canvas').length).toBe(0)
+
+    // Zoomed page with clarityLevel === 'off' stays pure native <img>
+    await wrapper.setProps({
+      isZoomed: true,
+      zoomedPage: 1,
+      clarityLevel: 'off',
+    } as Record<string, unknown>)
+    await flushPromises()
+    expect(wrapper.findAll('canvas').length).toBe(0)
+
+    // Zoomed page with clarityLevel === 'soft' lazy-mounts a single ZoomClarityCanvas inside the zoomed page only
+    await wrapper.setProps({
+      isZoomed: true,
+      zoomedPage: 1,
+      clarityLevel: 'soft',
+      settledViewport: {
+        pageIndex: 1,
+        scale: 2.5,
+        panX: 0,
+        panY: 0,
+        srcRect: { sx: 0.2, sy: 0.2, sw: 0.4, sh: 0.4 },
+        viewportWidth: 800,
+        viewportHeight: 1000,
+      },
+    } as Record<string, unknown>)
+    await vi.dynamicImportSettled()
+    await flushPromises()
+
+    expect(
+      wrapper.find('#page-1 .page-frame[data-zoomed="true"] canvas.zoom-clarity-canvas').exists(),
+    ).toBe(true)
+    expect(wrapper.find('#page-2 canvas').exists()).toBe(false)
+    expect(wrapper.findAll('canvas').length).toBe(1)
+
+    // Turning clarity off or exiting zoom unmounts the canvas immediately
+    await wrapper.setProps({ clarityLevel: 'off' } as Record<string, unknown>)
+    await flushPromises()
+    expect(wrapper.findAll('canvas').length).toBe(0)
+
+    await wrapper.setProps({
+      clarityLevel: 'sharp',
+      isZoomed: true,
+      zoomedPage: 2,
+    } as Record<string, unknown>)
+    await flushPromises()
+    expect(
+      wrapper.find('#page-2 .page-frame[data-zoomed="true"] canvas.zoom-clarity-canvas').exists(),
+    ).toBe(true)
+    expect(wrapper.find('#page-1 canvas').exists()).toBe(false)
+
+    await wrapper.setProps({ isZoomed: false, zoomedPage: null } as Record<string, unknown>)
+    await flushPromises()
+    expect(wrapper.findAll('canvas').length).toBe(0)
+    wrapper.unmount()
+  })
+})
+
+describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
+  beforeEach(() => {
+    localStorage.removeItem(SETTINGS_KEY)
+    localStorage.removeItem(OVERRIDES_KEY)
+    localStorage.removeItem(CLARITY_STORAGE_KEY)
+    const { clearActiveComic, reset } = useReaderSettings()
+    clearActiveComic()
+    reset()
+    const { setActiveComic, clearClarity } = useZoomClarity()
+    setActiveComic('jm:999001')
+    clearClarity('jm:999001')
+  })
+
+  it('toggles per-comic clarity in comic scope without detaching layout global inheritance and hides it in global tab', async () => {
+    const { applyComicPreferences, hasActiveOverride, isInheritingGlobal, clearActiveComic } =
+      useReaderSettings()
+    const { clarityLevel, setActiveComic } = useZoomClarity()
+
+    applyComicPreferences('jm', '999001', ['同人'])
+    setActiveComic('jm:999001')
+
+    const wrapper = mount(ReaderSettingsPanel, {
+      props: { open: true },
+      global: { stubs: { Teleport: true } },
+    })
+
+    const clarityGroup = wrapper.find('.clarity-setting-group')
+    expect(clarityGroup.exists()).toBe(true)
+    expect(clarityGroup.text()).toContain('画页清晰度增强')
+
+    const buttons = clarityGroup.findAll('[role="group"] button')
+    expect(buttons.map((b) => b.text())).toEqual(['关', '柔和', '清晰'])
+    expect(buttons[0]!.attributes('aria-pressed')).toBe('true')
+
+    // Selecting '柔和' updates useZoomClarity but leaves layout inheritance 100% untouched
+    await buttons[1]!.trigger('click')
+    expect(clarityLevel.value).toBe('soft')
+    expect(buttons[1]!.attributes('aria-pressed')).toBe('true')
+    expect(hasActiveOverride.value).toBe(false)
+    expect(isInheritingGlobal.value).toBe(true)
+    expect(JSON.parse(localStorage.getItem(OVERRIDES_KEY) || '{}')).toEqual({})
+
+    // Selecting '清晰' works and stays linked
+    await buttons[2]!.trigger('click')
+    expect(clarityLevel.value).toBe('sharp')
+    expect(buttons[2]!.attributes('aria-pressed')).toBe('true')
+    expect(hasActiveOverride.value).toBe(false)
+
+    // Switching to global scope tab hides the per-comic clarity control
+    const scopeTabs = wrapper.findAll('[role="tab"]')
+    await scopeTabs[1]!.trigger('click')
+    expect(wrapper.find('.clarity-setting-group').exists()).toBe(false)
+
+    wrapper.unmount()
+    clearActiveComic()
+    setActiveComic(null)
   })
 })
 

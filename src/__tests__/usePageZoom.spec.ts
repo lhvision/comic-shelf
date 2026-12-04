@@ -1,6 +1,6 @@
 import { effectScope, type EffectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { usePageZoom } from '@/composables/usePageZoom'
+import { usePageZoom, type ZoomSettledViewport } from '@/composables/usePageZoom'
 
 describe('usePageZoom', () => {
   let scope: EffectScope
@@ -613,6 +613,176 @@ describe('usePageZoom', () => {
         }
       } finally {
         pageWrap.remove()
+      }
+    })
+    vi.useRealTimers()
+  })
+
+  it('publishes settledViewport and fires onPanEnd on toggleZoom enter, drag end/cancel/lostcapture, and debounced panBy', () => {
+    vi.useFakeTimers()
+    scope.run(() => {
+      const {
+        toggleZoom,
+        resetZoom,
+        panBy,
+        onPagePointerDown,
+        onPagePointerMove,
+        onPagePointerUp,
+        onPagePointerCancel,
+        onPageLostPointerCapture,
+        settledViewport,
+        onPanEnd,
+      } = usePageZoom({ scale: 2.5 })
+
+      const events: ZoomSettledViewport[] = []
+      const unsubscribe = onPanEnd((vp) => events.push(vp))
+
+      expect(settledViewport.value).toBeNull()
+
+      const scrollEl = document.createElement('section')
+      scrollEl.className = 'reader-scroll'
+      Object.defineProperty(scrollEl, 'getBoundingClientRect', {
+        value: () => ({
+          left: 0,
+          top: 0,
+          width: 1000,
+          height: 800,
+          right: 1000,
+          bottom: 800,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }),
+      })
+
+      const frameEl = document.createElement('div')
+      frameEl.className = 'page-frame'
+      Object.defineProperty(frameEl, 'getBoundingClientRect', {
+        value: () => ({
+          left: 300,
+          top: 100,
+          width: 400,
+          height: 600,
+          right: 700,
+          bottom: 700,
+          x: 300,
+          y: 100,
+          toJSON: () => {},
+        }),
+      })
+      scrollEl.appendChild(frameEl)
+      document.body.appendChild(scrollEl)
+
+      try {
+        // Path (a): toggleZoom entering zoom centered at (500, 400) -> zoomed 1000x1500 inside 1000x800 viewport
+        toggleZoom(4, { clientX: 500, clientY: 400 }, frameEl)
+        expect(events).toHaveLength(1)
+        const enterVp = settledViewport.value
+        expect(enterVp).not.toBeNull()
+        expect(enterVp?.pageIndex).toBe(4)
+        expect(enterVp?.scale).toBe(2.5)
+        expect(enterVp?.panX).toBe(0)
+        expect(enterVp?.panY).toBe(0)
+        expect(enterVp?.viewportWidth).toBe(1000)
+        expect(enterVp?.viewportHeight).toBe(800)
+        expect(enterVp?.srcRect.sx).toBeCloseTo(0, 4)
+        expect(enterVp?.srcRect.sw).toBeCloseTo(1, 4)
+        expect(enterVp?.srcRect.sy).toBeCloseTo(350 / 1500, 4)
+        expect(enterVp?.srcRect.sh).toBeCloseTo(800 / 1500, 4)
+
+        // Path (b1): drag move does NOT fire onPanEnd until pointerup
+        onPagePointerDown(4, {
+          button: 0,
+          clientX: 500,
+          clientY: 400,
+          pointerId: 1,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        onPagePointerMove(4, {
+          clientX: 500,
+          clientY: 550,
+          pointerId: 1,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        expect(events).toHaveLength(1)
+
+        onPagePointerUp(4, {
+          button: 0,
+          clientX: 500,
+          clientY: 550,
+          pointerId: 1,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        expect(events).toHaveLength(2)
+        expect(settledViewport.value?.panY).toBe(150)
+        // Image moved down by +150px, so top visible crop shifts upward toward 0 (200/1500)
+        expect(settledViewport.value?.srcRect.sy).toBeCloseTo(200 / 1500, 4)
+
+        // Path (b2): pointercancel settles active drag
+        onPagePointerDown(4, {
+          button: 0,
+          clientX: 500,
+          clientY: 400,
+          pointerId: 2,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        onPagePointerMove(4, {
+          clientX: 500,
+          clientY: 300,
+          pointerId: 2,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        onPagePointerCancel(4, {
+          pointerId: 2,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        expect(events).toHaveLength(3)
+        expect(settledViewport.value?.panY).toBe(50)
+
+        // Path (b3): lostpointercapture settles active drag
+        onPagePointerDown(4, {
+          button: 0,
+          clientX: 500,
+          clientY: 400,
+          pointerId: 3,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        onPagePointerMove(4, {
+          clientX: 550,
+          clientY: 400,
+          pointerId: 3,
+          currentTarget: frameEl,
+        } as unknown as PointerEvent)
+        onPageLostPointerCapture(4)
+        expect(events).toHaveLength(4)
+        expect(settledViewport.value?.panX).toBe(50)
+
+        // Path (c): debounced panBy (wheel instant=true & keyboard instant=false) settles after 120ms
+        panBy(0, -40, true)
+        vi.advanceTimersByTime(80)
+        expect(events).toHaveLength(4)
+        panBy(0, -60, false)
+        vi.advanceTimersByTime(119)
+        expect(events).toHaveLength(4)
+        vi.advanceTimersByTime(1)
+        expect(events).toHaveLength(5)
+        expect(settledViewport.value?.panY).toBe(-50)
+
+        // Unsubscribe stops further callback invocations
+        unsubscribe()
+        panBy(10, 0, true)
+        vi.advanceTimersByTime(120)
+        expect(events).toHaveLength(5)
+        expect(settledViewport.value?.panX).toBe(60)
+
+        // resetZoom clears settledViewport immediately and cancels pending panBy settle timer
+        panBy(10, 0, true)
+        resetZoom()
+        expect(settledViewport.value).toBeNull()
+        vi.advanceTimersByTime(200)
+        expect(settledViewport.value).toBeNull()
+      } finally {
+        scrollEl.remove()
       }
     })
     vi.useRealTimers()

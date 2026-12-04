@@ -14,6 +14,7 @@ import { useReaderKeyboard } from '@/composables/useReaderKeyboard'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { useReaderWebMCP } from '@/composables/useReaderWebMCP'
 import { usePageZoom } from '@/composables/usePageZoom'
+import { makeClarityComicKey, useZoomClarity } from '@/composables/useZoomClarity'
 import { useReaderPip } from '@/composables/useReaderPip'
 import { isFiniteNumber } from '@/utils/is'
 import type { useReaderSettings } from '@/composables/useReaderSettings'
@@ -104,6 +105,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   const {
     isZoomed,
     zoomedPage,
+    settledViewport,
     resetZoom,
     getPageZoomStyle,
     wasRecentlyToggled,
@@ -114,6 +116,16 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onPagePointerCancel,
     onPageLostPointerCapture,
   } = pageZoom
+
+  const { clarityLevel, setClarityLevel, setActiveComic: setClarityComic } = useZoomClarity()
+
+  watch(
+    [source, sourceId],
+    ([s, sid]) => {
+      setClarityComic(makeClarityComicKey(s, sid))
+    },
+    { immediate: true },
+  )
 
   const pipEndOpen = ref(false)
   const pipDrawerOpen = ref(false)
@@ -361,6 +373,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   let clickDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   tryOnScopeDispose(() => {
+    setClarityComic(null)
     if (clickDebounceTimer) {
       clearTimeout(clickDebounceTimer)
       clickDebounceTimer = null
@@ -536,6 +549,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     goPrevChapter,
     isZoomed,
     zoomedPage,
+    settledViewport,
+    clarityLevel,
+    setClarityLevel,
     resetZoom,
     getPageZoomStyle,
     onPageDblClick,

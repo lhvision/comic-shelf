@@ -15,6 +15,7 @@ import {
   MODE_OPTIONS,
   useReaderSettings,
 } from '@/composables/useReaderSettings'
+import { CLARITY_OPTIONS, useZoomClarity } from '@/composables/useZoomClarity'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -42,6 +43,17 @@ const {
   resetGlobalBaseline,
   pagesPerViewOptions,
 } = useReaderSettings()
+const { clarityLevel, setClarityLevel } = useZoomClarity()
+
+const clarityDescription = computed(() => {
+  if (clarityLevel.value === 'soft') {
+    return '已开启柔和增强：放大画页时轻度锐化文字边缘并保护细网点，不影响本作排版继承状态。'
+  }
+  if (clarityLevel.value === 'sharp') {
+    return '已开启清晰增强：放大画页时强化密排小字与线条轮廓，不影响本作排版继承状态。'
+  }
+  return '仅在画页放大时补偿低清原图细节，默认关闭；仅记忆于本作，不影响排版继承全局设置。'
+})
 
 const activeScopeTab = ref<'comic' | 'global'>('comic')
 const currentTargetSettings = computed(() =>
@@ -413,6 +425,25 @@ function onCustomBlur() {
           </button>
         </div>
       </div>
+
+      <div v-if="activeScopeTab === 'comic'" class="setting-group clarity-setting-group">
+        <div class="setting-header-with-badge">
+          <h3>画页清晰度增强</h3>
+          <span class="clarity-scope-badge">仅本作独立 · 不脱离全局排版</span>
+        </div>
+        <p class="setting-desc">{{ clarityDescription }}</p>
+        <div class="segmented" role="group" aria-label="画页清晰度增强">
+          <button
+            v-for="option in CLARITY_OPTIONS"
+            :key="option.value"
+            type="button"
+            :aria-pressed="clarityLevel === option.value"
+            @click="setClarityLevel(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <template #footer>
@@ -503,9 +534,11 @@ function onCustomBlur() {
     box-shadow var(--duration-1) var(--ease-out);
 }
 
-.scope-tab-btn:hover {
-  color: var(--reader-ink);
-  background: --mix(var(--reader-ink), 6%);
+@media (hover: hover) {
+  .scope-tab-btn:hover {
+    color: var(--reader-ink);
+    background: --mix(var(--reader-ink), 6%);
+  }
 }
 
 .scope-tab-btn.is-active {
@@ -611,6 +644,7 @@ function onCustomBlur() {
 
 .setting-header-with-badge {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -629,6 +663,18 @@ function onCustomBlur() {
   padding: var(--space-badge-y) var(--space-badge-x);
   border-radius: var(--radius-1);
   letter-spacing: 0.04em;
+}
+
+.clarity-scope-badge {
+  font-family: var(--font-body);
+  font-size: var(--text-caption);
+  font-size-adjust: ch-width 0.48;
+  color: var(--reader-muted);
+  background: var(--reader-surface-strong);
+  border: 1px solid var(--reader-line-strong);
+  padding: var(--space-badge-y) var(--space-badge-x);
+  border-radius: var(--radius-1);
+  letter-spacing: 0.03em;
 }
 
 .setting-desc {
@@ -744,9 +790,11 @@ function onCustomBlur() {
     background-color var(--duration-1) var(--ease-out);
 }
 
-.mode-card:hover {
-  border-color: var(--reader-line-strong);
-  background: var(--reader-surface-hover);
+@media (hover: hover) {
+  .mode-card:hover {
+    border-color: var(--reader-line-strong);
+    background: var(--reader-surface-hover);
+  }
 }
 
 .mode-card[aria-pressed='true'] {
@@ -774,6 +822,7 @@ function onCustomBlur() {
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
+  min-width: var(--control-md);
   min-height: var(--control-md);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--reader-line);
@@ -787,9 +836,11 @@ function onCustomBlur() {
     background-color var(--duration-1) var(--ease-out);
 }
 
-.segmented button:hover {
-  border-color: var(--reader-line-strong);
-  background: var(--reader-surface-hover);
+@media (hover: hover) {
+  .segmented button:hover {
+    border-color: var(--reader-line-strong);
+    background: var(--reader-surface-hover);
+  }
 }
 
 .segmented button[aria-pressed='true'] {
@@ -812,10 +863,12 @@ function onCustomBlur() {
     background-color var(--duration-1) var(--ease-out);
 }
 
-.custom-chip-btn:hover {
-  border-color: var(--accent);
-  color: var(--reader-ink);
-  background: --mix(var(--accent), 12%, var(--reader-surface-strong));
+@media (hover: hover) {
+  .custom-chip-btn:hover {
+    border-color: var(--accent);
+    color: var(--reader-ink);
+    background: --mix(var(--accent), 12%, var(--reader-surface-strong));
+  }
 }
 
 .custom-interval-pill {

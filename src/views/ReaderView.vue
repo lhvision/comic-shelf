@@ -28,6 +28,7 @@ import ReaderFloatingPill from '@/components/reader/ReaderFloatingPill.vue'
 import ReaderSettingsPanel from '@/components/reader/ReaderSettingsPanel.vue'
 import ReaderFilmstrip from '@/components/reader/ReaderFilmstrip.vue'
 import ReaderPipWindow from '@/components/reader/ReaderPipWindow.vue'
+import ReaderZoomBar from '@/components/reader/ReaderZoomBar.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -145,6 +146,9 @@ const {
   goPrevChapter,
   isZoomed,
   zoomedPage,
+  settledViewport,
+  clarityLevel,
+  setClarityLevel,
   resetZoom,
   getPageZoomStyle,
   onPageDblClick,
@@ -275,6 +279,8 @@ onUnmounted(() => {
       :chapter-short-label="chapterShortLabel"
       :is-zoomed="isZoomed"
       :zoomed-page="zoomedPage"
+      :settled-viewport="settledViewport"
+      :clarity-level="clarityLevel"
       :get-page-zoom-style="getPageZoomStyle"
       :page-records="pageRecordsMap"
       :page-cache-version="pageCacheVersion"
@@ -334,7 +340,7 @@ onUnmounted(() => {
         currentGroupIndex < lastGroupIndex ||
         (settings.mode !== 'vertical-continuous' && Boolean(nextChapter))
       "
-      :hidden="!chromeVisible && !isAutoTurnActive"
+      :hidden="isZoomed || (!chromeVisible && !isAutoTurnActive)"
       :filmstrip-open="filmstripOpen"
       @toggle-auto-turn-pause="toggleAutoTurnPause"
       @toggle-filmstrip="toggleFilmstrip()"
@@ -426,22 +432,14 @@ onUnmounted(() => {
       @open-end="openPipEnd"
     />
 
-    <!-- 放大态悬浮还原胶囊 -->
-    <Transition name="zoom-pill">
-      <div v-if="isZoomed" class="reader-zoom-reset-bar">
-        <AppButton
-          theme="reader"
-          variant="primary"
-          size="sm"
-          icon="refresh"
-          class="reader-zoom-reset-btn"
-          title="还原画页原始比例 (Esc 或双击任意处)"
-          @click="resetZoom"
-        >
-          <span>还原视图</span>
-        </AppButton>
-      </div>
-    </Transition>
+    <!-- 放大态悬浮控制条 -->
+    <ReaderZoomBar
+      :visible="isZoomed"
+      :clarity-level="clarityLevel"
+      :page-width="zoomedPage !== null ? (pageRecordsMap.get(zoomedPage)?.w ?? null) : null"
+      @reset="resetZoom"
+      @update:clarity-level="setClarityLevel"
+    />
 
     <ReaderSettingsPanel :open="settingsOpen" @close="settingsOpen = false" />
   </div>
@@ -502,34 +500,6 @@ onUnmounted(() => {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--reader-muted);
-}
-
-.reader-zoom-reset-bar {
-  position: absolute;
-  left: 50%;
-  bottom: max(var(--space-6), env(safe-area-inset-bottom, 0px));
-  translate: -50% 0;
-  z-index: 25;
-  pointer-events: auto;
-}
-
-.reader-zoom-reset-btn {
-  box-shadow:
-    0 4px 16px rgb(0 0 0 / 60%),
-    0 0 0 1px var(--reader-line);
-}
-
-.zoom-pill-enter-active,
-.zoom-pill-leave-active {
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    translate var(--duration-2) var(--ease-out);
-}
-
-.zoom-pill-enter-from,
-.zoom-pill-leave-to {
-  opacity: 0;
-  translate: -50% var(--space-2);
 }
 
 /* ---------------- 进度条（scroll-timeline 增强） ----------------
