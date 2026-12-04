@@ -66,7 +66,7 @@ const readingStatusTabs: TabItem<ReadingStatus>[] = [
 
 const { toast } = useToast()
 
-/** 默认展示的高频标签数（连「全部」一起 ≤9 个 chip） */
+/** 默认展示的高频标签数（连「全部标签」一起 ≤9 个 chip） */
 const VISIBLE_TAGS = 8
 
 const moreCount = computed(() => Math.max(0, props.tagCounts.length - VISIBLE_TAGS))
@@ -157,6 +157,11 @@ const filterSummaryText = computed(() => {
   }
   return parts.length > 0 ? parts.join(' · ') : ''
 })
+
+/** 筛选结果状态播报文案（同步供可视摘要与常驻无障碍 live region 使用） */
+const filterStatusAnnouncement = computed(() =>
+  hasActiveFilters.value ? `正在查看${filterSummaryText.value}的 ${props.filteredCount} 本` : '',
+)
 
 function clearAllFilters() {
   activeTags.value = []
@@ -286,8 +291,8 @@ function clearAllFilters() {
       </template>
     </div>
 
-    <p v-if="hasActiveFilters" class="filter-note" role="status" aria-live="polite">
-      <span>正在查看{{ filterSummaryText }}的 {{ filteredCount }} 本</span>
+    <p v-if="hasActiveFilters" class="filter-note">
+      <span>{{ filterStatusAnnouncement }}</span>
       <button
         class="copy-link-btn touch-target--y"
         type="button"
@@ -302,6 +307,9 @@ function clearAllFilters() {
         清除筛选
       </button>
     </p>
+    <span class="visually-hidden" role="status" aria-live="polite">
+      {{ filterStatusAnnouncement }}
+    </span>
   </div>
 </template>
 
@@ -496,6 +504,11 @@ function clearAllFilters() {
   .filter-cluster,
   .overflow-cluster {
     row-gap: var(--space-4);
+  }
+
+  .filter-note {
+    row-gap: var(--space-4);
+    margin-top: var(--space-4);
   }
 }
 

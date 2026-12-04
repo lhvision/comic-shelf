@@ -92,11 +92,9 @@ function onCoverError() {
             icon="download"
             class="chapter-cache-btn touch-target"
             :disabled="running || busy"
-            :title="
-              running ? '本话正在缓存中…' : busy ? '已有后台缓存任务在进行中' : '离线缓存本话'
-            "
+            :title="running ? '本话正在存档中…' : busy ? '已有后台存档任务在进行中' : '存档本话'"
             :aria-label="
-              running ? '本话正在缓存中' : busy ? '已有后台缓存任务在进行中' : '离线缓存本话'
+              running ? '本话正在存档中' : busy ? '已有后台存档任务在进行中' : '存档本话'
             "
             @click.prevent.stop="emit('cache', chapter.id)"
           />

@@ -76,8 +76,8 @@ describe('ImportPanel Component', () => {
     // JM input form
     expect(wrapper.find('.field-prefix').text()).toBe('JM')
 
-    // In JM tab, both "同时缓存全部页面" and "下载并发" are visible
-    expect(wrapper.text()).toContain('同时缓存全部页面')
+    // In JM tab, both "同时存档全部画页" and "下载并发" are visible
+    expect(wrapper.text()).toContain('同时存档全部画页')
     expect(wrapper.text()).toContain('下载并发')
     expect(wrapper.text()).toContain('新入库默认对访客隐藏')
   })
@@ -97,7 +97,7 @@ describe('ImportPanel Component', () => {
 
     // PicAcg input form
     expect(wrapper.find('.field-prefix').text()).toBe('PICA')
-    expect(wrapper.text()).toContain('同时缓存全部页面')
+    expect(wrapper.text()).toContain('同时存档全部画页')
     expect(wrapper.text()).toContain('下载并发')
   })
 
@@ -116,11 +116,11 @@ describe('ImportPanel Component', () => {
 
     // CopyManga input form
     expect(wrapper.find('.field-prefix').text()).toBe('COPY')
-    expect(wrapper.text()).toContain('同时缓存全部页面')
+    expect(wrapper.text()).toContain('同时存档全部画页')
     expect(wrapper.text()).toContain('下载并发')
   })
 
-  it('hides "同时缓存全部页面" and "下载并发" when switching to local tab', async () => {
+  it('hides "同时存档全部画页" and "下载并发" when switching to local tab', async () => {
     const pinia = createPinia()
     const wrapper = mount(ImportPanel, {
       global: {
@@ -138,7 +138,7 @@ describe('ImportPanel Component', () => {
     expect(wrapper.text()).toContain('进入自建图集工坊')
 
     // In Local tab, remote download settings should be hidden
-    expect(wrapper.text()).not.toContain('同时缓存全部页面')
+    expect(wrapper.text()).not.toContain('同时存档全部画页')
     expect(wrapper.text()).not.toContain('下载并发')
 
     // But library-wide preference "新入库默认对访客隐藏" remains
@@ -162,7 +162,7 @@ describe('ImportPanel Component', () => {
     // Displays PicAcg dedicated heading and input
     expect(wrapper.text()).toContain('收录哔咔画卷')
     expect(wrapper.find('.field-prefix').text()).toBe('PICA')
-    expect(wrapper.text()).toContain('同时缓存全部页面')
+    expect(wrapper.text()).toContain('同时存档全部画页')
   })
 
   it('hides internal panel-tabs and locks to copymanga when source="copymanga" prop is provided', () => {
@@ -179,7 +179,7 @@ describe('ImportPanel Component', () => {
     expect(wrapper.findAll('.panel-tab').length).toBe(0)
     expect(wrapper.text()).toContain('收录拷贝漫画')
     expect(wrapper.find('.field-prefix').text()).toBe('COPY')
-    expect(wrapper.text()).toContain('同时缓存全部页面')
+    expect(wrapper.text()).toContain('同时存档全部画页')
   })
 
   it('hides internal panel-tabs and locks to local when source="local" prop is provided', () => {

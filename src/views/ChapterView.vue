@@ -211,14 +211,14 @@ onMounted(() => {
             :disabled="caching"
             :title="
               isCurrentChapterCaching
-                ? '本话缓存进行中...'
+                ? '本话存档进行中...'
                 : caching
-                  ? '已有其他缓存任务在进行中'
-                  : '离线缓存本话所有画页'
+                  ? '已有其他存档任务在进行中'
+                  : '存档本话所有画页'
             "
             @click="cacheCurrentChapter"
           >
-            {{ isCurrentChapterCaching ? '缓存中…' : caching ? '排队中…' : '缓存本话' }}
+            {{ isCurrentChapterCaching ? '存档中…' : caching ? '排队中…' : '存档本话' }}
           </AppButton>
 
           <div v-if="canWrite && isOnline && !store.isOffline" class="chapter-mgmt-group">

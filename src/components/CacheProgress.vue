@@ -4,10 +4,10 @@ import AppProgressBar from '@/components/AppProgressBar.vue'
 import { calculateProgressPercent } from '@/utils/progress'
 
 /**
- * 书架卡片/章节卡片上的缓存进度条：三种状态一次讲清
- *  - idle     本地已缓存 N%
- *  - running  后台缓存中 N%（附呼吸动效，不抢戏）
- *  - complete 本地缓存 100%
+ * 书架卡片/章节卡片上的存档进度条：三种状态一次讲清
+ *  - idle     已存档 N%
+ *  - running  后台存档中 N%（附呼吸动效，不抢戏）
+ *  - complete 已存档 100%
  *
  * 颜色/间距全部走 tokens.css，底层依托 AppProgressBar 获得 GPU 加速与现代 CSS 变量驱动。
  */
@@ -24,8 +24,8 @@ const percent = computed(() => calculateProgressPercent(props.cached, safeTotal.
 const complete = computed(() => safeTotal.value > 0 && props.cached >= safeTotal.value)
 
 const label = computed(() => {
-  if (props.running) return `缓存中 ${percent.value}%`
-  return `本地 ${percent.value}%`
+  if (props.running) return `存档中 ${percent.value}%`
+  return `已存档 ${percent.value}%`
 })
 </script>
 

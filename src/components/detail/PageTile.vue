@@ -80,7 +80,7 @@ function onThumbLoad() {
       />
     </div>
     <span class="page-index">{{ pageLabel(displayNumber()) }}</span>
-    <span class="page-state">{{ cached ? '本地' : '待缓存' }}</span>
+    <span class="page-state">{{ cached ? '已存档' : '未存档' }}</span>
   </a>
 </template>
 

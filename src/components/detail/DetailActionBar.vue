@@ -6,13 +6,13 @@ import AppProgressBar from '@/components/AppProgressBar.vue'
 import { computed, ref } from 'vue'
 
 /**
- * 详情页操作栏 —— 阅读/缓存/编辑 + 「更多」收纳菜单（分享/追加/刷新/分组/重订/危险移除）+ 紧凑进度条。
+ * 详情页操作栏 —— 阅读/存档/编辑 + 「更多」收纳菜单（分享/追加/刷新/分组/重订/危险移出）+ 紧凑进度条。
  * 纯展示组件：需要父级配合的值由 props 传入，动作以 emit 上抛。
  *
  * 主次层级：
- * - 主操作仅「继续阅读」使用 primary；「从第 1 页开始」「缓存全部」「编辑资料」作为高频次级按钮外露；
- * - 「分享单本…」「增量追加…」「刷新资料」「章节分组管理…」「重新装订…」「移除本地缓存…」按分组收拢进「更多 ⋯」下拉菜单；
- * - 「移除本地缓存」弹窗强制二次确认并勾选「我已了解」方可激活。
+ * - 主操作仅「继续阅读」使用 primary；「从第 1 页开始」「存档全部」「编辑资料」作为高频次级按钮外露；
+ * - 「分享单本…」「增量追加…」「刷新资料」「章节分组管理…」「重新装订…」「移出书库…」按分组收拢进「更多 ⋯」下拉菜单；
+ * - 「移出书库」弹窗强制二次确认并勾选「我已了解」方可激活。
  * 从头阅读保护：
  * - 读者在「在读（1 < lastRead < pageCount）」状态下点击「从第 1 页开始」，弹轻量 Modal 进行二次确认；
  * - 未读（lastRead <= 1）或已读完（lastRead >= pageCount）则直接开读。
@@ -101,7 +101,7 @@ const moreOptions = computed<DropdownOption[]>(() => {
   }
   list.push({
     key: 'remove',
-    label: '移除本地缓存…',
+    label: '移出书库…',
     danger: true,
     hint: '不可撤销',
   })
@@ -126,8 +126,8 @@ function onMoreSelect(option: DropdownOption) {
 
 const removeBody = computed(
   () =>
-    `《${props.title}》的本地页面与封面会被永久删除（共 ${props.cachedPages}/${props.pageCount} 页）。` +
-    ' 删除后再次浏览需要重新访问远端并重新缓存，此操作不可撤销。',
+    `《${props.title}》的已存档画页与封面会被永久删除（共 ${props.cachedPages}/${props.pageCount} 页）。` +
+    ' 移出后如需再次阅读须重新收录并存档，此操作不可撤销。',
 )
 
 function requestRemove() {
@@ -218,10 +218,10 @@ function prefetchReader() {
           customPages
             ? '画页已由馆长重新装订保护，禁止远端自动覆盖'
             : cacheComplete
-              ? '所有页面均已完成本地缓存'
+              ? '所有画页均已存档完成'
               : caching
-                ? `正在后台缓存中（${cachePercent}%）`
-                : `缓存整本作品到本地（已缓存 ${cachedPages}/${pageCount}）`
+                ? `正在后台存档中（${cachePercent}%）`
+                : `存档整本作品至书库（已存档 ${cachedPages}/${pageCount}）`
         "
         @click="emit('cacheAll')"
       >
@@ -229,10 +229,10 @@ function prefetchReader() {
           customPages
             ? '已保护（重新装订）'
             : cacheComplete
-              ? '已全部本地化'
+              ? '已全部存档'
               : caching
-                ? `缓存中 ${cachePercent}%`
-                : '缓存全部'
+                ? `存档中 ${cachePercent}%`
+                : '存档全部'
         }}
       </AppButton>
 
@@ -269,12 +269,12 @@ function prefetchReader() {
       </AppDropdown>
     </div>
 
-    <Modal :open="removeOpen" :title="`移除《${title}》？`" @cancel="cancelRemove">
+    <Modal :open="removeOpen" :title="`将《${title}》移出书库？`" @cancel="cancelRemove">
       <p class="remove-copy">{{ removeBody }}</p>
 
       <label class="remove-ack">
         <input v-model="ackRemove" type="checkbox" />
-        <span>我已了解：本地缓存会被永久删除，且无法撤销。</span>
+        <span>我已了解：该作品的已存档画页与记录会被永久删除，且无法撤销。</span>
       </label>
 
       <template #footer>
@@ -286,7 +286,7 @@ function prefetchReader() {
           :disabled="!ackRemove"
           @click="confirmRemove"
         >
-          确认移除 {{ ackRemove ? '' : '（需勾选确认）' }}
+          确认移出 {{ ackRemove ? '' : '（需勾选确认）' }}
         </AppButton>
       </template>
     </Modal>
@@ -319,11 +319,11 @@ function prefetchReader() {
         variant="track"
         :color="cacheComplete ? 'success' : 'accent'"
         :animated="caching && !cacheComplete"
-        :label="`本地缓存 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
-        :value-text="`本地缓存 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
+        :label="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
+        :value-text="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
       />
       <p class="cache-summary-text">
-        本地缓存 {{ cachedPages }} / {{ pageCount }} 页 · {{ cachePercent }}%
+        已存档 {{ cachedPages }} / {{ pageCount }} 页 · {{ cachePercent }}%
       </p>
     </div>
   </div>

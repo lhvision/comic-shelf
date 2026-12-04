@@ -158,9 +158,9 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
         const newChaps = nextChapterCount - prevChapterCount
         const newPages = nextPageCount - prevPageCount
         if (newChaps > 0) {
-          toast(`已增量更新：新增 ${newChaps} 话（共 ${newPages} 页），旧缓存已保留`)
+          toast(`已增量更新：新增 ${newChaps} 话（共 ${newPages} 页），旧存档已保留`)
         } else {
-          toast(`已增量更新：新增 ${newPages} 页，旧缓存已保留`)
+          toast(`已增量更新：新增 ${newPages} 页，旧存档已保留`)
         }
       } else if (
         (nextPubDate && nextPubDate !== prevPubDate) ||

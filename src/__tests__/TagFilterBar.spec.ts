@@ -26,8 +26,9 @@ describe('TagFilterBar', () => {
     })
 
     const directButtons = wrapper.findAll('.filter-cluster > .chip-button')
-    // favorite (1) + all (1) + 8 primary = 10 direct chip buttons
+    // favorite (1) + all-tags (1) + 8 primary = 10 direct chip buttons
     expect(directButtons.length).toBe(10)
+    expect(directButtons[1]?.text()).toBe('全部标签')
     expect(wrapper.find('.more-tags').text()).toContain('更多 · 2')
 
     // Reading status tabs
@@ -245,8 +246,9 @@ describe('TagFilterBar', () => {
     })
 
     const directButtons = wrapper.findAll('.filter-cluster > .chip-button')
-    // Buttons: favorite (0), all (1), tag1 (2), tag2 (3) ...
-    // Check "全部" is not pressed when activeTags is non-empty
+    // Buttons: favorite (0), all-tags (1), tag1 (2), tag2 (3) ...
+    // Check "全部标签" is not pressed when activeTags is non-empty
+    expect(directButtons[1]?.text()).toBe('全部标签')
     expect(directButtons[1]?.attributes('aria-pressed')).toBe('false')
     // tag1 is pressed
     expect(directButtons[2]?.attributes('aria-pressed')).toBe('true')
@@ -261,7 +263,7 @@ describe('TagFilterBar', () => {
     await directButtons[2]?.trigger('click')
     expect(wrapper.emitted('update:activeTags')?.[1]).toEqual([['tag2']])
 
-    // Click "全部" -> clears all activeTags
+    // Click "全部标签" -> clears all activeTags
     await directButtons[1]?.trigger('click')
     expect(wrapper.emitted('update:activeTags')?.[2]).toEqual([[]])
   })
@@ -281,9 +283,13 @@ describe('TagFilterBar', () => {
     expect(moreBtn.attributes('aria-pressed')).toBe('true')
     expect(moreBtn.text()).toContain('更多 · 2 (已选 2)')
 
-    // Check filter note at bottom shows joined tags
+    // Check filter note at bottom shows joined tags and persistent status live region excludes buttons
     const filterNote = wrapper.find('.filter-note')
     expect(filterNote.text()).toContain('正在查看标签「tag9 · tag10」的 1 本')
+    const statusRegion = wrapper.find('[role="status"][aria-live="polite"]')
+    expect(statusRegion.exists()).toBe(true)
+    expect(statusRegion.text()).toBe('正在查看标签「tag9 · tag10」的 1 本')
+    expect(statusRegion.findAll('button').length).toBe(0)
   })
 
   it('blocks selecting more than 5 tags and removes tag on deselect', async () => {

@@ -5,8 +5,8 @@
  */
 import { computed } from 'vue'
 import { DEFAULT_PROVIDERS } from '@/api/client'
-import { ALL_LIBRARY_SOURCES } from '@/utils/source'
-import type { ProviderInfo } from '@/types'
+import { ALL_LIBRARY_SOURCES, isComicSource } from '@/utils/source'
+import type { ComicSource, ProviderInfo } from '@/types'
 import AppIcon from '@/components/AppIcon.vue'
 
 const props = withDefaults(
@@ -19,35 +19,37 @@ const props = withDefaults(
     providers?: ProviderInfo[]
   }>(),
   {
-    bookCount: 0,
-    cachedPages: 0,
-    totalPages: 0,
     activeSource: ALL_LIBRARY_SOURCES,
     canWrite: false,
     providers: () => DEFAULT_PROVIDERS,
   },
 )
 
-const SOURCE_HERO_TITLES: Record<string, string> = {
+const SOURCE_HERO_TITLES: Record<ComicSource, string> = {
   jm: '禁漫藏卷，\n入册安放。',
   picacg: '哔咔画集，\n纸间定格。',
   local: '本地原卷，\n工坊自裁。',
   copymanga: '拷贝长卷，\n随心畅阅。',
 }
 
-const SOURCE_HERO_LEDES: Record<string, string> = {
-  jm: '集中整理禁漫车号藏卷，按需预热封面与分页画卷；缓存后随时重阅，断绝远端网络波动。',
+const SOURCE_HERO_LEDES: Record<ComicSource, string> = {
+  jm: '集中整理禁漫车号藏卷，按需预热封面与分页画卷；存档后随时重阅，断绝远端网络波动。',
   picacg: '收录哔咔分卷与原画，多 CDN 容灾分流；本地优先存储，告别网页打不开与加载中断。',
   local:
     '扫描服务器本地目录或拆帧图集，自由装订多卷；完全属于你个人的离线画室，不依赖任何外部网络。',
-  copymanga: '收录拷贝漫画连载分话与单行本卷册；纯净解密持久化，支持全本缓存与继续阅读。',
+  copymanga: '收录拷贝漫画连载分话与单行本卷册；纯净解密持久化，支持全本存档与继续阅读。',
 }
 
-const heroTitle = computed(() => SOURCE_HERO_TITLES[props.activeSource] ?? '读过的，\n都收进纸间。')
-const heroLede = computed(
-  () =>
-    SOURCE_HERO_LEDES[props.activeSource] ??
-    '纸间是私人漫画收藏夹：把看过的作品收进来，喜欢的打上标记，之后只从本地打开与重读，不再给漫画站添重复请求。',
+const heroTitle = computed(() =>
+  isComicSource(props.activeSource)
+    ? SOURCE_HERO_TITLES[props.activeSource]
+    : '读过的，\n都收进纸间。',
+)
+const heroTitleLines = computed(() => heroTitle.value.split('\n'))
+const heroLede = computed(() =>
+  isComicSource(props.activeSource)
+    ? SOURCE_HERO_LEDES[props.activeSource]
+    : '纸间是私人漫画收藏夹：把看过的作品收进来，喜欢的打上标记，之后只从本地打开与重读，不再给漫画站添重复请求。',
 )
 </script>
 
@@ -63,24 +65,24 @@ const heroLede = computed(
       </div>
 
       <h1>
-        <template v-for="(line, idx) in heroTitle.split('\n')" :key="idx">
-          {{ line }}<br v-if="idx === 0" class="hero-br" />
+        <template v-for="(line, idx) in heroTitleLines" :key="idx">
+          {{ line }}<br v-if="idx < heroTitleLines.length - 1" class="hero-br" />
         </template>
       </h1>
       <p class="hero-lede">{{ heroLede }}</p>
 
       <dl class="hero-stats">
         <div class="hero-stat-item">
-          <dd>{{ bookCount }}</dd>
           <dt>本藏书</dt>
+          <dd>{{ bookCount }}</dd>
         </div>
         <div class="hero-stat-item">
+          <dt>页已存档</dt>
           <dd>{{ cachedPages }}</dd>
-          <dt>页已缓存</dt>
         </div>
         <div class="hero-stat-item">
-          <dd>{{ totalPages }}</dd>
           <dt>页总藏量</dt>
+          <dd>{{ totalPages }}</dd>
         </div>
       </dl>
 
@@ -91,8 +93,8 @@ const heroLede = computed(
           <router-link
             v-for="provider in providers"
             :key="provider.key"
-            :to="`/?source=${provider.key}`"
-            class="hero-source-pill touch-target--y-after"
+            :to="{ path: '/', query: { source: provider.key } }"
+            class="hero-source-pill touch-target--y"
           >
             <AppIcon name="plus" size="xs" />
             <span>{{ provider.short_label || provider.label }}</span>
@@ -152,6 +154,7 @@ const heroLede = computed(
 }
 
 .hero-stats dd {
+  order: -1;
   font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: 600;

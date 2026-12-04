@@ -88,7 +88,7 @@ const PANEL_TITLES: Record<ComicSource, string> = {
 }
 
 const PANEL_HINTS: Record<ComicSource, string> = {
-  jm: '输入禁漫车号。首次收录会读取元数据并缓存前 4 页做封面；之后永远先读本地，不再打扰远端。',
+  jm: '输入禁漫车号。首次收录会读取元数据并预存档前 4 页做封面；之后直接读取书库存档，不再打扰远端。',
   picacg: '输入哔咔 24 位 ID，或直接粘贴网页分享链接（如 picawang.com/comic/5ebe...）。',
   copymanga:
     '输入拷贝漫画 pathword（如 xiangyaochengweiyingzhishilizhe），或直接粘贴网页链接（如 mangacopy.com/comic/...）。',
@@ -289,7 +289,7 @@ function incConcurrency() {
             aria-label="禁漫车号"
             inputmode="numeric"
             tooltip-id="cache-all-tip"
-            tooltip-text="收录时直接把所有章节与页面下载到本地磁盘（适合整本离线保存）。不勾选则仅缓存前 4 页封面，后续页面在翻阅时按需秒级懒下载。"
+            tooltip-text="收录时直接把所有章节与画页存档至书库。不勾选则仅预存档前 4 页封面，后续画页在翻阅时按需秒级自动存档。"
             :importing="store.importing"
             :can-submit="canSubmitJm"
             @submit="() => submitRemote('jm')"
@@ -304,7 +304,7 @@ function incConcurrency() {
             placeholder="5ebe89bf... 或粘贴网页链接"
             aria-label="哔咔车号或网页分享链接"
             tooltip-id="cache-all-pica-tip"
-            tooltip-text="收录时直接把所有分卷与画页下载到本地磁盘（支持多分流自动容灾）。不勾选则仅预热前 4 页封面，后续页面在阅读时按需秒级懒下载。"
+            tooltip-text="收录时直接把所有分卷与画页存档至书库（支持多分流自动容灾）。不勾选则仅预热前 4 页封面，后续画页在阅读时按需秒级自动存档。"
             :importing="store.importing"
             :can-submit="canSubmitPica"
             @submit="() => submitRemote('picacg')"
@@ -319,7 +319,7 @@ function incConcurrency() {
             placeholder="xiangyaochengweiyingzhishilizhe 或粘贴网页链接"
             aria-label="拷贝漫画 pathword 或网页链接"
             tooltip-id="cache-all-copy-tip"
-            tooltip-text="收录时直接把所有章节与画页下载到本地磁盘（支持自动解密与多卷分组）。不勾选则仅预热前 4 页封面，后续页面在翻阅时按需秒级懒下载。"
+            tooltip-text="收录时直接把所有章节与画页存档至书库（支持自动解密与多卷分组）。不勾选则仅预热前 4 页封面，后续画页在翻阅时按需秒级自动存档。"
             :importing="store.importing"
             :can-submit="canSubmitCopy"
             @submit="() => submitRemote('copymanga')"

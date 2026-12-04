@@ -128,14 +128,12 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           if (wasCaching) {
             if (progress.complete) {
               toast(
-                currentChapterId
-                  ? '章节已全部缓存到本地'
-                  : `已全部缓存到本地（共 ${progress.total} 页）`,
+                currentChapterId ? '本话已全部存档' : `已全部存档（共 ${progress.total} 页）`,
                 'info',
               )
             } else if (!currentChapterId) {
               toast(
-                `已完成当前批次（已本地化 ${progress.cached}/${progress.total} 页），可再次点击“缓存全部”继续下一批`,
+                `已完成当前批次（已存档 ${progress.cached}/${progress.total} 页），可再次点击“存档全部”继续下一批`,
                 'info',
               )
             } else if (job.warnings && job.warnings.length > 0) {
@@ -199,7 +197,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         }
       }
       await store.load()
-      toast(progress.complete ? '已全部缓存到本地' : '后台缓存进行中，进度会自动更新', 'info')
+      toast(progress.complete ? '已全部存档' : '后台存档进行中，进度会自动更新', 'info')
       if (progress.complete) {
         endTask(taskId)
         pauseProgressPolling()
@@ -240,7 +238,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
       }
       const label = ch?.title || (ch?.index !== undefined ? `第 ${ch.index} 話` : '章节')
       toast(
-        progress.complete ? `「${label}」已缓存完毕` : `已开始缓存「${label}」，进度会自动更新`,
+        progress.complete ? `「${label}」已存档完毕` : `已开始存档「${label}」，进度会自动更新`,
         'info',
       )
       if (progress.complete) {

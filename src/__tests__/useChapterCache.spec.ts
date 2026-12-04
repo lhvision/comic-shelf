@@ -266,7 +266,7 @@ describe('useChapterCache composable', () => {
     await vi.advanceTimersByTimeAsync(1100)
 
     expect(mockToast).toHaveBeenCalledWith(
-      expect.stringContaining('已完成当前批次（已本地化 3/6 页）'),
+      expect.stringContaining('已完成当前批次（已存档 3/6 页）'),
       'info',
     )
   })

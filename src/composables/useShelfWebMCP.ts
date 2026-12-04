@@ -101,7 +101,7 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
           type: 'string',
           enum: ['recent', 'title', 'pages', 'cached'],
           description:
-            '书架排序维度：recent(最近阅读), title(标题名称), pages(页数多少), cached(缓存完成度)',
+            '书架排序维度：recent(最近收录), title(标题名称), pages(页数多少), cached(存档完整度)',
         },
         favoritesOnly: {
           type: 'boolean',

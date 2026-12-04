@@ -22,18 +22,18 @@
 结合上述隔离评审与用户对线上版视觉气质的最终裁定，本轮实际落地的改动与刻意取舍如下：
 
 1. **P1-1 首屏回归线上典藏大宋体版式与触控热区闭环**：
-   - `LibraryHero.vue` 恢复线上版两行大宋体典藏首屏（「读过的，都收进纸间。」/ 单源「禁漫藏卷，入册安放。」）、三列朱砂 `tabular-nums` 藏书票统计（术语对齐 `页已缓存` / `收录新卷：`）与原尺寸直达来源胶囊，彻底规避单行报头双标题打架与主 CTA 暗色对比度击穿；
-   - 来源胶囊保留原轻巧内边距（`padding: var(--space-1) var(--space-2-5)`），通过 `.touch-target--y-after` 与 `@media (pointer: coarse) { row-gap: var(--space-4) }` 保证触屏 44px 热区不重叠；
+   - `LibraryHero.vue` 恢复线上版两行大宋体典藏首屏（「读过的，都收进纸间。」/ 单源「禁漫藏卷，入册安放。」）、三列朱砂 `tabular-nums` 藏书票统计（术语统一为 `页已存档` / `收录新卷：`）与原尺寸直达来源胶囊，彻底规避单行报头双标题打架与主 CTA 暗色对比度击穿；
+   - 来源胶囊保留原轻巧内边距（`padding: var(--space-1) var(--space-2-5)`），通过 `.touch-target--y` 与 `@media (pointer: coarse) { row-gap: var(--space-4) }` 保证触屏 44px 热区不重叠；
    - 移动端校准 `<h1>`（`--text-xl`）> `<h2>全部藏书</h2>`（`--text-lg`），消除实机核验发现的移动端字阶倒挂。
 2. **P1-3 `TagFilterBar` 粗指针热区防重叠、双「全部」消歧与内联操作热区补齐**：
    - 保持线上版纤细胶囊尺寸，将标签重置胶囊文案改为「全部标签」以与阅读状态分段器的「全部」清晰区分；
-   - 在 `@media (pointer: coarse)` 下将 `.filter-cluster` 与 `.overflow-cluster` 的 `row-gap` 提至 `var(--space-4)`；为 `.overflow-clear-btn`、`.copy-link-btn`、`.clear-btn` 挂载 `position: relative` 与 `.touch-target--y`；窄屏（`<=680px`）隐藏 `.filter-divider` 防折行孤立竖线。
+   - 在 `@media (pointer: coarse)` 下将 `.filter-cluster`、`.overflow-cluster` 与 `.filter-note` 的 `row-gap`（及 `.filter-note` 顶距）提至 `var(--space-4)`；为 `.overflow-clear-btn`、`.copy-link-btn`、`.clear-btn` 挂载 `position: relative` 与 `.touch-target--y`；窄屏（`<=680px`）隐藏 `.filter-divider` 防折行孤立竖线。
 3. **P1-4 Landmark 去重与 ARIA 实时播报**：
-   - `LibraryHero.vue` 根容器改为 `<header>` 消除与下方 `<section class="shelf">` 的重复命名 `region` 地标，统计块升级语义化 `<dl>/<dd>/<dt>`（移除 `<p>` 上非法 `aria-label`）；
-   - `TagFilterBar.vue` `.filter-cluster` 补齐 `role="group"`，`.filter-note` 补齐 `role="status" aria-live="polite"`。
+   - `LibraryHero.vue` 根容器改为 `<header>` 消除与下方 `<section class="shelf">` 的重复命名 `region` 地标，统计块升级规范 `<dl>/<dt>/<dd>`（`<dt>` 在前、`<dd>` 通过 `order: -1` 保持视觉在前）；
+   - `TagFilterBar.vue` `.filter-cluster` 补齐 `role="group"`，并挂载常驻 `.visually-hidden` `role="status" aria-live="polite"` 播报节点（与可视摘要按钮隔离，保障首次筛选即可稳定播报）。
 4. **顶栏编号角标与安全/卫生项收口**：
-   - `AppHeader.vue` 恢复 `01..04` 来源编号与 `精选 发现` 复古角标（`.nav-index`），同时保留馆长退出防误触 `AppPopover`、`aria-current="page"` 与 `prefersReducedMotion()`；
-   - 全部新增/改动区域的 `:hover` 规则收束至 `@media (hover: hover)`；清理 `LibraryView.vue` 的 `z-index: 1` → `var(--z-base)`、`TagFilterBar.vue` 的 `padding-block: 2px` → `var(--space-0-5)`，并校准 `aria-label` 中的「快捷指令」术语。
+   - `AppHeader.vue` 恢复 `01..04` 来源编号与 `精选 发现` 复古角标（`.nav-index` 标记 `aria-hidden="true"` 保持无障碍名洁净），同时保留馆长退出防误触 `AppPopover`、`aria-current="page"` 与 `prefersReducedMotion()`；
+   - 全部新增/改动区域的 `:hover` 规则收束至 `@media (hover: hover)`；清理 `LibraryView.vue` 的 `z-index: 1` → `var(--z-base)`、`TagFilterBar.vue` 的 `padding-block: 2px` → `var(--space-0-5)`，并全站将服务端画页落盘状态统一为「存档 / 已存档 / 存档完整度 / 移出书库」（保留「缓存」专指浏览器离线缓存），同步校准 `aria-label` 中的「快捷指令」术语。
 
 > **刻意保留项（人类终审拍板）**：
 >

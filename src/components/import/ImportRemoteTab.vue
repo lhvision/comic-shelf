@@ -90,10 +90,10 @@ function handleSubmit() {
     <div class="download-settings__row">
       <label class="cache-check">
         <input v-model="prefetchAllModel" type="checkbox" />
-        <span>同时缓存全部页面</span>
+        <span>同时存档全部画页</span>
       </label>
       <AppTooltip :id="tooltipId" :tip="tooltipText" side="top">
-        <button class="tooltip-icon touch-target" type="button" aria-label="关于缓存全部页面">
+        <button class="tooltip-icon touch-target" type="button" aria-label="关于存档全部画页">
           <AppIcon name="info" size="xs" />
         </button>
       </AppTooltip>

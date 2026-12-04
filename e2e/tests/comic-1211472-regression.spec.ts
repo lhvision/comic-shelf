@@ -42,14 +42,14 @@ test.describe('JM1211472 全流程与近期架构改动 E2E 回归测试', () =>
     const readBtn = page.locator('.btn-read')
     await expect(readBtn).toBeVisible()
 
-    // 验证由 useChapterCache 驱动的本地化状态（42P 全部已缓存）
+    // 验证由 useChapterCache 驱动的存档状态（42P 全部已存档）
     const actionButtons = page.locator('.detail-actions button')
-    await expect(actionButtons.filter({ hasText: '已全部本地化' })).toBeVisible()
+    await expect(actionButtons.filter({ hasText: '已全部存档' })).toBeVisible()
 
     // 4. 验证画页索引网格与 PageTile 就地呈现
     const pageTiles = page.locator('.page-tile')
     await expect(pageTiles.first()).toBeVisible()
-    await expect(pageTiles.first().locator('.page-state')).toHaveText('本地')
+    await expect(pageTiles.first().locator('.page-state')).toHaveText('已存档')
   })
 
   test('3. 阅读器沉浸阅读、翻页与阅读进度跨页联动回归', async ({ gotoRoute, page }) => {

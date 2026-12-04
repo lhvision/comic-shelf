@@ -56,7 +56,7 @@ describe('DetailActionBar', () => {
     expect(refreshItem?.attributes('disabled')).toBeDefined()
   })
 
-  it('disables "缓存全部" when refreshing is in progress', () => {
+  it('disables "存档全部" when refreshing is in progress', () => {
     const wrapper = mount(DetailActionBar, {
       props: {
         ...defaultProps,
@@ -65,7 +65,7 @@ describe('DetailActionBar', () => {
     })
 
     const buttons = wrapper.findAll('button')
-    const cacheBtn = buttons.find((btn) => btn.text().includes('缓存全部'))
+    const cacheBtn = buttons.find((btn) => btn.text().includes('存档全部'))
     expect(cacheBtn).toBeDefined()
     expect(cacheBtn?.attributes('disabled')).toBeDefined()
   })

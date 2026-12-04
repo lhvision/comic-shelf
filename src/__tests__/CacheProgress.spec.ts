@@ -13,11 +13,11 @@ describe('CacheProgress component', () => {
 
     const track = wrapper.find('[role="progressbar"]')
     expect(track.exists()).toBe(true)
-    expect(track.attributes('aria-label')).toBe('本地 50%')
+    expect(track.attributes('aria-label')).toBe('已存档 50%')
     expect(track.attributes('aria-valuemin')).toBe('0')
     expect(track.attributes('aria-valuemax')).toBe('100')
     expect(track.attributes('aria-valuenow')).toBe('50')
-    expect(track.attributes('aria-valuetext')).toBe('本地 50%')
+    expect(track.attributes('aria-valuetext')).toBe('已存档 50%')
   })
 
   it('renders running state with accessible label and breathing dot', () => {
@@ -30,7 +30,7 @@ describe('CacheProgress component', () => {
     })
 
     const track = wrapper.find('[role="progressbar"]')
-    expect(track.attributes('aria-label')).toBe('缓存中 30%')
+    expect(track.attributes('aria-label')).toBe('存档中 30%')
     expect(wrapper.find('.cache-progress__dot').exists()).toBe(true)
     expect(wrapper.classes()).toContain('is-running')
   })
@@ -44,7 +44,7 @@ describe('CacheProgress component', () => {
     })
 
     const track = wrapper.find('[role="progressbar"]')
-    expect(track.attributes('aria-label')).toBe('本地 100%')
+    expect(track.attributes('aria-label')).toBe('已存档 100%')
     expect(wrapper.classes()).toContain('is-complete')
   })
 
@@ -57,7 +57,7 @@ describe('CacheProgress component', () => {
     })
     const negativeTrack = negativeWrapper.find('[role="progressbar"]')
     expect(negativeTrack.attributes('aria-valuenow')).toBe('0')
-    expect(negativeTrack.attributes('aria-label')).toBe('本地 0%')
+    expect(negativeTrack.attributes('aria-label')).toBe('已存档 0%')
 
     const overflowWrapper = mount(CacheProgress, {
       props: {
@@ -67,7 +67,7 @@ describe('CacheProgress component', () => {
     })
     const overflowTrack = overflowWrapper.find('[role="progressbar"]')
     expect(overflowTrack.attributes('aria-valuenow')).toBe('100')
-    expect(overflowTrack.attributes('aria-label')).toBe('本地 100%')
+    expect(overflowTrack.attributes('aria-label')).toBe('已存档 100%')
   })
 
   it('enforces non-terminal clamp: clamps 207/208 to 99% instead of 100%', () => {
@@ -79,7 +79,7 @@ describe('CacheProgress component', () => {
     })
     const track = wrapper.find('[role="progressbar"]')
     expect(track.attributes('aria-valuenow')).toBe('99')
-    expect(track.attributes('aria-label')).toBe('本地 99%')
+    expect(track.attributes('aria-label')).toBe('已存档 99%')
     expect(wrapper.classes()).not.toContain('is-complete')
   })
 })

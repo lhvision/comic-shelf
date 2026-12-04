@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, useTemplateRef } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { useIntersectionObserver } from '@vueuse/core'
 import { api, DEFAULT_PROVIDERS, onAuthSuccess } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
@@ -18,7 +18,8 @@ import { useShelfState } from '@/composables/useShelfState'
 import type { ProviderInfo } from '@/types'
 
 interface NavItem {
-  to: string
+  key: string
+  to: RouteLocationRaw
   label: string
   index?: string
   sourceKey?: string
@@ -83,9 +84,10 @@ const hasScrollRight = computed(() => !isEndVisible.value)
 
 const navItems = computed<NavItem[]>(() => {
   const items: NavItem[] = [
-    { to: '/', label: '全部' },
+    { key: 'all', to: '/', label: '全部' },
     ...providers.value.map((provider, index) => ({
-      to: `/?source=${provider.key}`,
+      key: `source:${provider.key}`,
+      to: { path: '/', query: { source: provider.key } },
       label: provider.short_label || provider.label,
       index: String(index + 1).padStart(2, '0'),
       sourceKey: provider.key,
@@ -93,6 +95,7 @@ const navItems = computed<NavItem[]>(() => {
   ]
   if (canWrite.value) {
     items.push({
+      key: 'discovery',
       to: '/discovery',
       label: '发现',
       index: '精选',
@@ -102,7 +105,7 @@ const navItems = computed<NavItem[]>(() => {
 })
 
 function isActive(item: NavItem) {
-  if (item.to === '/discovery') {
+  if (item.key === 'discovery') {
     return route.path === '/discovery'
   }
   if (route.path !== '/') return false
@@ -121,7 +124,7 @@ function goLibrary() {
 }
 
 function onNavClick(item: NavItem) {
-  if (item.to !== '/discovery') {
+  if (item.key !== 'discovery') {
     resetAllShelfState()
     if (isActive(item)) {
       window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
@@ -185,13 +188,13 @@ onAuthSuccess(fetchProviders)
         />
         <RouterLink
           v-for="item in navItems"
-          :key="item.to"
+          :key="item.key"
           :to="item.to"
           :class="{ active: isActive(item) }"
           :aria-current="isActive(item) ? 'page' : undefined"
           @click="onNavClick(item)"
         >
-          <span v-if="item.index" class="nav-index">{{ item.index }}</span>
+          <span v-if="item.index" class="nav-index" aria-hidden="true">{{ item.index }}</span>
           <span class="nav-label">{{ item.label }}</span>
         </RouterLink>
         <span

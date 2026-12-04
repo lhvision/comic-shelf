@@ -202,7 +202,7 @@ const {
               { value: 'recent', label: '最近收录（未读优先）' },
               { value: 'title', label: '标题' },
               { value: 'pages', label: '页数' },
-              { value: 'cached', label: '本地完整度' },
+              { value: 'cached', label: '存档完整度' },
             ]"
           />
         </div>
@@ -230,7 +230,7 @@ const {
 
       <p v-if="store.activeCachingCount" class="cache-active-note" role="status">
         <span class="cache-active-note__dot" aria-hidden="true" />
-        后台正在缓存 {{ store.activeCachingCount }} 本，进度会在卡片上实时更新
+        后台正在存档 {{ store.activeCachingCount }} 本，进度会在卡片上实时更新
       </p>
 
       <ComicGrid
@@ -334,17 +334,15 @@ const {
   color: var(--ink-2);
 }
 
-@media (hover: hover) {
-  .camera-btn:hover {
-    color: var(--ink-0);
-  }
-}
-
 .camera-btn.is-muted {
   opacity: 0.55;
 }
 
 @media (hover: hover) {
+  .camera-btn:hover {
+    color: var(--ink-0);
+  }
+
   .camera-btn.is-muted:hover {
     opacity: 0.9;
   }

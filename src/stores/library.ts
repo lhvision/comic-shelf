@@ -389,7 +389,7 @@ export const useLibraryStore = defineStore('library', () => {
       if (finishedSomething) {
         await loadItems(true)
         await loadFacets(currentParams.value.source)
-        if (importMessage.value.includes('后台缓存')) {
+        if (importMessage.value.includes('后台存档')) {
           clearImportMessage()
         }
       }
@@ -490,10 +490,10 @@ export const useLibraryStore = defineStore('library', () => {
     try {
       const result = await api.importComic(payload)
       const msg = result.from_cache
-        ? `${result.meta.display_id} 已在本机，没有访问远端`
+        ? `${result.meta.display_id} 已在书库中，没有访问远端`
         : result.background
-          ? `${result.meta.display_id} 已收录，页面正在后台缓存`
-          : `${result.meta.display_id} 已收录，本次预缓存 ${result.prefetched} 页`
+          ? `${result.meta.display_id} 已收录，画页正在后台存档`
+          : `${result.meta.display_id} 已收录，本次预存档 ${result.prefetched} 页`
       const fullMsg =
         result.warnings.length > 0 ? `${msg}（${result.warnings.length} 条提醒）` : msg
       setImportMessage(fullMsg, IMPORT_MESSAGE_DURATION_MS)

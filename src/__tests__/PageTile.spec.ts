@@ -51,7 +51,7 @@ describe('PageTile (Vapor Mode)', () => {
     })
 
     expect(wrapper.find('.page-index').text()).toBe('002')
-    expect(wrapper.find('.page-state').text()).toBe('待缓存')
+    expect(wrapper.find('.page-state').text()).toBe('未存档')
     expect(wrapper.find('.page-tile').attributes('data-cached')).toBe('false')
     expect(wrapper.find('a.page-tile').attributes('href')).toBe(
       '/comic/picacg/5ebe89bf63918511c2c362a7/read/52',
@@ -83,7 +83,7 @@ describe('PageTile (Vapor Mode)', () => {
       label: 1,
     })
 
-    expect(wrapper.find('.page-state').text()).toBe('本地')
+    expect(wrapper.find('.page-state').text()).toBe('已存档')
     expect(wrapper.find('.page-tile').attributes('data-cached')).toBe('true')
 
     const img = wrapper.find('img')

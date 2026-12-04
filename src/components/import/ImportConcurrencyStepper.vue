@@ -52,7 +52,7 @@ function handleInc() {
       <span class="download-settings__title">下载并发</span>
       <AppTooltip
         id="concurrency-tip"
-        tip="同时下载的页数：调大缓存更快，太高容易被 CDN 限流拖慢服务。"
+        tip="同时拉取的页数：调大存档更快，太高容易被 CDN 限流拖慢服务。"
         side="top"
       >
         <button class="tooltip-icon touch-target" type="button" aria-label="关于下载并发">
