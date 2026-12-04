@@ -642,7 +642,7 @@ const file = await handle.getFile()
 **规范**：[WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas)  
 **支持状态**：🔶 Limited Availability · **Chrome 157+ / Edge 157+**（2026-11 正式发布，已取代早期 Chromium 155 `#canvas-draw-element` 实验旗与 `<canvas layoutsubtree>` 草案）· **Safari / iOS（含 27.3+）❌ · Firefox ❌**  
 **参考**：`modern-web-guidance`（`expose-canvas-content-to-browser-features` / `export-html-media-from-canvas` / `apply-webgl-shaders` / `interactive-content-in-3d-scenes`）  
-**本项目探测工具（待对齐）**：`src/utils/canvasProbe.ts` 当前仍沿用旧草案探测 `layoutSubtree` / `layoutsubtree`；后续实施阶段需将特性探测对齐为正式版 `'content' in HTMLCanvasElement.prototype`（并按需区分 2D `drawElementImage`、WebGL2 `texElementSubImage2D` 与 WebGPU `drawElementImageToTexture`）。
+**本项目探测工具（已对齐）**：`src/utils/canvasProbe.ts` 已对齐至 Chrome / Edge 157+ 正式规范，提供 `isHtmlInCanvasSupported()`（`'content' in HTMLCanvasElement.prototype`）、`isDrawElementSupported()`（2D `drawElementImage`）、`isWebGL2DrawElementSupported()`（WebGL2 `texElementSubImage2D`）与 `isWebGpuDrawElementSupported()`（WebGPU `GPUQueue.drawElementImageToTexture`）四项探测原语，并配齐 `src/__tests__/canvasProbe.spec.ts` 单测覆盖。
 
 #### 核心机制与正式 API 原语
 
