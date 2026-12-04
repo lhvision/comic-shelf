@@ -1,12 +1,9 @@
 # 错题本与避坑红线（Pitfalls Ledger）
 
 > 纸间核心避坑速查表。按编号或关键词查，不必通读；重构或引入技术时定位对应条目，严禁踩踏红线。
+> **编号契约**：`#ID` 永久绑定且**绝不重排或复用**；退场条目留空号（仍有外部引用的条目保留单行墓碑），新增条目严格递增。
 
 ---
-
-### 1. 后端依赖清理与全局权限断层
-
-- **墓碑**：已由 test:py 全链路测试守卫取代，不再单独维护。
 
 ### 2. JM 漫画下架 404 容错拦截
 
@@ -26,17 +23,11 @@
 - **根因**：直接透传用户物理路径给文件遍历/读取，未做沙箱白名单约束。
 - **红线**：严禁未受限的用户输入物理路径直接参与文件 I/O；必须经 `_is_path_allowed()` 白名单校验，严格受限于 `DATA_DIR`、项目根目录与 `ALLOWED_DIRS` 沙箱。
 
-### 5. Vue 3 响应式解包与顶层解构
-
-- **症状**：模板渲染 Composable 变量时显示 `[object Object]` 或失去响应性。
-- **根因**：Vue 3 模板自动 unwrap 仅对 `<script setup>` 顶层变量生效，嵌套对象内部 Ref 不自动解包。
-- **红线**：严禁向模板传递未在顶层解构的 Composable 包装对象；Composable 返回的 Ref 必须在 `<script setup>` 顶层解构，只解构实际用到的项，见 AGENTS 不变量 4。
-
 ### 6. View Transitions 边界与阅读器防抢占
 
 - **症状**：读者在阅读器内快速连续翻页或切话时白屏崩溃（AbortError）。
 - **根因**：浏览器全局快照排他，旧 View Transition 尚未决时触发新快照会被底层主动 abort 击穿。
-- **红线**：严禁在阅读器内部翻页或切话时调用 `document.startViewTransition`；View Transitions 仅用于跨页面跳转且必须 catch 兜底，页面内过渡用 `<Transition>`，见 AGENTS 不变量 7。
+- **红线**：严禁在阅读器内部翻页或切话时调用 `document.startViewTransition`；View Transitions 仅用于跨页面跳转且必须 catch 兜底，页面内过渡用 `<Transition>`，见 AGENTS 不变量 8。
 
 ### 7. 硬件图层裁剪（contain: paint 陷阱）
 
@@ -55,24 +46,6 @@
 - **症状**：从详情页或阅读器返回书架时，卡片瞬间消失并闪现骨架屏。
 - **根因**：切页时无条件重置 `loading = true` 触发 DOM 销毁重绘，破坏了已有数据的视觉连续性。
 - **红线**：内存已有书架数据时严禁将 `loading` 置为 true 触发骨架屏；必须采用 SWR 保持旧视图并在后台静默回源更新。
-
-### 10. UI 变体与 Composable 类型契约一致性
-
-- **症状**：调用组件变体（如 `variant="solid"`）导致样式失效或编译报错。
-- **根因**：组件 Props 与底层状态机 TS 联合类型脱节，使用了未声明的别名或弃用字段。
-- **红线**：严禁在组件调用处书写未在 Props 与 Composable 类型中定义的别名；新增变体必须在组件 Prop 与 Composable TypeScript 联合类型中保持 1:1 严格声明。
-
-### 11. 零伪图标字符与单源字典收敛
-
-- **症状**：图标在不同操作系统字重/基线错位，读屏器将 `'×'` 误读为“乘号”导致无障碍体验崩溃。
-- **根因**：在模板中直接使用 Unicode 字符（`'✕'`、`'⋯'`）或散写内联 `<svg>` 代替受控图标。
-- **红线**：模板严禁使用文本伪字符或散写内联 `<svg>`；所有图标必须收敛至 `src/components/icons/`（`IconXxx` / `<AppIcon>`），见 AGENTS 不变量 6。
-
-### 12. 零宿主机本地绝对路径（Zero Local Path Leakage）
-
-- **症状**：文档、配置或代码中遗留 `file:///home/...` 等开发者私有绝对路径，他人 clone 或部署时失效泄露。
-- **根因**：将宿主机私有文件路径未经相对化直接落盘到受控资产中。
-- **红线**：仓库内受控代码与文档严禁写入宿主机绝对路径（含 `file://`）；跨文件引用统一使用相对路径，见 AGENTS 不变量 8。
 
 ### 13. 详情页骨架屏与共享封面形变预热
 
@@ -132,7 +105,7 @@
 
 - **症状**：切换到「本地自建 / 拆帧」导入时，界面仍暴露「同时缓存全部页面」与「下载并发数」等远端专属选项。
 - **根因**：未按数据源 Provider 隔离表单上下文，将远端特定网络选项平铺在通用导入面板中。
-- **红线**：跨数据源导入面板严禁暴露非当前 Provider 的配置项；网络并发与预拉取选项必须严格限定在远端 Provider（如 `activeTab === 'jm'`）作用域内。
+- **红线**：跨数据源导入面板严禁暴露非当前 Provider 的配置项；网络并发与预拉取选项必须严格限定在远端 Provider（如 `ImportRemoteTab` 作用域）内。
 
 ### 23. 组件拆分真空与 Composable 无脑全量解构（Doc Vacuum & Indiscriminate Destructuring）
 
@@ -202,9 +175,9 @@
 
 ### 34. 路由历史栈污染与子视图层级回退混淆（Up Navigation vs History Back Loop）
 
-- **症状**：在漫画子视图（章节/阅读器）点击返回父详情后，再点返回书库又弹回子视图，陷入回退死循环。
-- **根因**：向上层级返回误用 `router.push` 累加历史栈条目，导致浏览器历史栈与逻辑层级树倒置。
-- **红线**：层级向上返回严禁盲目 `router.push` 累加历史；子详情返回父详情依据 `history.state.back` 感知出栈或 replace 兜底，沉浸阅读退出统一 replace，父级返回需带下级路由防卫。
+- **症状**：子视图返回父详情后再返回书架陷入回退死循环，或详情返回书架丢失查询参数与滚动位置；折叠面板“收整”失效或无法收回初始 12 条。
+- **根因**：向上层级返回误用 `router.push` 累加历史栈或硬编码无参 `router.replace({ name: 'library' })`；将列表恢复条数直接赋给 `initialStep` 污染基础收整基线。
+- **红线**：层级向上返回严禁盲目 `router.push` 或无参 replace，优先检测 `history.state?.back` 调用 `router.back()`（沉浸阅读退出统一 replace，父级返回需带下级防卫）；`usePaginationFold` 必须将挂载初态切片与收起基线解耦。
 
 ### 35. 长篇未缓存作品的无休止轮询空转（Job-driven Polling Guard）
 
@@ -278,12 +251,6 @@
 - **根因**：`AbortSignal.timeout()` 不提供提前取消机制，即便请求毫秒级完成，底层系统定时器仍会挂满设定时长；向 `AbortSignal.any()` 传入非 Signal 对象抛出 TypeError。
 - **红线**：高频并发短生命周期 RPC 严禁裸用 `AbortSignal.timeout()`；必须采用受控的 `AbortController` + `setTimeout` 并在 `finally` 显式清除定时器，给 `AbortSignal.any` 传参前需做类型校验。
 
-### 47. 前端 CacheStorage 存储配额“逆向减法归因”与首部抽样偏差陷阱（CacheStorage Subtraction Attribution & Head Sampling Bias）
-
-- **症状**：缓存统计页面误报“纸间核心资产”膨胀至数十兆，画页缓存体积被严重低估 50+ MB。
-- **根因**：从固定前 40 项小缩略图顺序抽样估算全量画页产生严重偏差；用全库总占用减去抽样画页逆向推导核心资产，导致剩余画页占用全被误算给 App Shell。
-- **红线**：严禁使用 `total - sampled` 逆向推算核心资产，严禁在异质媒体缓存上使用顺序头部抽样；必须直接度量 `workbox-precache` 真实 App Shell 体积，逆向推导画页并纳管所有 Runtime 媒体桶。
-
 ### 48. 长列表与画卷收折中的“无限滚动失控”与“遮罩幽灵焦点”陷阱（Runaway Infinite Scroll & Ghost Focus Anti-Pattern）
 
 - **症状**：长列表快速滚动时瞬间挂载数百个 DOM 节点导致掉帧卡死；遮罩盖住末尾卡片导致键盘与读屏器聚焦到不可见链接。
@@ -332,18 +299,6 @@
 - **根因**：Cloudflare Free 边缘忽略 `Vary: Accept`；边缘缓存配置后未对未授权请求实施边缘前置阻断，完全绕过源站鉴权。
 - **红线**：严禁依赖 Vary: Accept 做公共 CDN 透明格式协商（前端需使用显式 `.webp` 后缀）；CDN Anycast 边缘必须配置 WAF 鉴权门禁（无凭证 Cookie 直接 403），见 ADR 0012。
 
-### 56. Cloudflare Under Attack 常态化质询与 WAF 鉴权门禁逻辑反转陷阱（Cloudflare IUAM Challenge & WAF Auth Gate Inversion）
-
-- **症状**：已登录合法读者在后台非交互 fetch 时频繁遭遇 403 Forbidden 瘫痪；或配置 WAF 规则后反向阻断已登录用户。
-- **根因**：常态开启 Under Attack 模式导致后台无 UI 的 fetch 无法通过 JS 质询；图形化配置 WAF 门禁时漏配逻辑非（`not`）造成条件反转。
-- **红线**：严禁常态开启 Under Attack 模式；若需高防必须配置已登录读者凭证豁免规则（Skip 安全级别）；媒体 WAF 门禁表达式必须核对逻辑非（`not (cookie contains ...)`），质询期延长至 1 个月。
-
-### 57. Nginx 反代网关源站 IP 白名单与 Real-IP 变量覆盖误杀陷阱（Nginx Real-IP Overwrite & Origin Access Control Trap）
-
-- **症状**：在 Nginx 配置了 Cloudflare IP 白名单后，全站所有合法正常读者均被全量阻断为 403 Forbidden。
-- **根因**：配置 `real_ip_header CF-Connecting-IP` 后，`$remote_addr` 被重写为客户端真实公网 IP，白名单拿着客户端 IP 比对 Cloudflare 网段必然失败。
-- **红线**：启用 Real-IP 穿透的网关严禁使用基于 `$remote_addr` 的 `allow/deny` 指令限制 CDN 回源；必须改用 Cloudflare Transform Rules 注入私有通信密钥（`X-Origin-Secret`），网关核验标头准入。
-
 ### 58. 微件胶囊散落手写与无障碍按压态断层（Universal Chip & Polymorphic ARIA Trap）
 
 - **症状**：标签胶囊内边距字阶视觉漂移，读屏器无法感知开关按压状态，点击删除按钮误触发卡片跳转。
@@ -386,12 +341,6 @@
 - **根因**：使用 `getBoundingClientRect().width` 读取首张卡片时获取到的是透视压缩后的投影宽度，计算的步长小于相邻卡片间距，位移未能跨过 CSS scroll-snap 吸附中位线被强行回弹。
 - **红线**：严禁在带有 CSS 3D 变换的轮播项上使用 `getBoundingClientRect()` 计算滚动步长；必须基于不受变换影响的排版属性（`offsetLeft + offsetWidth / 2`）结合原生 `scrollIntoView({ inline: 'center' })` 定位。
 
-### 65. 详情页返回参数丢弃与折叠批次基线污染陷阱 (Router Query Stripping & Pagination Baseline Pollution Trap)
-
-- **症状**：详情页返回书架时分馆与搜索参数全部丢失，滚动位置重置；折叠面板“收整”按钮失效或无法收回初始 12 条。
-- **根因**：返回按钮硬编码无参 `router.replace({ name: 'library' })`；将列表恢复条数（如 24）直接赋给 `initialStep` 污染了基础收整基线。
-- **红线**：详情页返回按钮严禁硬编码无参 replace，优先检测 `history.state?.back` 调用 `router.back()`；`usePaginationFold` 必须将挂载初态切片与折叠收起基线彻底解耦。
-
 ### 66. 常驻 SSE 长连接挂起与挂机任务被 `useIdle` 误切断陷阱 (Persistent SSE Idle Hanging & Premature Idle Teardown Trap)
 
 - **症状**：网络面板持续挂起 pending 长连接；挂机长耗时下载（>10 分钟）因无操作被 `useIdle` 意外掐断导致丢失事件。
@@ -412,9 +361,9 @@
 
 ### 69. 单本作品偏好反向污染全局基线与无界字典膨胀陷阱（Per-Comic Preference Bleed & LocalStorage Bloat Trap）
 
-- **症状**：打开单本条漫自适应设置后，后续打开的所有普通日漫都被强制变异为条漫模式；切换作品遗留上一本排版脏状态。
-- **根因**：单本独立偏好写回了全局默认持久化配置；切书时未以全局基线重置共享响应式单例；存储字典未设容量上限。
-- **红线**：严禁在活跃作品上下文内修改全局默认持久化存储；切换作品必须以全局配置为真理源重置单例，单本覆盖字典配置 `MAX_OVERRIDES = 100` 实施 LRU 淘汰并保持双轨可见。
+- **症状**：单本条漫偏好反向污染所有普通日漫的全局默认设置；或面板单向降级为单本覆盖导致全局基线沦为不可修改的死锁黑盒。
+- **根因**：活跃作品上下文直接写回全局持久化配置，切书未重置单例且字典无容量上限；隔离覆盖后缺失全局修改入口。
+- **红线**：严禁在活跃作品内暗写全局存储，切书必须以全局配置重置单例，单本字典设 `MAX_OVERRIDES = 100` LRU 淘汰；设置面板必须透明公开「本作偏好 / 全局默认」双轨入口，支持即改即分离与存量基线自愈。
 
 ### 70. 万级分页偏移跳跃、以图搜图历史断层与全量展开虚假触底陷阱 (Paginated Library Offset-Mismatch, Visual Search Amnesia & Pseudo-Unfold Trap)
 
@@ -434,28 +383,16 @@
 - **根因**：使用 `link[rel*='icon']` 模糊子串选择器更新 Favicon 时，误伤并动态覆写了 iOS 专用的 `<link rel="apple-touch-icon">`。
 - **红线**：严禁使用 `link[rel*='icon']` 模糊子串选择器；动态 Favicon 严格限定为 `link[rel='icon']:not([sizes]), link[rel='shortcut icon']`，`apple-touch-icon.png` 必须保持绝对静态与 PNG 规范。
 
-### 73. 局部状态隔离引起的全局基线死锁与不透明选择反模式（Isolated Override Deadlock & Opaque Scope Anti-Pattern）
-
-- **症状**：阅读器内修改设置永远只作用于单本作品，全局默认基线变成不可见、不可修改的死锁黑盒，存量脏配置无法自愈。
-- **根因**：为防止污染全局而将设置面板入口单向降级为单本覆盖，缺失全局修改入口。
-- **红线**：严禁在未提供全局配置入口的情况下将设置单向降级为作品专属覆盖；面板必须采用「本作偏好 / 全局默认」双轨制透明公开，支持即改即分离与存量基线自愈。
-
-### 74. 页面导航挂起死锁与执行上下文销毁竞争陷阱 (Navigation Deadlock & Context Race Trap)
-
-- **症状**：自动化驱动本地 SPA 页面跳转时工具调用挂起死锁，直至协议超时（180s）才中断。
-- **根因**：页面导航工具底层在 SPA 上下文急剧销毁与重建时等待 DOM 稳定与 load 事件，在 PWA/HMR 环境下极易陷入死锁。
-- **红线**：严禁对本地带 PWA/HMR 的 SPA 页面直接调用自带 DOM 观察等待的页面导航工具；改用脚本执行工具驱动 `window.location.href` 原生跳转，页面就绪后再触发性能追踪。
-
 ### 75. View Transitions 跨页前进推进时，Vue Router 的 scrollToPosition 诱发全量 DOM 强制同步重排（View Transitions Forward Nav & Vue Router scrollToPosition Forced Reflow）
 
-- **症状**：从书架点击漫画进入详情页时产生 130~210ms 严重顿挫与掉帧。
-- **根因**：Blink 准备截取 `::view-transition-new(root)` 快照时，Vue Router 后置微任务触发 `scrollToPosition` 迫使 Blink 对整棵新 DOM 树执行 Forced Reflow。
-- **红线**：跨页前进推进严禁在后置微任务中触发滚动重置；必须在过渡捕获间隙瞬时重置视口（`window.scrollTo({ top: 0, behavior: 'instant' })`），`scrollBehavior` 检测标记直接返回 false 短路。
+- **症状**：书架进入详情页时产生 130~210ms 强制重排顿挫；或路由离开前过早归零滚动条污染历史快照，导致返回书架总是回到顶部。
+- **根因**：Blink 截取 `::view-transition-new(root)` 快照时 Vue Router 后置微任务触发 `scrollToPosition` 强排整棵新树；而在离开旧路由前裸调 `window.scrollTo(0, 0)` 会把历史滚动快照改写为 0。
+- **红线**：仅在 `beforeResolve` 前进推进（`direction === 'forward' && !isPopStateNavigation`）的 View Transition 捕获间隙瞬时归零，并由 `scrollBehavior` 检测标记短路；严禁在路由离开前裸调 `window.scrollTo(0, 0)`，返回书架优先由 `useShelfState().shelfScrollY` 复原。
 
 ### 76. Vue <TransitionGroup> 的 FLIP 算法与内部 Render 测量在多节点列表重排时引发连环 Forced Reflow
 
 - **症状**：书架加载 48~~120 本漫画后切换分类/筛选条件，主线程出现 30~~168ms 的 Forced Reflow 阻塞，高刷屏连环掉帧。
-- **根因**：Vue `<TransitionGroupImpl>` 渲染时无条件遍历所有子节点调用 `getBoundingClientRect` 测算 FLIP 位置，大量节点离场时密集调用 `getComputedStyle` 查询过渡时长，交错触发 Layout Thrashing。详见 [ADR 0014](docs/adr/0014-view-transitions-boundaries-and-shelf-flip-decoupling.md)。
+- **根因**：Vue `<TransitionGroupImpl>` 渲染时无条件遍历所有子节点调用 `getBoundingClientRect` 测算 FLIP 位置，大量节点离场时密集调用 `getComputedStyle` 查询过渡时长，交错触发 Layout Thrashing。详见 [ADR 0014](adr/0014-view-transitions-boundaries-and-shelf-flip-decoupling.md)。
 - **红线**：长列表或动态卡片网格（`comic-grid`、`page-grid`、`chapter-grid`）严禁使用 `<TransitionGroup>`；一律回归原生 `<div>` 配合 CSS `@starting-style` 由 GPU 合成器接管入场，由 `scripts/detect-perf.mjs` 门禁规则拦截。
 
 ### 77. 多态按钮覆盖 role="button" 引发的无障碍与 Space 键滚动冲突，及微型哨兵污染弹性布局间距陷阱
@@ -471,13 +408,13 @@
 ### 79. SQLite FTS5 台词全文检索幽灵索引、访客隐藏漫画泄漏与多章节页码偏移陷阱
 
 - **症状**：搜出已删除/更新漫画的失效台词；访客意外搜出未公开或隐藏藏书的对白；点击搜索结果跳转阅读器时分卷画页页码错位。
-- **根因**：删书或重订时未原子清理 `comic_dialogues_fts`；访客过滤条件在未入库索引（`ci.source IS NULL`）时被 `COALESCE` 误判为公开；分卷 OCR 伴生文件的章内相对页码未折算为全书全局页码。详见 [ADR 0017](docs/adr/0017-comic-dialogue-fts-and-bubble-overlay.md)。
+- **根因**：删书或重订时未原子清理 `comic_dialogues_fts`；访客过滤条件在未入库索引（`ci.source IS NULL`）时被 `COALESCE` 误判为公开；分卷 OCR 伴生文件的章内相对页码未折算为全书全局页码。详见 [ADR 0017](adr/0017-comic-dialogue-fts-and-bubble-overlay.md)。
 - **红线**：删除/重订漫画必须级联清理 FTS 虚拟表；访客过滤必须双重断言 `ci.source IS NOT NULL AND hidden_from_guest = 0`；多章节台词页码必须由 `sync_comic_dialogues` 读取 `album.json` 映射为全书单调递增全局页号（`1..page_count`）。
 
 ### 80. 漫画画页气泡高亮定位的 Letterbox 黑边漂移、Flex 高度传递失效与坐标自适应归一化陷阱
 
 - **症状**：翻页模式下分镜气泡高亮框相对画面下坠 25%~30% 或受黑边影响偏移；慢网下底图未加载完呼吸动画提前播完；顶部边缘气泡徽标被视口截断。
-- **根因**：高亮层挂在含 Letterbox 的外层容器，且嵌套 frame 未设明确高/宽高比导致 `img` 的 `max-height: 100%` 退化溢出；在 `!imageReady` 时提前触发呼吸动画；OCR 坐标系存在 0..1000/0..100 标度混杂或未防溢出。详见 [ADR 0017](docs/adr/0017-comic-dialogue-fts-and-bubble-overlay.md)。
+- **根因**：高亮层挂在含 Letterbox 的外层容器，且嵌套 frame 未设明确高/宽高比导致 `img` 的 `max-height: 100%` 退化溢出；在 `!imageReady` 时提前触发呼吸动画；OCR 坐标系存在 0..1000/0..100 标度混杂或未防溢出。详见 [ADR 0017](adr/0017-comic-dialogue-fts-and-bubble-overlay.md)。
 - **红线**：高亮覆盖层严禁挂在含黑边的自适应容器上，画页容器必须锁定图片真实宽高比（`:style="{ aspectRatio: naturalRatio }"`）；底图就绪（`imageReady`）前严禁激活呼吸脉冲动效；坐标必须经 `parseBubbleBox` 归一化钳位 [0, 1]，边缘提示徽标自适应翻转方向。
 
 ### 81. 前台搜索栏双重意图冲突、破坏性空状态劫持与 Combobox 视口盲航陷阱
@@ -504,17 +441,11 @@
 - **根因**：`Math.round` 在 99.5% 时进位成 100% 造成终态认知撕裂；未对浮点计算做精度截断；后端下载循环对单页网络异常直接跳过退出且无瞬态重试。
 - **红线**：未完成状态严禁四舍五入到 100%（`current < total` 时用 `Math.min(99, Math.floor(...))` 封顶 99%）；内联样式浮点数必须通过 `truncateProgressFloat` 保留 4 位小数；预缓存循环必须包含就地退避重试（300ms）与漏页通知。
 
-### 85. 条漫连续模式终页高度不足致物理触底失效、流卷停靠态竞态循环与动晕症陷阱
-
-- **症状**：条漫模式下滚动完全触底但页码永远卡在倒数第二页（如 160/161），且无法触发章末卡片与下一话跳转。
-- **根因**：最后一页物理高度小于视口高度时，容器滚动触底后末页顶边仍处于视口中下部，仅依赖 `offsetTop - scrollTop` 绝对距离判定导致算法始终误判倒数第二页为最近页。
-- **红线**：连续滚动模式严禁仅依赖页面顶边到视口顶端的绝对距离判定当前页，当 `position >= max - 24` 时必须确定性夹紧至 `lastGroupIndex`；非边界采用视口上方 40% 有效阅读线几何相交探测；自动翻页严禁在条漫（竖向连续）模式下启用。
-
 ### 86. 超长单本主滚动容器全量 offsetTop 重排风暴致 Chrome 崩溃与 iPad WebKit 惯性动量锁死
 
 - **症状**：900+ 页拆帧漫滚动时 Chrome 崩溃或 CPU 100% 假死；iPadOS Safari 触控滑屏惯性动量瞬间锁死且滚动条闪烁。
 - **根因**：高频 `handleScroll` 中通过 `querySelectorAll` 遍历全部 DOM 节点密集读取 `offsetTop`/`offsetHeight` 引发 Forced Reflow；iPad 合成器线程与主线程几何失步触发 WebKit 保护性终止动量。
-- **红线**：滚动事件中严禁对全部画页 DOM 执行全量 `querySelectorAll` 线性测量；超长图集严禁盲目移除 `content-visibility: auto`；必须采用局部邻域探测（当前页 $\pm 2$ 页）结合二分查找收敛（$O(1) \sim O(\log N)$）。
+- **红线**：滚动事件中严禁对全部画页 DOM 执行全量 `querySelectorAll` 线性测量，必须采用局部邻域探测（当前页 $\pm 2$ 页）结合二分查找收敛（$O(1) \sim O(\log N)$）；定高翻页模式（`vertical-paged` / `horizontal`）保留 `content-visibility: auto`，竖向连续模式按 #111 禁用。
 
 ### 87. 海量藏书与长篇画卷前端高频计算反模式（O(N) 遍历、比较器内 new Date 与击键全量小写字符串风暴）
 
@@ -542,15 +473,9 @@
 
 ### 91. Composable 传参膨胀与跨层对象聚合反模式
 
-- **症状**：调用高阶编排 Composable 时入参列表长达数十行，参数极易错位导致类型漂移与隐蔽 Bug，组件脚本突破 150 行。
+- **症状**：调用高阶编排 Composable 时入参列表长达数十行，参数极易错位导致类型漂移与隐蔽 Bug，组件脚本急剧膨胀（超出视图轻量化预算：常规建议 ≤150 行、重编排硬上限 ≤250 行）。
 - **根因**：将所有子状态机无脑扁平解构为数十个平铺离散的 Ref 和回调，破坏了领域聚合边界与代码可维护性。
 - **红线**：封装高阶 Composable 严禁设计接收 10 个以上平铺离散参数的巨型签名；高阶调度器必须接收子状态机命名对象聚合包（如 `{ settings, bubble, data, paging, chrome }`）并在函数体内部就地解构。
-
-### 92. Vue 模板增量 TS 检查与 Composable 解构漏绑陷阱
-
-- **症状**：`vp check` 报通过但运行白屏或报 `TS2339`/`TS2551` 属性不存在，模板绑定的响应式变量静默失效。
-- **根因**：`vp check` 仅校验脚本内部类型，无法深入检测 `.vue` 模板 `<template>` 内部表达式；逻辑从组件抽取到 Composable 时漏在 setup 顶层解构模板引用的属性。
-- **红线**：任何涉及 `.vue` 文件的变更交付前必须运行 `vpr type-check`（基于 `vue-tsc --build` 增量验证）；Composable 返回值必须声明清晰契约并在 `<script setup>` 顶层精准解构模板绑定的 Ref。
 
 ### 93. 轮询状态提前覆写与任务终止反馈静默吞没陷阱
 
@@ -560,26 +485,26 @@
 
 ### 94. 组合式函数双向依赖与临时 Ref 拆分身份陷阱
 
-- **症状**：组件初始化时报 TDZ 引用错误；状态双写竞态导致数据不一致；`<script setup>` 代码行数膨胀突破 150 行。
+- **症状**：组件初始化时报 TDZ 引用错误；状态双写竞态导致数据不一致；`<script setup>` 胶水膨胀（超出视图轻量化预算：常规建议 ≤150 行、重编排硬上限 ≤250 行）。
 - **根因**：Composable 之间循环依赖，在视图层创建临时中间 Ref 并通过 `watch` 反向同步，使单一实体分裂为两个 Ref 镜像（Split Identity）。
 - **红线**：严禁在 `<script setup>` 中为了避让组合式函数初始化次序创建桥接用中间 Ref 与双向 watch；数据源必须按拓扑序初始化并通过原生 Ref 单向传递，相互依赖的回调采用延迟局部委托函数挂接。
 
 ### 95. 复合画卷重新装订与缩略图粗暴失效陷阱
 
 - **症状**：单话重新装订导致整本数十个章节的缩略图全部失效需重新生成；远端刷新将手工装订补录的画页全量覆盖破坏。
-- **根因**：单话替换粗暴清空整本 `thumbs_dir`；带 `custom_pages: true` 的漫画缺少远端刷新阻断门禁；多章节复合命名未聚类导致章节丢失。详见 [ADR 0020](docs/adr/0020-hybrid-chapter-re-binding-and-pattern-grouping.md)。
+- **根因**：单话替换粗暴清空整本 `thumbs_dir`；带 `custom_pages: true` 的漫画缺少远端刷新阻断门禁；多章节复合命名未聚类导致章节丢失。详见 [ADR 0020](adr/0020-hybrid-chapter-re-binding-and-pattern-grouping.md)。
 - **红线**：单话装订严禁无差别清空整本缩略图/封面，仅清理目标话目录下的 WebP 缩略图；严禁远端 Provider 刷新覆盖带 `custom_pages: true` 的漫画（API 路由 400 阻断并前端隐匿按钮）；复合分话必须使用正则聚类与单调重排。
 
 ### 96. CSS 变量虚假防御与属性过渡反模式陷阱
 
 - **症状**：渐变背景 hover 时产生生硬闪烁与无谓重排；Token 调整时组件颜色未同步；打包体积因重复 keyframes 膨胀并伴随命名污染。
-- **根因**：组件内手写硬编码 Fallback（如 `var(--accent, #b34a36)`）掩盖变量拼写错误；渐变属于 `<image>` 无法被传统 `transition: background` 平滑插值；散落组件重复手写 `@keyframes spin`/`shimmer` 基础动画。详见 [ADR 0021](docs/adr/0021-css-governance-modern-properties-and-tokens.md)。
+- **根因**：组件内手写硬编码 Fallback（如 `var(--accent, #b34a36)`）掩盖变量拼写错误；渐变属于 `<image>` 无法被传统 `transition: background` 平滑插值；散落组件重复手写 `@keyframes spin`/`shimmer` 基础动画。详见 [ADR 0021](adr/0021-css-governance-modern-properties-and-tokens.md)。
 - **红线**：组件内严禁手写静态 Hex/像素 Fallback，全站除 `tokens.css` 外 0 Hex 残留；渐变过渡必须通过 `@property` 注册类型化自定义属性，纯色背景明确用 `transition: background-color`；通用基础动画必须收敛至全局 `main.css`，严禁在业务组件中重复手写 `@keyframes`。
 
 ### 97. Vue 3.6 Vapor Mode 虚树假设与私有原语反模式陷阱
 
 - **症状**：启用 Vapor 模式后抛出 `TypeError: Cannot read properties of undefined` 白屏崩溃，或嵌套 RouterLink 时单测报 `shapeFlag` 错误。
-- **根因**：Vapor 模式直接编译为原生 DOM 与微粒 Effect，根本不存在 VNode 树（`instance.vnode` 为 `undefined`）；高密度叶子节点滥用 VDOM 容器 `<RouterLink>` 破坏微粒直驱红利。详见 [ADR 0023](docs/adr/0023-vue-3-6-vapor-mode-local-probe-and-progressive-enhancement.md)。
+- **根因**：Vapor 模式直接编译为原生 DOM 与微粒 Effect，根本不存在 VNode 树（`instance.vnode` 为 `undefined`）；高密度叶子节点滥用 VDOM 容器 `<RouterLink>` 破坏微粒直驱红利。详见 [ADR 0023](adr/0023-vue-3-6-vapor-mode-local-probe-and-progressive-enhancement.md)。
 - **红线**：Vapor 组件内严禁读取 `getCurrentInstance()?.vnode` 或使用 `<style>` 内部的 `v-bind()`；高密度叶子组件严禁滥用 `<RouterLink>`（改用原生 `<a>` 配合 `router.push()` 渐进路由）；严禁在 `vite.config.ts` 全局开启 Vapor，必须以 `<template vapor>` 在叶子组件局部探针推进。
 
 ### 98. Vue 3.6 RC 与 Vitest 双包危害与实例割裂陷阱
@@ -596,15 +521,9 @@
 
 ### 100. 本地路径导入与长耗时 RPC 一刀切短超时引发的时序撕裂与 I/O 阻塞陷阱
 
-- **症状**：本地大量图片导入时前端 15s 精准报错超时，但后台却默默入库成功，刷新后漫画已存在；导入期间 NAS 磁盘 I/O 狂飙数分钟。
-- **根因**：全站一刀切 15s 超时无法承载重型磁盘 I/O；同卷文件导入使用 `shutil.copy2` 产生全量冗余物理拷贝；同步导入请求中同步逐章生成多话封面阻塞 HTTP 响应。
-- **红线**：严禁对重型导入任务施加 15s 短超时（必须放宽至 60s~120s 分级超时）；同卷文件导入严禁全量物理复制（优先 `os.link` 硬链接，跨卷 `EXDEV` 回退复制）；严禁在主导入请求中同步生成全量多章节封面，多话封面交由后台异步转码。
-
-### 101. 单测全量 Mock 模块导出缺失与 Pinia 上下文隔离陷阱
-
-- **症状**：单测抛出 `No "createRouter" export is defined on the "vue-router" mock` 或 `getActivePinia() was called but there was no active Pinia` 导致套件崩溃。
-- **根因**：`vi.mock` 使用简单对象替换彻底覆写了第三方库原生导出；测试依赖 Store 的 Composable 时未激活 Pinia 实例。
-- **红线**：第三方核心模块的 `vi.mock` 必须采用 `async (importOriginal) => ({ ...await importOriginal(), ... })` 保全底层导出；涉及 Store/Composable 测试必须在 `beforeEach` 中调用 `setActivePinia(createPinia())` 建立沙箱隔离。
+- **症状**：本地大量图片导入或收录 20+ 话远端多章节漫画时，前端固定 15s 报超时而后端仍在落盘/拉取，用户误判重试；导入期间 NAS 磁盘 I/O 狂飙。
+- **根因**：传输层默认 15s 短超时未针对重型磁盘 I/O 与逐话远端解析覆盖 `timeoutMs`；同卷导入用 `shutil.copy2` 物理拷贝，且同步生成多话封面阻塞响应。
+- **红线**：长耗时业务 RPC 严禁裸落 15s 默认超时（须显式分级：`importComic` 180s、`importLocalPath` 120s）；同卷导入优先 `os.link` 硬链接（跨卷 `EXDEV` 回退复制）；多章节封面交由后台异步转码。
 
 ### 102. 源代码内嵌巨型多字节字符字面量致 IDE/LSP 卡死与静态数据解耦陷阱
 
@@ -650,9 +569,9 @@
 
 ### 111. 矮切片阅读线穿透反噬、离屏伪 100dvh 崩塌与异步撑高重排自激翻页风暴
 
-- **症状**：16:9 拆帧漫或矮切片滚动时在当前页正中央被误判为已读完并强行跳到下一组；向上滚动时滚动条剧烈跳变并反弹回后方页码；点击 HUD 上一屏按钮视口被强行弹回。
-- **根因**：滚动探测硬编码视口高度 40% 阅读线，矮切片高度小于偏置导致阅读线穿透到下一页；连续长卷误用 `contain-intrinsic-block-size: 100dvh`，离屏占位与真实矮画面尺寸倒挂 600px+ 导致布局巨幅塌陷；HUD 点击处于视口外未重置初始微调锚点。
-- **红线**：连续长卷严禁使用超越画页高度的固定视口偏置（阅读线取 `Math.min(0.4 * clientHeight, 0.5 * pageHeight)`）；连续模式画页严禁使用 `content-visibility: auto` 与 100dvh 内在尺寸；所有 HUD 交互必须触发 `onUserInteract` 并在 4 秒超时后彻底自毁初始锚点。
+- **症状**：16:9 拆帧漫或矮切片在当前页正中央被误判翻页，触底时页码卡在倒数第二页；向上滚动条剧烈跳变并反弹，点击 HUD 上一屏被强行弹回。
+- **根因**：固定视口 40% 阅读线穿透矮切片且未做触底夹紧；连续长卷误用 `content-visibility: auto` + `100dvh` 导致离屏与真实高度倒挂 600px+；HUD 交互未销毁初始微调锚点。
+- **红线**：连续长卷阅读线取 `Math.min(0.4 * clientHeight, 0.5 * pageHeight)` 且触底（`position >= max - 24`）确定性夹紧至 `lastGroupIndex`；连续模式严禁 `content-visibility: auto` / `100dvh` 及启用自动翻页；HUD 交互必调 `onUserInteract` 并在 4s 后自毁初始锚点。
 
 ### 112. 领域断言契约错位、跨层反向类型依赖与工具投机性泛化陷阱
 
@@ -663,8 +582,8 @@
 ### 113. 网盘层级倒置、PDF 多卷归并断层与画卷删除全链路自愈陷阱
 
 - **症状**：网盘多级目录导入导致番外被排在正篇卷册之前；删除中间章节导致全书页码断层且阅读器报错；千页 PDF 扫描分话触发 Cloudflare 524 超时。
-- **根因**：递归扫描字符自然排序导致前缀错乱；删话未重排剩余章节的 `start` 与全局页码；合订本 PDF 无目录时无界逐页运行 OCR 耗时数分钟击穿网关超时；追加/替换时将散图目录当作 PDF 路径传给探测器。详见 [ADR 0024](docs/adr/0024-pdf-comic-ingest-and-dual-track-chapter-splitting.md)。
-- **红线**：合订本导入推荐单目录扁平化多卷命名；章节删除后必须压实全局单调连续页码表（1..N）；无书签 PDF 探测章节严禁全量逐页 OCR，必须限制采样步长与最大扫描页数（`MAX_OCR_SCAN_PAGES = 40`，标明为 `pdf.py:273` 的局部变量）并在提取到目录时短路早退；后端章节起始页必须由权威指针 `chap_start_page = global_idx` 强制兜底。
+- **根因**：递归扫描字符自然排序导致前缀错乱；删话未重排剩余章节的 `start` 与全局页码；合订本 PDF 无目录时无界逐页运行 OCR 耗时数分钟击穿网关超时；追加/替换时将散图目录当作 PDF 路径传给探测器。详见 [ADR 0024](adr/0024-pdf-comic-ingest-and-dual-track-chapter-splitting.md)。
+- **红线**：合订本导入推荐单目录扁平化多卷命名；章节删除后必须压实全局单调连续页码表（1..N）；无书签 PDF 探测章节严禁全量逐页 OCR，必须限制采样步长与最大扫描页数（`pdf.py` 中 `max_ocr_pages = min(40, total_pages)`）并在提取到目录时短路早退；后端章节起始页必须由权威指针 `chap_start_page = global_idx` 强制兜底。
 
 ### 115. Vue 3 模板引用隐式解绑、双轨双向状态脱节与大体量对象深度代理风暴
 
@@ -687,13 +606,13 @@
 ### 118. 多图源鉴权凭据落盘 TOCTOU 权限真空、SSRF 端口/畸形 IP 绕过、并发重登惊群与 CDN 候选池兜底反向放行
 
 - **症状**：敏感 Token 在 NAS 上以 0644 暴露；SSRF 白名单被 `evil.com:80@127.0.0.1` 绕过；会话过期并发预取触发官方验证码或 IP 封禁；日志泄漏明文密码。
-- **根因**：写文件后异步调用 `chmod` 存在 TOCTOU 窗口；域名校验前先剥离端口导致 `@` 凭据注入穿透，未阻断点分十进制变形；并发重登缺少锁内时间戳复检；CDN 降级池在全被拦截后兜底放行原始恶意域名。详见 [ADR 0025](docs/adr/0025-jmcomic-auth-proxy-decoupling-and-multi-cdn.md)。
+- **根因**：写文件后异步调用 `chmod` 存在 TOCTOU 窗口；域名校验前先剥离端口导致 `@` 凭据注入穿透，未阻断点分十进制变形；并发重登缺少锁内时间戳复检；CDN 降级池在全被拦截后兜底放行原始恶意域名。详见 [ADR 0025](adr/0025-jmcomic-auth-proxy-decoupling-and-multi-cdn.md)。
 - **红线**：敏感凭据持久化严禁先写后 `chmod`（必须在基类通过 `os.open(..., 0o600)` 原子创建并替换）；SSRF 校验必须先阻断 `/?#@%` 再剥离端口并校验合法主机名；并发重登入锁后必须做 15s 冷却复检；容灾候选池全灭时严禁兜底放行未经检验的域名；日志严禁记录明文密码与代理凭据。
 
 ### 119. 禁漫 AVS 会话与网页客户端分流错配导致假下架，以及操作级 RPC 污染全局状态引发 Toast 双重弹窗
 
 - **症状**：禁漫受限漫画已登录仍被 302 拦截判定为下架死锁；单次导入/编辑失败在右下角同时弹出两条一模一样的错误 Toast。
-- **根因**：移动端登录产出 `AVS` Token，后端却写死用不认 AVS 且需验证码的 HTML 客户端拉取；操作级 RPC 失败向全局 `store.error` 写入局部错误触发全局 watch 弹窗，同时局部 catch 又显式弹窗，且 `useToast` 缺少短时去重。详见 [ADR 0025](docs/adr/0025-jmcomic-auth-proxy-decoupling-and-multi-cdn.md)。
+- **根因**：移动端登录产出 `AVS` Token，后端却写死用不认 AVS 且需验证码的 HTML 客户端拉取；操作级 RPC 失败向全局 `store.error` 写入局部错误触发全局 watch 弹窗，同时局部 catch 又显式弹窗，且 `useToast` 缺少短时去重。详见 [ADR 0025](adr/0025-jmcomic-auth-proxy-decoupling-and-multi-cdn.md)。
 - **红线**：第三方图源拉取必须 API 客户端优先（识别 AVS、免验证码）并以 HTML 为容灾降级；操作级 RPC 异常严禁写入全局 `store.error`（仅局部捕获展示）；`useToast` 必须以 1.5s 窗口对同一 `(text, tone)` 实施幂等去重并刷新定时器。
 
 ### 120. 图像分析中未统一色彩空间导致调色板与非标准格式极值误判
@@ -702,23 +621,11 @@
 - **根因**：直接对 PIL `Image` 对象调用 `getextrema()` 时未统一色彩模式，在调色板（`mode="P"`）或 CMYK 下返回的是调色板索引极值而非真实 RGB 发光像素值。
 - **红线**：严禁在未规范化色彩空间前对图像的 `getextrema()` 结果直接做明暗或均一性判定；基于像素极值的算法必须前置执行 `im.convert("RGB")` 标准化为 24 位 RGB 后再分析。
 
-### 121. 单测黑盒契约与测试生命周期隔离
-
-- **症状**：组件代码重构内部状态时单测发生假阳性崩溃；测试用例偶发超时（Flakiness）或因全局 Fake Timers 未清理污染后续套件。
-- **根因**：单测通过 `wrapper.vm.*` 直接访问组件私有状态破坏黑盒原则；测试中使用真实延时宏任务 `setTimeout` 或裸调 `vi.useFakeTimers()` 在断言失败后未执行恢复。
-- **红线**：单测严禁访问私有 `wrapper.vm.*`（坚持以公开 DOM、ARIA、Props 与 Emits 为断言依据）；严禁在单测中使用真实 `setTimeout`；假时钟与 Mock 必须在 `beforeEach`/`afterEach` 中严格对称管理（`afterEach` 必调 `vi.useRealTimers()` 与 `vi.restoreAllMocks()`）。
-
 ### 122. 局域网纯 HTTP 访问缺少安全上下文导致 WebMCP / document.modelContext 无法注册与失效
 
 - **症状**：本地开发时 WebMCP 工具注册正常，但通过局域网 IP（`192.168.x.x`）纯 HTTP 访问时 `document.modelContext` 为 `undefined` 且工具无法注册。
 - **根因**：Chromium 规范将 WebMCP 列为高权限特性，强制要求安全上下文（`isSecureContext === true`）；`localhost` 天然受信任，但局域网纯 HTTP 被判定为不安全环境直接隐藏该 API。
 - **红线**：严禁在局域网纯 HTTP 环境误判 `document.modelContext` 缺失为打包 Bug；前端必须保留 `?.` 可选链防御；局域网调试通过 `chrome://flags/#unsafely-treat-insecure-origin-as-secure` 放行，生产部署必须挂载 SSL 证书推进全站 HTTPS。
-
-### 123. 路由过渡前置滚顶污染 HTML5 历史快照导致书架返回归零
-
-- **症状**：在漫画详情页点击“返回书架”或浏览器后退时，书架滚动条总是回到最顶部，丢失先前的浏览位置。
-- **根因**：在路由跳转尚未完成离开前（如 `beforeResolve` 或点击时）过早调用 `window.scrollTo(0, 0)`，污染了当前页在 `window.history.state` 中的滚动快照；Vue Router 接收到错误的 `{ top: 0 }`。
-- **红线**：严禁在路由跳转离开前裸调 `window.scrollTo(0, 0)`；路由滚顶必须交由 `router.options.scrollBehavior` 调度；书架核心视图必须由单例状态机（`useShelfState().shelfScrollY`）记录真实位置并在返回时最高优先级复原。
 
 ### 124. SegmentedTabs 双向绑定与 `@change` 守卫冲突导致 Tab 切换被吞
 
@@ -768,18 +675,6 @@
 - **根因**：后端设置鉴权 Cookie 时硬编码默认 30 天 `max_age`；Cloudflare WAF 只要放行有效 Cookie，Anycast 边缘节点就直接从 Edge 缓存返回图片，根本不回源校验 Token。
 - **红线**：临时通行证与有时效读者证严禁写入固定 30 天 `max_age` 的会话 Cookie（必须与服务端 Token TTL 动态对齐自毁）；严禁假设服务端单方删除 Token 即可防住边缘 CDN 缓存；前端换取 Cookie 后必须用 `replaceState` 剥离 URL 携带的临时 token。
 
-### 132. 组合式函数多态返回类型逃逸与空对象样板代码陷阱
-
-- **症状**：Composable 在早退分支使用 `as any` 导致调用方丢失 TypeScript 自动补全与类型检查，或手写冗长平铺的 `undefined` 字段字典。
-- **根因**：为了平息 TypeScript 返回类型不匹配报错而粗暴逃逸，或者手工维护所有工具属性的空对象字面量造成样板代码膨胀。
-- **红线**：Composable 早退分支严禁使用 `as any` 逃逸，亦不可手写全量 `xxx: undefined` 假对象字典；必须基于映射类型定义通用泛型（如 `WebMCPComposableReturn<K>`），使早退分支能单行 `return { isSupported: ref(false) }` 且类型安全。
-
-### 133. 非 DOM 响应式变量的匈牙利命名误导与缝合别名反模式
-
-- **症状**：纯数字页码变量被命名为 `progressEl` 引起类型与理解误导；重构后函数内部写 `const lastReadPage = progressEl` 产生冗余影子别名。
-- **根因**：错误将用于指代真实 DOM 节点的 `*El` 匈牙利后缀用于非 DOM 变量；重构时为了避免破坏下游调用而在函数体内部做影子赋值缝合。
-- **红线**：严禁给任何非 DOM 变量（数值、字符串、布尔）添加 `*El` 后缀；严禁在函数作用域内书写同名影子桥接别名；内部变量直接采用正统语义名，仅在 Composable 导出边界挂载 `@deprecated` 兼容属性。
-
 ### 134. tempfile.mkstemp 0600 权限锁死与 NAS 跨卷原子写入陷阱
 
 - **症状**：Docker 容器写入 NAS 挂载卷后 Windows/普通用户报 `Permission denied`（`-?????????` 乱码）；文件替换时报 `EXDEV: Invalid cross-device link`。
@@ -818,10 +713,7 @@
 
 ### 140. 只删包目录不卸发行版：pip 报"已满足"，留下 import 即失败的空壳环境
 
-- **症状**：安装脚本一路跑通，但运行时报 `ModuleNotFoundError: No module named 'onnxruntime'`，而 `pip list` 明明显示包已安装。
-- **根因**：脚本仅删除了包目录，但下划线命名的 `onnxruntime_gpu-*.dist-info` 元数据仍残留，导致 pip 误判为已满足安装条件而跳过文件写入。
-- **红线**：清理共用包目录必须遵循先 `pip uninstall -y` 彻底卸载、再物理清理残留目录、最后全新安装的完整链路；安装后必须执行真机 `import` 验证物理路径；跨版本清理 glob 必须同时匹配连字符 `-` 与下划线 `_`。
-- **后续（2026-11-21）**：`ocr.sh install` 已改为 uv 按 `uv.lock` 安装（见 #183），上面这条手工清理链路随之删除。CPU 与 GPU 两个 wheel 共用包目录的事实没变，现在靠三件事防住：两个依赖组声明互斥、GPU 环境用 `--only-group` 精确同步、每次同步都重装 `onnxruntime-gpu`。旧脚本在 `.venv-ocr` 里手写过一份 `onnxruntime-*.dist-info`（没有 `RECORD`），uv 卸不掉它，所以用旧脚本建的环境要先删目录再 `install`。
+- **墓碑**：手工 pip 清理链路已随 `ocr.sh` 迁至 uv（#183）删除，现由互斥依赖组与每次重装 `onnxruntime-gpu` 防护（见 #137、#183；旧脚本手建的 `.venv-ocr` 需先删目录再重装）。
 
 ### 141. 一行噪声替整页定性：已单独丢弃的行不该有页级判据的权力
 
@@ -877,143 +769,53 @@
 - **根因**：Chrome DevTools 对注入到 `document.modelContext` 的 JSON Schema 解析器不支持复杂的 `oneOf` / `anyOf` 多态类型（例如 `oneOf: [{ type: 'string' }, { type: 'array' }]`），遇到多态 Schema 时表单自动生成器崩溃或将字段视作不支持的复合对象而置灰/静默忽略。
 - **红线**：面向浏览器 `useWebMCP` / `document.modelContext` 注册的工具，参数 `inputSchema` 必须保持基础扁平标量（如纯 `type: 'string'`），严禁使用 `oneOf`；如需同时支持数组与分隔文本，一律将 Schema 声明为 `type: 'string'`，在 `execute(args)` 执行层内部自行 `Array.isArray(raw) ? ... : String(raw).split(...)` 兼容，兼顾 DevTools UI 渲染与程序化调用的双向兼容。
 
-### 150. 长耗时业务 RPC 漏配超时：默认 15s 硬熔断击穿多章节远端目录拉取
-
-- **症状**：收录 20~50 话以上的多章节漫画时，前端固定在 15 秒报 `TimeoutError: 请求超时，请重试`，而此时服务端后端其实还在正常逐话拉取远端目录清单，导致用户误判为失败并重复提交。
-- **根因**：基础 HTTP 传输层（`src/api/core/http.ts`）为防连接池悬空默认设置了 15 秒短超时守护；普通短命 RPC 毫秒级返回不受影响，但远端收录（`POST /api/library/import`）需在请求线程内向图源逐话拉取各章节画页列表（受代理往返与防风控节流影响往往需要 30~90s），前端 `importComic` 未显式覆盖 `timeoutMs`，被 15s 兜底提前斩断。
-- **红线**：所有涉及批量外部 I/O 或多章节目录解析的业务 RPC 必须显式声明分级长超时（如 `importComic` 配 `180000` / 3分钟，`importLocalPath` 配 `120000` / 2分钟）；严禁在未评估业务执行窗口的情况下让长事务接口裸落到 15s 全局默认值。
-
 ### 151. jmcomic API 适配层日期硬编码与 addtime 篡改漂移：追更、排序与首发时间失真
 
-- **症状**：通过 JM API 客户端（`_fetch_via_api`）收录的漫画，`published_at` 与 `updated_at` 一旦被上游作者/管理员编辑或更新，官方 API `/album` 的 `addtime` 会直接被改写为最后修改日期，导致单本漫画的 `published_at`（上架日期）向后漂移变更为更新日期，首发时间失真，藏书按上架时间排序错乱。
-- **根因**：① 上游第三方库 `jmcomic` 的 `JmApiAdaptTool.post_adapt_album` 内部硬编码赋 `'0'`，丢弃了官方 API 返回的 `addtime`；② 禁漫 App REST API 自身数据模型缺陷，未独立提供 `created_at`，仅序列化单个 `addtime` 并在编辑时覆写；但禁漫网页端 HTML 仍清晰保留两项独立标签：`上架日期 : YYYY-MM-DD` 与 `更新日期 : YYYY-MM-DD`。
-- **红线**：
-  1. **双轨结合、真实 Web 登录、假域名指纹拦截与首话兜底**：
-     - 以 API 客户端为核心快速解析目录与章节，同时尽力式向网页端发起轻量探测（`_try_extract_html_dates`，单源复用静态纯函数 `_extract_html_dates`）；
-     - 域名解析（`resolve_html_domain`）移除失效的短链重定向（`jm365.work`）与废弃死域名（`comic18j-rita.cc`、`18comic.org`），改由官方长期静态发布页（`jmcomictt.site`）动态提取国际通用网域，并强制实行内容指纹校验（`_is_valid_jm_html_response`），彻底拦截 Nginx 默认欢迎页假站污染；
-     - 登录鉴权实行 API + Web 双轨持久化：不仅拉取移动端 API 的 AVS token，更通过真实 Web 表单协议向网页端发起异步登录（`_login_web`），取得正牌 Web Session Cookies 并注入 HTML 客户端，彻底攻克受限作品假 404“登入看看”拦截墙；
-     - 页面判定杜绝评论区“聊天前請先登入唷”误判，优先提取已渲染的双日期；若因极端风控无法读取 HTML，API 模式自动回溯已拉取的首话（Chapter 1）`addtime` 作为首发时间参考（`min(album_addtime, chapter1_addtime)`），构筑多重安全防线；
-  2. **时序偏序不变式**：严格恪守 `GLOSSARY.md` 领域定义：
-     - `published_at` 单调不后移：`pub_date = min(existing.meta.published_at, pub_date)`，历史首发日期永不前推到未来；
-     - `updated_at` 单调不前移：`update_date = max(existing.meta.updated_at, update_date, latest_ep_date)`，更新日期永不倒退；
-     - 偏序强约束：任何时刻均满足 `published_at <= updated_at`；
-  3. **单元测试网络隔离**：离线单测 `setUp` 中除 `_make_api_client` 外必须默认 patch `_try_extract_html_dates` 返回 `("", "")`，严禁单测离线执行时意外向远端发起真实 HTML 请求导致网络阻塞；
-  4. **惰性自愈自理**：依托增量收录、定时追更或用户点击详情页「刷新资料」时自动触发惰性自愈（Lazy Healing），由核心抓取流水线无感修正已有日期，无需额外维护脱机修复脚本；
-  5. **详情页交互感知与防重入**：详情页「刷新资料」按钮必须通过 Composable 维护 `refreshing` 状态，绑定 `:loading` 并与后台缓存互斥禁用，文案动态切换为「刷新中…」；刷新完成后比对新旧日期，变动时精准反馈「已同步最新日期与版本」，杜绝静默假死感。
-
-### 152. PWA 安装事件阻止与控制台标准审计日志误判：`beforeinstallpromptevent.preventDefault()` 与 `<meta name="mobile-web-app-capable">`
-
-- **症状**：前端启动或 DevTools 控制台输出 `<meta name="apple-mobile-web-app-capable" content="yes"> is deprecated. Please include <meta name="mobile-web-app-capable" content="yes">` 警告，以及 `Banner not shown: beforeinstallpromptevent.preventDefault() called. The page must call beforeinstallpromptevent.prompt() to show the banner.` 信息提示，易被误判为 PWA 运行故障。
-- **根因**：① 现代 Chromium 建议声明标准属性 `<meta name="mobile-web-app-capable" content="yes" />`；② 纸间在 `usePwaInstall.ts` 中依据 ADR 0005 拦截了 `beforeinstallprompt` 浏览器默认横幅以支持应用内非侵入式安装 UI，Chromium 依照规范打印确认该拦截已生效。
+- **症状**：经 JM API 收录的漫画一旦被上游编辑更新，上架日期 `published_at` 向后漂移成更新日期，首发排序失真。
+- **根因**：`jmcomic` 的 `JmApiAdaptTool.post_adapt_album` 硬编码 `'0'`，且禁漫 App API 仅返回会被改写的单个 `addtime`；仅网页端 HTML 保留独立上架/更新双日期。
+- **红线**：API 解析为主、尽力式轻量探测网页双日期（`_try_extract_html_dates`，经 `jmcomictt.site` 域名解析 + `_is_valid_jm_html_response` 指纹校验 + `_login_web` 双轨会话，失败回退首话 `addtime`）；严守 `published_at` 单调不后移（`min`）、`updated_at` 单调不前移（`max`）且 `published_at <= updated_at`；离线单测默认 patch `_try_extract_html_dates` 阻断外网；详情「刷新资料」须防重入并反馈变动（详规范见 `docs/agents/architecture.md` §4.13 / ADR 0025）。
 
 ### 153. 拷贝漫画（CopyManga）接入避坑：DevTools 反调试死循环、Django REST 请求头陷阱与 CDN 域名隔离
 
-- **症状**：
-  1. 浏览器人工打开或无头浏览器尝试访问拷贝漫画页面时，控制台疯狂陷入 `debugger` 断点，单步跳出超过 50ms 页面立即被重定向至 `about:blank` 无法分析；
-  2. 后端直接请求 `/comicdetail/{slug}/chapters` 接口时，返回一整张完整的包含页头页尾的 HTML 页面，导致 JSON 解析器抛出 `json.decoder.JSONDecodeError` 崩溃；
-  3. 画页下载时如果白名单限制为 `.mangacopy.com`，所有画页均被当作非法域名阻断拦截，下载成功率为 0。
-- **根因**：
-  1. 拷贝漫画前端网页部署了高频 `setInterval(loop, 1)` 定时器动态注入 `debugger;`，利用时间差检测开发者控制台是否开启并暴力阻断逆向；
-  2. 上游章节列表接口基于 Django REST Framework 构建，未携带专属 AJAX 头时会触发 DRF 的浏览型 API（Browsable API）模板回退渲染为 HTML 网页，而非直接下发纯 JSON；
-  3. 拷贝漫画网站与原画存储实行完全的物理域名隔离：页面与 API 交互在 `mangacopy.com`，所有漫画画页实际托管在独立高防对象存储 CDN 集群 `*.mangafunb.fun`（如 `sx.mangafunb.fun`）。
-- **红线**：
-  1. **TLS 指纹模拟脱机解析**：严禁在后端拉起浏览器或执行前端 JavaScript 沙箱；统一使用 `curl_cffi` 模拟 Chrome 124 握手指纹（JA3/JA4），走纯原生 HTTP 请求提取 HTML 中的 `var ccz`、`dnt`、`var cct` 和 `contentKey` 密钥参数，天然绕过前端一切反调试；
-  2. **DRF 契约请求头规范**：请求 `/comicdetail/{slug}/chapters` 时必须显式声明请求头 `Accept: application/json, text/plain, */*` 与 `X-Requested-With: XMLHttpRequest`，且必须携带 `dnts: <dnt>` 盐值头，强制上游返回纯 JSON 格式的加密数据；
-  3. **AES-128-CBC 动态 IV 解包**：解密密文由前 16 字节 IV 与后续 Hex 密文拼合而成，必须按 `iv = cipher[:16].encode("utf-8")` 与 `ciphertext = bytes.fromhex(cipher[16:])` 解析，采用 PKCS7 反填充；严禁使用硬编码 IV；
-  4. **CDN 动态放行与底层 SSRF 双重防护**：严禁将画页 CDN 域名硬编码仅限主站域名；必须以动态解密的 CDN 结果为准，并在传输层严格执行通用 SSRF 拦截（阻断私网 IP、回环地址、多播、直接 IP 访问与 `.nip.io` / `.sslip.io` / `.local` DNS 重绑定利用）并结合 Magic Bytes 二进制魔数校验拦截伪装 HTML 报错页。
+- **症状**：浏览器/无头访问拷贝漫画触发 `debugger` 死循环跳转 `about:blank`；请求章节接口返回 HTML 致 JSON 解析崩溃；画页白名单仅限主站导致下载全军覆没。
+- **根因**：网页端用 `setInterval(loop, 1)` 反调试；章节接口未带 AJAX 头触发 DRF 浏览型 HTML 回退；画页物理托管于独立 CDN（如 `*.mangafunb.fun`）。
+- **红线**：严禁拉起浏览器或执行前端 JS，统一用 `curl_cffi` 模拟浏览器 TLS 指纹脱机解析 `ccz`/`dnt`/`cct`/`contentKey`；章节请求必带 `Accept: application/json, text/plain, */*`、`X-Requested-With: XMLHttpRequest` 与 `dnts`；AES-128-CBC 以密文前 16 字节为动态 IV；动态放行解密出的 CDN 并施加通用 SSRF 与 Magic Bytes 校验（详规范见 `docs/agents/architecture.md` §4.4）。
 
 ### 154. 拷贝漫画（CopyManga）元数据与多分组避坑：SEO 推广词误读、上架日期缺失与单行本重复卷膨胀
 
-- **症状**：
-  1. 漫画收录后被错误标记上海贼王、FGO、进击的巨人等无关热搜词，导致分类筛选和标签分布严重失真；
-  2. 漫画详情页显示的上架日期与最后更新日期强行相同，造成日期语义混淆；
-  3. 一本 84 话的连载漫画（如《想要成为影之实力者》），收录后章节数膨胀到 108 话、4875 页，包含 15 卷与连载 100% 重复的单行本，导致下载流量与本地磁盘空间成倍浪费。
-- **根因**：
-  1. 页面 `<meta itemprop="keywords">` 存的是站点层面的全站引流推广热词，而非作品自身题材；作品真实题材存放在 `.comicParticulars-tag a` 中；
-  2. 拷贝漫画网站本身没有上架日期字段，只有「最後更新」日期。若将 `updated_at` 硬塞给 `published_at` 会产生数据失真；
-  3. 拷贝漫画 API 的 `groups` 字典中同时提供了 `default`（连载正文）与 `tankobon`（单行本）。单行本是已出版卷的打包翻印，内容与正文 100% 重叠。
-- **红线**：
-  1. **题材与元数据精准提取**：废弃 `keywords` meta 标签；精准从 `.comicParticulars-tag a` 提取真实题材（如 `#轻小说` `#奇幻`），热度映射至 `views`，上架日期 `published_at` 明确留空；
-  2. **默认仅收录连载正文（`default` 分组）**：初次收录时仅选取连载正文，章节与画页数精准减半；
-  3. **单本详情页设置下沉**：不污染主收录界面，在详情页「更多 ⋯」菜单提供「章节分组管理」，支持按需勾选单行本等衍生分组；取消勾选已有分组时，必须弹出危险二次确认并物理彻底删除对应画页目录释放磁盘；
-  4. **自动追更范围继承**：自动追更巡检服务严格遵循本地保存的 `selected_groups`，严禁在后台巡检时越权塞入未勾选的衍生分组。
+- **症状**：收录拷贝漫画被标上无关热搜词、上架与更新日期强行相同，且连载正文与 100% 重复的单行本一并入库致页数与磁盘翻倍。
+- **根因**：`<meta itemprop="keywords">` 为全站 SEO 热词；站点无上架日期字段；API `groups` 同时含 `default`（连载）与 `tankobon`（单行本）。
+- **红线**：题材仅从 `.comicParticulars-tag a` 提取，无上架日期则 `published_at` 留空；初次收录默认仅取 `default` 连载正文，衍生分组下沉至详情「章节分组管理」（反选须二次确认并物理删目录）；自动追更严格继承本地 `selected_groups`（详规范见 `docs/agents/architecture.md` §3）。
 
 ### 155. SSRF 302 跳转盲区防范与 FastAPI response_model 参数注入冲突
 
-- **症状**：
-  1. 画页下载时虽然对初始目标域名做了解析和白名单校验，但在面对 302/301 重定向时，若依赖 HTTP 客户端自动跟随（`allow_redirects=True`），探测内网的 GET 请求依然会被发出；
-  2. 在已有 `response_model` 的 FastAPI 路由签名中随意声明可选依赖（如 `request: Request | None = None`），服务启动时直接崩溃报 `FastAPIError: Invalid args for response field!`；
-  3. 章节多分组变更在单话保留或组别缩减时，若以旧全书章节对象为差集基准，会因单话未列入 `chapters` 导致 `shutil.rmtree` 误删物理有效目录。
-- **根因**：
-  1. 现代 HTTP 库（如 `curl_cffi` / `requests`）在 `allow_redirects=True` 时由底层网络栈全自动处理跳转。在应用层检查返回的 `resp.url` 之前，发往内网目标（如 `http://127.0.0.1:8080/cmd` 或云元数据）的流量已实际打通，后置阻断无法挽回请求已执行的破坏；
-  2. FastAPI 依赖注入解析器在函数参数带有默认值 `None` 且缺少 `Depends(...)` 时，会试图将其作为 Pydantic 字段纳入响应/请求体解析，与现有 `response_model` 类型反射产生剧烈冲突；
-  3. 单话漫画由多组变为单组仅剩 1 话时，`chapters` 字段按约定可能为空或单条，需以 `meta.pages` 的真实所属章节为权威比对差集。
-- **红线**：
-  1. **禁止盲目跟随 302 跳转（Pre-request SSRF Defense）**：画页下载必须显式配置 `allow_redirects=False`，手动拦截 3xx 重定向状态码，并在向下一跳发出任何网络请求**之前**强校验协议、端口与域名白名单，阻断任何跨协议、内网 IP 或非常规端口跳板；
-  2. **避免在 response_model 路由中混入弱类型 Request 注入**：鉴权优先依托全局安全中间件拦截；路由参数中需要 `Request` 对象时必须显式声明类型 `request: Request` 且不加默认值，禁止写 `request: Request | None = None`；
-  3. **基于真实页面归属实施目录物理裁剪**：章节分组裁剪计算 `removed_cids` 时，以 `p.chapter for p in meta.pages if p.chapter` 为权威真理源，只有全书完全脱钩的章节目录才允许执行物理清理。
+- **症状**：画页下载自动跟随 302 探测内网；带 `response_model` 的路由写 `request: Request | None = None` 启动报 `FastAPIError`；分组缩减至单话时误删有效物理目录。
+- **根因**：HTTP 客户端 `allow_redirects=True` 绕过应用层校验；带默认值 `None` 的 `Request` 被 FastAPI 误当 Pydantic 字段；单话时 `chapters` 可能为空，不能作为差集基准。
+- **红线**：外部取图必须 `allow_redirects=False` 并逐跳校验协议/端口/白名单（详规范见 #182）；路由注入 `Request` 严禁带 `= None` 默认值；章节分组裁剪计算 `removed_cids` 必须以 `meta.pages` 真实归属章节为准。
 
 ### 156. 收录时间（imported_at）缺失与格式混排导致案头藏书沉底
 
-- **症状**：
-  1. 拷贝漫画（CopyManga）或哔咔（PicAcg）收录入库后，在首页默认的「最近收录」排序中无法出现在顶部，反而沉底到第 3 页甚至最后；
-  2. 本地自建漫画与远端图源同天收录时，时序发生错位颠倒；
-  3. 历史存量数据或通过物理拷贝进入书库的目录，因缺少入库时间戳被一直压制在已有藏书末尾。
-- **根因**：
-  1. 部分图源 Provider 在实例化 `ComicMeta` 时漏传 `imported_at`，导致默认落盘为空字符串 `""`；在 SQLite 文本降序排序中任何正常时间字符串均大于 `""`，前端 `Date.parse("")` 亦回退为 0，导致新书被永远排到最后；
-  2. 本地自建源历史代码采用 `YYYY-MM-DD HH:MM:SS`（空格分隔、本地时区），而远端源采用 `YYYY-MM-DDTHH:MM:SSZ`（ISO 8601 UTC）。在 SQLite 字典序比较中，ASCII `'T'`（84）大于 `' '`（32），造成同天时间戳无法按绝对时序比较；
-  3. 物理拷贝外部目录到书库缺少全局 inotify 监听，且扫库时若对 `imported_at == ""` 无自愈逻辑，会导致存量脏数据永远无法浮出水面。
-- **红线**：
-  1. **全站统一 ISO 8601 UTC 规范**：全站所有图源 Provider 及本地自建导入必须统一生成 `datetime.now(timezone.utc).isoformat()` 格式的时间戳，严禁写入带空格的非标准时间；
-  2. **存储落盘层单一真理防线**：`store.save_fetched` 在持久化落盘时对 `imported_at` 实施强制兜底，若为空自动填补当前 UTC 时间，严禁将空时间戳持久化进 `album.json`；
-  3. **基于文件系统 mtime 的优雅自愈**：`sync_library_index` 扫库或 `load_meta` 读取时，若发现条目缺失 `imported_at` 或包含空格，必须基于真实文件系统 `mtime` 转换为 ISO 8601 UTC 自动自愈修复并回写持久化；
-  4. **追更与装订恒定性保护**：刷新资料、自动追更或重新装订时，严格继承原有 `imported_at`，保持藏书在案头书架的初次纳馆历史时序。
+- **症状**：新收录的拷贝/哔咔作品在默认「最近收录」沉底；本地自建与远端源同天排序颠倒；外部拷入目录永久沉底。
+- **根因**：部分 Provider 漏传 `imported_at` 落盘空串；本地旧代码用空格分隔本地时间而远端用 ISO 8601 UTC（ASCII `'T'` > `' '` 致 SQLite 字典序错乱）；扫库无缺值自愈。
+- **红线**：全站 `imported_at` 统一生成 `datetime.now(timezone.utc).isoformat()`；`store.save_fetched` 强兜底空值；`sync_library_index`/`load_meta` 对缺失或空格格式按文件 `mtime` 自愈回写；追更/刷新/重订恒定继承原 `imported_at`（详规范见 `docs/agents/architecture.md` §4.1）。
 
 ### 157. 未截断长 URL 导致移动端 CSS Grid Min-Content 膨胀撑爆布局
 
-- **症状**：
-  1. 漫画详情页「叙述」包含未打断长 URL（如 melonbooks、dlsite 等外链）时，移动端整张卡片横向被撑爆至 400px+，右侧作者名、卡片阴影边框、顶栏导航被挤出屏幕，页面产生横向滚动；
-  2. 极窄屏幕（<= 390px）下属性网格右侧文本被挤压断裂。
-- **根因**：
-  1. CSS Grid / Flexbox 子元素默认 `min-width: auto`，即尺寸不得小于内部最小内容宽度（`min-content`）；
-  2. 叙述段落仅设置了 `white-space: pre-line`，缺失 `overflow-wrap: anywhere` 和 `word-break: break-word`。默认情况下浏览器不会在一个连续无空格的 URL 中断行，导致该段落的 `min-content` 高达 400px+；
-  3. `1fr` 在未声明 `minmax(0, 1fr)` 时等价于 `minmax(auto, 1fr)`，允许子元素的 `min-content` 逐级向外层穿透并撑大整个卡片网格轨道。
-- **红线**：
-  1. **描述与富文本容器强制任意断行**：凡包含外链、长单词或用户自定义排版的容器（特别是带有 `white-space: pre-line` 的描述块），必须强制设置 `overflow-wrap: anywhere; word-break: break-word;` 以及 `min-width: 0; max-width: 100%;`；
-  2. **Grid / Flex 轨道零下限声明**：移动端 Grid 轨道与卡片内层列必须显式声明 `minmax(0, 1fr)` 代替裸写 `1fr`，阻断不可分割内容向外膨胀破坏移动端视口。
+- **症状**：详情页叙述含无空格长 URL 时，移动端整张卡片被撑爆至 400px+ 并出现横向滚动条，极窄屏属性网格断裂。
+- **根因**：Grid/Flex 子项默认 `min-width: auto` 且 `1fr` 等价于 `minmax(auto, 1fr)`；仅设 `white-space: pre-line` 不打断长 URL，致 `min-content` 逐级撑破外层轨道。
+- **红线**：含外链或长文本的容器必须声明 `overflow-wrap: anywhere; word-break: break-word; min-width: 0; max-width: 100%;`；移动端 Grid 轨道与内层列显式写 `minmax(0, 1fr)` 代替裸 `1fr`。
 
 ### 158. 沉浸式阅读器跨话切换视口时序撕裂与虚拟注水黑屏死锁
 
-- **症状**：
-  1. 竖向连续条漫无缝滚动（`vertical-continuous` + `seamless: true`）模式下，读者点击「进入下一话」时偶现全屏纯黑或大面积黑留白（未注水占位纸印盒），向下滚动一段距离后又突然恢复正常；
-  2. 切换时偶现看似不生效，需退出阅读器重新进入才恢复；
-  3. 偶现第一话与第二话内容堆叠错位；
-  4. 高频快速连击多次「进入下一话」或长按键盘 `N` 键时，上述症状极易恶化并大概率复现。
-- **根因**：
-  1. 上一话读完处于滚动容器底端（数万像素），平滑滚顶（`smooth`）与跨话微任务产生了漫长滑行与动画排队滞后；
-  2. `scrollToGroup` 中无条件向所有滚动行为挂载了 `scrollend` 监听；在 `instant` 瞬态滚动重置时，浏览器立即触发 `scrollend` 并提前解除了 `isProgrammaticScrolling` 静音锁。容器排版与视口尚未完全稳定，被动滚动监听 `handleScroll` 嗅探到物理底端（`position >= max - 24`），误将 `currentGroupIndex` 篡改为新话末尾索引；虚拟注水视窗随之锁死在末尾，新话前部（0~15 组）画页全部判定为离屏并降级为纯黑占位盒 `.quiescent-paper`；
-  3. 分屏 DOM 容器原声明为 `:key="group.index"`（0, 1, 2...），跨话切换时 Vue 原地复用 `<section>` DOM 节点，叠加 Chromium 默认的 `overflow-anchor: auto` 异步尺寸补偿，造成新老章节在同一瞬间视觉堆叠；
-  4. 多章节漫画若无 `?chapter=` 作用域参数，全书页码被拍平在同一无缝卷轴中，缺乏章节物理边界；连续点击缺乏跨话并发互斥锁（In-flight Mutex）。
-- **红线**：
-  1. **跨话视口重置完全瞬态化（Instant Reset）**：跨章节跳转（`goNextChapter` / `goPrevChapter` / `onSelectChapter`）必须强制声明 `behavior: 'instant'`，严禁使用 `smooth` 平滑滑行跨越数万像素；
-  2. **滚动结束监听严格隔离**：`scrollToGroup` 仅在 `effectiveBehavior === 'smooth'` 时监听 `scrollend`，严禁在 `instant` 或 `auto` 模式下挂载 `scrollend` 提前泄露解除静音锁；
-  3. **切话防抖互斥状态机（Chapter Transition Mutex）**：引入 `isSwitchingChapter`（280ms 自动释放）；在底层 `setScope()`、行内切话按钮（`:disabled="isSwitchingChapter"`）、跨话横幅（`ReaderChapterBanners`）、键盘全量导航键（Arrow/Page/Home/End）与 `N/P` 键分发、触控事件（拦截 `unlockProgrammaticScroll` 提前解除）、滚轮 `onWheel` 以及路由监听器中统一加锁拦截重入；`handleScroll` 必须受 `(isProgrammaticScrolling || isSwitchingChapter)` 双锁拦截；
-  4. **分章物理 DOM 隔离与防锚定**：分屏容器必须声明 `:key="`${scopeId || 'all'}-${group.index}`"`，切话强制全量重挂载 DOM，严禁跨章节原地复用；`.reader-scroll` 样式必须显式声明 `overflow-anchor: none;`，彻底禁用异步撑高时的视口自激跳动；
-  5. **单话作用域规范化（Scoped Chapter Canonicalization）**：多章节漫画（`chapters.length > 1`）开卷若无 `?chapter=` 查询参数，必须在 `useReaderData.loadDetail` 中基于当前阅读进度单向对齐补齐 `?chapter=chX`，永远杜绝千页大合集无边界混拼。
+- **症状**：竖向连续条漫点击「进入下一话」或高频连按 `N` 键时偶现全屏黑留白占位、切话失效或新老章节内容堆叠错位。
+- **根因**：跨话用 `smooth` 滚顶排队滞后；`instant` 滚动误挂 `scrollend` 提前解除 `isProgrammaticScrolling` 锁，致 `handleScroll` 误判底端锁死虚拟注水窗口；分屏 `:key="group.index"` 原地复用 DOM 叠加 `overflow-anchor: auto`；缺跨话并发互斥与单话 `?chapter=` 作用域。
+- **红线**：跨话重置强制 `behavior: 'instant'`；`scrollToGroup` 仅 `smooth` 挂 `scrollend`；引入切话互斥（`isSwitchingChapter` 与 480ms `isChapterSettling` / iOS 两帧冻结详见 #184）并由双锁拦截 `handleScroll`、按键、触控与滚轮；分屏容器绑定 `:key="`${scopeId || 'all'}-${group.index}`"` 且 `.reader-scroll` 设 `overflow-anchor: none`；多章节开卷缺 `?chapter=` 时单向规范化补齐。
 
 ### 159. 超长车号印章与阅读标签同层堆叠及 Flex Item 默认尺寸撑爆详情卡片
 
-- **症状**：
-  1. 书架卡片在未读或在读状态下，超长车号（如 `COPY_xiangyaochengweiyingzhishilizhe`）向左穿透封面边界；当作品处于在读状态时，左下角阅读进度（`5P / 2846P`）与右下角车号印章在同底边物理重叠，互相压盖遮挡；
-  2. 详情页顶栏包含超长车号时，车号徽标冲破卡片右边界，横向撑爆整个详情卡片，并将同行的「追更中」/「重新装订」状态徽标挤落到下一行。
-- **根因**：
-  1. 卡片端车号印章缺失 `max-width` 与 `text-overflow: ellipsis` 约束；阅读印章与车号印章同置于底部边缘，未在垂直维度上错开；
-  2. 详情页顶栏父级 Flex 容器设置了 `flex-wrap: wrap` 且父级容器缺失 `min-width: 0`；车号包含 `white-space: nowrap`，在 `min-width: auto` 的 Flex 子项中其最小内容尺寸（`min-content`）等于全文本宽度，破坏了外层容器约束；同时车号占满宽度导致状态徽标折行；
-  3. 单纯依赖未全量落地的 `@supports (text-fit: shrink)` 前瞻渐进增强分支企图自动缩减字号，而未在基线层声明坚固的 `min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;`，导致在尚未实装该草案的浏览器中彻底失去防线。
-- **红线**：
-  1. **印章多极错位排版**：卡片封面浮层标签必须避免同边堆叠，阅读印章置于右上角（与左上角收藏按钮相对称），车号印章置于右下角，且两端标签必须严格声明 `max-width` 与 `overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`；
-  2. **Flex 头部同行保底与弹性压缩**：顶栏徽章同行容器严禁依赖 `flex-wrap: wrap`；固定状态徽标（追更中/重新装订）必须显式声明 `flex-shrink: 0`，动态可变长文本徽标（车号）必须声明 `flex: 0 1 auto; min-width: 0; max-width: 100%; text-overflow: ellipsis`，并在父级声明 `min-width: 0`，绝不撑破外层布局；
-  3. **前瞻渐进增强必须有坚固的基线层兜底**：使用 `@supports (text-fit: shrink)`（见 `DESIGN_NOTES.md` §30 / `docs/CSS_RADAR.md` §4.6）等现代前瞻特性时，必须始终在基线规则中声明完备的 `overflow: hidden; text-overflow: ellipsis; min-width: 0`，严禁让未实装特性裸奔充当唯一防线。
+- **症状**：超长车号（如 `COPY_...`）在书架卡片向左穿透并与左下阅读进度重叠；详情页顶栏超长车号撑爆卡片并把状态徽标挤折行。
+- **根因**：卡片标签同置底边且缺 `max-width` / `ellipsis`；详情顶栏 Flex 父级缺 `min-width: 0` 且依赖 `flex-wrap: wrap`；仅靠前瞻 `@supports (text-fit: shrink)` 而无基线截断兜底。
+- **红线**：封面角标多极错位（阅读印章右上、车号右下）并声明 `max-width` + `ellipsis`；详情顶栏禁依赖折行，固定徽标 `flex-shrink: 0`、可变长车号 `flex: 0 1 auto; min-width: 0; text-overflow: ellipsis`；前瞻特性（`text-fit`，见 `DESIGN_NOTES.md` §2.2 / `docs/CSS_RADAR.md` §4.6）必须配备完备基线截断兜底。
 
 ### 160. 数据库子包模块化与动态路径只读隔离（PEP 562 属性陷阱）
 
@@ -1021,96 +823,45 @@
 - **根因**：巨型 `db.py` 拆解为 `backend/app/db/` 子包后，路径状态住在 `db/connection.py` 的模块全局里；直接对包模块属性赋值只会写入包自身的 `__dict__`，底层连接读不到。曾经用 PEP 562 `__getattr__` 与 `sys.modules.get` 反射去"兼容"这种赋值，结果是又一条 #103 的红线违规，均已删除。
 - **红线**：严禁对 `app.db` 的模块属性赋值来重定向路径；数据库走 `db.set_db_path()` / `db.set_dialogue_db_path()`，数据目录（台词伴生文件所在）走 `db.set_data_dir()`，读取走对应的 `get_*()`。要替换包内函数做故障注入时，patch **定义它的子模块**（如 `app.db.index._compute_library_facets`），不要 patch `app.db` 上的转出名。
 
-### 161. 全书尾页护栏与平台中文水印误杀防线（水印不能替整页定性）
-
-- **症状**：拷贝漫画、禁漫天堂等全页带有“拷贝漫画”或“禁漫天堂”水印的漫画，全书大结局最后几页的正常剧情台词在搜索中搜不到，被全部识别为副文本（`paratext`）。
-- **根因**：尾页护栏（`credit_page`）判定时，直接在 `norm_page_texts` 上匹配了 `_PARATEXT_RE`；而平台水印词属于外来水印，若未将其从尾页定性依据中剥离，整页正文台词会被这一行水印“定性”为副文本。
-
 ### 162. 手势状态机中滑动手势污染双击候选与非 Primary 指针穿透
 
-- **症状**：移动端快速滑动翻阅漫画时偶发误触局部放大；桌面端点击鼠标右键呼出上下文菜单或多指触控捏合时画面跳跃或意外缩放。
-- **根因**：
-  1. `PointerEvent` 监听器未对 `(event.button ?? 0) === 0` 与 `isPrimary !== false` 设卡，桌面端右键/中键及触屏次触控点（Secondary Pointer）会向状态机输入伪坐标；
-  2. 双触（Double-tap）检测仅以 `pointerup` 终点距离判定 `dist < 28px`，未核验单次手势自身的起点到终点位移；若用户滑动翻阅后手指松开点恰好与上次轻触相近，滑动即被误计为第二次 tap 触发放大。
-- **红线**：自定义 Pointer 手势与双触判定中：
-  1. 必须始终前置校验 `(event.button ?? 0) === 0` 与 `event.pointerType !== 'touch' || event.isPrimary`；
-  2. 记录候选 tap 时必须前置校验单次触碰位移（位移 `> 12px` 即标记为滑动手势并丢弃 tap 候选）；
+- **症状**：移动端快速滑动翻页偶发误触局部放大；桌面右键或多指捏合时画面跳跃或意外缩放。
+- **根因**：`PointerEvent` 未校验主按键与 `isPrimary`；双触仅按两次 `pointerup` 距离 `< 28px` 判定，未核验单次手势自身起止位移，致滑动松手被误判为第二次 tap。
+- **红线**：自定义 Pointer 手势必须前置校验 `(event.button ?? 0) === 0` 与 `event.pointerType !== 'touch' || event.isPrimary`；单次触碰位移 `> 12px` 即标记为滑动并丢弃 tap 候选。
 
 ### 163. 多 Cache 桶度量与单一配额脱节及 iOS PWA 线程休眠淘汰滞后防线
 
-- **症状**：线上或移动端经过多天使用后，离线存储面板显示形如 `4170 / 3,000 张上限`，进度条 100% 满格赤红警示，文案出现「4170 张已读页面与封面 · 保留最新 3,000 页面」自相矛盾且数字持续超出上限。
-- **根因**：
-  1. **度量口径与配额脱节**：VitePWA 将离线图片物理拆分为 `manga-images-cache`（正文画页，配额 3,000）与 `manga-images-covers-cache`（书架与章节封面，配额 1,000），全站图片物理总上限为 4,000 张。前端 `useOfflineStorage` 在统计时遍历累加了两桶的条目，却将合计数除以了仅针对画页的 `MANGA_IMAGE_MAX_BUDGET = 3000`，导致两桶填满时分子必然奔向 4,000 造成假性爆表；
-  2. **iOS Standalone PWA 线程极速休眠**：iOS WebKit 在用户切后台、锁屏或翻页间歇会激进地挂起甚至终止 Service Worker 线程，导致 Workbox `ExpirationPlugin` 的后台异步 `expireEntries()` 事务未及落地即被截断，累积出 ~170 张游离超额。
-- **演进（2026-10 ADR 0005 补充决议）**：
-  鉴于漫画画页具备天然的「阅后即走」特性，且服务端具备长期 HTTP `immutable` 缓存（依靠浏览器原生 Disk Cache 即足以保障翻页回看与短途重试），系统已正式从 Service Worker 中废弃持久正文画页桶 `manga-images-cache`，全站离线图片预算彻底收敛为主书库封面桶 `manga-images-covers-cache`（1,000 张上限）。前端启动时对存量设备的旧正文桶执行一次性静默自愈删除，彻底消除了 3,000 张画页引发的 iOS 休眠淘汰滞后与端侧复杂自愈修剪负担。
+- **墓碑**：正文画页持久桶 `manga-images-cache` 已于 ADR 0005 废弃（正文走浏览器原生 HTTP `immutable` 缓存，客户端启动静默清旧桶），全站离线图片预算收敛为单一 `manga-images-covers-cache`（1,000 张上限）。
 
 ### 164. Chrome 扩展右键图源探测中的分卷 ID 穿透与 ISOLATED 执行域变量不可见陷阱
 
-- **症状**：在禁漫单话阅读页或章节链接右键收录时，服务端偶发返回 404 / 502 报错；在单话阅读页读取 `window.series_id` 始终为 `undefined`；选项页输入包含通配符的自定义域名后右键菜单完全消失。
-- **根因**：
-  1. **分卷 ID 与相册 ID 语义脱节**：禁漫图源单话阅读页 `/photo/<id>` 中的 ID 是分卷/章节 ID，后端收录仅认相册 ID（`album_id`）；若未加区分直接将 `photo_id` 提取提交，会导致服务端查询相册失败；
-  2. **Chrome MV3 隔离执行域（ISOLATED world）不可见性**：`chrome.scripting.executeScript` 默认运行在独立沙箱中，无法直接访问宿主页面的 `window` 全局变量（如 `window.series_id`），直接读取将返回 `undefined`；
-  3. **Match Pattern 语法严格性**：`chrome.contextMenus.create` 的 `documentUrlPatterns` 包含任何一个非法匹配规则（例如带重复通配符 `*://*.*.domain/*` 或对 IPv4 地址加通配符 `*://*.127.0.0.1/*`）时，Chromium 会抛出未捕获的运行时异常并导致菜单创建整体失败。
-- **红线**：
-  1. 浏览器扩展必须严格在客户端校验图源 ID 语义，禁漫仅允许提交相册 ID（`/album/`）；无法解析单话对应相册时必须显式拦截并给予告警，严禁无效 ID 穿透至服务端；
-  2. 在 Chrome `ISOLATED world` 下探测页面信息时，通过遍历 `<script>` 标签文本与 `<a href>` 严格正则匹配，不依赖页面全局变量；
+- **症状**：禁漫单话阅读页右键收录偶报 404/502；读取 `window.series_id` 恒为 `undefined`；选项页输入非法通配符域名后右键菜单整体消失。
+- **根因**：单话页 `/photo/<id>` 为分卷 ID 而后端仅认相册 ID；MV3 `executeScript` 默认 `ISOLATED world` 无法读取宿主 `window` 变量；`contextMenus.create` 含任意非法 Match Pattern（如 `*://*.*.domain/*` 或 `*://*.127.0.0.1/*`）即整体抛错失败。
+- **红线**：扩展端必须校验图源 ID 语义，禁漫仅提交相册 ID（无法解析单话对应相册时显式拦截告警）；`ISOLATED world` 下通过 `<script>` 文本与 `<a href>` 正则提取，不读页面全局变量；注册自定义域名 Match Pattern 前严格校验语法合法性。
 
 ### 165. 禁漫排行榜匿名修剪、空封面及 15 秒前端超时致使发现页失效断点
 
-- **症状**：进入发现页切换到禁漫排行榜时长时间转圈并弹窗报错 502/超时；成功拉出列表后卡片全部无封面；榜单作品内容与网页端登录后的热门排行严重不符。
-- **根因**：
-  1. **前端默认超时过紧**：`src/api/modules/discovery.ts` 未传 `timeoutMs`，继承全局默认 15 秒，跨境外网与代理域名握手耗时极易超标触发前端中断；
-  2. **后端同步嗅探重定向**：`fetch_ranking` 同步调用 `resolve_html_domain()` 嗅探静态发布页，冷启动耗时增加 10+ 秒；
-  3. **禁漫平台匿名内容修剪**：禁漫 API `/categories/filter` 对未登录用户过滤修剪热门作品，需注入已登录的 `AVS` 令牌与 Web Cookies 才能获取真实全量热门；
-  4. **封面字段缺失与代理空白**：上游 API 响应不带封面图片，`JMProvider` 未注入 `cover_url` 且未实现 `download_cover_by_url`。
-- **红线**：
-  1. 发现页榜单请求 `discoveryRanking` 必须显式声明宽松超时预算（`timeoutMs: 60000`）；
-  2. 榜单热路径严禁执行耗时的动态域名嗅探（优先复用已缓存或官方基准域名）；
-  3. 禁漫 `fetch_ranking` 必须通过 `_make_api_client()` 注入真实登录会话，并在异常时自愈重登；
-  4. 禁漫封面统一注入 `https://cdn-msp.../media/albums/{aid}_3x4.jpg`，并通过 `download_cover_by_url` 施加严格 SSRF 白名单校验（官方 CDN 及合法路径、禁用跟随重定向 `allow_redirects=False`）与二进制魔数防伪，配合 Scheme A 纯内存 `OrderedDict` LRU 与 Singleflight 并发合并代理。
+- **症状**：发现页切禁漫榜长转圈报 502/超时，拉出列表无封面，且排行与登录后网页版热门不符。
+- **根因**：`discovery.ts` 裸落 15s 默认超时；`fetch_ranking` 同步嗅探静态发布页耗时 10s+；上游对未登录用户修剪热门且响应不带封面 URL。
+- **红线**：`discoveryRanking` 显式设 `timeoutMs: 60000`；榜单热路径禁阻塞式域名嗅探；禁漫榜单经 `_make_api_client()` 注入登录会话并自愈重登；统一注入官方封面 URL 并经 `download_cover_by_url`（SSRF 白名单 + 禁自动重定向 + 魔数校验 + Scheme A 内存 LRU/Singleflight）代理（详规范见 `docs/agents/architecture.md` §4.9）。
 
 ### 166. 禁漫会话时钟假死、无环境凭据孤立与发现榜单 500 级联崩溃断点
 
-- **症状**：进入发现页拉取榜单时服务直接报 500 错误；容器卷中挂载了 `jm_session.json`，但受限禁漫漫画完全无法收录，且该文件始终停留在上个月从未刷新。
-- **根因**：
-  1. **路由层缺失 502 错误拦截导致空指针解引用**：`discovery_ranking` 删除了 `else: raise HTTPException`，缓存为空且拉取失败时 `feed is None`，触发 `AttributeError: 'NoneType' object has no attribute 'items'` (HTTP 500)；
-  2. **变量作用域局限在缓存缺失分支导致命中时报 UnboundLocalError**：`provider = get_provider(source)` 被包裹在 `if feed is None:` 内，导致命中 12h 缓存时跳过赋值，后续调用 `hasattr(provider, ...)` 抛出 `UnboundLocalError` (HTTP 500)；
-  3. **会话时钟硬编码 7 天 TTL 误杀有效凭据**：禁漫 AVS 与 Cookies 往往长效有效，但代码按 7 天抛弃，而在容器或网络限制下重新登录失败，陷入老凭据被无视、新凭据无法获取的僵死状态；且 `_clear_session_cache` 提前物理删除文件存在洗盘风险；
-  4. **容器环境账号密码未配时拒绝接管已有凭据**：`docker-compose.yml` 未配 `JM_USERNAME` 时，`_load_session_cache` 与 `_get_valid_cookies` 直接拒绝加载已挂载的 `jm_session.json`；
-  5. **受限车号异常向 HTML 盲目降级**：API 报 `MissingAlbumPhotoException` 时被误当常规异常降级到 HTML，撞上网页端图形验证码（CAPTCHA）直接被拒；
-  6. **不可重入互斥锁与并发惊群击穿**：`JMProvider` 使用 `threading.Lock()` 在冷启动时（无域名缓存）调用链嵌套获取同一把锁造成自身死锁；重登失败时缺乏时间戳冷却导致并发排队线程连续超时堆叠；
-  7. **空榜单冲刷覆盖有效本地快照**：上游因偶发抖动返回空列表 `[]` 时，直接保存导致覆盖原本有效的 12h 榜单快照。
-- **红线**：
-  1. 发现榜单路由严禁发生 `feed is None` 的空指针解引用与变量作用域穿透，必须捕获上游异常并转为规范 502 错误，榜单拉取实施登录态到匿名客户端的双轨自动降级；
-  2. 榜单空数据严禁覆写冲刷已有有效缓存快照（`not items and cached_feed` 时自动回退旧快照）；
-  3. 会话凭据管理践行乐观长效复用与非破坏性原子自愈，移除硬编码 TTL，未配置账号密码但存在挂载 session 文件时必须无缝接管，裁撤无用死代码与二次读盘；
-  4. 图源内部互斥锁必须采用 `threading.RLock()` 严防嵌套死锁，登录失败必须与成功同享 15 秒内存冷却（防并发惊群击穿）；
-  5. 受限车号 API 失败必须显式拦截并友好报错，严禁向必然遭遇图形验证码拦截的 HTML 端盲目降级。
+- **症状**：发现页拉榜直接报 500；容器卷已挂 `jm_session.json` 却无法收录受限本且会话从不刷新。
+- **根因**：`discovery_ranking` 漏 502 拦截致 `feed is None` 空指针及 `provider` 作用域致 `UnboundLocalError`；硬编码 7 天 TTL 误杀长效 AVS 且未配账号密码时拒读挂载 session；受限本失败盲目降级撞 HTML 验证码；不可重入 `threading.Lock()` 冷启动自死锁；空榜单覆写旧快照。
+- **红线**：榜单路由捕上游异常转 502、空结果回退旧快照且支持登录→匿名降级；会话践行乐观长效复用、Zero-Env 接管挂载文件与非破坏性原子自愈；图源互斥锁用 `threading.RLock()` 且登录成败共享 15s 冷却；受限车号 API 失败直接友好报错，严禁降级 HTML（详规范见 `docs/agents/architecture.md` §4.9）。
 
 ### 167. 发现榜单裸本地时间字符串导致跨时区与 Docker 部署时序撕裂
 
-- **症状**：Docker 部署后进入发现页，榜单显示「更新于 2026-10-17 08:48:31」，而用户本地实际时间为 16:48:31，时间整整慢了 8 小时。
-- **根因**：
-  1. **容器默认时区缺失**：Docker 基础镜像 `python:3.12-slim` 默认运行在 UTC 时区，且未安装 `tzdata` 及注入 `TZ` 环境变量；
-  2. **服务端裸时间字符串**：`discovery_ranking` 路由生成缓存时间时采用裸 `datetime.now().strftime("%Y-%m-%d %H:%M:%S")`，剥离了所有时区偏移量，返回给前端的是一个无时区信息的 Naive 字符串；
-  3. **前端直出未本地化**：前端模板原样插值 `更新于 {{ feed.updated_at }}`，未进行 `Date` 解析和客户端本地时区换算；
-  4. **缓存校验时区歧义**：原先使用 `datetime.strptime(cached_feed.updated_at, "%Y-%m-%d %H:%M:%S")` 计算 `feed_dt.timestamp()`，在不同时区机器迁移时产生计算偏差。
-- **红线**：
-  1. **全站状态与缓存统一 ISO 8601 UTC**：所有对外接口和持久化元数据（含 `DiscoveryFeed.updated_at`）统一生成 `datetime.now(timezone.utc).isoformat()`，严禁向前端返回不带时区偏移的裸时间；
-  2. **端服时区彻底解耦**：前端统一使用 `@/utils/format.ts` 的 `formatRelativeTime` 与 `formatDateTime` 按照用户浏览器所在本地时区呈现（如显示为人性化相对时间 `更新于 刚刚` / `更新于 5 分钟前`，浮层提示本地绝对时间）；
-  3. **容器基准声明**：Dockerfile Stage 2 必须内置 `tzdata` 并声明 `ENV TZ=Asia/Shanghai`，`docker-compose.yml` 默认挂载 `TZ: Asia/Shanghai` 环境变量。
+- **症状**：Docker 部署后发现页榜单更新时间比用户本地慢 8 小时。
+- **根因**：基础镜像默认 UTC 且无 `tzdata`；路由写入无时区偏移的裸 `strftime("%Y-%m-%d %H:%M:%S")`，前端直接原样插值且缓存校验 `strptime` 存在时区歧义。
+- **红线**：全站对外与缓存时间统一 ISO 8601 UTC（`datetime.now(timezone.utc).isoformat()`）；前端统一经 `@/utils/format.ts` 的 `formatRelativeTime`/`formatDateTime` 按浏览器时区渲染；Dockerfile 内置 `tzdata` 与 `ENV TZ=Asia/Shanghai`（详规范见 `docs/agents/architecture.md` §4.1）。
 
 ### 168. 依赖未锁顶致使上游发布大版本绑入 AI 全家桶击穿生产镜像体积
 
-- **症状**：未修改任何后端大模块代码的情况下重新构建 Docker 镜像，镜像体积从正常的 276.76 MiB 突增至 481.19 MiB（净增 +204.43 MiB，膨胀 73.9%）。
-- **根因**：
-  1. **上游大版本发布未隔离**：PyPI 于 2026-10-19 突发释出 `pymupdf 2.0`。该版本为支持 RAG/LLM 布局解构，无条件绑定引入了 `onnxruntime`、`numpy`、`networkx`、`pymupdf-layout`、`pymupdf4llm` 等 AI 依赖；
-  2. **宽松依赖区间缺少主版本上限**：`backend/requirements.txt` 原书写为 `pymupdf>=1.24.0`，在未锁顶的状态下，构建时 pip 自动解析并拉取了 2.0 及其全部重量级传递依赖；
-  3. **击穿算存分离架构不变量**：按 ADR 0024 与 DEPLOYMENT.md 规约，核心镜像严禁默认捆绑 `onnxruntime`（避免轻量 NAS 承载无谓体积）。纸间仅需 PDF 光栅流与目录树无损提取，与 2.0 的 RAG/LLM 属性毫无交集。
-- **红线**：
-  1. **生产镜像体积预算守卫**：纸间生产核心镜像严格遵守 **SLO ≤ 300 MiB** 底线；
-  2. **核心依赖全量锁定与缓存隔离**：`pyproject.toml` 的运行时直接依赖严禁使用无封顶的 `>=` 声明，一律精准版本锁定（`==`）；传递依赖由 `uv.lock` 全量锁死并提交入库，Docker 构建必须走 `uv sync --locked`（锁文件与 `pyproject.toml` 不一致即构建失败），升级依赖只能经 `uv lock` 显式进行；构建必须依托 BuildKit 缓存挂载（`--mount=type=cache,target=/root/.cache/uv`）实现宿主机缓存与镜像分层物理隔离，坚决防范上游大版本发布向核心镜像隐式注入重型依赖。
+- **症状**：未改代码重建 Docker 镜像，体积从 276 MiB 暴涨至 481 MiB（+204 MiB）。
+- **根因**：无上限声明（如 `pymupdf>=1.24.0`）拉取了 `pymupdf 2.0`，无条件绑入 `onnxruntime`/`numpy`/`networkx` 等 AI 依赖，击穿轻量 NAS 算存分离原则。
+- **红线**：生产核心镜像严守 **SLO ≤ 300 MiB**；`pyproject.toml` 运行时直接依赖一律 `==` 精准锁定，传递依赖由 `uv.lock` 全量锁死，Docker 构建走 `uv sync --locked` 并配合 BuildKit 缓存挂载隔离（`--mount=type=cache,target=/root/.cache/uv`），离线 OCR 组不入生产镜像。
 
 ### 169. 变动类 Modal 异步处理中未锁定防逃逸致使操作被截断或心智失步
 
@@ -1120,185 +871,97 @@
 
 ### 170. 客户端冷启动水合路由参数引发状态变更监听导致持久化偏好被洗劫归零
 
-- **症状**：读者在书架选定特定的排序模式（如按页数/按热度）、阅读状态筛选（如在读未完结）或只看喜欢，同时停留于某一漫画源分区。彻底杀后台后通过 PWA 图标冷启动，先前持久化记忆的排序模式和筛选规则瞬间全部丢失，直接回退为默认的初态（全部/最近收录/无过滤）。
-- **根因**：
-  1. **路由水合与交互切源耦合**：冷启动时 URL 无 query 参数，挂载时视图执行 `router.replace({ query: { source: persistedSource } })` 恢复分区，引发 `activeSource` 计算属性从 `""` 变更至目标源；
-  2. **分区变更侦听盲目触发重置**：`watch(activeSource)` 在设计上旨在让用户主动点击顶栏 Tab 切分区时归初搜索与筛选态，却未识别冷启动挂载水合场景，将初始化路由补全误判为用户主动切源并调用 `resetAllShelfState()`，瞬间抹除了刚刚从 LocalStorage 载入的全部持久化偏好。
-- **红线**：
-  1. **冷启动水合与主动交互解耦**：所有依托 URL 同步的持久化状态在初始化补齐参数（如 `router.replace` 单向水合）时，必须设立瞬态标志或比对守卫（`isHydratingSource`），严格禁止误触发交互级全量重置；
-  2. **偏好落盘单向驱动**：避免在响应式变量重置流程中手动覆写已经受 `watch` 监听的落盘存储对象，依靠响应式单向流保持持久化数据源纯净；
-  3. **会话多租户严格双向归一化**：在读会话接续时必须双向比对 `sessionUid !== currentUid`，且账号切换/登出时必须主动从端侧擦除活跃会话，防止脏数据跨身份复活。
-
-### 171. 会话冷启动身份水合踩踏擦除与在读时序置顶时间戳丢失
-
-- **症状**：移动端（如 iOS Safari / PWA）直接退出后重新打开无法直达阅读器，甚至会话被莫名清空；读者刚刚翻阅过的在读藏书回到书架后未能如期排在案头最前方。
-- **根因**：
-  1. **视口模式排他过严**：`tryResumeSession` 强行限制 `isStandaloneViewport()`，普通移动端浏览器访问被误拒；
-  2. **身份初始水合误判擦除**：冷启动挂载时 `userId` 初始为 `""`，待 `/api/auth/status` 异步返回后变为 `"curator"`，被 `watch(userId)` 误识别为账号切换并执行了 `clearSession()`，端侧会话被瞬间擦除；同时挂载时未归一化比对导致 `"curator"` 与缺省 `"default"` 被视作跨租户而拦截；
-  3. **乐观更新缺失时间戳**：`setReadingProgressLocal` 仅更新了 `last_page`，未更新 `read_updated_at`，内存条目按在读时序排序时差值恒为 0，只能回退至入库时间 `imported_at`；
-  4. **直接退出导致防抖请求丢失**：翻页上报带有 800ms 防抖，读者直接划掉后台时未接驳 `pagehide` 强制 `flush()`。
-- **红线**：
-  1. **开关主导恢复契约**：接续阅读由全局设置项 `resumeOnLaunch` 驱动，对移动端与 PWA 平等开放；
-  2. **解耦初始化水合与主动登出**：身份侦听严格限制为 `if (oldUid && oldUid !== newUid) clearSession()`，杜绝从初态空值水合时的误擦；
-  3. **馆长身份双向安全归一**：`normalizeSessionUid` 统一映射空值、`default` 与 `curator`，严防跨账号泄漏的同时避免单人模式自锁；
-  4. **时序状态全链路同源**：本地乐观更新必须同步打上秒级 `read_updated_at`，且防抖落盘必须在 `pagehide` / `beforeunload` 与作用域销毁时强制 `flush()`。
+- **症状**：PWA/移动端冷启动时持久化的书架排序/筛选偏好被清零，或在读会话被误擦无法恢复，回到书架后刚读过的书未按在读时序置顶。
+- **根因**：挂载补齐 `router.replace({ query: { source } })` 触发 `watch(activeSource)` 误调 `resetAllShelfState()`；身份初态 `""` 异步水合为 `"curator"` 触发 `watch(userId)` 误调 `clearSession()`，且未归一 `default`/`curator`；`tryResumeSession` 曾误限 `isStandaloneViewport()`；乐观更新漏写 `read_updated_at` 且 800ms 防抖未挂 `pagehide` 刷盘。
+- **红线**：路由单向水合须设 `isHydratingSource` 守卫隔离主动切源重置，不手写覆写被 `watch` 的持久化对象；身份侦听严限 `if (oldUid && oldUid !== newUid) clearSession()`，经 `normalizeSessionUid` 双向归一并由 `resumeOnLaunch` 平等驱动移动/PWA；乐观进度更新同步写入秒级 `read_updated_at`，并在 `pagehide`/`beforeunload` 与卸载时强制 `flush()`。
 
 ### 172. 跨本实例复用残留页码踩踏与 Math.max 进度防回退重读死锁
 
-- **症状**：在阅读器内快速从一部漫画切换至另一部漫画时，新漫画开卷被上一部漫画的残留页码意外覆盖；读者想要从第 1 页从头重读整本漫画时，每次打开漫画都被云端旧进度强制弹回末尾，无法从头开始。
-- **根因**：
-  1. **切本时激进持久化**：`useReaderSync` 曾侦听 `watch([source, sourceId])` 切源事件并在内部激进上报，由于此时 `currentPage` 尚未被新漫画数据重置，上一部作品的残余页码被当作新作品的初始阅读进度踩踏写入；
-  2. **单向递增防回退副作用**：`useLastRead` 曾采用 `Math.max(storage.value, prog.last_page)` 粗暴防止服务端进度落后，导致进度只能增加不能减少，将「读者有意从头重读（回到第 1 页）」误判为「本地数据陈旧并强制回滚至高页码」。
-- **红线**：
-  1. **切本与卸载解耦上报**：图源与 ID 切换时仅负责调用 `clearActiveComic()` 清理激活漫画配置，严禁利用残余 `currentPage` 跨本落盘，翻页上报仅由 `watch(currentPage)` 独立安全驱动；
-  2. **LWW 时间戳取代单调递增**：端侧与服务端双向对齐必须采用基于最后写入优先（LWW）的时间戳比对（`serverTime > localTime`），读者最新翻阅即为单一真理源，本地时间戳晚于云端时坚守端侧真实意图并触发补报，全面支持「从头阅读」。
-
-### 173. 阅读器分话页数混淆全书总页数致翻页自动失活与服务端遗漏阅读时间戳
-
-- **症状**：移动端（如 iOS PWA）阅读多章节长篇漫画时，首次进入直接杀后台可以恢复，但只要读者有任何翻页操作或等待详情载入后，再次杀后台重新打开必定无法恢复并跌落回书架；同时书架「最近收录」排序混乱，最新翻阅的漫画未能置顶。
-- **根因**：
-  1. **局部章节页数冒充全书总页数**：`ReaderView` 的 `recordSession` 误将单话页数 `readerPaging.total` 当作全书总页数 `totalPages` 传入，而 `currentPage` 却按架构不变量使用全局拍平页码（如第 697 页），导致 `page >= totalPages`（`697 >= 20`）在翻页后恒成立，会话被误判为「全本完读」而将 `active` 设为 `false`；
-  2. **后端响应模型截断时间戳**：后端 SQLite 影子索引虽然查出 `read_updated_at`，但在 Pydantic 模型 `LibrarySummary` 与路由转换 `_row_to_library_summary` 中遗漏声明该字段，导致前端拿到的 `read_updated_at` 恒为 `undefined`，多本在读漫画无法比对时间戳并错误回退到入库时间。
-- **红线**：
-  1. **全书页码与局部页码严格解耦**：会话完结判定与阅读断点记录必须严格绑定 `detail.value.meta.page_count`（全书拍平总页数），严禁拿单话分片长度 `total` 与全局页码比较；
-  2. **时序字段端到端闭环**：后端数据库、Pydantic 数据模型、路由转换层与前端类型定义必须端到端完整贯通 `read_updated_at`；
-  3. **独幅在读手边书与最近收录和谐共存**：书架默认排序仅将最后翻阅的那 1 部在读作品（`read_updated_at` 峰值）置顶于首位，其余藏书严格按入库时间 `imported_at DESC` 排布，绝不可让陈旧未读完漫画成批阻挡新入库作品。
+- **症状**：阅读器切书时新书进度被旧书残留页码覆盖；从第 1 页重读被云端旧高页码弹回；多章节翻页后会话误判完读失活，且书架默认排序未能置顶最后翻阅的在读书。
+- **根因**：`watch([source, sourceId])` 在 `currentPage` 重置前激进上报；`useLastRead` 用 `Math.max` 阻止进度回退；`recordSession` 误把单话页数 `readerPaging.total` 当全书总页数与全局页码比较（`page >= total` 恒真）；`LibrarySummary` / `_row_to_library_summary` 漏传 `read_updated_at`。
+- **红线**：切书仅调 `clearActiveComic()`，上报只由 `watch(currentPage)` 驱动；端服进度对齐采用 LWW 时间戳（`serverTime > localTime`）支持从头重读；完读与会话判定严格绑定全书 `detail.value.meta.page_count`；`read_updated_at` 须端到端贯通模型与前端，书架默认排序仅置顶最新 1 部在读书。
 
 ### 174. 画页放大粗暴施加 CSS scale 致使 GPU 纹理拉伸模糊与原生视口缩放体验落差
 
-- **症状**：读者双击放大画页（2.5x）以查阅对白小字或精微线稿时，画面显著发虚变糊，即使原图为 2000px 视网膜画卷也无法展现细节，与手机端原生双指缩放的锐利画质存在巨大落差。
-- **根因**：浏览器排版按 1x 排版尺寸将 `<img>` 栅格化为 GPU 纹理，若直接对其父容器施加 `transform: scale(2.5)`，GPU 合成器仅对该低分纹理执行双线性插值拉伸（Bilinear Blit），而不会从已解码的高分位图重新采样；同时若使用容器百分比（`calc(100% * 2.5)`）作为尺寸回退，更会破坏漫画长宽比并导致对白气泡覆盖层偏位。
-- **红线**：
-  1. **动静分相栅格化规约**：严禁直接通过 CSS `scale(...)` 放大画页图片层；必须采用动静分相栅格化（Render Scale Separation - ADR 0038），在单页沙箱内提升真实渲染物理尺寸（`--zoomed-width: w * scale`、`--zoomed-height: h * scale`），强制浏览器按 1:1 物理像素重新栅格化，平移全程由 GPU `translate3d` 硬件加速接管；
-  2. **绝对物理像素锁定**：尺寸变量回退严禁使用父容器百分比（`calc(100% * 2.5)`），必须在状态机层基于测量尺寸（或兜底基准尺寸）输出绝对像素值，维持画面严格宽高比，保护气泡覆盖层几何对齐；
-  3. **沙箱即时释放**：还原画页（Reset Zoom）必须即刻释放高清图层与沙箱尺寸，防止条漫瀑布流长卷内存膨胀。
+- **症状**：双击放大画页（2.5x）时画面显著发虚模糊，无法展现高清原图细节，或百分比尺寸回退导致长宽比失真与气泡覆盖层偏位。
+- **根因**：直接施加 `transform: scale(2.5)` 时 GPU 仅对 1x 低分纹理做双线性拉伸而不重采样；`calc(100% * 2.5)` 百分比回退破坏原图比例。
+- **红线**：严禁直接对画页层施加 CSS `scale(...)`，必须采用动静分相栅格化（ADR 0038）在单页沙箱以绝对像素 `--zoomed-width`/`--zoomed-height` 触发 1:1 重栅格化，平移走 GPU `translate3d`，还原视图即刻释放高清图层。
 
 ### 175. PWA 阅读会话恢复盲信单机 LocalStorage 致多端时序脱节与幽灵会话穿透
 
-- **症状**：读者在设备 A（手机 PWA）看漫画到第 10 页直接退出，随后在设备 B（平板/电脑）读至第 45 页（甚至已读完全本）；当回到设备 A 冷启动打开 PWA 时，系统错误跳回旧的第 10 页；若在设备 B 上删除了该漫画，设备 A 冷启动还会强行进入已删除的作品导致报错。
-- **根因**：
-  1. **单机 LocalStorage 成为信息孤岛**：冷启动接续函数 `tryResumeSession` 仅读取了当前设备本地存储，未向服务端校验真实阅读进度（`GET /api/library/{source}/{source_id}/progress`），跨端进度差无法感知；
-  2. **异常捕获粗暴降级未区分 404**：捕获异常时未过滤 HTTP 业务状态码，将作品被删除或权限收回（404/401/403）误判为普通弱网离线，盲目直插已失效的幽灵会话。
-- **红线**：
-  1. **冷启动快速对齐权威真理源**：在读会话恢复必须通过快速超时探针（600ms）优先拉取服务端进度并对齐页码，异端完读自动完结，离线/超时平滑降级使用本地存储兜底（ADR 0039）；
-  2. **404/401/403 幽灵会话物理清理**：服务端明确返回 404/401/403 时必须坚决执行 `clearSession()` 彻底清除本地残留，停留在书架，严禁当作离线兜底恢复。
+- **症状**：跨设备阅读后回到旧设备冷启动仍跳回过期旧页码，或作品已在另一端删除仍被强行进入报错。
+- **根因**：`tryResumeSession` 仅读单机 LocalStorage 未向服务端核验，且捕获异常未区分 404/401/403 与弱网离线。
+- **红线**：冷启动恢复须以 600ms 探针优先对齐服务端进度（异端完读自动完结、超时/离线再降级本地，见 ADR 0039）；服务端返回 404/401/403 时必须 `clearSession()` 并留书架，严禁降级恢复幽灵会话。
 
 ### 176. Manifest V3 Service Worker 异步丢 Promise 导致后台过早休眠截断网络请求
 
-- **症状**：Chrome 插件在收录网络稍慢或大册书籍时，后台收录请求偶发性无声无息中断，既无成功通知也无失败提示，且工具栏图标的临时徽标（`'...'` 或 `'✓'`）可能长期冻结在图标上。
-- **根因**：
-  1. **丢弃异步 Promise 触发过早休眠**：在 Manifest V3 Service Worker 中，`chrome.action.onClicked` 或 `contextMenus.onClicked` 事件监听器内部使用了 `void asyncFn()`。Chrome 在事件回调同步执行结束且无待决 Promise 时，误判当前任务已彻底完成，随即启动空闲休眠回收，杀死正在进行的 fetch 网络连接与闭包内的 `setTimeout` 定时器；
-  2. **无状态 SW 中依赖 `setTimeout` 导致徽标清除丢失**：SW 随用随销，在进程休眠后定时器丢失，状态图章永久粘滞。
-- **红线**：
-  1. **异步事件监听必须 await 完整透传**：MV3 Service Worker 的事件监听器若涉及异步操作，必须将异步处理链完整的 Promise（通过 `await` 或 `return`）透传给监听器回调以维持 SW 生命周期；
-  2. **瞬态状态防丢与冷启动复位**：凡涉及延迟徽标或状态复位，必须具备防休眠与冷启动时主动复位（`chrome.runtime.onStartup` 清空残留 badge），避免陈旧图章误导用户。
+- **症状**：Chrome 插件收录慢网大册时后台请求静默中断，图标临时徽标（`'...'`/`'✓'`）长期冻结。
+- **根因**：MV3 事件监听内写 `void asyncFn()` 丢弃 Promise，Chrome 误判任务结束回收 SW，杀死在途 fetch 与 `setTimeout`。
+- **红线**：MV3 异步事件监听必须将完整 Promise 通过 `await` / `return` 透传保活；延迟状态复位须防休眠并在 `chrome.runtime.onStartup` 主动清空残留 badge。
 
 ### 177. 复合 3D 透视卡片生搬 Stretched Link 致层叠上下文拦截与交互瘫痪
 
-- **症状**：为了消除 HTML5 规范中 `<a>` 嵌套 `<button>` 的理论警告，将藏书卡片重构为 Stretched Link 规范（`.card-link::after` 铺满整卡），导致悬停态下收藏红心按钮与以图搜图徽章被点击拦截直接跳转详情页、卡片标题半粗体字重被冲刷为细体，View Transition 跨页封面捕获偶发失焦。
-- **根因**：
-  1. **3D 透视/变换强制切分层叠上下文（Stacking Context）**：封面容器 `.cover-deck` 悬停时激活 `perspective: 60rem`，根据 W3C Transforms 规范强制创建独立的局部层叠上下文。其内部声明高 `z-index` 的按钮无法突破局部作用域，必然被宿主容器 `z-index: 1` 的 Stretched Link 伪元素绝对遮盖；
-  2. **盲目搬用平面卡片规范引发过度工程化**：原设计基于 Vue `<RouterLink>` 配合 `@click.stop.prevent` 阻止冒泡，跨端表现极其健壮。强行引入 Stretched Link 逼迫增加额外容器与 `pointer-events: none/auto` 补丁，得不偿失。
-- **红线**：
-  1. **动效卡片严禁硬套 Stretched Link 伪元素**：凡含有 3D `perspective`、`transform` 或多书叶展开的复合卡片，杜绝采用外层伪元素大面积铺满；
-  2. **冒泡防御优先于结构过度重构**：保持卡片主体语义清晰，次级交互控件通过 `@click.stop.prevent` 原生阻断冒泡，简单可靠优先，杜绝为了教条式校验牺牲交互体验。
+- **症状**：将藏书卡片改为 Stretched Link（`.card-link::after` 铺满）后，悬停时收藏按钮与搜图徽章被拦截穿透跳转，标题字重与 View Transition 封面捕获异常。
+- **根因**：`.cover-deck` 悬停激活 `perspective: 60rem` 创建独立局部层叠上下文，其内部按钮 `z-index` 无法突破宿主 `z-index: 1` 的 Stretched Link 伪元素。
+- **红线**：含 3D `perspective`/`transform` 的复合卡片严禁硬套 Stretched Link 伪元素；次级控件保持在卡片语义内以 `@click.stop.prevent` 原生阻断冒泡。
 
 ### 178. 后端测试直写真实书库：数据目录在 import 期定型，测试却没有重定向
 
-- **症状**：跑一轮 `vpr test:py`，真实书库 `backend/data/` 下的 `comic_shelf.db`、`settings.json`、`import_diagnostic.log` 被改写，`library/local/` 里多出一本 `mcp_test_comic`；个别用例只有在真实库已建好表时才通过，换台干净机器就失败。
-- **根因**：`app.config` 在 import 期读取 `COMIC_SHELF_DATA` 并就地 `mkdir`，路由层的 `store` 单例随之绑定真实目录。用例只用 `set_db_path()` 换了数据库文件，凡是经 `store`、设置、诊断日志落盘的路径仍指向真实书库——与核心不变量 1 直接冲突。
-- **红线**：
-  1. **后端测试只通过 `vpr test:py` 运行**。`scripts/test_py.sh` 为每个测试文件建一个一次性工作目录，跑完即删：`data/` 注入为 `COMIC_SHELF_DATA`（从已 `init_db()` 的模板目录复制），`tmp/` 注入为 `TMPDIR`。直接 `python backend/tests/test_x.py` 会绕过这层隔离。
-  2. 新用例不得假设数据目录里有任何存量内容；需要的表、文件、本子自己建。依赖某本"真书"的断言在隔离后只会被静默跳过（`test_imsearch` 的可见性过滤曾因此不再运行），等于没有这条用例。
-  3. 测试里 `tempfile.mkdtemp()` 建的目录不必逐个补清理：`TMPDIR` 已指进一次性工作目录。不要绕开它把路径写死成 `/tmp/...`，这台开发机的 `/tmp` 是内存盘，残留占的是内存。
-  4. 临时目录必须带上已建好的库结构：只换目录不建表时，用例仍会通过，但走的是"索引刷新失败被 `except` 吞掉"的降级路径——绿灯不等于测到了。
+- **症状**：运行测试后真实书库 `backend/data/` 的库、配置与日志被改写并多出测试漫画，且部分用例在干净环境失败。
+- **根因**：`app.config` 在 import 期读取 `COMIC_SHELF_DATA` 并绑定 `store` 单例，仅 `set_db_path()` 无法隔离文件落盘与日志。
+- **红线**：后端测试只经 `vpr test:py` 运行（`scripts/test_py.sh` 隔离 `COMIC_SHELF_DATA` 已建表模板与 `TMPDIR`）；新用例不得假设存量数据，不写死 `/tmp/...`，临时目录必须预建表防降级路径假绿（详见 `docs/agents/architecture.md`）。
 
 ### 179. 格式化器跟随 `requires-python` 改写语法，悄悄抬高解释器硬下限
 
-- **症状**：`pyproject.toml` 声明 `requires-python = ">=3.14"` 后跑一次 `ruff format`，14 处 `except (A, B):` 被改写为 3.14 才合法的无括号写法；AST 完全等价，评审和测试都看不出差别，但 3.13 及以下的解释器 import 后端即 `SyntaxError`。算力机上旧 Python 的 `ocr_worker.py --sync-local` 因此每一本都同步失败，又被逐本 `except Exception` 吞成一行警告。
-- **根因**：ruff 的目标版本默认取自 `requires-python`，格式化与 `UP` 规则会主动采用该版本的新语法；"声明基线"因此等同于"放弃更低版本"，而不只是一句文档。
-- **红线**：
-  1. 后端的 Python **3.14 是硬下限**，Docker 基础镜像、`.venv`、`.venv-ocr` 与一切会 import 后端的脚本必须同版本；调低基线前先改 `requires-python` 并重新格式化。
-  2. 跨进程调用后端的脚本要在入口显式校验解释器版本并直接退出，不得依赖下游 `except Exception` 的兜底把"环境不对"降级成逐条警告。
+- **症状**：`requires-python = ">=3.14"` 后 `ruff format` 将 `except (A, B):` 改为 3.14 无括号语法，3.13 及以下解释器 import 后端报 `SyntaxError`（被 `ocr_worker.py` 逐本吞成警告）。
+- **根因**：ruff 目标版本默认取自 `requires-python`，声明基线即启用该版本新语法。
+- **红线**：后端以 Python **3.14 为硬下限**，Docker、`.venv`、`.venv-ocr` 与一切 import 后端的脚本必须同版本；跨进程脚本入口须显式校验解释器版本并直接退出，不得把环境错误降级成警告。
 
 ### 180. uv 迁移的两个默认行为：锁定模式不许换源、精确同步会卸载手动追加的包
 
-- **症状**：(a) 构建时用 `UV_DEFAULT_INDEX` 把索引临时指向国内镜像，`uv sync --locked` 报锁文件需要更新并退出；(b) 跑一次裸 `uv sync` 或 `uv remove <pkg>` 后，`.venv` 里按 DEPLOYMENT §5.1.2 手动 `pip install` 的 onnxruntime / tokenizers 消失，语义检索静默降级。
-- **根因**：(a) `uv.lock` 把每个包的来源索引一并锁定，安装期换源即视为锁文件不一致；(b) `uv sync` 默认精确同步，会移除锁文件之外的一切包，而 `uv run` / `uv add` 不会。
-- **红线**：
-  1. 镜像源写在 `pyproject.toml` 的 `[[tool.uv.index]]` 里并随锁文件提交（与 `.npmrc` 同一做法），不在构建命令或环境变量里临时指定。
-  2. 本地同步一律 `vpr setup:py`（`uv sync --inexact`）；增删依赖用 `uv add <pkg>` / `uv remove --no-sync <pkg>` 后再 `vpr setup:py`；Dockerfile 的安装层同样带 `--inexact`。
-  3. 测试在模块级 import 的包必须进 `[dependency-groups].dev`：缺一个，`set -e` 的 `test_py.sh` 就在那个文件处中断，后面的测试文件全部不执行。
+- **症状**：构建期通过 `UV_DEFAULT_INDEX` 临时换源导致 `uv sync --locked` 失败；裸跑 `uv sync` 或 `uv remove` 会卸掉 `.venv` 里手动装的 `onnxruntime`/`tokenizers` 致语义检索静默降级。
+- **根因**：`uv.lock` 锁定来源索引；`uv sync` 默认精确同步清除锁外包。
+- **红线**：镜像源写进 `pyproject.toml` 的 `[[tool.uv.index]]` 随锁提交；本地同步统一 `vpr setup:py`（`uv sync --inexact`），增删依赖用 `uv add` / `uv remove --no-sync` + `vpr setup:py`（Dockerfile 亦带 `--inexact`）；测试模块级 import 的包必须进 `[dependency-groups].dev`。
 
 ### 181. 把读者个人状态写到共享元数据缓存上：取消的喜欢在重启后复活
 
-- **症状**：馆长取消某本的喜欢，重启服务后它又回到"只看喜欢"里；有访客时，访客点的喜欢也可能变成馆长的。
-- **根因**：三环相扣。(a) `store.load_meta()` 返回的是 `_meta_cache` 里全体读者共享的同一个对象，详情接口却直接在它上面写 `meta.favorite = 当前读者是否喜欢`；(b) 之后任何一次元数据保存（改标签、追更）都会把这个值连同整份 meta 落进 `album.json`；(c) 启动时的"旧喜欢迁移"在馆长喜欢为空时把所有 `favorite: true` 的本子导回馆长名下。
-- **红线**：
-  1. `load_meta()` / `load_fetched()` 的返回值按只读对待；要按请求改字段，先 `model_copy()`，改副本。
-  2. 读者个人状态（喜欢、阅读进度）只存 SQLite 并按 `user_id` 隔离，不写进 `album.json`；`ComicMeta.favorite` 只是历史字段，响应里的值一律来自数据库。
-  3. 一次性数据迁移上线并跑过之后要删掉，不要留成每次启动都执行的常驻逻辑：条件一旦再次成立（这里是"馆长喜欢为空"），它就会把旧数据重新灌回来。代价是从未用带迁移的版本启动过的老库，`album.json` 里的旧喜欢不会再进数据库，需要手动重新点一次。
-  4. 修的时候别只改查看接口：改资料、改章节名、增删画页这些接口同样返回 `ComicDetail`，其中章节改名的响应会被前端直接当成新详情。它们统一经 `routers/common.py` 的 `_detail_for_reader()` 填喜欢；漏掉的话，喜欢的本子改完章节名红心就灭了，刷新才恢复。
+- **症状**：馆长取消喜欢后重启复活，或访客的喜欢串号变成馆长的；章节改名后红心瞬间灭掉。
+- **根因**：详情接口直接改写 `store.load_meta()` 返回的 `_meta_cache` 共享对象 `meta.favorite`，随后续保存落入 `album.json`，又被常驻旧迁移逻辑导回；部分写接口返回 `ComicDetail` 漏走统一填充。
+- **红线**：`load_meta()`/`load_fetched()` 返回值视为只读，按请求修改前必先 `model_copy()`；喜欢与进度只存 SQLite 按 `user_id` 隔离，不写 `album.json`；一次性迁移跑过即删；所有返回 `ComicDetail` 的读/写路由统一经 `routers/common.py` 的 `_detail_for_reader()` 填喜欢。
 
 ### 182. 下载图片时的重定向：自动跟随是 SSRF，一禁了之又会把封面静默弄丢
 
-- **症状**：(a) 哔咔画页下载只校验了初始主机，请求却交给 curl 自动跟随重定向，白名单内的主机（或明文链路上的中间人）回一个 302 就能让服务端去请求内网地址；(b) 同文件的封面下载为堵这个口子直接 `allow_redirects=False`，而哔咔官方封面平时就是 `storage1` 301 到 `img.picacomic.com`，2026-11-19 实测 `download_cover()` 对库里现有的哔咔本返回 `None`，被 `if official_cover_bytes:` 静默降级成"拿第 1 页当封面"（`cover_indices` 是 `[1, 1, 2, …]`，于是封面流头两张会是同一页）。
-- **根因**：把"重定向"当成只有开和关两档。对主机白名单来说，校验必须落在每一跳上；而上游 CDN 把重定向当作日常分流手段时，关掉它等于关掉功能。
-- **红线**：
-  1. 向外部主机取图一律 `allow_redirects=False`，自己读 `Location` 逐跳跟随（上限 3 跳），每一跳重新校验协议、端口与主机白名单后再发请求。参考 `picacg.py` 的 `_get_image` 与 `copymanga.py` 的 `download_page`。
-  2. 改网络层防线后要对着真实上游跑一次，不能只看单测：单测里的 mock 永远回 200，测不出"上游平时会 301"。
-  3. 可选能力失败后的静默降级（这里是官方封面）要留一行 `warning` 级日志，否则功能坏了一个月也没人知道。
+- **症状**：curl 自动跟随 302 可被诱导访问内网；封面下载一刀切 `allow_redirects=False` 又导致哔咔 `storage1` 301 到 `img.picacomic.com` 失败并静默退化为拿第 1 页当封面。
+- **根因**：未区分"无校验自动跟随"与"逐跳白名单校验跟随"，且可选能力降级无日志。
+- **红线**：外部取图一律 `allow_redirects=False` 并手动读 `Location` 逐跳跟随（上限 3 跳，每跳重验协议、端口与白名单，参考 `picacg.py:_get_image` / `copymanga.py:download_page`）；改网络防线须对着真实上游实测，静默降级须打 `warning` 日志。
 
 ### 183. OCR 批处理"跑完了"不等于"做完了"：失败被记成零、过滤条件写错变成不过滤
 
-- **症状**：(a) 单页推理失败被记成"新提取 1 页、0 条对白"，通知 NAS 入库失败只打一行字，整批照样报"批处理完成"并返回 0，无人值守时（密钥写错、NAS 不在线）跑完才发现索引是空的；(b) `--page abc` 解析成空集，空集又被当成"没给过滤条件"，带 `--force` 就是全库重提；(c) 图源写死成 `jm / local / picacg`，后接入的 copymanga 批量跑永远扫不到，而入库脚本按目录遍历，两边对不上；(d) `--limit 10` 先截前 10 本再判断跳过，反复执行看的永远是同一批已完成的本；(e) `--sync-local` 配 `--data-dir` 时侧车写进指定目录，索引却同步到后端默认书库，还报回那边的旧计数。
-- **根因**：把"没有结果"和"失败"、"没给条件"和"条件无效"混成同一个值（0、空集、`None`）；同一份事实（图源清单、数据目录）在几个脚本里各写一遍。
+- **症状**：单页推理或入库失败仍返回 0；非法 `--page` 退化成全库重提；硬编码图源漏扫新源；`--limit` 先截前 N 本卡死在已完成本；`--sync-local --data-dir` 写错目标库。
+- **根因**：把"无结果/失败"、"未传条件/条件无效"混为同值（0/空集/`None`），并在多脚本重复维护图源与路径；增量仅看最大 mtime 漏检删改；旧 HTTP 同步与松散依赖导致漂移。
 - **红线**：
-  1. 批处理的失败必须单独计数并进退出码：提取失败的页不留伴生文件（下次自然重试），索引没更新成功的本在结尾点名，任一失败退出码非 0。指定同步目标时，伴生文件增量命中也必须幂等同步（含 `--image`），否则通知失败后重跑会跳过入库却返回成功。
-  2. 过滤参数解析不了就在参数解析阶段报错退出，不许退化成"不过滤"。`--source` / `--id` 必须是非空单个目录名；显式数据目录或非空 `COMIC_SHELF_DATA` 无效时直接拒绝，不许自动换库；选本校验先于引擎预热与写库。
-  3. 图源以 `library/` 下的实际目录为准，脚本里不维护清单；数据目录与文件清单共用 `app.ocr.files`，图片格式复用现有 Pillow；不初始化 OCR 引擎或后端。
-  4. 脚本要在进程里导入后端时，先把 `COMIC_SHELF_DATA` 指到目标目录再导入（后端在 import 期定数据目录），由应用解释器在开跑前验证并用 `init_dialogue_db()` 初始化独立台词库；GPU 环境 `.venv-ocr` 只做识别；目标库尚未建表或不可写时，不能提取完整批才发现入库失败。
-  5. OCR 依赖走 `pyproject.toml` 的 `ocr` / `ocr-gpu` 依赖组，直接依赖精确锁定、传递依赖由 `uv.lock` 锁死：伴生文件只记 `engine_track`，版本漂移后同一张画页会识别出不同的字却带着同一个标记。两个组互斥（`[tool.uv] conflicts`），且都不是默认组——它们是算力机上的离线工具，不许进生产镜像（#168）。升级其中任何一个包后，要拿库内已有的伴生文件重跑对比。
-  6. GPU 安装前解析环境真实路径，再用 `-ef` 比较它与应用环境的目录身份（包括挂载别名）：只补绝对前缀、去尾斜杠挡不住 `..` 或符号链接别名，`--only-group ocr-gpu` 的精确同步会把应用环境里的后端依赖卸掉。
-  7. `--limit` 只计成功产出新页的本，全页失败的本不占名额，否则重复分批会一直停在坏页上。每本每轮最多尝试一次，失败仍汇总并返回非零；这是产出册数上限，失败较多时实际尝试册数会更多。
-  8. 两条 OCR 线共用的直接依赖必须精确锁定到同一版本，用例直接比较两组的共用包版本；不要禁止整个通用锁文件有重名包，其他依赖可以为平台或 Python 版本合法分叉。
-  9. OCR HTTP 同步接口及 URL / 令牌逻辑已移除（ADR 0041）。`ocr.sh run --sync-local` 先提取再用应用环境幂等同步，增量命中也执行，任一步失败保留非零退出码；映射盘只读画页、写伴生资产，SQLite WAL 索引仅在所属机器本地同步。
-  10. 普通目录扫描跳过隐藏项与符号链接，不推断作品身份；同主体文件名输出冲突先拒绝。伴生临时文件须唯一且独占创建，遵循宿主 umask，原子替换并在异常时清理；强制重提失败不能覆盖旧有效结果。
-  11. 定制镜像加 OCR 组时必须同时补 OpenCV 的系统动态库，并在构建时真正初始化 RapidOCR 验证；体积成本按整条依赖链估算，不能只算 rapidocr 自身的约 33 MB（完整步骤见 DEPLOYMENT.md §5.1.1）。
-  12. 台词索引不能只看最大的 OCR 修改时间：删除部分侧车、只改 `album.json` 页码、复制保留旧时间均可能漏检。增量使用文件清单和文件状态签名，旧缓存缺签名时按本重新同步一次；读取前逐层禁止符号链接，输入在解析期间变化则不提交索引。
-  13. OCR 识别必须绑定源图状态：推理期间换图不发布，结果记录源图大小与修改时间。伴生合法性须检查气泡文字、四个有限坐标及顺序，不能只看 `engine` 与数组字段。识别、预览和原始行 dump 共用首帧解码 / EXIF 方位处理。
-  14. 图片后缀不能在脚本里另列一份窄清单；从 Pillow 可读光栅格式登记表获取，实际文件格式也验证，拒绝伪装成图片的 EPS 等文档。GIF / 多页 TIFF 的首帧策略写清楚，不按后缀承诺不存在的解码能力。
-  15. 调试 dump 同样要有输出边界：默认目录随机且私有，显式目录及父路径不得由其他用户控制；文件名保留图源与相对目录，已有结果须校验对应图片和结构，原子发布不得覆盖并发结果或跟随链接。
+  1. 失败单独计数并进非零退出码（失败页不留伴生文件，重提失败不覆旧有效结果）；指定同步目标时增量命中也须幂等同步，非合法参数/无效数据目录在引擎预热前直接报错退出；`--limit` 只计本轮成功产出新页的册数。
+  2. 图源动态扫 `library/`，文件清单与校验共用 `app.ocr.files` 与 Pillow 可读光栅格式登记表（拒伪装 EPS，明确动图首帧与 EXIF 方位）；先设 `COMIC_SHELF_DATA` 再导后端并初始化台词库（OCR HTTP 同步已移除，映射盘只写伴生、WAL 索引仅本机同步，见 ADR 0041）。
+  3. 索引增量用文件清单 + 状态签名且逐层禁符号链接；识别绑定源图大小/mtime 与气泡结构校验；普通扫描跳隐藏项/符号链接、拒绝同名冲突并独占原子替换；调试 dump 须落私有目录且原子发布。
+  4. `ocr`/`ocr-gpu` 走互斥精确锁定依赖组且绝不进生产镜像（#168），共用直接依赖同版本锁定，GPU 安装前以 `-ef` 校验真实路径避免清掉应用环境（定制镜像 OpenCV 动态库见 `DEPLOYMENT.md` §5.1.1）。
 
 ### 184. iOS WebKit 触控超拉切话残留惯性/橡皮筋回弹覆写 scrollTo 导致落地跳页
 
-- **症状**：在 iOS Safari / PWA 竖向阅读中触发边界超拉跨话时，从当前话尾页继续上拉切到下一话，落地后却直接跳到下一话的最后一页；反过来从当前话首页下拉切到上一话，落地后却停在上一话的第一页。问题在桌面浏览器和单测中难以复现。
-- **根因**：
-  1. `touchend` 触发 `goNextChapter()` / `goPrevChapter()` 时，iOS WebKit（UIProcess 独立滚动线程）的原生惯性滑行与橡皮筋回弹动画仍附着在同一 `.reader-scroll` 容器上，`scrollTo(..., 'instant')` 会在随后数帧被 WebKit 回弹/惯性位置覆写（保留旧话高 `scrollTop` 贴底或回弹到 `0` 贴顶）；
-  2. `isSwitchingChapter` 互斥锁仅持续 280ms，短于 `lockProgrammaticScroll(480)`；期间残留事件或 `recalibrateTargetOffset` 调用的 `lockProgrammaticScroll(320)` 会提前结束或缩短程序化静音锁，使 `handleScroll()` 按未归位滚动偏移误判当前页码；
-  3. `goPrevChapter()` 切回上一话末页前已置 `userInteracted = true` 且 `watch(scopeId)` 清空了锚点，导致上方未加载画页异步解码撑高时不再校准位置。
-- **红线**：
-  1. **切话瞬间两帧冻结截断惯性（含后台兜底）**：`setScope` 必须临时记录并覆盖 `overflow: hidden; scroll-snap-type: none` 两帧（并配 `120ms` 定时器兜底，防止后台/被遮挡标签页 `rAF` 挂起锁死），迫使 WebKit 中止惯性/回弹后恢复原内联样式并经 `scrollContainerToGroup` 即时重落位；
-  2. **锁定单调性与 480ms 落地稳定窗**：`lockProgrammaticScroll` 严禁缩短已激活的更长锁定窗口；切话需同步维持 `isChapterSettling`（480ms）阻断 `unlockProgrammaticScroll` 提前解锁；
-  3. **切话统一收口、重锚定与起点冷却**：`setScope` 统一收口 `goToPage(page, 'instant')`，切话入口禁止前置误调 `onUserInteract()`；`watch(scopeId)` 在新章节首帧重置 `userInteracted = false` 与 `targetAnchorPage`（若由 `setScope` 触发则跳过重复 `scrollToGroup`），`onViewportTouchStart` 在切话及冷却期内忽略触控起点采样。
+- **症状**：iOS Safari / PWA 边界超拉切话后，切到下一话却跳到末页、切回上一话却停在首页。
+- **根因**：iOS WebKit 独立滚动线程残留惯性/橡皮筋动画在数帧后覆写 `scrollTo(..., 'instant')`；原 280ms `isSwitchingChapter` 短于 `lockProgrammaticScroll(480)` 且可被后续调用缩短；`goPrevChapter` 前置置 `userInteracted = true` 破坏末页重锚定。
+- **红线**：`setScope` 切话瞬间临时设 `overflow: hidden; scroll-snap-type: none` 两帧（配 `120ms` 后台标签页兜底）截断惯性后恢复并重落位；`lockProgrammaticScroll` 单调不缩短且配 480ms `isChapterSettling` 阻断提前解锁；`setScope` 统一收口 `goToPage(page, 'instant')`（入口禁前置 `onUserInteract()`），`watch(scopeId)` 重置 `userInteracted` 与 `targetAnchorPage`，冷却期内忽略 `onViewportTouchStart`。
 
 ### 185. 移动端书架卡片首击被吞（点两下才进详情）：touchstart 注入 DOM 与无守卫 `:hover` 触发 WebKit 双击判定
 
-- **症状**：在手机（尤其是 iOS Safari / WebKit PWA）轻触首页 `ComicCard`，第一下只见卡片略微抬起或毫无跳转反应，必须再点第二下才能进入详情页；桌面端单测与鼠标点击完全无法复现。
-- **根因**：
-  1. **WebKit 悬停启发式吞掉首个 `click`**：`ComicCard.vue` 原在 `@touchstart.passive.once` 中直接调用 `loadDeck()`，在手指按下瞬间向 `<RouterLink>` 内部的 `.deck-leaf` 同步挂载 3 个 `<img>` 节点；WebKit 检测到触控点击前链路在链接内部发生了可见 DOM / `:hover` 样式变化，会将其判定为“首次轻触仅展示悬停态”，直接拦截本次 `click` 导航；
-  2. **卡片内 Tooltip 与无 `@media (hover: hover)` 守卫**：标题/作者的 `AppTextClamp` 在触屏未禁用 Tooltip，`AppTooltip.vue` 与 `ComicCard.vue` 的 `:hover` 规则也缺少 `@media (hover: hover)` 隔离，导致移动端轻触后先触发伪悬停或挂起气泡。
-- **红线**：
-  1. **触控链路严禁同步改变 `<RouterLink>` 内部 DOM**：`ComicCard.vue` 不再监听 `touchstart`，统一由 `pointerenter` 收口——任意 `pointerType` 都只做去重的纯网络预取 `prefetchRoute()`，`loadDeck()` 仅在 `event.pointerType === 'mouse'` 或非触屏 `focusin` 时触发；触屏能力探测走全局共享的 `useTouchDevice()`（`createSharedComposable`），禁止每张卡片各自 `useMediaQuery`；
-  2. **卡片级 `:hover` 与气泡必须按输入能力隔离**：`ComicCard.vue` 与 `AppTooltip.vue` 的悬停样式收敛进 `@media (hover: hover)`，键盘聚焦使用 `.comic-card:has(:focus-visible)`（不用泛化 `:focus-within`，触屏点按不匹配 `:focus-visible`，而键盘聚焦卡内收藏按钮仍保留抬起反馈），并在触控设备下禁用卡片内 `AppTextClamp` Tooltip。
+- **症状**：iOS Safari / WebKit PWA 轻触首页 `ComicCard` 第一下不跳转，需点两下才进详情。
+- **根因**：`@touchstart` 同步向 `<RouterLink>` 注入 3 个叠牌 `<img>` 节点，叠加无 `@media (hover: hover)` 守卫的 `:hover` 与卡片内 Tooltip，触发 WebKit “首次轻触仅展悬停态”启发式吞掉首个 `click`。
+- **红线**：严禁在触控链路同步改动 `<RouterLink>` 内部 DOM：`ComicCard.vue` 移除 `touchstart`，统一在 `pointerenter` 做纯网络预取、`loadDeck()` 仅限鼠标或非触屏 `focusin`（触屏探测走共享 `useTouchDevice()`）；卡片与 `AppTooltip` 悬停收敛进 `@media (hover: hover)`，键盘聚焦用 `.comic-card:has(:focus-visible)`，触控下禁用卡内 Tooltip。
 
 ### 186. 图片端点任意后缀别名绕过防盗链与访客翻页限速
 
-- **症状**：访客把画页地址从 `.../pages/1/file.webp` 改成 `file.avif`、`file.x` 或 `file.webp.x`，仍能正常取图，且不再受 180 页/分钟限速约束；跨站引用同样不再被 403 拦截。
-- **根因**：路由 `file.{ext}` / `thumbnail.{ext}` / `cover.{ext}` 的 `{ext}` 接受任意值，而 `auth_and_security_middleware` 只剥离 `webp/jpg/jpeg/png` 四种后缀再判断路径是否以 `/file`、`/thumbnail`、`/cover` 结尾；白名单外的后缀使判定落空，请求跳过防盗链与访客限速（鉴权与单本沙箱不受影响）。
-- **红线**：
-  1. 中间件对路径末段取首个 `.` 之前的部分判定端点类型，禁止再用后缀白名单；与路由通配度保持一致，而不是和前端当前使用的后缀保持一致；
-  2. 新增带 `{ext}` 的二进制端点时，`backend/tests/test_auth.py` 的防盗链与访客限速用例须同时覆盖白名单外后缀与双后缀变体。
+- **症状**：把画页 URL 改为 `file.avif`、`file.x` 或 `file.webp.x` 仍可取图，但绕过了防盗链 403 与 180 页/分钟访客限速。
+- **根因**：路由 `{ext}` 接受任意值，中间件却仅剥离 `webp/jpg/jpeg/png` 白名单后缀再判定端点类型，白名单外后缀使判定落空。
+- **红线**：中间件对路径末段取首个 `.` 之前的部分判定端点类型（与路由通配度对齐，禁止后缀白名单）；新增带 `{ext}` 的二进制端点时，`backend/tests/test_auth.py` 须覆盖白名单外后缀与双后缀变体。
 
 ---
 
