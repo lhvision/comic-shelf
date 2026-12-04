@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-04
 - **状态**：Accepted
-- **关联**：[领域术语](../../GLOSSARY.md)、[调研提案](../proposals/reader-clarity-and-upscaling.md)、[ADR 0001](./0001-reader-settings-global-state.md)、[ADR 0002](./0002-visual-search-sidecar-architecture.md)、[ADR 0008](./0008-guest-abuse-prevention-rate-limiting-and-cooling-lock.md)、[ADR 0012](./0012-dual-format-incremental-webp-cover-cache.md)、[ADR 0017](./0017-comic-dialogue-fts-and-bubble-overlay.md)、[ADR 0038](./0038-page-zoom-high-dpi-raster-separation.md)、[ADR 0041](./0041-ocr-file-extraction-boundary.md)
+- **关联**：[领域术语](../../GLOSSARY.md)、[ADR 0001](./0001-reader-settings-global-state.md)、[ADR 0002](./0002-visual-search-sidecar-architecture.md)、[ADR 0008](./0008-guest-abuse-prevention-rate-limiting-and-cooling-lock.md)、[ADR 0012](./0012-dual-format-incremental-webp-cover-cache.md)、[ADR 0017](./0017-comic-dialogue-fts-and-bubble-overlay.md)、[ADR 0038](./0038-page-zoom-high-dpi-raster-separation.md)、[ADR 0041](./0041-ocr-file-extraction-boundary.md)
 
 ## 背景与约束
 
