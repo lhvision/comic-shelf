@@ -306,6 +306,7 @@ describe('tileSrMath pure geometry & tensor pipeline', () => {
       cropH: 1000,
       coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
       maxTiles: FULL_PAGE_SR_DESKTOP_MAX_TILES,
+      maxOutDim: FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM,
     })
 
     const mobileLowRes = planSrSourceCrop(
@@ -361,6 +362,7 @@ describe('tileSrMath pure geometry & tensor pipeline', () => {
         cropH: h,
         coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
         maxTiles: FULL_PAGE_SR_DESKTOP_MAX_TILES,
+        maxOutDim: FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM,
       })
       const grid = planTileGrid(plan.cropW, plan.cropH, { maxTiles: plan.maxTiles })
       expect(grid.tooLarge).toBe(false)
@@ -1534,6 +1536,316 @@ describe('tileSrWorker session release serialization & WebGPU error-scope hygien
       } else {
         delete (globalThis as { caches?: unknown }).caches
       }
+    }
+  })
+
+  it('enforces maxOutDim in planTileGrid, hits exact 0.75 pre-scale boundary, and supports mono-channel grayscale stitching', () => {
+    // Narrow tall webtoon crop: 240x2160 uses 1x10=10 <= 12 tiles, but 2160*2=4320 exceeds 4096 maxOutDim.
+    // With maxOutDim=4096, planTileGrid pre-scales down smoothly (<= 4096) instead of returning a 4320px bitmap.
+    const webtoonPlan = planTileGrid(240, 2160, { maxTiles: 12, maxOutDim: 4096 })
+    expect(webtoonPlan.tooLarge).toBe(false)
+    expect(webtoonPlan.outW).toBeLessThanOrEqual(4096)
+    expect(webtoonPlan.outH).toBeLessThanOrEqual(4096)
+
+    // Extreme narrow crop (240x3000 -> 6000px > 4096 even at 0.75x = 4500px) MUST reject via tooLarge
+    const oversizedPlan = planTileGrid(240, 3000, { maxTiles: 20, maxOutDim: 4096 })
+    expect(oversizedPlan.tooLarge).toBe(true)
+    expect(oversizedPlan.tiles).toHaveLength(0)
+
+    // Exact 0.75x boundary: 650x650 with maxTiles=4 requires <= 488x488 (2x2 tiles).
+    // 650 * 0.76 = 494 (3x3=9 > 4), whereas 650 * 0.75 = 487 (2x2=4 <= 4) — MUST succeed!
+    const boundaryPlan = planTileGrid(650, 650, { maxTiles: 4 })
+    expect(boundaryPlan.tooLarge).toBe(false)
+    expect(boundaryPlan.procW).toBe(487)
+    expect(boundaryPlan.cols * boundaryPlan.rows).toBe(4)
+
+    // Mono-channel grayscale accumulation buffer (1/3 Float32Array footprint) matches 3-channel output
+    const outW = 16
+    const outH = 16
+    const tileSpec = {
+      col: 0,
+      row: 0,
+      x: 0,
+      y: 0,
+      validW: 8,
+      validH: 8,
+      hasLeftNeighbor: false,
+      hasRightNeighbor: false,
+      hasTopNeighbor: false,
+      hasBottomNeighbor: false,
+    }
+    const plane = 16 * 16
+    const fakeOut = new Float32Array(plane * 3)
+    fakeOut.fill(0.5, 0, plane) // R
+    fakeOut.fill(0.5, plane, plane * 2) // G
+    fakeOut.fill(0.5, plane * 2, plane * 3) // B
+
+    const monoAcc = new Float32Array(outW * outH)
+    const monoWeight = new Float32Array(outW * outH)
+    const ok = accumulateTileOutput(fakeOut, tileSpec, outW, outH, monoAcc, monoWeight, {
+      scale: 2,
+      overlap: 0,
+      outputTileSize: 16,
+      forceGrayscale: true,
+    })
+    expect(ok).toBe(true)
+    const monoRgba = finalizeStitchedRgba(monoAcc, monoWeight, outW, outH)
+    expect(monoRgba[0]).toBe(128)
+    expect(monoRgba[1]).toBe(128)
+    expect(monoRgba[2]).toBe(128)
+    expect(monoRgba[3]).toBe(255)
+  })
+
+  it('renews watchdog on per-tile processing heartbeats without killing long multi-tile jobs and deduplicates onStatus', async () => {
+    vi.useFakeTimers()
+    const origGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    const origCreateImageBitmap = (globalThis as { createImageBitmap?: unknown }).createImageBitmap
+    const origOffscreenCanvas = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas
+    const origWorker = (globalThis as { Worker?: unknown }).Worker
+
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+          features: new Set(['shader-f16']),
+        })),
+      },
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = vi.fn<
+      () => Promise<ImageBitmap>
+    >(async () => makeFakeBitmap(400, 400))
+    resetWebGpuF16SupportCache()
+
+    try {
+      let workerInstance!: FakeWorker
+      const upscaler = createTileUpscaler(
+        () => {
+          workerInstance = new FakeWorker()
+          return workerInstance as unknown as Worker
+        },
+        { jobTimeoutMs: 500 },
+      )
+
+      const statuses: string[] = []
+      const img = makeReadyImage(400, 400)
+      const promise = upscaler.upscale({
+        image: img,
+        uvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        targetWidth: 1000,
+        targetHeight: 1000,
+        maxTextureDimension2D: 8192,
+        onStatus: (s) => statuses.push(s),
+      })
+
+      await vi.advanceTimersByTimeAsync(0)
+      const req = workerInstance.posted[0]?.msg as Extract<TileSrWorkerRequest, { type: 'upscale' }>
+      expect(req.type).toBe('upscale')
+      expect(req.maxOutDim).toBe(4608)
+
+      // Emit 4 heartbeats spaced 300ms apart (total 1200ms > 500ms jobTimeoutMs): watchdog MUST keep renewing
+      for (let i = 0; i < 4; i++) {
+        workerInstance.emitMessage({
+          type: 'status',
+          jobId: req.jobId,
+          status: 'processing',
+          completedTiles: i,
+          totalTiles: 4,
+        })
+        await vi.advanceTimersByTimeAsync(300)
+      }
+
+      expect(workerInstance.terminate).not.toHaveBeenCalled()
+      expect(statuses).toEqual(['processing'])
+
+      workerInstance.emitMessage({
+        type: 'result',
+        jobId: req.jobId,
+        bitmap: makeFakeBitmap(800, 800),
+        tileCount: 4,
+      })
+
+      const result = await promise
+      expect(result.ok).toBe(true)
+      upscaler.destroy()
+    } finally {
+      vi.useRealTimers()
+      if (origGpuDescriptor) {
+        Object.defineProperty(navigator, 'gpu', origGpuDescriptor)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+      ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas
+      ;(globalThis as { Worker?: unknown }).Worker = origWorker
+      resetWebGpuF16SupportCache()
+    }
+  })
+
+  it('rejects HTML 200 responses without caching, evicts corrupted cached model on InferenceSession.create failure, and emits skipped for cancelled queued jobs', async () => {
+    vi.resetModules()
+
+    const origCaches = (globalThis as { caches?: unknown }).caches
+    const origImageData = (globalThis as { ImageData?: unknown }).ImageData
+    const deletedKeys: string[] = []
+    let cachedEntry: Response | undefined = {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/octet-stream' },
+      arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+    } as unknown as Response
+
+    const mockCache = {
+      match: vi.fn<() => Promise<Response | undefined>>(async () => cachedEntry),
+      put: vi.fn<() => Promise<void>>(async () => {}),
+      keys: vi.fn<() => Promise<Request[]>>(async () => []),
+      delete: vi.fn<(key: string) => Promise<boolean>>(async (key) => {
+        deletedKeys.push(key)
+        cachedEntry = undefined
+        return true
+      }),
+    }
+    ;(globalThis as { caches?: unknown }).caches = {
+      keys: vi.fn<() => Promise<string[]>>(async () => ['comic-shelf:sr-models:v2']),
+      delete: vi.fn<() => Promise<boolean>>(async () => true),
+      open: vi.fn<() => Promise<typeof mockCache>>(async () => mockCache),
+    }
+
+    try {
+      const posted: TileSrWorkerResponse[] = []
+      self.postMessage = vi.fn<(msg: TileSrWorkerResponse) => void>((msg) => {
+        posted.push(msg)
+      }) as unknown as typeof self.postMessage
+
+      Object.defineProperty(navigator, 'gpu', {
+        value: {
+          requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+            features: new Set(['shader-f16']),
+          })),
+        },
+        configurable: true,
+      })
+
+      globalThis.fetch = vi.fn<() => Promise<Response>>(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            headers: { get: () => 'text/html; charset=utf-8' },
+            clone: () => ({
+              arrayBuffer: async () => new TextEncoder().encode('<html></html>').buffer,
+            }),
+            arrayBuffer: async () => new TextEncoder().encode('<html></html>').buffer,
+          }) as unknown as Response,
+      ) as unknown as typeof fetch
+
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {
+        width = 128
+        height = 128
+        getContext() {
+          return {
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: () => {},
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(w * h * 4).fill(220),
+            }),
+            putImageData: () => {},
+          }
+        }
+      }
+
+      vi.doMock('onnxruntime-web/webgpu', () => ({
+        env: {
+          wasm: { numThreads: 1, proxy: false, wasmPaths: {} },
+          webgpu: { adapter: null, device: null },
+        },
+        Tensor: class {
+          dispose = vi.fn<() => void>()
+        },
+        InferenceSession: {
+          create: vi.fn<() => Promise<never>>(async () => {
+            throw new Error('corrupted-onnx-protobuf')
+          }),
+        },
+      }))
+
+      await import('@/workers/tileSrWorker')
+      const handler = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+
+      // 1) Corrupted cached entry causes InferenceSession.create to throw -> MUST evict poisoned entry from Cache API
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(
+          posted.some(
+            (m) => m.type === 'error' && m.jobId === 1 && m.reason === 'corrupted-onnx-protobuf',
+          ),
+        ).toBe(true)
+      })
+      expect(deletedKeys.length).toBeGreaterThanOrEqual(1)
+      expect(mockCache.put).not.toHaveBeenCalled()
+
+      // 2) Next fetch returns 200 text/html SPA fallback -> MUST reject with model-fetch-invalid-html and NEVER cache
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 2, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(
+          posted.some(
+            (m) => m.type === 'error' && m.jobId === 2 && m.reason === 'model-fetch-invalid-html',
+          ),
+        ).toBe(true)
+      })
+      expect(mockCache.put).not.toHaveBeenCalled()
+
+      // 3) Cancelling a queued job while another job is busy MUST emit skipped(cancelled)
+      let releaseSlowFetch: (() => void) | null = null
+      globalThis.fetch = vi.fn<() => Promise<Response>>(
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseSlowFetch = () =>
+              resolve({
+                ok: false,
+                status: 500,
+              } as unknown as Response)
+          }),
+      ) as unknown as typeof fetch
+
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 3, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(releaseSlowFetch).not.toBeNull()
+      })
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 4, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'cancel', jobId: 4 },
+        }),
+      )
+      expect(
+        posted.some((m) => m.type === 'skipped' && m.jobId === 4 && m.reason === 'cancelled'),
+      ).toBe(true)
+      releaseSlowFetch!()
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type !== 'device-lost' && m.jobId === 3)).toBe(true)
+      })
+    } finally {
+      ;(globalThis as { caches?: unknown }).caches = origCaches
+      ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
     }
   })
 })

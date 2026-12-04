@@ -1,6 +1,6 @@
 import { effectScope, type EffectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { usePageZoom, type ZoomSettledViewport } from '@/composables/usePageZoom'
+import { usePageZoom } from '@/composables/usePageZoom'
 
 describe('usePageZoom', () => {
   let scope: EffectScope
@@ -618,7 +618,7 @@ describe('usePageZoom', () => {
     vi.useRealTimers()
   })
 
-  it('publishes settledViewport and fires onPanEnd on toggleZoom enter, drag end/cancel/lostcapture, and debounced panBy', () => {
+  it('publishes settledViewport on toggleZoom enter, drag end/cancel/lostcapture, debounced panBy, and visualViewport resize', () => {
     vi.useFakeTimers()
     scope.run(() => {
       const {
@@ -631,11 +631,7 @@ describe('usePageZoom', () => {
         onPagePointerCancel,
         onPageLostPointerCapture,
         settledViewport,
-        onPanEnd,
       } = usePageZoom({ scale: 2.5 })
-
-      const events: ZoomSettledViewport[] = []
-      const unsubscribe = onPanEnd((vp) => events.push(vp))
 
       expect(settledViewport.value).toBeNull()
 
@@ -676,7 +672,6 @@ describe('usePageZoom', () => {
       try {
         // Path (a): toggleZoom entering zoom centered at (500, 400) -> zoomed 1000x1500 inside 1000x800 viewport
         toggleZoom(4, { clientX: 500, clientY: 400 }, frameEl)
-        expect(events).toHaveLength(1)
         const enterVp = settledViewport.value
         expect(enterVp).not.toBeNull()
         expect(enterVp?.pageIndex).toBe(4)
@@ -690,7 +685,7 @@ describe('usePageZoom', () => {
         expect(enterVp?.srcRect.sy).toBeCloseTo(350 / 1500, 4)
         expect(enterVp?.srcRect.sh).toBeCloseTo(800 / 1500, 4)
 
-        // Path (b1): drag move does NOT fire onPanEnd until pointerup
+        // Path (b1): drag move does NOT update settledViewport until pointerup
         onPagePointerDown(4, {
           button: 0,
           clientX: 500,
@@ -704,7 +699,7 @@ describe('usePageZoom', () => {
           pointerId: 1,
           currentTarget: frameEl,
         } as unknown as PointerEvent)
-        expect(events).toHaveLength(1)
+        expect(settledViewport.value).toBe(enterVp)
 
         onPagePointerUp(4, {
           button: 0,
@@ -713,7 +708,6 @@ describe('usePageZoom', () => {
           pointerId: 1,
           currentTarget: frameEl,
         } as unknown as PointerEvent)
-        expect(events).toHaveLength(2)
         expect(settledViewport.value?.panY).toBe(150)
         // Image moved down by +150px, so top visible crop shifts upward toward 0 (200/1500)
         expect(settledViewport.value?.srcRect.sy).toBeCloseTo(200 / 1500, 4)
@@ -736,7 +730,6 @@ describe('usePageZoom', () => {
           pointerId: 2,
           currentTarget: frameEl,
         } as unknown as PointerEvent)
-        expect(events).toHaveLength(3)
         expect(settledViewport.value?.panY).toBe(50)
 
         // Path (b3): lostpointercapture settles active drag
@@ -754,26 +747,82 @@ describe('usePageZoom', () => {
           currentTarget: frameEl,
         } as unknown as PointerEvent)
         onPageLostPointerCapture(4)
-        expect(events).toHaveLength(4)
         expect(settledViewport.value?.panX).toBe(50)
 
         // Path (c): debounced panBy (wheel instant=true & keyboard instant=false) settles after 120ms
+        const beforePanBy = settledViewport.value
         panBy(0, -40, true)
         vi.advanceTimersByTime(80)
-        expect(events).toHaveLength(4)
+        expect(settledViewport.value).toBe(beforePanBy)
         panBy(0, -60, false)
         vi.advanceTimersByTime(119)
-        expect(events).toHaveLength(4)
+        expect(settledViewport.value).toBe(beforePanBy)
         vi.advanceTimersByTime(1)
-        expect(events).toHaveLength(5)
         expect(settledViewport.value?.panY).toBe(-50)
 
-        // Unsubscribe stops further callback invocations
-        unsubscribe()
-        panBy(10, 0, true)
-        vi.advanceTimersByTime(120)
-        expect(events).toHaveLength(5)
-        expect(settledViewport.value?.panX).toBe(60)
+        // visualViewport resize refreshes settledViewport bounds without resetting zoom
+        const mockVisualViewport = new EventTarget()
+        const origVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+        Object.defineProperty(window, 'visualViewport', {
+          value: mockVisualViewport,
+          configurable: true,
+        })
+        try {
+          const vpScope = effectScope()
+          vpScope.run(() => {
+            const zoom2 = usePageZoom({ scale: 2.5 })
+            let scrollHeight = 800
+            const scrollEl2 = document.createElement('section')
+            scrollEl2.className = 'reader-scroll'
+            Object.defineProperty(scrollEl2, 'getBoundingClientRect', {
+              value: () => ({
+                left: 0,
+                top: 0,
+                width: 1000,
+                height: scrollHeight,
+                right: 1000,
+                bottom: scrollHeight,
+                x: 0,
+                y: 0,
+                toJSON: () => {},
+              }),
+            })
+            const frameEl2 = document.createElement('div')
+            frameEl2.className = 'page-frame'
+            Object.defineProperty(frameEl2, 'getBoundingClientRect', {
+              value: () => ({
+                left: 300,
+                top: 100,
+                width: 400,
+                height: 600,
+                right: 700,
+                bottom: 700,
+                x: 300,
+                y: 100,
+                toJSON: () => {},
+              }),
+            })
+            scrollEl2.appendChild(frameEl2)
+            document.body.appendChild(scrollEl2)
+            try {
+              zoom2.toggleZoom(2, { clientX: 500, clientY: 400 }, frameEl2)
+              expect(zoom2.settledViewport.value?.viewportHeight).toBe(800)
+              scrollHeight = 920
+              mockVisualViewport.dispatchEvent(new Event('resize'))
+              expect(zoom2.isZoomed.value).toBe(true)
+              expect(zoom2.settledViewport.value?.viewportHeight).toBe(920)
+            } finally {
+              scrollEl2.remove()
+            }
+          })
+          vpScope.stop()
+        } finally {
+          if (origVisualViewport) {
+            Object.defineProperty(window, 'visualViewport', origVisualViewport)
+          } else {
+            delete (window as { visualViewport?: unknown }).visualViewport
+          }
+        }
 
         // resetZoom clears settledViewport immediately and cancels pending panBy settle timer
         panBy(10, 0, true)

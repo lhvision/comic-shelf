@@ -51,6 +51,24 @@ export const CLARITY_OPTIONS: ReadonlyArray<ClarityOption> = [
 export const AI_CLARITY_OPTION: ClarityOption = { value: 'ai', label: '高清修复' }
 
 /**
+ * 将持久化清晰度档位结合本机 `WebGPU + shader-f16` 能力映射为实际生效档位。
+ * 当作品落盘为 `'ai'` 但本机不支持时，无感映射为 `'soft'` 且不覆写原持久化偏好。
+ */
+export function resolveEffectiveClarityLevel(
+  level: ClarityLevel,
+  aiSupported: boolean,
+): ClarityLevel {
+  return level === 'ai' && !aiSupported ? 'soft' : level
+}
+
+/**
+ * 根据本机 `WebGPU + shader-f16` 硬件支持态返回当前可见的清晰度分段选项。
+ */
+export function getAvailableClarityOptions(aiSupported: boolean): ReadonlyArray<ClarityOption> {
+  return aiSupported ? [...CLARITY_OPTIONS, AI_CLARITY_OPTION] : CLARITY_OPTIONS
+}
+
+/**
  * 归一化清晰度取值：仅信任合法四档枚举，非法/脏数据安全回落至 `'off'`。
  */
 export function normalizeClarityLevel(value: unknown): ClarityLevel {
@@ -85,13 +103,13 @@ export function makeClarityComicKey(source: string, sourceId: string): string | 
  * 全局单例的四档统一画页清晰度增强状态机（VueUse `createGlobalState`）。
  *
  * - `activeComicKey`：当前活跃阅读的作品标识（如 `jm:12345`，无则为 `null`）
- * - `clarityLevel` / `isClarityEnabled`：当前活跃作品的持久化/暂态清晰度档位（默认 `'off'`）
+ * - `clarityLevel`：当前活跃作品的持久化/暂态清晰度档位（默认 `'off'`）
  * - `effectiveClarityLevel`：当前设备生效清晰度档位（若落盘为 `'ai'` 且本机不支持 `shader-f16`，无感映射为 `'soft'`）
  * - `availableClarityOptions`：当前设备可见分段选项（仅 `aiUpscaleSupported` 为 `true` 时追加 `高清修复`）
  * - `aiUpscaleSupported`：当前浏览器是否支持 `WebGPU + shader-f16`（不支持时 UI 隐藏 `'ai'` 入口）
  * - `aiUpscaleStatus`：端侧高清修复实时状态（`'idle' | 'downloading' | 'processing' | 'ready' | 'fallback'`）
  * - `setActiveComic`：同步当前打开的作品键（切本或退出时传 `null`）
- * - `setClarityLevel` / `cycleClarity` / `clearClarity`：按本四档清晰度管理
+ * - `setClarityLevel` / `clearClarity`：按本四档清晰度管理
  * - `refreshAiUpscaleCapability` / `setAiUpscaleSupported` / `setAiUpscaleStatus`：能力探针与运行态同步
  */
 export const useZoomClarity = createGlobalState(() => {
@@ -112,30 +130,35 @@ export const useZoomClarity = createGlobalState(() => {
   const aiUpscaleSupported = ref(false)
   const aiUpscaleStatus = ref<AiUpscaleStatus>('idle')
 
+  /** 安全读取持久化清晰度字典，防御 localStorage 存有 `"null"`、数组或原始值时抛 `TypeError` */
+  function readSafeClarityMap(): Record<string, ActiveClarityLevel> {
+    const raw = clarityMap.value
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return {}
+    }
+    return raw
+  }
+
   const clarityLevel = computed<ClarityLevel>(() => {
     const key = activeComicKey.value
     if (!key) {
       return transientLevel.value
     }
-    return normalizeClarityLevel(clarityMap.value[key])
+    const map = readSafeClarityMap()
+    return Object.prototype.hasOwnProperty.call(map, key) ? normalizeClarityLevel(map[key]) : 'off'
   })
 
-  const effectiveClarityLevel = computed<ClarityLevel>(() => {
-    if (clarityLevel.value === 'ai' && !aiUpscaleSupported.value) {
-      return 'soft'
-    }
-    return clarityLevel.value
-  })
-
-  const isClarityEnabled = computed<boolean>(() => clarityLevel.value !== 'off')
+  const effectiveClarityLevel = computed<ClarityLevel>(() =>
+    resolveEffectiveClarityLevel(clarityLevel.value, aiUpscaleSupported.value),
+  )
 
   const availableClarityOptions = computed<ReadonlyArray<ClarityOption>>(() =>
-    aiUpscaleSupported.value ? [...CLARITY_OPTIONS, AI_CLARITY_OPTION] : CLARITY_OPTIONS,
+    getAvailableClarityOptions(aiUpscaleSupported.value),
   )
 
   /** 维护按本清晰度有界 LRU 字典写入，超限时淘汰最早写入条目 */
   function writeComicClarity(key: string, level: ClarityLevel) {
-    const current = { ...clarityMap.value }
+    const current = { ...readSafeClarityMap() }
     delete current[key]
 
     if (level !== 'off') {
@@ -181,17 +204,6 @@ export const useZoomClarity = createGlobalState(() => {
   }
 
   /**
-   * 沿当前设备可用选项循环切换清晰度档位：`off → soft → sharp [→ ai] → off`。
-   */
-  function cycleClarity(): ClarityLevel {
-    const options = availableClarityOptions.value
-    const idx = options.findIndex((item) => item.value === effectiveClarityLevel.value)
-    const next = options[(idx + 1) % options.length]?.value ?? 'off'
-    setClarityLevel(next)
-    return next
-  }
-
-  /**
    * 清除指定作品（缺省为当前活跃作品）的清晰度持久化偏好并复位为 `'off'`。
    */
   function clearClarity(key?: string) {
@@ -201,8 +213,9 @@ export const useZoomClarity = createGlobalState(() => {
       aiUpscaleStatus.value = 'idle'
       return
     }
-    if (clarityMap.value[targetKey] !== undefined) {
-      const next = { ...clarityMap.value }
+    const map = readSafeClarityMap()
+    if (Object.prototype.hasOwnProperty.call(map, targetKey)) {
+      const next = { ...map }
       delete next[targetKey]
       clarityMap.value = next
     }
@@ -239,13 +252,11 @@ export const useZoomClarity = createGlobalState(() => {
     activeComicKey,
     clarityLevel,
     effectiveClarityLevel,
-    isClarityEnabled,
     availableClarityOptions,
     aiUpscaleSupported,
     aiUpscaleStatus,
     setActiveComic,
     setClarityLevel,
-    cycleClarity,
     clearClarity,
     setAiUpscaleSupported,
     setAiUpscaleStatus,

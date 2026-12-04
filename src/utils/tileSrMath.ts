@@ -16,7 +16,7 @@
  */
 
 import { clamp, toFiniteNumber } from '@/utils/math'
-import type { NormalizedUvRect } from '@/utils/rcasShaders'
+import type { NormalizedUvRect } from '@/utils/canvasBackingGuard'
 
 /** 静态模型输入瓦片边长（px） */
 export const SR_TILE_SIZE = 256
@@ -96,6 +96,8 @@ export interface SrSourceCropPlan {
   coverageNorm: NormalizedUvRect
   /** 本次规划对应的最大允许瓦片数预算 */
   maxTiles: number
+  /** 本次规划允许的单边最大 2× 输出像素（受硬件 `maxTextureDimension2D` 共同约束） */
+  maxOutDim: number
 }
 
 /** 单块静态瓦片的切片几何与邻接标记 */
@@ -139,6 +141,8 @@ export interface TileGridOptions {
   overlap?: number
   maxTiles?: number
   scale?: number
+  /** 可选单边最大输出像素约束（防止窄长裁剪虽未超瓦片预算却越过 `maxTextureDimension2D`） */
+  maxOutDim?: number
 }
 
 /** 全局 `Float16Array` 构造器类型（Chromium 135+ / Safari 18.2+ 原生内置） */
@@ -302,6 +306,7 @@ export function planSrSourceCrop(
       cropH: safeH,
       coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
       maxTiles: fullPageMaxTiles,
+      maxOutDim: maxFullOutEdge,
     }
   }
 
@@ -362,6 +367,7 @@ export function planSrSourceCrop(
       sh: chosenH / safeH,
     },
     maxTiles: viewportMaxTiles,
+    maxOutDim: maxViewportOutEdge,
   }
 }
 
@@ -457,23 +463,31 @@ export function planTileGrid(
   )
   const maxTiles = Math.max(1, Math.floor(toFiniteNumber(options.maxTiles, SR_DEFAULT_MAX_TILES)))
   const scale = Math.max(1, Math.floor(toFiniteNumber(options.scale, SR_SCALE)))
+  const rawMaxOutDim = toFiniteNumber(options.maxOutDim, 0)
+  const maxOutDim = rawMaxOutDim > 0 ? Math.floor(rawMaxOutDim) : Number.POSITIVE_INFINITY
 
   const safeW = Math.max(1, Math.floor(toFiniteNumber(cropW, 1)))
   const safeH = Math.max(1, Math.floor(toFiniteNumber(cropH, 1)))
+
+  const fitsBudget = (w: number, h: number) =>
+    countAxisTiles(w, tileSize, overlap) * countAxisTiles(h, tileSize, overlap) <= maxTiles &&
+    w * scale <= maxOutDim &&
+    h * scale <= maxOutDim
 
   let procW = safeW
   let procH = safeH
   let cols = countAxisTiles(procW, tileSize, overlap)
   let rows = countAxisTiles(procH, tileSize, overlap)
 
-  if (cols * rows > maxTiles) {
-    // 尝试温和等比收敛至瓦片预算内；若需缩到 0.75× 以下则会损毁原画清晰度，直接跳过 3A
+  if (!fitsBudget(procW, procH)) {
+    // 尝试温和等比收敛至瓦片与输出单边预算内（步进 1%，覆盖下界 0.75）；若需缩到 0.75× 以下则直接跳过 3A
+    const minStep = Math.round(SR_MIN_PRE_SCALE * 100)
     let fitScale = 0
-    for (let step = 98; step >= Math.round(SR_MIN_PRE_SCALE * 100); step -= 2) {
+    for (let step = 99; step >= minStep; step -= 1) {
       const s = step / 100
       const w = Math.max(1, Math.floor(safeW * s))
       const h = Math.max(1, Math.floor(safeH * s))
-      if (countAxisTiles(w, tileSize, overlap) * countAxisTiles(h, tileSize, overlap) <= maxTiles) {
+      if (fitsBudget(w, h)) {
         fitScale = s
         procW = w
         procH = h
@@ -686,6 +700,9 @@ export function accumulateTileOutput(
   const validOutH = Math.min(outTileSize, tile.validH * scale, outH - tile.y * scale)
   if (validOutW <= 0 || validOutH <= 0) return true
 
+  // 当调用方为纯黑白漫画分配单通道累加缓冲（长度等于 outW * outH）时，直接写入亮度通道以节省 2/3 CPU 内存
+  const isMonoAcc = forceGray && accRgb.length === outW * outH
+
   const fadePx = overlap * scale
   const dstBaseX = tile.x * scale
   const dstBaseY = tile.y * scale
@@ -740,10 +757,14 @@ export function accumulateTileOutput(
 
       const w = wxTable[ox]! * wy
       const dstPix = dstRow + dstBaseX + ox
-      const rgbIdx = dstPix * 3
-      accRgb[rgbIdx] = accRgb[rgbIdx]! + r * w
-      accRgb[rgbIdx + 1] = accRgb[rgbIdx + 1]! + g * w
-      accRgb[rgbIdx + 2] = accRgb[rgbIdx + 2]! + b * w
+      if (isMonoAcc) {
+        accRgb[dstPix] = accRgb[dstPix]! + r * w
+      } else {
+        const rgbIdx = dstPix * 3
+        accRgb[rgbIdx] = accRgb[rgbIdx]! + r * w
+        accRgb[rgbIdx + 1] = accRgb[rgbIdx + 1]! + g * w
+        accRgb[rgbIdx + 2] = accRgb[rgbIdx + 2]! + b * w
+      }
       accWeight[dstPix] = accWeight[dstPix]! + w
     }
   }
@@ -761,16 +782,24 @@ export function finalizeStitchedRgba(
   outH: number,
 ): Uint8ClampedArray<ArrayBuffer> {
   const pixelCount = outW * outH
+  const isMonoAcc = accRgb.length === pixelCount
   const rgba = new Uint8ClampedArray(new ArrayBuffer(pixelCount * 4))
 
   for (let i = 0; i < pixelCount; i++) {
     const w = accWeight[i] ?? 0
     const invW = w > 1e-6 ? 255 / w : 0
-    const rgbIdx = i * 3
     const outIdx = i * 4
-    rgba[outIdx] = Math.round(clamp(accRgb[rgbIdx]! * invW, 0, 255))
-    rgba[outIdx + 1] = Math.round(clamp(accRgb[rgbIdx + 1]! * invW, 0, 255))
-    rgba[outIdx + 2] = Math.round(clamp(accRgb[rgbIdx + 2]! * invW, 0, 255))
+    if (isMonoAcc) {
+      const gray = Math.round(clamp(accRgb[i]! * invW, 0, 255))
+      rgba[outIdx] = gray
+      rgba[outIdx + 1] = gray
+      rgba[outIdx + 2] = gray
+    } else {
+      const rgbIdx = i * 3
+      rgba[outIdx] = Math.round(clamp(accRgb[rgbIdx]! * invW, 0, 255))
+      rgba[outIdx + 1] = Math.round(clamp(accRgb[rgbIdx + 1]! * invW, 0, 255))
+      rgba[outIdx + 2] = Math.round(clamp(accRgb[rgbIdx + 2]! * invW, 0, 255))
+    }
     rgba[outIdx + 3] = 255
   }
 

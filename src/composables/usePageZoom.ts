@@ -88,8 +88,6 @@ export interface UsePageZoomReturn {
   scale: number
   /** 最近一次落定的放大视口快照（退出放大时即刻清零为 null） */
   settledViewport: Readonly<Ref<ZoomSettledViewport | null>>
-  /** 订阅放大视口落定事件（覆盖放大进入、拖拽结束/取消/失焦、panBy 120ms 防抖落定三路径），返回取消订阅函数 */
-  onPanEnd: (cb: (vp: ZoomSettledViewport) => void) => () => void
   /** 切换指定画页的放大/还原状态 */
   toggleZoom: (
     page: number,
@@ -136,12 +134,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   const currentFrameDim = ref<PageFrameDimensions>({ w: 0, h: 0 })
   let baseFrameCenter: { x: number; y: number } | null = null
 
-  // 放大视口落定状态与事件监听器集合（只读对外暴露，避免高频坐标响应式风暴）
+  // 放大视口落定状态（只读对外暴露，避免高频坐标响应式风暴）
   const settledViewportState = shallowRef<ZoomSettledViewport | null>(null)
   const settledViewport: Readonly<Ref<ZoomSettledViewport | null>> = computed(
     () => settledViewportState.value,
   )
-  const panEndListeners = new Set<(vp: ZoomSettledViewport) => void>()
 
   function clearPanSettleTimer() {
     if (panSettleTimer) {
@@ -240,18 +237,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   function emitSettledViewport() {
     const activePage = zoomedPage.value
     if (activePage === null) return
-    const snapshot = computeSettledViewport(activePage)
-    settledViewportState.value = snapshot
-    for (const listener of Array.from(panEndListeners)) {
-      listener(snapshot)
-    }
-  }
-
-  function onPanEnd(cb: (vp: ZoomSettledViewport) => void): () => void {
-    panEndListeners.add(cb)
-    return () => {
-      panEndListeners.delete(cb)
-    }
+    settledViewportState.value = computeSettledViewport(activePage)
   }
 
   // 高频平移热路径：直接经 rAF 向当前激活的 .page-frame 写入 CSS 变量，避免 O(N) VDOM 重渲染
@@ -754,12 +740,17 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
   }
 
+  function onVisualViewportResize() {
+    if (!isZoomed.value) return
+    // 移动端地址栏收起/展开会触发 visualViewport.resize 而未必触发 window.resize，同步刷新落定视口裁剪矩形
+    emitSettledViewport()
+  }
+
   tryOnScopeDispose(() => {
     clearPanVars(zoomedFrameEl)
     clearPanSettleTimer()
     zoomedFrameEl = null
     baseFrameCenter = null
-    panEndListeners.clear()
     if (instantPanResetTimer) {
       clearTimeout(instantPanResetTimer)
       instantPanResetTimer = null
@@ -767,6 +758,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   })
 
   useEventListener(typeof window !== 'undefined' ? window : null, 'resize', onResize)
+  useEventListener(
+    typeof window !== 'undefined' ? (window.visualViewport ?? null) : null,
+    'resize',
+    onVisualViewportResize,
+  )
 
   return {
     zoomedPage,
@@ -775,7 +771,6 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     isDragging,
     scale,
     settledViewport,
-    onPanEnd,
     toggleZoom,
     resetZoom,
     getPageZoomStyle,

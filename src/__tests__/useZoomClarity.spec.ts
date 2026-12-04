@@ -5,9 +5,11 @@ import {
   CLARITY_STORAGE_KEY,
   LOW_RES_WIDTH_THRESHOLD,
   MAX_CLARITY_ENTRIES,
+  getAvailableClarityOptions,
   isLowResPageWidth,
   makeClarityComicKey,
   normalizeClarityLevel,
+  resolveEffectiveClarityLevel,
   useZoomClarity,
 } from '@/composables/useZoomClarity'
 import { OVERRIDES_KEY, SETTINGS_KEY, useReaderSettings } from '@/composables/useReaderSettings'
@@ -33,7 +35,6 @@ describe('useZoomClarity composable', () => {
       activeComicKey,
       clarityLevel,
       effectiveClarityLevel,
-      isClarityEnabled,
       availableClarityOptions,
       setAiUpscaleSupported,
     } = useZoomClarity()
@@ -41,7 +42,6 @@ describe('useZoomClarity composable', () => {
     expect(activeComicKey.value).toBeNull()
     expect(clarityLevel.value).toBe('off')
     expect(effectiveClarityLevel.value).toBe('off')
-    expect(isClarityEnabled.value).toBe(false)
     expect(LOW_RES_WIDTH_THRESHOLD).toBe(900)
     expect(CLARITY_OPTIONS.map((item) => item.value)).toEqual(['off', 'soft', 'sharp'])
     expect(AI_CLARITY_OPTION).toEqual({ value: 'ai', label: '高清修复' })
@@ -50,6 +50,20 @@ describe('useZoomClarity composable', () => {
       'soft',
       'sharp',
     ])
+    expect(getAvailableClarityOptions(false).map((item) => item.value)).toEqual([
+      'off',
+      'soft',
+      'sharp',
+    ])
+    expect(getAvailableClarityOptions(true).map((item) => item.value)).toEqual([
+      'off',
+      'soft',
+      'sharp',
+      'ai',
+    ])
+    expect(resolveEffectiveClarityLevel('ai', false)).toBe('soft')
+    expect(resolveEffectiveClarityLevel('ai', true)).toBe('ai')
+    expect(resolveEffectiveClarityLevel('sharp', false)).toBe('sharp')
 
     setAiUpscaleSupported(true)
     expect(availableClarityOptions.value.map((item) => item.value)).toEqual([
@@ -69,16 +83,14 @@ describe('useZoomClarity composable', () => {
     expect(makeClarityComicKey('', '12345')).toBeNull()
   })
 
-  it('persists all 4 per-comic clarity levels in one key and supports 3-tier / 4-tier cycling and clearing', () => {
+  it('persists all 4 per-comic clarity levels in one key and supports targeted clearing', () => {
     const {
       activeComicKey,
       clarityLevel,
       effectiveClarityLevel,
-      isClarityEnabled,
       aiUpscaleStatus,
       setActiveComic,
       setClarityLevel,
-      cycleClarity,
       clearClarity,
       setAiUpscaleSupported,
       setAiUpscaleStatus,
@@ -88,12 +100,10 @@ describe('useZoomClarity composable', () => {
     expect(activeComicKey.value).toBe('jm:10001')
     expect(clarityLevel.value).toBe('off')
 
-    // Unsupported hardware: 3-tier cycle off -> soft -> sharp -> off
-    expect(cycleClarity()).toBe('soft')
+    setClarityLevel('soft')
     expect(clarityLevel.value).toBe('soft')
-    expect(isClarityEnabled.value).toBe(true)
 
-    expect(cycleClarity()).toBe('sharp')
+    setClarityLevel('sharp')
     expect(clarityLevel.value).toBe('sharp')
 
     // Switch to another comic: unaffected, defaults to off
@@ -106,9 +116,9 @@ describe('useZoomClarity composable', () => {
     setActiveComic('jm:10001')
     expect(clarityLevel.value).toBe('sharp')
 
-    // Enable hardware AI support: 4-tier cycle sharp -> ai -> off -> soft -> sharp -> ai
+    // Enable hardware AI support and persist 'ai'
     setAiUpscaleSupported(true)
-    expect(cycleClarity()).toBe('ai')
+    setClarityLevel('ai')
     expect(clarityLevel.value).toBe('ai')
     expect(effectiveClarityLevel.value).toBe('ai')
 
@@ -117,7 +127,7 @@ describe('useZoomClarity composable', () => {
 
     // Setting live status then leaving 'ai' resets status to 'idle'
     setAiUpscaleStatus('ready')
-    expect(cycleClarity()).toBe('off')
+    setClarityLevel('off')
     expect(clarityLevel.value).toBe('off')
     expect(aiUpscaleStatus.value).toBe('idle')
     const storedAfterOff = JSON.parse(localStorage.getItem(CLARITY_STORAGE_KEY) || '{}')
@@ -137,7 +147,6 @@ describe('useZoomClarity composable', () => {
       setActiveComic,
       setClarityLevel,
       setAiUpscaleSupported,
-      cycleClarity,
     } = useZoomClarity()
 
     // Save 'ai' on a supported PC device
@@ -153,8 +162,8 @@ describe('useZoomClarity composable', () => {
     expect(effectiveClarityLevel.value).toBe('soft')
     expect(JSON.parse(localStorage.getItem(CLARITY_STORAGE_KEY) || '{}')['jm:77777']).toBe('ai')
 
-    // Cycling from effective 'soft' advances cleanly to 'sharp' (never gets stuck on hidden 'ai')
-    expect(cycleClarity()).toBe('sharp')
+    // Explicitly selecting 'sharp' overrides storage cleanly
+    setClarityLevel('sharp')
     expect(clarityLevel.value).toBe('sharp')
     expect(effectiveClarityLevel.value).toBe('sharp')
   })
@@ -189,8 +198,7 @@ describe('useZoomClarity composable', () => {
   it('NEVER mutates useReaderSettings OVERRIDES_KEY or detaches global layout inheritance across all 4 tiers', () => {
     const { hasActiveOverride, isInheritingGlobal, applyComicPreferences, clearActiveComic } =
       useReaderSettings()
-    const { setActiveComic, setClarityLevel, cycleClarity, setAiUpscaleSupported } =
-      useZoomClarity()
+    const { setActiveComic, setClarityLevel, setAiUpscaleSupported } = useZoomClarity()
 
     setAiUpscaleSupported(true)
     applyComicPreferences('jm', '88888', ['同人'])
@@ -204,7 +212,7 @@ describe('useZoomClarity composable', () => {
     setClarityLevel('soft')
     setClarityLevel('sharp')
     setClarityLevel('ai')
-    cycleClarity()
+    setClarityLevel('off')
     setClarityLevel('ai')
 
     // Layout inheritance and OVERRIDES_KEY must be 100% untouched
@@ -226,5 +234,23 @@ describe('useZoomClarity composable', () => {
     expect(normalizeClarityLevel('ultra')).toBe('off')
     expect(normalizeClarityLevel(null)).toBe('off')
     expect(normalizeClarityLevel(42)).toBe('off')
+  })
+
+  it('survives JSON null or non-object payload stored in localStorage without throwing TypeError', async () => {
+    const { vi } = await import('vite-plus/test')
+    vi.resetModules()
+    localStorage.setItem(CLARITY_STORAGE_KEY, 'null')
+    try {
+      const freshMod = await import('@/composables/useZoomClarity')
+      const clarity = freshMod.useZoomClarity()
+      clarity.setActiveComic('jm:null-guard')
+      expect(clarity.clarityLevel.value).toBe('off')
+      expect(() => clarity.clearClarity('jm:null-guard')).not.toThrow()
+      clarity.setClarityLevel('soft')
+      expect(clarity.clarityLevel.value).toBe('soft')
+    } finally {
+      localStorage.removeItem(CLARITY_STORAGE_KEY)
+      vi.resetModules()
+    }
   })
 })

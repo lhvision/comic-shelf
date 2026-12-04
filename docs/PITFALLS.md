@@ -403,7 +403,7 @@
 
 ### 78. HTML-in-Canvas 列表卡片反模式
 
-- **墓碑**：HTML-in-Canvas 列表已删除，由标准 DOM 列表与 canvasProbe 取代。
+- **墓碑**：HTML-in-Canvas 列表及无生产调用的 `canvasProbe.ts` 均已删除，由标准 DOM 列表取代（详见 [ADR 0042](adr/0042-reader-clarity-enhancement-and-ai-upscaling.md) 否决决议）。
 
 ### 79. SQLite FTS5 台词全文检索幽灵索引、访客隐藏漫画泄漏与多章节页码偏移陷阱
 

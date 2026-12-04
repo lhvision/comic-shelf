@@ -93,7 +93,7 @@ describe('ReaderZoomBar', () => {
 
     const badge = wrapper.find('.zoom-low-res-badge')
     expect(badge.exists()).toBe(true)
-    expect(badge.attributes('role')).toBe('status')
+    expect(badge.attributes('role')).toBeUndefined()
     expect(badge.attributes('title')).toContain('可开启画页清晰度增强')
     expect(badge.text()).toContain('低清原图')
     expect(badge.text()).toContain('720px')
@@ -122,24 +122,6 @@ describe('ReaderZoomBar', () => {
     expect(wrapper.find('.zoom-low-res-badge').exists()).toBe(false)
 
     await wrapper.setProps({ pageWidth: 0 } as Record<string, unknown>)
-    expect(wrapper.find('.zoom-low-res-badge').exists()).toBe(false)
-  })
-
-  it('respects explicit isLowResPage prop override when provided', async () => {
-    const wrapper = mount(ReaderZoomBar, {
-      props: {
-        clarityLevel: 'soft',
-        isLowResPage: true,
-        pageWidth: null,
-      },
-    })
-
-    const badge = wrapper.find('.zoom-low-res-badge')
-    expect(badge.exists()).toBe(true)
-    expect(badge.text()).toContain('低清原图')
-    expect(wrapper.find('.zoom-low-res-width').exists()).toBe(false)
-
-    await wrapper.setProps({ isLowResPage: false, pageWidth: 640 } as Record<string, unknown>)
     expect(wrapper.find('.zoom-low-res-badge').exists()).toBe(false)
   })
 

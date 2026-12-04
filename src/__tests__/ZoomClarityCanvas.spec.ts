@@ -4,20 +4,16 @@ import { nextTick } from 'vue'
 import ZoomClarityCanvas from '@/components/reader/ZoomClarityCanvas.vue'
 import {
   BACKING_SHRINK_HYSTERESIS_MS,
-  FSR_RCAS_LIMIT,
   IOS_SAFE_MAX_CANVAS_PIXELS,
   MAX_CANVAS_DIMENSION,
-  RCAS_GLSL_FRAG_SHADER,
-  RCAS_WGSL_SHADER,
   clampCanvasBackingSize,
   computeSourceUploadRegion,
-  destroySharedRcasRuntime,
-  evaluateRcasPixel,
   getRuntimeMaxCanvasPixels,
-  getSharedRcasRuntime,
   resetCanvasBlankProbeMemo,
-  type RgbSample,
-} from '@/utils/rcasShaders'
+} from '@/utils/canvasBackingGuard'
+import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasRuntime'
+import { FSR_RCAS_LIMIT, RCAS_GLSL_FRAG_SHADER, RCAS_WGSL_SHADER } from '@/utils/rcasShaders'
+import { evaluateRcasPixel, type RgbSample } from './rcasReference'
 import {
   destroySharedTileUpscaler,
   getSharedTileUpscaler,
@@ -2326,5 +2322,281 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
 
     wrapper.unmount()
+  })
+
+  it('destroys late-acquired GPUDevice when destroySharedRcasRuntime() runs while requestDevice() is still pending', async () => {
+    destroySharedRcasRuntime()
+
+    let resolveDevice!: (device: GPUDevice) => void
+    const pendingDevice = new Promise<GPUDevice>((resolve) => {
+      resolveDevice = resolve
+    })
+    const destroyDeviceSpy = mockVoid()
+    const fakeDevice = {
+      limits: { maxTextureDimension2D: 8192 },
+      addEventListener: mockVoid(),
+      removeEventListener: mockVoid(),
+      destroy: destroyDeviceSpy,
+      pushErrorScope: mockVoid(),
+      popErrorScope: vi.fn<() => Promise<null>>(async () => null),
+      lost: new Promise<never>(() => {}),
+    } as unknown as GPUDevice
+
+    const origGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<{ requestDevice: () => Promise<GPUDevice> }>>(
+          async () => ({
+            requestDevice: () => pendingDevice,
+          }),
+        ),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+    })
+
+    try {
+      const runtime = getSharedRcasRuntime()
+      const canvas = document.createElement('canvas')
+      const img = createReadyImage(800, 1200)
+      const renderPromise = runtime.render({
+        canvas,
+        image: img,
+        level: 'soft',
+        targetWidth: 800,
+        targetHeight: 1200,
+      })
+
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // Destroy runtime BEFORE requestDevice() resolves
+      destroySharedRcasRuntime()
+      resolveDevice(fakeDevice)
+
+      const res = await renderPromise
+      expect(res.ok).toBe(false)
+      expect(destroyDeviceSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      if (origGpuDescriptor) {
+        Object.defineProperty(navigator, 'gpu', origGpuDescriptor)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+      destroySharedRcasRuntime()
+    }
+  })
+
+  it('prefers un-transformed clientWidth/clientHeight over scale(0.4) getBoundingClientRect on zoom enter and evicts source texture on full-page SR upload', async () => {
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    const runtime = getSharedRcasRuntime()
+    const upscaler = getSharedTileUpscaler()
+    const renderSpy = vi.spyOn(runtime, 'render').mockResolvedValue({ ok: true, backend: 'webgpu' })
+    const renderBitmapSpy = vi
+      .spyOn(runtime, 'renderBitmap')
+      .mockResolvedValue({ ok: true, backend: 'webgpu' })
+    const clearCachedBitmapSpy = vi.spyOn(runtime, 'clearCachedBitmap')
+    const upscaleSpy = vi.spyOn(upscaler, 'upscale').mockResolvedValue({
+      ok: true,
+      bitmap: { width: 1600, height: 2400, close: mockVoid() } as unknown as ImageBitmap,
+      localUvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      mode: 'full-page',
+      tileCount: 20,
+    })
+
+    const origGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    const origWorker = (globalThis as { Worker?: unknown }).Worker
+    const origOffscreenCanvas = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas
+    const origCreateImageBitmap = (globalThis as { createImageBitmap?: unknown }).createImageBitmap
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+          features: new Set(['shader-f16']),
+        })),
+      },
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap =
+      vi.fn<() => Promise<ImageBitmap>>()
+    resetWebGpuF16SupportCache()
+
+    try {
+      const img = createReadyImage(800, 1200)
+      const wrapper = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 1,
+          sourceImage: img,
+          settledViewport: makeViewport({
+            viewportWidth: 1200,
+            viewportHeight: 1600,
+            srcRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+          }),
+        },
+        attachTo: document.body,
+      })
+
+      // Simulate zoom-supersampled-enter CSS scale(0.4) animation:
+      // clientWidth/clientHeight reflect true layout box (1000x1500), while getBoundingClientRect is shrunk to 0.4x (400x600)
+      const host = wrapper.find('.zoom-clarity-layer').element as HTMLDivElement
+      Object.defineProperty(host, 'clientWidth', { value: 1000, configurable: true })
+      Object.defineProperty(host, 'clientHeight', { value: 1500, configurable: true })
+      Object.defineProperty(host, 'getBoundingClientRect', {
+        value: () => ({
+          width: 400,
+          height: 600,
+          left: 0,
+          top: 0,
+          right: 400,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }),
+        configurable: true,
+      })
+
+      await flushAsync()
+
+      expect(renderSpy).toHaveBeenCalled()
+      const lastRenderReq = renderSpy.mock.calls.at(-1)?.[0]
+      expect(lastRenderReq?.targetWidth).toBe(1000)
+      expect(lastRenderReq?.targetHeight).toBe(1500)
+
+      expect(upscaleSpy).toHaveBeenCalledTimes(1)
+      expect(renderBitmapSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          evictSourceTexture: true,
+        }),
+      )
+
+      // When Stage 2 presentation fails, clearCachedBitmap MUST be invoked to evict any uploaded GPU texture
+      renderBitmapSpy.mockResolvedValueOnce({
+        ok: false,
+        backend: 'none',
+        reason: 'webgl2-bitmap-error',
+      })
+      upscaleSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 1600, height: 2400, close: mockVoid() } as unknown as ImageBitmap,
+        localUvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        mode: 'full-page',
+        tileCount: 20,
+      })
+      await wrapper.setProps({
+        settledViewport: makeViewport({
+          viewportWidth: 1200,
+          viewportHeight: 1600,
+          srcRect: { sx: 0.1, sy: 0.1, sw: 0.8, sh: 0.8 },
+        }),
+      } as Record<string, unknown>)
+      await flushAsync()
+
+      expect(clearCachedBitmapSpy).toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      if (origGpuDescriptor) {
+        Object.defineProperty(navigator, 'gpu', origGpuDescriptor)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+      ;(globalThis as { Worker?: unknown }).Worker = origWorker
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas
+      ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap
+      resetWebGpuF16SupportCache()
+    }
+  })
+
+  it('hides overlay to reveal native <img> when Stage 2 presentSrBitmap fails after replacing <canvas> or hitting silent-blank', async () => {
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    const runtime = getSharedRcasRuntime()
+    const upscaler = getSharedTileUpscaler()
+    vi.spyOn(runtime, 'render').mockResolvedValue({ ok: true, backend: 'webgpu' })
+    const renderBitmapSpy = vi
+      .spyOn(runtime, 'renderBitmap')
+      .mockResolvedValueOnce({
+        ok: false,
+        backend: 'none',
+        needsCanvasReplacement: true,
+        reason: 'webgpu-bitmap-error:oom',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        backend: 'none',
+        reason: 'webgl2-unavailable',
+      })
+    vi.spyOn(upscaler, 'upscale').mockResolvedValueOnce({
+      ok: true,
+      bitmap: { width: 1600, height: 2400, close: mockVoid() } as unknown as ImageBitmap,
+      localUvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      mode: 'full-page',
+      tileCount: 20,
+    })
+
+    const origGpuDescriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    const origWorker = (globalThis as { Worker?: unknown }).Worker
+    const origOffscreenCanvas = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas
+    const origCreateImageBitmap = (globalThis as { createImageBitmap?: unknown }).createImageBitmap
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+          features: new Set(['shader-f16']),
+        })),
+      },
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap =
+      vi.fn<() => Promise<ImageBitmap>>()
+    resetWebGpuF16SupportCache()
+
+    try {
+      const img = createReadyImage(800, 1200)
+      const wrapper = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 1,
+          sourceImage: img,
+          settledViewport: makeViewport({
+            viewportWidth: 1000,
+            viewportHeight: 1500,
+            srcRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+          }),
+        },
+        attachTo: document.body,
+      })
+
+      await flushAsync()
+
+      expect(renderBitmapSpy).toHaveBeenCalledTimes(2)
+      // Even though Stage 1 was 'rcas' before swap, the swapped blank canvas MUST be hidden so native <img> shows through
+      expect((wrapper.vm as unknown as { frameCommitted: boolean }).frameCommitted).toBe(false)
+      expect(wrapper.find('.zoom-clarity-layer').classes()).not.toContain('is-visible')
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('none')
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('fallback')
+      expect(wrapper.emitted('fallback')?.at(-1)).toEqual(['webgl2-unavailable'])
+
+      wrapper.unmount()
+    } finally {
+      if (origGpuDescriptor) {
+        Object.defineProperty(navigator, 'gpu', origGpuDescriptor)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+      ;(globalThis as { Worker?: unknown }).Worker = origWorker
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas
+      ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap
+      resetWebGpuF16SupportCache()
+    }
   })
 })

@@ -31,6 +31,7 @@ import {
   planTileGrid,
   type SrTensorDtype,
 } from '@/utils/tileSrMath'
+import { runInWebGpuErrorScopes } from '@/utils/webgpuErrorScope'
 
 /** Worker 内持久缓存自托管 ONNX 权重的 Cache API 存储名（含模型元数据修订版本，确保开发态自动淘汰旧缓存） */
 const MODEL_CACHE_PREFIX = 'comic-shelf:sr-models:'
@@ -38,13 +39,19 @@ const MODEL_CACHE_NAME = `${MODEL_CACHE_PREFIX}v2`
 
 /** 主线程发往 Tile SR Worker 的消息协议 */
 export type TileSrWorkerRequest =
-  | { type: 'upscale'; jobId: number; bitmap: ImageBitmap; maxTiles?: number }
+  | { type: 'upscale'; jobId: number; bitmap: ImageBitmap; maxTiles?: number; maxOutDim?: number }
   | { type: 'cancel'; jobId: number }
   | { type: 'release' }
 
 /** Tile SR Worker 回传主线程的消息协议 */
 export type TileSrWorkerResponse =
-  | { type: 'status'; jobId: number; status: 'downloading' | 'processing' }
+  | {
+      type: 'status'
+      jobId: number
+      status: 'downloading' | 'processing'
+      completedTiles?: number
+      totalTiles?: number
+    }
   | { type: 'result'; jobId: number; bitmap: ImageBitmap; tileCount: number }
   | { type: 'skipped'; jobId: number; reason: string }
   | { type: 'error'; jobId: number; reason: string; fatalDeviceLost?: boolean }
@@ -85,7 +92,8 @@ let activeJobId = 0
 let cancelledJobId = 0
 let isProcessing = false
 let pendingRelease = false
-let queuedJob: { jobId: number; bitmap: ImageBitmap; maxTiles: number } | null = null
+let queuedJob: { jobId: number; bitmap: ImageBitmap; maxTiles: number; maxOutDim?: number } | null =
+  null
 
 function postMsg(msg: TileSrWorkerResponse, transfer?: Transferable[]) {
   if (transfer && transfer.length > 0) {
@@ -137,20 +145,63 @@ async function probeHardware(): Promise<{
   }
 }
 
+interface LoadedModelPayload {
+  bytes: Uint8Array
+  fromCache: boolean
+  cacheStorage: CacheStorage | null
+  cacheClone: Response | null
+}
+
+function getSafeCacheStorage(): CacheStorage | null {
+  try {
+    return typeof caches !== 'undefined' ? caches : null
+  } catch {
+    // 部分受限 Worker 上下文访问 self.caches getter 会直接抛 SecurityError，降级直连 fetch
+    return null
+  }
+}
+
+async function persistModelToCache(
+  cacheStorage: CacheStorage | null,
+  resolvedModelUrl: string,
+  cacheClone: Response | null,
+): Promise<void> {
+  if (!cacheStorage || !cacheClone) return
+  try {
+    const cache = await cacheStorage.open(MODEL_CACHE_NAME)
+    await cache.put(resolvedModelUrl, cacheClone)
+    // 清理旧版本内容哈希权重，防止长期累积占满配额
+    const existingKeys = await cache.keys()
+    await Promise.all(
+      existingKeys.filter((req) => req.url !== resolvedModelUrl).map((req) => cache.delete(req)),
+    )
+  } catch {
+    // 忽略缓存写入配额异常，已取到的内存字节照常推理
+  }
+}
+
+async function evictModelFromCache(
+  cacheStorage: CacheStorage | null,
+  resolvedModelUrl: string,
+): Promise<void> {
+  if (!cacheStorage) return
+  try {
+    const cache = await cacheStorage.open(MODEL_CACHE_NAME)
+    await cache.delete(resolvedModelUrl)
+  } catch {
+    // ignore cache eviction errors
+  }
+}
+
 /**
- * 从 Worker Cache API 读取或同源拉取自托管 `.onnx` 权重，并自动清理旧哈希残留条目。
+ * 从 Worker Cache API 读取或同源拉取自托管 `.onnx` 权重，并校验非 HTML 异常回落。
+ * 新拉取的权重延后至 `InferenceSession.create()` 校验通过后再持久化，杜绝坏响应缓存投毒。
  */
 async function loadSelfHostedModelBytes(
   jobId: number,
   resolvedModelUrl: string,
-): Promise<Uint8Array> {
-  let cacheStorage: CacheStorage | null = null
-  try {
-    cacheStorage = typeof caches !== 'undefined' ? caches : null
-  } catch {
-    // 部分受限 Worker 上下文访问 self.caches getter 会直接抛 SecurityError，降级直连 fetch
-    cacheStorage = null
-  }
+): Promise<LoadedModelPayload> {
+  const cacheStorage = getSafeCacheStorage()
 
   if (cacheStorage) {
     try {
@@ -164,7 +215,12 @@ async function loadSelfHostedModelBytes(
       const cache = await cacheStorage.open(MODEL_CACHE_NAME)
       const hit = await cache.match(resolvedModelUrl)
       if (hit && hit.ok) {
-        return new Uint8Array(await hit.arrayBuffer())
+        const hitContentType = (hit.headers?.get?.('content-type') ?? '').toLowerCase()
+        const cachedBytes = new Uint8Array(await hit.arrayBuffer())
+        if (!hitContentType.includes('text/html') && cachedBytes.byteLength > 0) {
+          return { bytes: cachedBytes, fromCache: true, cacheStorage, cacheClone: null }
+        }
+        await cache.delete(resolvedModelUrl)
       }
     } catch {
       // Cache API 受限（如无痕模式）时降级直接同源 fetch
@@ -178,25 +234,18 @@ async function loadSelfHostedModelBytes(
   if (!response.ok) {
     throw new Error(`model-fetch-http-${response.status}`)
   }
-
-  const cloneForCache = cacheStorage ? response.clone() : null
-  const bytes = new Uint8Array(await response.arrayBuffer())
-
-  if (cacheStorage && cloneForCache) {
-    try {
-      const cache = await cacheStorage.open(MODEL_CACHE_NAME)
-      await cache.put(resolvedModelUrl, cloneForCache)
-      // 清理旧版本内容哈希权重，防止长期累积占满配额
-      const existingKeys = await cache.keys()
-      await Promise.all(
-        existingKeys.filter((req) => req.url !== resolvedModelUrl).map((req) => cache.delete(req)),
-      )
-    } catch {
-      // 忽略缓存写入配额异常，已取到的内存字节照常推理
-    }
+  const contentType = (response.headers?.get?.('content-type') ?? '').toLowerCase()
+  if (contentType.includes('text/html')) {
+    throw new Error('model-fetch-invalid-html')
   }
 
-  return bytes
+  const cacheClone = cacheStorage && typeof response.clone === 'function' ? response.clone() : null
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.byteLength === 0) {
+    throw new Error('model-fetch-empty')
+  }
+
+  return { bytes, fromCache: false, cacheStorage, cacheClone }
 }
 
 function resolveTensorDtype(
@@ -310,7 +359,7 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
     }
 
     const resolvedModelUrl = resolveAbsoluteUrl(modelUrl)
-    const modelBytes = await loadSelfHostedModelBytes(jobId, resolvedModelUrl)
+    const modelPayload = await loadSelfHostedModelBytes(jobId, resolvedModelUrl)
     if (initEpoch !== sessionEpoch || deviceLostSignaled) {
       throw new Error('session-released-during-init')
     }
@@ -338,10 +387,28 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
         }
       : { name: 'webgpu' as const, storageBufferCacheMode: 'simple' as const }
 
-    const session = await ort.InferenceSession.create(modelBytes, {
-      executionProviders: [webgpuEpOptions],
-      graphOptimizationLevel: 'all',
-    })
+    let session: OrtSession
+    try {
+      session = await ort.InferenceSession.create(modelPayload.bytes, {
+        executionProviders: [webgpuEpOptions],
+        graphOptimizationLevel: 'all',
+      })
+    } catch (err) {
+      // 若命中损坏的持久化缓存导致会话创建失败，立即驱逐该缓存条目以自愈
+      if (modelPayload.fromCache) {
+        await evictModelFromCache(modelPayload.cacheStorage, resolvedModelUrl)
+      }
+      throw err
+    }
+
+    // 仅在 ONNX 会话成功校验模型字节后才持久化至 Cache API，彻底防止坏响应投毒
+    if (!modelPayload.fromCache) {
+      await persistModelToCache(
+        modelPayload.cacheStorage,
+        resolvedModelUrl,
+        modelPayload.cacheClone,
+      )
+    }
 
     let device: GPUDevice | null = explicitDevice
     let uncapturedErrorHandler: ((event: Event) => void) | null = null
@@ -399,56 +466,6 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
   }
 }
 
-async function runInWebGpuErrorScopes(
-  device: GPUDevice | null,
-  work: () => Promise<void>,
-): Promise<{ ok: true } | { ok: false; error: string; isOom: boolean }> {
-  const hasScopes =
-    device !== null &&
-    typeof device.pushErrorScope === 'function' &&
-    typeof device.popErrorScope === 'function'
-  if (hasScopes) {
-    device.pushErrorScope('out-of-memory')
-    device.pushErrorScope('validation')
-  }
-
-  let workOk = false
-  let workError = ''
-  try {
-    await work()
-    workOk = true
-  } catch (err) {
-    workError = err instanceof Error ? err.message : String(err)
-  }
-
-  // 严格保证 2 次 push 与恰好 2 次 pop 一一配对（LIFO：先 validation 后 out-of-memory）
-  let validationErr: GPUError | null = null
-  let oomErr: GPUError | null = null
-  if (hasScopes) {
-    const [valRes, oomRes] = await Promise.allSettled([
-      device.popErrorScope(),
-      device.popErrorScope(),
-    ])
-    if (valRes.status === 'fulfilled') validationErr = valRes.value
-    if (oomRes.status === 'fulfilled') oomErr = oomRes.value
-  }
-
-  if (!workOk) {
-    return {
-      ok: false,
-      error: oomErr?.message || workError || validationErr?.message || 'webgpu-run-error',
-      isOom: Boolean(oomErr) || /out[- ]of[- ]memory|oom/i.test(workError),
-    }
-  }
-  if (oomErr) {
-    return { ok: false, error: oomErr.message || 'webgpu-oom', isOom: true }
-  }
-  if (validationErr) {
-    return { ok: false, error: validationErr.message || 'webgpu-validation', isOom: false }
-  }
-  return { ok: true }
-}
-
 function readBitmapRgba(bitmap: ImageBitmap, targetW: number, targetH: number): Uint8ClampedArray {
   const scratch = new OffscreenCanvas(targetW, targetH)
   const ctx = scratch.getContext('2d', { willReadFrequently: true })
@@ -464,8 +481,13 @@ function readBitmapRgba(bitmap: ImageBitmap, targetW: number, targetH: number): 
   return data
 }
 
-async function executeUpscaleJob(job: { jobId: number; bitmap: ImageBitmap; maxTiles: number }) {
-  const { jobId, bitmap, maxTiles } = job
+async function executeUpscaleJob(job: {
+  jobId: number
+  bitmap: ImageBitmap
+  maxTiles: number
+  maxOutDim?: number
+}) {
+  const { jobId, bitmap, maxTiles, maxOutDim } = job
   activeJobId = jobId
 
   try {
@@ -479,6 +501,7 @@ async function executeUpscaleJob(job: { jobId: number; bitmap: ImageBitmap; maxT
       overlap: SR_TILE_OVERLAP,
       maxTiles,
       scale: SR_SCALE,
+      maxOutDim,
     })
 
     if (plan.tooLarge || plan.tiles.length === 0) {
@@ -492,20 +515,25 @@ async function executeUpscaleJob(job: { jobId: number; bitmap: ImageBitmap; maxT
       return
     }
 
-    postMsg({ type: 'status', jobId, status: 'processing' })
+    const totalTiles = plan.tiles.length
+    postMsg({ type: 'status', jobId, status: 'processing', completedTiles: 0, totalTiles })
 
-    const srcRgba = readBitmapRgba(bitmap, plan.procW, plan.procH)
+    let srcRgba: Uint8ClampedArray | null = readBitmapRgba(bitmap, plan.procW, plan.procH)
     // 源位图提取 RGBA 后立即释放，无需持有至整个瓦片推理结束
     bitmap.close()
 
     // 在整幅裁剪区级别统一判定黑白灰阶（防止彩色页中局部白底对白框与邻块产生色度接缝，且保护暖黄纸张）
     const cropIsGrayscale = isCropGrayscale(srcRgba, plan.procW, plan.procH)
-    const accRgb = new Float32Array(plan.outW * plan.outH * 3)
-    const accWeight = new Float32Array(plan.outW * plan.outH)
+    // 纯黑白漫画仅分配单通道亮度累加缓冲，14 MP 整页可直省 ~112 MB CPU 内存
+    let accRgb: Float32Array | null = new Float32Array(
+      plan.outW * plan.outH * (cropIsGrayscale ? 1 : 3),
+    )
+    let accWeight: Float32Array | null = new Float32Array(plan.outW * plan.outH)
     const nativeF16Ctor = getNativeFloat16ArrayCtor()
     const dims = [1, 3, SR_TILE_SIZE, SR_TILE_SIZE] as const
 
-    for (const tile of plan.tiles) {
+    for (let tileIdx = 0; tileIdx < totalTiles; tileIdx++) {
+      const tile = plan.tiles[tileIdx]!
       if (isJobCancelled(jobId)) {
         postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
         return
@@ -598,24 +626,46 @@ async function executeUpscaleJob(job: { jobId: number; bitmap: ImageBitmap; maxT
           postMsg({ type: 'error', jobId, reason: 'non-finite-output' })
           return
         }
+
+        // 每块瓦片完成后向主线程发回进度心跳，续期看门狗并防止桌面 72 块整页健康推理被 30s 静态超时误杀
+        postMsg({
+          type: 'status',
+          jobId,
+          status: 'processing',
+          completedTiles: tileIdx + 1,
+          totalTiles,
+        })
       } finally {
         inputTensor.dispose()
         captured.output?.dispose()
       }
     }
 
+    // 瓦片循环结束后立即解除源像素引用，降低拼接前瞬时内存峰值
+    srcRgba = null
+
     if (isJobCancelled(jobId)) {
       postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
       return
     }
 
-    const stitchedRgba = finalizeStitchedRgba(accRgb, accWeight, plan.outW, plan.outH)
+    let stitchedRgba: Uint8ClampedArray<ArrayBuffer> | null = finalizeStitchedRgba(
+      accRgb,
+      accWeight,
+      plan.outW,
+      plan.outH,
+    )
+    // 在分配 OffscreenCanvas 前立即释放 2× 浮点累加缓冲（彩页可提前释放 224 MB）
+    accRgb = null
+    accWeight = null
+
     const outCanvas = new OffscreenCanvas(plan.outW, plan.outH)
     const outCtx = outCanvas.getContext('2d')
     if (!outCtx) {
       throw new Error('offscreen-output-2d-unavailable')
     }
     outCtx.putImageData(new ImageData(stitchedRgba, plan.outW, plan.outH), 0, 0)
+    stitchedRgba = null
     const resultBitmap = outCanvas.transferToImageBitmap()
     outCanvas.width = 0
     outCanvas.height = 0
@@ -626,9 +676,7 @@ async function executeUpscaleJob(job: { jobId: number; bitmap: ImageBitmap; maxT
       return
     }
 
-    postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: plan.tiles.length }, [
-      resultBitmap,
-    ])
+    postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: totalTiles }, [resultBitmap])
   } catch (err) {
     postMsg({
       type: 'error',
@@ -699,12 +747,14 @@ workerSelf.onmessage = (event: MessageEvent<TileSrWorkerRequest>) => {
   if (msg.type === 'cancel') {
     cancelledJobId = Math.max(cancelledJobId, msg.jobId)
     if (queuedJob && queuedJob.jobId <= cancelledJobId) {
+      const dropped = queuedJob
+      queuedJob = null
       try {
-        queuedJob.bitmap.close()
+        dropped.bitmap.close()
       } catch {
         // ignore
       }
-      queuedJob = null
+      postMsg({ type: 'skipped', jobId: dropped.jobId, reason: 'cancelled' })
     }
     return
   }
@@ -714,12 +764,14 @@ workerSelf.onmessage = (event: MessageEvent<TileSrWorkerRequest>) => {
     cancelledJobId = Math.max(cancelledJobId, activeJobId)
     sessionEpoch += 1
     if (queuedJob) {
+      const dropped = queuedJob
+      queuedJob = null
       try {
-        queuedJob.bitmap.close()
+        dropped.bitmap.close()
       } catch {
         // ignore
       }
-      queuedJob = null
+      postMsg({ type: 'skipped', jobId: dropped.jobId, reason: 'cancelled' })
     }
     pendingRelease = true
     void drainJobQueue()
@@ -744,6 +796,7 @@ workerSelf.onmessage = (event: MessageEvent<TileSrWorkerRequest>) => {
       jobId: msg.jobId,
       bitmap: msg.bitmap,
       maxTiles: msg.maxTiles ?? SR_DEFAULT_MAX_TILES,
+      maxOutDim: msg.maxOutDim,
     }
     if (initEmittedDownloading) {
       postMsg({ type: 'status', jobId: msg.jobId, status: 'downloading' })

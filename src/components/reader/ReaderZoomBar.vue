@@ -16,10 +16,10 @@ import { computed } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import {
-  AI_CLARITY_OPTION,
-  CLARITY_OPTIONS,
+  getAvailableClarityOptions,
   isLowResPageWidth,
   LOW_RES_WIDTH_THRESHOLD,
+  resolveEffectiveClarityLevel,
   useZoomClarity,
   type AiUpscaleStatus,
   type ClarityLevel,
@@ -40,9 +40,7 @@ export interface ReaderZoomBarProps {
   visible?: boolean
   /** 当前作品的画页清晰度增强档位（统一四档：off / soft / sharp / ai） */
   clarityLevel: ClarityLevel
-  /** 当前放大画页是否为低清原图（显式传入时优先；未传时按 pageWidth <= 900 自动判定） */
-  isLowResPage?: boolean
-  /** 当前放大画页的自然像素宽度（来自 PageRecord.w，未知时为 null/undefined） */
+  /** 当前放大画页的自然像素宽度（来自 PageRecord.w，未知时为 null/undefined；`<= 900` 时展示低清提示） */
   pageWidth?: number | null
   /** 当前浏览器是否支持 WebGPU + shader-f16（显式传入时优先；缺省读取全局状态） */
   aiUpscaleSupported?: boolean
@@ -52,7 +50,6 @@ export interface ReaderZoomBarProps {
 
 const props = withDefaults(defineProps<ReaderZoomBarProps>(), {
   visible: true,
-  isLowResPage: undefined,
   pageWidth: null,
   aiUpscaleSupported: undefined,
   aiUpscaleStatus: undefined,
@@ -77,11 +74,11 @@ const effectiveAiUpscaleStatus = computed<AiUpscaleStatus>(
 )
 
 const clarityOptions = computed<ReadonlyArray<ClarityOption>>(() =>
-  effectiveAiUpscaleSupported.value ? [...CLARITY_OPTIONS, AI_CLARITY_OPTION] : CLARITY_OPTIONS,
+  getAvailableClarityOptions(effectiveAiUpscaleSupported.value),
 )
 
 const effectiveClarityLevel = computed<ClarityLevel>(() =>
-  props.clarityLevel === 'ai' && !effectiveAiUpscaleSupported.value ? 'soft' : props.clarityLevel,
+  resolveEffectiveClarityLevel(props.clarityLevel, effectiveAiUpscaleSupported.value),
 )
 
 const isAiModeSelected = computed<boolean>(
@@ -129,22 +126,14 @@ const validPageWidth = computed<number | null>(() => {
   return rounded > 0 ? rounded : null
 })
 
-const showLowResBadge = computed<boolean>(() => {
-  if (typeof props.isLowResPage === 'boolean') {
-    return props.isLowResPage
-  }
-  return isLowResPageWidth(validPageWidth.value)
-})
+const showLowResBadge = computed<boolean>(() => isLowResPageWidth(validPageWidth.value))
 
 const formattedWidth = computed<string>(() =>
   validPageWidth.value !== null ? `${validPageWidth.value}px` : '',
 )
 
 const lowResTitle = computed<string>(() => {
-  const prefix =
-    validPageWidth.value !== null
-      ? `当前画页原图宽 ${validPageWidth.value}px（≤ ${LOW_RES_WIDTH_THRESHOLD}px）`
-      : '当前画页为低清原图'
+  const prefix = `当前画页原图宽 ${validPageWidth.value ?? 0}px（≤ ${LOW_RES_WIDTH_THRESHOLD}px）`
   if (isAiModeSelected.value) {
     if (effectiveAiUpscaleStatus.value === 'fallback') {
       return `${prefix}，当前已静默回退至画页清晰度增强`
@@ -228,7 +217,7 @@ function selectClarity(level: ClarityLevel) {
         >{{ aiStatusAnnouncement }}</span
       >
 
-      <span v-if="showLowResBadge" class="zoom-low-res-badge" role="status" :title="lowResTitle">
+      <span v-if="showLowResBadge" class="zoom-low-res-badge" :title="lowResTitle">
         <AppIcon name="info" size="xs" />
         <span class="zoom-low-res-text">低清原图</span>
         <span v-if="formattedWidth" class="zoom-low-res-width">{{ formattedWidth }}</span>

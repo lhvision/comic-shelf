@@ -5,7 +5,7 @@
  * 核心契约：
  * 1. **轻量硬件探测缓存（`supportsWebGpuF16`）**：在主线程直接检测 `WebGPU + shader-f16 + Worker + OffscreenCanvas`，
  *    不支持的设备绝不拉起 Worker、绝不下载或解析 `onnxruntime-web` 与 `.onnx` 权重；
- * 2. **自适应整页/过扫描视口规划与原生高清短路**：经 `planSrSourceCrop` 规划普通单页整页一次推理（桌面 ≤ 36 块 /
+ * 2. **自适应整页/过扫描视口规划与原生高清短路**：经 `planSrSourceCrop` 规划普通单页整页一次推理（桌面 ≤ 72 块 /
  *    粗指针 ≤ 16 块）或长条漫 15% 过扫描视口裁剪（桌面 ≤ 12 块 / 粗指针 ≤ 6 块）；当可见视口源图分辨率已达画布物理像素
  *    95% 以上时直接短路跳过；其余走 `createImageBitmap` 零拷贝移交 Worker；
  * 3. **单飞抢占与 `AbortSignal` 取消**：新平移落定、退出放大或组件卸载时立即向 Worker 发送取消令牌，
@@ -14,8 +14,7 @@
  *    彻底释放 Worker 线程、~30 MB WASM 堆与 WebGPU 设备句柄；发生 `device-lost`、未捕获崩溃或 `destroy()` 时立即终止。
  */
 
-import { clamp, toFiniteNumber } from '@/utils/math'
-import type { NormalizedUvRect } from '@/utils/rcasShaders'
+import { normalizeUvRect, type NormalizedUvRect } from '@/utils/canvasBackingGuard'
 import {
   mapSubRectToCoverage,
   planSrSourceCrop,
@@ -72,8 +71,6 @@ export type TileUpscaleResult =
 export interface SharedTileUpscaler {
   /** 对指定画页执行自适应 2× Tile 超分（自动抢占前序未完成任务） */
   upscale: (request: TileUpscaleRequest) => Promise<TileUpscaleResult>
-  /** 中止当前在途推理任务 */
-  cancelActive: () => void
   /** 通知 Worker 释放 ORT 会话显存，并启动 30s 空闲 Worker 自动终止倒计时 */
   releaseSession: () => void
   /** 立即终止 Worker 并回收所有状态与定时器 */
@@ -158,24 +155,12 @@ function defaultCreateWorker(): Worker {
   })
 }
 
-function normalizeUvRect(uvRect?: NormalizedUvRect | null): NormalizedUvRect {
-  const sx = clamp(toFiniteNumber(uvRect?.sx, 0), 0, 1)
-  const sy = clamp(toFiniteNumber(uvRect?.sy, 0), 0, 1)
-  const rawSw = clamp(toFiniteNumber(uvRect?.sw, 1), 0, 1 - sx)
-  const rawSh = clamp(toFiniteNumber(uvRect?.sh, 1), 0, 1 - sy)
-  return {
-    sx,
-    sy,
-    sw: rawSw > 0 ? rawSw : 1 - sx,
-    sh: rawSh > 0 ? rawSh : 1 - sy,
-  }
-}
-
 interface PendingJob {
   jobId: number
   localUvRect: NormalizedUvRect
   coverageNorm: NormalizedUvRect
   mode: SrSourceCropMode
+  lastStatus: 'downloading' | 'processing' | null
   resolve: (result: TileUpscaleResult) => void
   onStatus?: (status: 'downloading' | 'processing') => void
   cleanupAbort: () => void
@@ -283,7 +268,10 @@ export function createTileUpscaler(
       if (msg.type === 'status') {
         if (activeJob && activeJob.jobId === msg.jobId) {
           activeJob.resetWatchdog()
-          activeJob.onStatus?.(msg.status)
+          if (activeJob.lastStatus !== msg.status) {
+            activeJob.lastStatus = msg.status
+            activeJob.onStatus?.(msg.status)
+          }
         }
         return
       }
@@ -485,6 +473,7 @@ export function createTileUpscaler(
         localUvRect,
         coverageNorm: cropPlan.coverageNorm,
         mode: cropPlan.mode,
+        lastStatus: null,
         resolve,
         onStatus,
         cleanupAbort: () => {
@@ -501,6 +490,7 @@ export function createTileUpscaler(
           jobId,
           bitmap: cropBitmap,
           maxTiles: cropPlan.maxTiles,
+          maxOutDim: cropPlan.maxOutDim,
         }
         targetWorker.postMessage(msg, [cropBitmap])
       } catch (err) {
@@ -533,7 +523,6 @@ export function createTileUpscaler(
 
   return {
     upscale,
-    cancelActive,
     releaseSession,
     destroy,
   }

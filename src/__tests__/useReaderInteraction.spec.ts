@@ -7,7 +7,7 @@ import { useReaderInteraction } from '@/composables/useReaderInteraction'
 import { DEFAULT_SETTINGS, type ReaderSettings } from '@/composables/useReaderSettings'
 import { CLARITY_STORAGE_KEY, useZoomClarity } from '@/composables/useZoomClarity'
 import { destroySharedTileUpscaler, getSharedTileUpscaler } from '@/composables/useTileUpscaler'
-import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasShaders'
+import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasRuntime'
 import type { Chapter, ComicDetail } from '@/types'
 
 function mockNoop() {
