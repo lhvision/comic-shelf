@@ -36,14 +36,20 @@ export const SR_DEFAULT_MAX_TILES = 12
 /** 移动端粗指针设备视口裁剪推荐瓦片上限（压低移动端总耗时与发热） */
 export const SR_MOBILE_MAX_TILES = 6
 
-/** 整页 2× 超分允许的单边最大输出像素（硬对齐 WebGPU/Canvas 4096 边长红线） */
+/** 移动端/保守路径整页与视口 2× 超分允许的单边最大输出像素（硬对齐 WebGPU/Canvas 4096 边长红线） */
 export const FULL_PAGE_SR_MAX_OUT_DIM = 4096
 
-/** 整页 2× 超分允许的最大输出总像素面积（10 MP，严控单张驻留纹理显存 <= 40 MB） */
+/** 移动端/保守路径整页 2× 超分允许的最大输出总像素面积（10 MP，严控单张驻留纹理显存 <= 40 MB） */
 export const FULL_PAGE_SR_MAX_OUT_AREA = 10_000_000
 
-/** 桌面端整页一次性 2× 超分允许的最大瓦片数 */
-export const FULL_PAGE_SR_DESKTOP_MAX_TILES = 36
+/** 桌面端整页 2× 超分允许的单边最大输出像素（受硬件 `maxTextureDimension2D` 共同钳制） */
+export const FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM = 4608
+
+/** 桌面端整页 2× 超分允许的最大输出总像素面积（14 MP，约 56 MB 纹理，稳居 `< 100 MB` VRAM 红线内） */
+export const FULL_PAGE_SR_DESKTOP_MAX_OUT_AREA = 14_000_000
+
+/** 桌面端整页一次性 2× 超分允许的最大瓦片数（覆盖 1280×1814=48 块、1351×1920=54 块、1500×2133=70 块等常见桌面单页） */
+export const FULL_PAGE_SR_DESKTOP_MAX_TILES = 72
 
 /** 移动端粗指针设备整页一次性 2× 超分允许的最大瓦片数 */
 export const FULL_PAGE_SR_COARSE_MAX_TILES = 16
@@ -233,11 +239,12 @@ const OVERSCAN_CANDIDATE_MARGINS = [VIEWPORT_SR_OVERSCAN_RATIO, 0.1, 0.05, 0] as
 
 /**
  * 自适应规划端侧 2× 超分源图区域：
- * 1. 对普通漫画单页：只要整页 2× 输出满足单边 `<= min(maxTexDim, 4096)`、总像素 `<= 10 MP`
- *    且瓦片总数 `<= (isCoarsePointer ? 16 : 36)`，直接一次性规划整页（`mode: 'full-page'`），
- *    后续放大态任意平移均直接从常驻 2× GPU 纹理做 0ms UV 重投影、零重复推理；
+ * 1. 对普通漫画单页：
+ *    - 桌面端满足单边 `<= min(hwLimit, 4608)`、总像素 `<= 14 MP` 且瓦片总数 `<= 72`；
+ *    - 移动端粗指针严格守住单边 `<= min(hwLimit, 4096)`、总像素 `<= 10 MP` 且瓦片总数 `<= 16`；
+ *    满足即一次性规划整页（`mode: 'full-page'`），后续放大态任意平移均直接从常驻 2× GPU 纹理做 0ms UV 重投影、零重复推理；
  * 2. 对长条漫或超大扫图：以当前 `activeSrcRect` 为中心尝试四边各约 15% 过扫描扩展并严格收敛在
- *    `viewportMaxTiles` 瓦片预算与纹理边长红线内（`mode: 'viewport-crop'`），小幅平移同样 0ms 复用。
+ *    `viewportMaxTiles` 瓦片预算与保守单边红线 `min(hwLimit, 4096)` 内（`mode: 'viewport-crop'`），小幅平移同样 0ms 复用。
  */
 export function planSrSourceCrop(
   imgW: number,
@@ -248,16 +255,27 @@ export function planSrSourceCrop(
   const safeW = Math.max(1, Math.floor(toFiniteNumber(imgW, 1)))
   const safeH = Math.max(1, Math.floor(toFiniteNumber(imgH, 1)))
   const hwMaxTex = toFiniteNumber(opts.maxTextureDimension2D, FULL_PAGE_SR_MAX_OUT_DIM)
-  const maxOutEdge = Math.max(
+  const hwLimit = hwMaxTex > 0 ? hwMaxTex : FULL_PAGE_SR_MAX_OUT_DIM
+  const isCoarsePointer = Boolean(opts.isCoarsePointer)
+  const maxFullOutEdge = Math.max(
     SR_OUTPUT_TILE_SIZE,
     Math.floor(
-      Math.min(hwMaxTex > 0 ? hwMaxTex : FULL_PAGE_SR_MAX_OUT_DIM, FULL_PAGE_SR_MAX_OUT_DIM),
+      Math.min(
+        hwLimit,
+        isCoarsePointer ? FULL_PAGE_SR_MAX_OUT_DIM : FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM,
+      ),
     ),
   )
-  const isCoarsePointer = Boolean(opts.isCoarsePointer)
+  const maxFullOutArea = isCoarsePointer
+    ? FULL_PAGE_SR_MAX_OUT_AREA
+    : FULL_PAGE_SR_DESKTOP_MAX_OUT_AREA
   const fullPageMaxTiles = isCoarsePointer
     ? FULL_PAGE_SR_COARSE_MAX_TILES
     : FULL_PAGE_SR_DESKTOP_MAX_TILES
+  const maxViewportOutEdge = Math.max(
+    SR_OUTPUT_TILE_SIZE,
+    Math.floor(Math.min(hwLimit, FULL_PAGE_SR_MAX_OUT_DIM)),
+  )
   const defaultViewportBudget = isCoarsePointer ? SR_MOBILE_MAX_TILES : SR_DEFAULT_MAX_TILES
   const viewportMaxTiles = Math.max(
     1,
@@ -271,9 +289,9 @@ export function planSrSourceCrop(
     countAxisTiles(safeH, SR_TILE_SIZE, SR_TILE_OVERLAP)
 
   if (
-    fullOutW <= maxOutEdge &&
-    fullOutH <= maxOutEdge &&
-    fullOutW * fullOutH <= FULL_PAGE_SR_MAX_OUT_AREA &&
+    fullOutW <= maxFullOutEdge &&
+    fullOutH <= maxFullOutEdge &&
+    fullOutW * fullOutH <= maxFullOutArea &&
     fullTileCount <= fullPageMaxTiles
   ) {
     return {
@@ -324,8 +342,8 @@ export function planSrSourceCrop(
       countAxisTiles(cropH, SR_TILE_SIZE, SR_TILE_OVERLAP)
     if (
       tileCount <= viewportMaxTiles &&
-      cropW * SR_SCALE <= maxOutEdge &&
-      cropH * SR_SCALE <= maxOutEdge
+      cropW * SR_SCALE <= maxViewportOutEdge &&
+      cropH * SR_SCALE <= maxViewportOutEdge
     ) {
       break
     }

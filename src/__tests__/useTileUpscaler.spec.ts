@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   FULL_PAGE_SR_COARSE_MAX_TILES,
+  FULL_PAGE_SR_DESKTOP_MAX_OUT_AREA,
+  FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM,
   FULL_PAGE_SR_DESKTOP_MAX_TILES,
   FULL_PAGE_SR_MAX_OUT_AREA,
   FULL_PAGE_SR_MAX_OUT_DIM,
@@ -284,7 +286,9 @@ describe('tileSrMath pure geometry & tensor pipeline', () => {
   it('plans full-page SR for normal comic pages and overscanned viewport-crop for tall webtoons or oversized scans', () => {
     expect(FULL_PAGE_SR_MAX_OUT_DIM).toBe(4096)
     expect(FULL_PAGE_SR_MAX_OUT_AREA).toBe(10_000_000)
-    expect(FULL_PAGE_SR_DESKTOP_MAX_TILES).toBe(36)
+    expect(FULL_PAGE_SR_DESKTOP_MAX_OUT_DIM).toBe(4608)
+    expect(FULL_PAGE_SR_DESKTOP_MAX_OUT_AREA).toBe(14_000_000)
+    expect(FULL_PAGE_SR_DESKTOP_MAX_TILES).toBe(72)
     expect(FULL_PAGE_SR_COARSE_MAX_TILES).toBe(16)
 
     // Normal low-res comic page (708x1000, 3x5=15 tiles): eligible for full-page on BOTH desktop and coarse mobile
@@ -336,7 +340,88 @@ describe('tileSrMath pure geometry & tensor pipeline', () => {
       true,
     )
 
-    // Tall webtoon (800x12000): exceeds 4096 height and 10 MP -> overscanned viewport-crop (~15% margin on each side)
+    // Real-library desktop pages: 1280x1814 (48 tiles), 1351x1920 (54 tiles), 1500x2133 (70 tiles @ 8192 GPU)
+    const desktopCases = [
+      { w: 1280, h: 1814, expectedTiles: 48 },
+      { w: 1351, h: 1920, expectedTiles: 54 },
+      { w: 1500, h: 2133, expectedTiles: 70 },
+    ] as const
+    for (const { w, h, expectedTiles } of desktopCases) {
+      const plan = planSrSourceCrop(
+        w,
+        h,
+        { sx: 0.15, sy: 0.2, sw: 0.4, sh: 0.35 },
+        { maxTextureDimension2D: 8192, isCoarsePointer: false },
+      )
+      expect(plan).toEqual({
+        mode: 'full-page',
+        cropX: 0,
+        cropY: 0,
+        cropW: w,
+        cropH: h,
+        coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        maxTiles: FULL_PAGE_SR_DESKTOP_MAX_TILES,
+      })
+      const grid = planTileGrid(plan.cropW, plan.cropH, { maxTiles: plan.maxTiles })
+      expect(grid.tooLarge).toBe(false)
+      expect(grid.procW).toBe(w)
+      expect(grid.procH).toBe(h)
+      expect(grid.tiles).toHaveLength(expectedTiles)
+
+      // Coarse mobile pointer keeps conservative 4096 / 10 MP / 16-tile protection
+      const mobileFallback = planSrSourceCrop(
+        w,
+        h,
+        { sx: 0.15, sy: 0.2, sw: 0.4, sh: 0.35 },
+        { maxTextureDimension2D: 8192, isCoarsePointer: true },
+      )
+      expect(mobileFallback.mode).toBe('viewport-crop')
+      expect(mobileFallback.maxTiles).toBe(SR_MOBILE_MAX_TILES)
+    }
+
+    // 1500x2133 (2x height = 4266 > 4096) safely falls back to viewport-crop on 4096-capped GPUs
+    const desktop4096Fallback = planSrSourceCrop(
+      1500,
+      2133,
+      { sx: 0.15, sy: 0.2, sw: 0.4, sh: 0.35 },
+      { maxTextureDimension2D: 4096, isCoarsePointer: false },
+    )
+    expect(desktop4096Fallback.mode).toBe('viewport-crop')
+    expect(desktop4096Fallback.maxTiles).toBe(SR_DEFAULT_MAX_TILES)
+    expect(desktop4096Fallback.cropW * 2).toBeLessThanOrEqual(FULL_PAGE_SR_MAX_OUT_DIM)
+    expect(desktop4096Fallback.cropH * 2).toBeLessThanOrEqual(FULL_PAGE_SR_MAX_OUT_DIM)
+
+    // Coarse mobile also enforces 4096 edge limit even when tile count (9 <= 16) and area (< 10 MP) pass
+    const mobileEdgeCapped = planSrSourceCrop(
+      2060,
+      200,
+      { sx: 0.1, sy: 0, sw: 0.3, sh: 1 },
+      { maxTextureDimension2D: 8192, isCoarsePointer: true },
+    )
+    expect(mobileEdgeCapped.mode).toBe('viewport-crop')
+    expect(mobileEdgeCapped.maxTiles).toBe(SR_MOBILE_MAX_TILES)
+
+    // Desktop area cap (14 MP) still protects oversized scans (2000x1800 -> 14.4 MP, 72 tiles, <= 4608 edge)
+    const desktopAreaCapped = planSrSourceCrop(
+      2000,
+      1800,
+      { sx: 0.1, sy: 0.1, sw: 0.3, sh: 0.3 },
+      { maxTextureDimension2D: 8192, isCoarsePointer: false },
+    )
+    expect(desktopAreaCapped.mode).toBe('viewport-crop')
+    expect(desktopAreaCapped.maxTiles).toBe(SR_DEFAULT_MAX_TILES)
+
+    // Tall webtoons (800x8000 and 800x12000): exceed desktop dim/area -> overscanned viewport-crop (~15% margin)
+    const tallStripRect = { sx: 0.15, sy: 0.35, sw: 0.5, sh: 0.06 } // 400x480px visible
+    const tallStrip = planSrSourceCrop(800, 8000, tallStripRect, {
+      maxTextureDimension2D: 8192,
+      isCoarsePointer: false,
+    })
+    expect(tallStrip.mode).toBe('viewport-crop')
+    expect(tallStrip.maxTiles).toBe(SR_DEFAULT_MAX_TILES)
+    expect(isSrcRectCovered(tallStripRect, tallStrip.coverageNorm)).toBe(true)
+    expect(tallStrip.cropH * 2).toBeLessThanOrEqual(FULL_PAGE_SR_MAX_OUT_DIM)
+
     const activeRect = { sx: 0.2, sy: 0.3, sw: 0.5, sh: 0.04 } // 400x480px visible
     const webtoon = planSrSourceCrop(800, 12000, activeRect, {
       maxTextureDimension2D: 8192,
@@ -702,7 +787,7 @@ describe('useTileUpscaler lifecycle & preemption', () => {
     }
   })
 
-  it('dispatches full-page crop with 36-tile budget on low-res pages and overscanned viewport-crop on tall webtoons', async () => {
+  it('dispatches full-page crop with desktop 72-tile budget on low-res pages and overscanned viewport-crop on tall webtoons', async () => {
     installWebGpuEnv(true)
     const workers: FakeWorker[] = []
     const upscaler = createTileUpscaler(() => {

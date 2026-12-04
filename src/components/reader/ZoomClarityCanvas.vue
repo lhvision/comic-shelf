@@ -46,7 +46,6 @@ import {
   clampCanvasBackingSize,
   getSharedRcasRuntime,
   type ClarityBackend,
-  type NormalizedUvRect,
   type RcasClarityLevel,
 } from '@/utils/rcasShaders'
 import {
@@ -109,12 +108,25 @@ const upscaler = getSharedTileUpscaler()
 const { aiUpscaleSupported, aiUpscaleStatus, setAiUpscaleStatus } = useZoomClarity()
 
 interface PendingSrPresentation {
-  gen: number
+  srGen: number
   bitmap: ImageBitmap
   cacheKey: string
   imageIdentity: string
   coverageNorm: ZoomSrcRect
-  localUvRect: NormalizedUvRect
+}
+
+interface InFlightSrJob {
+  srGen: number
+  imageIdentity: string
+  mode: SrSourceCropMode
+  coverageNorm: ZoomSrcRect
+  controller: AbortController
+}
+
+interface PresentingSrJob {
+  srGen: number
+  imageIdentity: string
+  coverageNorm: ZoomSrcRect
 }
 
 interface CachedSrRecord {
@@ -124,9 +136,11 @@ interface CachedSrRecord {
 }
 
 let renderGeneration = 0
+let srJobGeneration = 0
 let isRendering = false
 let pendingRender = false
-let srAbortController: AbortController | null = null
+let inFlightSr: InFlightSrJob | null = null
+let presentingSr: PresentingSrJob | null = null
 let pendingSrPresentation: PendingSrPresentation | null = null
 let cachedSr: CachedSrRecord | null = null
 let lastRenderedTarget: { width: number; height: number } | null = null
@@ -207,6 +221,65 @@ function matchCachedSr(img: HTMLImageElement | null, rect: ZoomSrcRect): CachedS
   return cachedSr
 }
 
+function sameSrcRect(a: ZoomSrcRect, b: ZoomSrcRect): boolean {
+  return a.sx === b.sx && a.sy === b.sy && a.sw === b.sw && a.sh === b.sh
+}
+
+function isSrCoverageActive(
+  img: HTMLImageElement | null,
+  rect: ZoomSrcRect,
+  srGen: number,
+  imageIdentity: string,
+  coverageNorm: ZoomSrcRect,
+): boolean {
+  if (!isAiMode.value || !img) return false
+  if (srGen !== srJobGeneration) return false
+  if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return false
+  if (imageIdentity !== getImageIdentity(img)) return false
+  return isSrcRectCovered(rect, coverageNorm)
+}
+
+function isInFlightSrCovering(img: HTMLImageElement | null, rect: ZoomSrcRect): boolean {
+  if (
+    inFlightSr &&
+    !inFlightSr.controller.signal.aborted &&
+    isSrCoverageActive(
+      img,
+      rect,
+      inFlightSr.srGen,
+      inFlightSr.imageIdentity,
+      inFlightSr.coverageNorm,
+    )
+  ) {
+    return true
+  }
+  if (
+    pendingSrPresentation &&
+    isSrCoverageActive(
+      img,
+      rect,
+      pendingSrPresentation.srGen,
+      pendingSrPresentation.imageIdentity,
+      pendingSrPresentation.coverageNorm,
+    )
+  ) {
+    return true
+  }
+  if (
+    presentingSr &&
+    isSrCoverageActive(
+      img,
+      rect,
+      presentingSr.srGen,
+      presentingSr.imageIdentity,
+      presentingSr.coverageNorm,
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
 function updateStage(next: ClarityRenderStage) {
   if (activeStage.value !== next) {
     activeStage.value = next
@@ -232,10 +305,13 @@ function resetInFlightAiStatus() {
 }
 
 function abortPendingSr() {
-  if (srAbortController) {
-    srAbortController.abort()
-    srAbortController = null
+  srJobGeneration += 1
+  if (inFlightSr) {
+    const job = inFlightSr
+    inFlightSr = null
+    job.controller.abort()
   }
+  presentingSr = null
   clearPendingSrPresentation()
   resetInFlightAiStatus()
 }
@@ -356,22 +432,35 @@ async function runRenderLoop(): Promise<void> {
   isRendering = true
   try {
     do {
-      if (pendingRender) {
-        pendingRender = false
-        clearPendingSrPresentation()
-        await renderCurrentFrame(0, 0)
-      } else if (pendingSrPresentation) {
+      if (pendingSrPresentation) {
         const item = pendingSrPresentation
         pendingSrPresentation = null
+        const hadPendingRender = pendingRender
+        pendingRender = false
+        presentingSr = {
+          srGen: item.srGen,
+          imageIdentity: item.imageIdentity,
+          coverageNorm: item.coverageNorm,
+        }
+        let presented = false
         try {
-          await presentSrBitmap(item, 0, 0)
+          presented = await presentSrBitmap(item, 0, 0)
         } finally {
+          if (presentingSr?.srGen === item.srGen) {
+            presentingSr = null
+          }
           try {
             item.bitmap.close()
           } catch {
             // ignore
           }
         }
+        if (!presented && hadPendingRender && shouldRender.value && !isDisposed.value) {
+          pendingRender = true
+        }
+      } else if (pendingRender) {
+        pendingRender = false
+        await renderCurrentFrame(0, 0)
       }
     } while (
       (pendingRender || pendingSrPresentation !== null) &&
@@ -391,36 +480,61 @@ async function runRenderLoop(): Promise<void> {
  * 任意不支持、OOM 或推理异常均静默维持 Stage 1 `'soft'` RCAS，绝不弹窗或阻塞主线程。
  */
 async function scheduleStage2TileSr(
-  gen: number,
   img: HTMLImageElement,
   uvRect: ZoomSrcRect,
   targetWidth: number,
   targetHeight: number,
 ): Promise<void> {
-  if (!isAiMode.value || !shouldRender.value || gen !== renderGeneration) {
+  if (!isAiMode.value || !shouldRender.value) {
+    return
+  }
+  if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return
+  }
+  if (isInFlightSrCovering(img, uvRect)) {
     return
   }
 
-  let controller: AbortController | null = null
+  // 入口即同步完成 planSrSourceCrop 并注册 inFlightSr（位于 await supportsWebGpuF16() 之前），
+  // 避免微任务空窗期内平移重复拉起或误杀在途覆盖式 SR。
+  abortPendingSr()
+  const srGen = srJobGeneration
+  const maxTextureDimension2D = runtime.getMaxTextureDimension2D()
+  const cropPlan = planSrSourceCrop(img.naturalWidth, img.naturalHeight, uvRect, {
+    maxTextureDimension2D,
+    isCoarsePointer: isCoarsePointerDevice(),
+  })
+  const imageIdentity = getImageIdentity(img)
+  const controller = new AbortController()
+  const job: InFlightSrJob = {
+    srGen,
+    imageIdentity,
+    mode: cropPlan.mode,
+    coverageNorm: cropPlan.coverageNorm,
+    controller,
+  }
+  inFlightSr = job
+
   try {
     const supported = await supportsWebGpuF16()
-    if (gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+    if (
+      controller.signal.aborted ||
+      srGen !== srJobGeneration ||
+      !shouldRender.value ||
+      !isAiMode.value
+    ) {
+      if (inFlightSr === job) {
+        inFlightSr = null
+      }
       return
     }
     if (!supported) {
+      if (inFlightSr === job) {
+        inFlightSr = null
+      }
       setAiUpscaleStatus('fallback')
       return
     }
-
-    const maxTextureDimension2D = runtime.getMaxTextureDimension2D()
-    const cropPlan = planSrSourceCrop(img.naturalWidth, img.naturalHeight, uvRect, {
-      maxTextureDimension2D,
-      isCoarsePointer: isCoarsePointerDevice(),
-    })
-    const imageIdentity = getImageIdentity(img)
-
-    controller = new AbortController()
-    srAbortController = controller
 
     const result = await upscaler.upscale({
       image: img,
@@ -431,17 +545,22 @@ async function scheduleStage2TileSr(
       cropPlan,
       signal: controller.signal,
       onStatus: (status) => {
-        if (gen === renderGeneration && shouldRender.value && isAiMode.value) {
+        if (
+          !controller.signal.aborted &&
+          srGen === srJobGeneration &&
+          shouldRender.value &&
+          isAiMode.value
+        ) {
           setAiUpscaleStatus(status)
         }
       },
     })
 
-    if (srAbortController === controller) {
-      srAbortController = null
+    if (inFlightSr === job) {
+      inFlightSr = null
     }
 
-    if (controller.signal.aborted || gen !== renderGeneration || !shouldRender.value) {
+    if (controller.signal.aborted || srGen !== srJobGeneration || !shouldRender.value) {
       if (result.ok) {
         try {
           result.bitmap.close()
@@ -483,21 +602,25 @@ async function scheduleStage2TileSr(
 
     clearPendingSrPresentation()
     pendingSrPresentation = {
-      gen,
+      srGen,
       bitmap: result.bitmap,
       cacheKey,
       imageIdentity,
       coverageNorm,
-      localUvRect: result.localUvRect,
     }
     if (!isRendering) {
       void runRenderLoop()
     }
   } catch {
-    if (controller && srAbortController === controller) {
-      srAbortController = null
+    if (inFlightSr === job) {
+      inFlightSr = null
     }
-    if (gen === renderGeneration && shouldRender.value && isAiMode.value) {
+    if (
+      !controller.signal.aborted &&
+      srGen === srJobGeneration &&
+      shouldRender.value &&
+      isAiMode.value
+    ) {
       setAiUpscaleStatus('fallback')
     }
   }
@@ -507,45 +630,86 @@ async function presentSrBitmap(
   item: PendingSrPresentation,
   swapAttempt = 0,
   blankRetryAttempt = 0,
-): Promise<void> {
-  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
-    return
+): Promise<boolean> {
+  if (item.srGen !== srJobGeneration || !shouldRender.value || !isAiMode.value) {
+    return false
   }
 
   await nextTick()
-  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
-    return
+  if (item.srGen !== srJobGeneration || !shouldRender.value || !isAiMode.value) {
+    return false
   }
 
   const canvas = canvasEl.value
   const img = resolveSourceImage()
   if (!canvas || !img) {
     setAiUpscaleStatus('fallback')
-    return
+    return false
   }
 
+  if (
+    !img.complete ||
+    img.naturalWidth <= 0 ||
+    img.naturalHeight <= 0 ||
+    getImageIdentity(img) !== item.imageIdentity
+  ) {
+    resetInFlightAiStatus()
+    requestRender()
+    return false
+  }
+
+  const currentRect = activeSrcRect.value
+  if (!isSrcRectCovered(currentRect, item.coverageNorm)) {
+    // 用户恰好拖出局部 viewport-crop 覆盖区：安全丢弃过时位图并补算新视口
+    resetInFlightAiStatus()
+    requestRender()
+    return false
+  }
+
+  const localUvRect = mapSubRectToCoverage(currentRect, item.coverageNorm)
   const { width: targetWidth, height: targetHeight } = measureClampedTarget(img)
   const result = await runtime.renderBitmap({
     canvas,
     bitmap: item.bitmap,
     cacheKey: item.cacheKey,
-    uvRect: item.localUvRect,
+    uvRect: localUvRect,
     targetWidth,
     targetHeight,
     onBackingShrunk: handleBackingShrunk,
   })
 
-  if (item.gen !== renderGeneration || !shouldRender.value || !isAiMode.value) {
+  if (item.srGen !== srJobGeneration || !shouldRender.value || !isAiMode.value) {
     if (!shouldRender.value) {
       runtime.releaseCanvas(canvas)
       teardownResources()
-    } else if (!isAiMode.value) {
+    } else {
       clearCachedSr(true)
     }
-    return
+    return false
+  }
+
+  const latestImg = resolveSourceImage()
+  if (
+    !latestImg ||
+    !latestImg.complete ||
+    latestImg.naturalWidth <= 0 ||
+    latestImg.naturalHeight <= 0 ||
+    getImageIdentity(latestImg) !== item.imageIdentity
+  ) {
+    clearCachedSr(true)
+    resetInFlightAiStatus()
+    requestRender()
+    return false
   }
 
   if (result.ok) {
+    if (!isSrcRectCovered(activeSrcRect.value, item.coverageNorm)) {
+      clearCachedSr(true)
+      resetInFlightAiStatus()
+      requestRender()
+      return false
+    }
+
     cachedSr = {
       key: item.cacheKey,
       imageIdentity: item.imageIdentity,
@@ -556,25 +720,29 @@ async function presentSrBitmap(
       activeBackend.value = result.backend
       emit('backendChange', result.backend)
     }
+    if (!sameSrcRect(activeSrcRect.value, currentRect)) {
+      // renderBitmap 异步期间用户又发生覆盖区内平移：保留已缓存 2× 纹理并走下一轮 0ms UV 重投影
+      requestRender()
+      return true
+    }
     updateStage('sr')
     frameCommitted.value = true
     setAiUpscaleStatus('ready')
-    return
+    return true
   }
 
   if (result.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
     runtime.releaseCanvas(canvas)
     canvasKey.value += 1
     await nextTick()
-    if (item.gen === renderGeneration && shouldRender.value && isAiMode.value) {
-      await presentSrBitmap(item, swapAttempt + 1, blankRetryAttempt)
+    if (item.srGen === srJobGeneration && shouldRender.value && isAiMode.value) {
+      return presentSrBitmap(item, swapAttempt + 1, blankRetryAttempt)
     }
-    return
+    return false
   }
 
   if (result.reason === 'silent-blank-detected' && blankRetryAttempt < 1) {
-    await presentSrBitmap(item, swapAttempt, blankRetryAttempt + 1)
-    return
+    return presentSrBitmap(item, swapAttempt, blankRetryAttempt + 1)
   }
 
   // Stage 2 呈现失败时静默维持 Stage 1 'soft' RCAS
@@ -586,6 +754,7 @@ async function presentSrBitmap(
     updateStage('none')
     emit('fallback', result.reason ?? 'sr-present-failed')
   }
+  return false
 }
 
 async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promise<void> {
@@ -686,8 +855,10 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
     }
   }
 
-  // 冷路径 / 常规清晰度路径：先中止残留 SR 并以 Stage 1 RCAS 即时落盘
-  abortPendingSr()
+  // 冷路径 / 常规清晰度路径：仅在无在途覆盖式 SR 时中止残留任务，随后以 Stage 1 RCAS 即时落盘
+  if (!isInFlightSrCovering(img, activeSrcRect.value)) {
+    abortPendingSr()
+  }
   cachedSr = null
 
   const result = await runtime.render({
@@ -717,8 +888,8 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
     }
     updateStage('rcas')
     frameCommitted.value = true
-    if (isAiMode.value) {
-      void scheduleStage2TileSr(gen, img, activeSrcRect.value, targetWidth, targetHeight)
+    if (isAiMode.value && !isInFlightSrCovering(img, activeSrcRect.value)) {
+      void scheduleStage2TileSr(img, activeSrcRect.value, targetWidth, targetHeight)
     }
     return
   }
@@ -746,6 +917,7 @@ async function renderCurrentFrame(swapAttempt = 0, blankRetryAttempt = 0): Promi
 
   activeBackend.value = 'none'
   if (isAiMode.value) {
+    abortPendingSr()
     setAiUpscaleStatus('fallback')
   }
   emit('fallback', result.reason ?? 'render-failed')
@@ -839,17 +1011,14 @@ watch(
   { flush: 'sync' },
 )
 
-// 裁剪矩形变化时：若命中常驻 2× 纹理则保留已提交 SR 帧无缝 0ms 重投影；否则立即中止旧 SR 并隐去旧帧防错位闪烁
+// 裁剪矩形变化时：
+// 1. 命中常驻 2× 纹理 -> 保留已提交 SR 帧无缝 0ms 重投影；
+// 2. 未命中缓存但命中在途覆盖式 SR -> 绝不中止在途任务，仅隐去旧帧交由 Stage 1 RCAS 即时跟手重绘；
+// 3. 未被覆盖 -> 立即中止旧 SR 并隐去旧帧防错位闪烁。
 watch(
   activeSrcRect,
   (next, prev) => {
-    if (
-      prev &&
-      next.sx === prev.sx &&
-      next.sy === prev.sy &&
-      next.sw === prev.sw &&
-      next.sh === prev.sh
-    ) {
+    if (prev && sameSrcRect(next, prev)) {
       return
     }
     const img = resolveSourceImage()
@@ -861,7 +1030,9 @@ watch(
       }
       return
     }
-    abortPendingSr()
+    if (!isInFlightSrCovering(img, next)) {
+      abortPendingSr()
+    }
     cachedSr = null
     frameCommitted.value = false
     updateStage('none')

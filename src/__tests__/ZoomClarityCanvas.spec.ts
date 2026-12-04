@@ -2082,16 +2082,18 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     } as unknown as typeof HTMLCanvasElement.prototype.getContext)
 
     const upscaler = getSharedTileUpscaler()
+    let firstSignal: AbortSignal | undefined
     const upscaleSpy = vi
       .spyOn(upscaler, 'upscale')
-      // Call 1: enters processing and stays pending until preempted
+      // Call 1: enters processing and stays pending until preempted by panning outside viewport-crop coverage
       .mockImplementationOnce(
         (req) =>
           new Promise(() => {
+            firstSignal = req.signal
             req.onStatus?.('processing')
           }),
       )
-      // Call 2: after pan, enters processing then returns generic skipped reason
+      // Call 2: after panning outside coverage, enters processing then returns generic skipped reason
       .mockImplementationOnce(async (req) => {
         req.onStatus?.('processing')
         return { ok: false, skipped: true, reason: 'image-not-ready' }
@@ -2102,37 +2104,44 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
         throw new Error('unexpected-upscaler-crash')
       })
 
-    const img = createReadyImage(800, 1200)
+    // Tall webtoon (800x12000) uses viewport-crop so panning far outside overscan preempts in-flight SR
+    const img = createReadyImage(800, 12000)
     const wrapper = mount(ZoomClarityCanvas, {
       props: {
         clarityLevel: 'ai',
         active: true,
         pageIndex: 1,
-        settledViewport: makeViewport({ viewportWidth: 800, viewportHeight: 1000 }),
+        settledViewport: makeViewport({
+          srcRect: { sx: 0, sy: 0.02, sw: 0.5, sh: 0.05 },
+          viewportWidth: 800,
+          viewportHeight: 1000,
+        }),
         sourceImage: img,
       },
     })
 
     await flushAsync()
     expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+    expect(firstSignal?.aborted).toBe(false)
 
-    // Pan triggers call 2 -> generic skipped MUST clear processing to idle (never stuck)
+    // Pan outside viewport-crop coverage preempts call 1 and triggers call 2 -> generic skipped MUST clear processing to idle
     await wrapper.setProps({
       settledViewport: makeViewport({
-        panX: 24,
-        srcRect: { sx: 0.12, sy: 0.1, sw: 0.4, sh: 0.4 },
+        panY: -400,
+        srcRect: { sx: 0, sy: 0.45, sw: 0.5, sh: 0.05 },
         viewportWidth: 800,
         viewportHeight: 1000,
       }),
     } as Record<string, unknown>)
     await flushAsync()
+    expect(firstSignal?.aborted).toBe(true)
     expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
 
     // Pan again triggers call 3 -> unexpected rejection MUST transition to fallback (never stuck)
     await wrapper.setProps({
       settledViewport: makeViewport({
-        panX: 48,
-        srcRect: { sx: 0.18, sy: 0.1, sw: 0.4, sh: 0.4 },
+        panY: -800,
+        srcRect: { sx: 0, sy: 0.85, sw: 0.5, sh: 0.05 },
         viewportWidth: 800,
         viewportHeight: 1000,
       }),
@@ -2140,6 +2149,181 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     await flushAsync()
     expect(upscaleSpy).toHaveBeenCalledTimes(3)
     expect(useZoomClarity().aiUpscaleStatus.value).toBe('fallback')
+
+    wrapper.unmount()
+  })
+
+  it('keeps in-flight full-page SR alive across consecutive pans, updates Stage 1 RCAS smoothly, presents latest activeSrcRect UV on completion, and reprojects in 0ms thereafter', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+    globalThis.createImageBitmap = vi.fn<
+      () => Promise<ImageBitmap>
+    >() as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const runtime = getSharedRcasRuntime()
+    const renderSpy = vi.spyOn(runtime, 'render')
+    const renderBitmapSpy = vi.spyOn(runtime, 'renderBitmap')
+
+    const upscaler = getSharedTileUpscaler()
+    let resolveSr!: (val: Awaited<ReturnType<typeof upscaler.upscale>>) => void
+    let inFlightSignal: AbortSignal | undefined
+    const upscaleSpy = vi.spyOn(upscaler, 'upscale').mockImplementation(
+      (req) =>
+        new Promise((resolve) => {
+          inFlightSignal = req.signal
+          req.onStatus?.('processing')
+          resolveSr = resolve
+        }),
+    )
+
+    // 1351x1920 desktop comic page (54 tiles) -> full-page SR on desktop 8192 GPU
+    const img = createReadyImage(1351, 1920)
+    const initialRect = { sx: 0.0, sy: 0.05, sw: 0.45, sh: 0.35 }
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({
+          viewportWidth: 900,
+          viewportHeight: 1000,
+          srcRect: initialRect,
+        }),
+        sourceImage: img,
+      },
+    })
+
+    await flushAsync()
+    expect(renderSpy).toHaveBeenCalledTimes(1)
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(upscaleSpy.mock.calls[0]?.[0].cropPlan?.mode).toBe('full-page')
+    expect(inFlightSignal?.aborted).toBe(false)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+
+    // Consecutive pan #1 while full-page SR is still in flight: MUST NOT abort/restart Worker, Stage 1 RCAS updates smoothly
+    const pan1Rect = { sx: 0.25, sy: 0.3, sw: 0.45, sh: 0.35 }
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        viewportWidth: 900,
+        viewportHeight: 1000,
+        panX: -120,
+        panY: -180,
+        srcRect: pan1Rect,
+      }),
+    } as Record<string, unknown>)
+    await flushAsync()
+
+    expect(inFlightSignal?.aborted).toBe(false)
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy).toHaveBeenCalledTimes(2)
+    expect(renderSpy.mock.calls[1]?.[0].uvRect).toEqual(pan1Rect)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+
+    // Consecutive pan #2 while full-page SR is still in flight: still 1 Worker call, Stage 1 RCAS tracks latest pan
+    const pan2Rect = { sx: 0.5, sy: 0.6, sw: 0.45, sh: 0.35 }
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        viewportWidth: 900,
+        viewportHeight: 1000,
+        panX: -240,
+        panY: -360,
+        srcRect: pan2Rect,
+      }),
+    } as Record<string, unknown>)
+    await flushAsync()
+
+    expect(inFlightSignal?.aborted).toBe(false)
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy).toHaveBeenCalledTimes(3)
+    expect(renderSpy.mock.calls[2]?.[0].uvRect).toEqual(pan2Rect)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('processing')
+
+    // In-flight full-page SR completes (carrying the stale initialRect in localUvRect):
+    // MUST compute UV dynamically from the latest panned pan2Rect and upgrade cleanly to stage='sr'
+    const srBitmapClose = mockVoid()
+    const srBitmap = {
+      width: 2702,
+      height: 3840,
+      close: srBitmapClose,
+    } as unknown as ImageBitmap
+
+    resolveSr({
+      ok: true,
+      bitmap: srBitmap,
+      localUvRect: initialRect,
+      coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      mode: 'full-page',
+      tileCount: 54,
+    })
+    await flushAsync()
+
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(srBitmapClose).toHaveBeenCalledTimes(1)
+    expect(renderBitmapSpy).toHaveBeenCalledTimes(1)
+    expect(renderBitmapSpy.mock.calls[0]?.[0].uvRect).toEqual(pan2Rect)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
+
+    // Pan #3 after completion: pure 0ms cached UV re-projection (zero Worker calls, zero RCAS re-runs)
+    const pan3Rect = { sx: 0.15, sy: 0.2, sw: 0.45, sh: 0.35 }
+    const cachedKey = renderBitmapSpy.mock.calls[0]?.[0].cacheKey
+    await wrapper.setProps({
+      settledViewport: makeViewport({
+        viewportWidth: 900,
+        viewportHeight: 1000,
+        panX: -60,
+        panY: -90,
+        srcRect: pan3Rect,
+      }),
+    } as Record<string, unknown>)
+    expect((wrapper.vm as unknown as { frameCommitted: boolean }).frameCommitted).toBe(true)
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    await flushAsync()
+
+    expect(upscaleSpy).toHaveBeenCalledTimes(1)
+    expect(renderSpy).toHaveBeenCalledTimes(3)
+    expect(renderBitmapSpy).toHaveBeenCalledTimes(2)
+    expect(renderBitmapSpy.mock.calls[1]?.[0]).toMatchObject({
+      bitmap: null,
+      cacheKey: cachedKey,
+      uvRect: pan3Rect,
+    })
+    expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+    expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
 
     wrapper.unmount()
   })
