@@ -143,6 +143,8 @@ docker run -d \
 >   0 4 1 * * docker image prune -f >/dev/null 2>&1
 >   ```
 
+> 📦 **生产镜像体积参考**：当前 `paper-room:latest` 约 **308 MiB**（~254 MiB `python:3.14-slim` 运行时与基础应用 + ~54 MiB 前端自托管端侧 WebGPU 静态资产：共享 `onnxruntime-web` WASM 27.4 MiB、封面立体鉴赏双景深模型 23.4 MiB、画页高清修复 2× 模型 1.4 MiB 及配套分包）。这些 `.wasm`/`.onnx` 资产已排除出 PWA 预缓存，**首屏与日常读图零下载开销**，仅用户主动触发对应功能时按需同源加载，换取零外部 CDN 依赖与完整离线可用。
+
 ---
 
 ## 3. 环境变量参数配置字典
