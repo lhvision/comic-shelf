@@ -1361,17 +1361,17 @@ class TestJMProvider(unittest.TestCase):
             mock_make_client.assert_called_once()
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0].id, "JM12345")
-            self.assertEqual(items[0].cover_url, "https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.jpg")
+            self.assertEqual(items[0].cover_url, "https://cdn-msp.jmdanjonproxy.vip/media/albums/12345_3x4.jpg")
             self.assertEqual(items[0].url, "https://18comic.vip/album/12345")
 
     def test_format_cover_url(self):
         self.assertEqual(
             self.provider.format_cover_url("12345"),
-            "https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.jpg",
+            "https://cdn-msp.jmdanjonproxy.vip/media/albums/12345_3x4.jpg",
         )
         self.assertEqual(
             self.provider.format_cover_url("JM12345"),
-            "https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.jpg",
+            "https://cdn-msp.jmdanjonproxy.vip/media/albums/12345_3x4.jpg",
         )
         self.assertEqual(self.provider.format_cover_url("invalid_id"), "")
 
@@ -1546,6 +1546,228 @@ class TestJMProvider(unittest.TestCase):
         with patch.object(self.provider, "_session", return_value=mock_session_avif):
             data = self.provider.download_cover_by_url("https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.avif")
             self.assertEqual(data, fake_avif)
+
+        # 7. Accept 2.7.13 new CDN suffixes even when DOMAIN_IMAGE_LIST is empty
+        with (
+            patch("jmcomic.JmModuleConfig.DOMAIN_IMAGE_LIST", []),
+            patch.object(self.provider, "_session", return_value=mock_session),
+        ):
+            for new_host in ("cdn-msp.jmdanjonproxy.vip", "cdn-msp12.jmdanjonproxy.xyz", "cdn-msp.jmapiproxy3.cc"):
+                data = self.provider.download_cover_by_url(f"https://{new_host}/media/albums/12345_3x4.jpg")
+                self.assertEqual(data, fake_jpeg)
+
+    def test_fetch_via_api_empty_pages_falls_back_to_html(self) -> None:
+        """API 章节返回空图片列表时，应触发降级到 HTML 解析，避免 0 页残缺收录。"""
+        self.api_patcher.stop()
+        try:
+            mock_api_client = MagicMock()
+            mock_detail = MagicMock()
+            mock_detail.name = "空页测试漫画"
+            mock_detail.episode_list = []
+            mock_detail.page_count = 35
+            mock_detail.pub_date = "2026-12-04"
+            mock_detail.update_date = "2026-12-04"
+
+            empty_photo = MagicMock()
+            empty_photo.page_arr = []
+            empty_photo.scramble_id = "220980"
+            mock_api_client.get_album_detail.return_value = mock_detail
+            mock_api_client.get_photo_detail.return_value = empty_photo
+
+            html_comic = FetchedComic(
+                meta=ComicMeta(
+                    source="jm",
+                    source_id="1495152",
+                    display_id="JM1495152",
+                    title="HTML 降级成功漫画",
+                    page_count=1,
+                ),
+                remote_pages=[
+                    RemotePage(
+                        index=1,
+                        url="https://cdn-msp.jmdanjonproxy.vip/media/photos/1495152/00001.webp",
+                        file="00001.webp",
+                        ext=".webp",
+                        scramble_id="220980",
+                    )
+                ],
+            )
+
+            with (
+                patch.object(self.provider, "_make_api_client", return_value=mock_api_client),
+                patch.object(self.provider, "_fetch_via_html", return_value=html_comic) as mock_html,
+            ):
+                result = self.provider.fetch("1495152")
+                self.assertEqual(result.meta.title, "HTML 降级成功漫画")
+                self.assertEqual(len(result.remote_pages), 1)
+                mock_html.assert_called_once_with("1495152", existing=None)
+        finally:
+            self.api_patcher.start()
+
+    def test_fetch_rejects_empty_pages_on_both_api_and_html(self) -> None:
+        """API 与 HTML 双端均未返回任何画页时，必须报错拒绝收录。"""
+        self.api_patcher.stop()
+        try:
+            mock_api_client = MagicMock()
+            mock_detail = MagicMock()
+            mock_detail.name = "双端空页漫画"
+            mock_detail.episode_list = []
+            mock_detail.page_count = 35
+            mock_detail.pub_date = ""
+            mock_detail.update_date = ""
+
+            empty_photo = MagicMock()
+            empty_photo.page_arr = []
+            empty_photo.scramble_id = "220980"
+            mock_api_client.get_album_detail.return_value = mock_detail
+            mock_api_client.get_photo_detail.return_value = empty_photo
+
+            mock_html_client = MagicMock()
+            mock_album_resp = MagicMock()
+            mock_album_resp.url = "https://18comic.vip/album/1495152"
+            mock_album_resp.text = "<html>album</html>"
+            mock_album_resp.content = b"<html>album</html>"
+            mock_photo_resp = MagicMock()
+            mock_photo_resp.url = "https://18comic.vip/photo/1495152"
+            mock_photo_resp.text = "<html>photo</html>"
+            mock_html_client.get.side_effect = [mock_album_resp, mock_photo_resp]
+
+            with (
+                patch.object(self.provider, "_make_api_client", return_value=mock_api_client),
+                patch.object(self.provider, "_make_html_client", return_value=mock_html_client),
+                patch("jmcomic.JmcomicText.analyse_jm_album_html", return_value=mock_detail),
+                patch("jmcomic.JmcomicText.analyse_jm_photo_html", return_value=empty_photo),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    self.provider.fetch("1495152")
+                self.assertIn("未返回有效画页列表", str(ctx.exception))
+        finally:
+            self.api_patcher.start()
+
+    def test_download_page_blocks_redirect_ssrf(self) -> None:
+        """画页下载遇 302 跳转内网地址时必须拦截，不得向内网发请求，并切下一个 CDN。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="523607",
+            display_id="JM523607",
+            title="重定向防 SSRF 测试",
+            cover_count=1,
+            pages=[],
+        )
+        page = RemotePage(
+            index=1,
+            url="https://cdn-msp.jmdanjonproxy.vip/media/photos/523607/00001.webp",
+            file="00001.webp",
+            ext=".webp",
+            scramble_id="",
+            chapter="",
+            headers={},
+        )
+        comic = FetchedComic(meta=meta, remote_pages=[page])
+
+        redirect_resp = MagicMock()
+        redirect_resp.status_code = 302
+        redirect_resp.headers = {"Location": "http://127.0.0.1:8000/internal-secret"}
+
+        valid_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 64
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.content = valid_jpeg
+
+        requested_urls: list[str] = []
+
+        def fake_get(url: str, **kwargs):
+            requested_urls.append(url)
+            self.assertFalse(kwargs.get("allow_redirects"))
+            return redirect_resp if len(requested_urls) == 1 else ok_resp
+
+        mock_session = MagicMock()
+        mock_session.get.side_effect = fake_get
+
+        with (
+            patch.object(self.provider, "_session", return_value=mock_session),
+            patch("jmcomic.JmModuleConfig.DOMAIN_IMAGE_LIST", ["cdn-msp.jmdanjonproxy.xyz"]),
+            patch("time.sleep", return_value=None),
+        ):
+            data = self.provider.download_page(comic, page)
+            self.assertEqual(data, valid_jpeg)
+            self.assertFalse(any("127.0.0.1" in u for u in requested_urls))
+            self.assertEqual(len(requested_urls), 2)
+
+    def test_resolve_html_domain_blocks_redirect_ssrf(self) -> None:
+        """域名探测遇 302 指向云元数据内网地址时必须拦截，不得发起内网请求。"""
+        requested_urls: list[str] = []
+
+        def fake_get(url: str, **kwargs):
+            requested_urls.append(url)
+            if "jmcomictt.site" in url:
+                resp = MagicMock()
+                resp.status_code = 404
+                resp.text = ""
+                return resp
+            resp = MagicMock()
+            resp.status_code = 302
+            resp.headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+            return resp
+
+        mock_session = MagicMock()
+        mock_session.get.side_effect = fake_get
+        mock_session.__enter__.return_value = mock_session
+
+        with patch("app.providers.jm.curl_requests.Session", return_value=mock_session):
+            with self.assertRaises(RuntimeError):
+                self.provider.resolve_html_domain()
+        self.assertFalse(any("169.254.169.254" in u for u in requested_urls))
+
+    def test_download_cover_by_url_rejects_dynamic_untrusted_host(self) -> None:
+        """即使上游 /setting 将任意公网域注入 DOMAIN_IMAGE_LIST，封面代理也必须拒绝非官方后缀。"""
+        with patch("jmcomic.JmModuleConfig.DOMAIN_IMAGE_LIST", ["evil-cdn.example.com"]):
+            self.assertIsNone(
+                self.provider.download_cover_by_url("https://evil-cdn.example.com/media/albums/12345_3x4.jpg")
+            )
+
+    def test_fetch_and_ranking_mask_proxy_credentials_on_error(self) -> None:
+        """HTML 降级与排行榜匿名降级失败时，异常消息中的代理凭据必须脱敏。"""
+        secret_err = RuntimeError("curl failed via http://alice:supersecret@proxy.example.com:8080")
+
+        with patch.object(self.provider, "_fetch_via_html", side_effect=secret_err):
+            with self.assertRaises(RuntimeError) as ctx_fetch:
+                self.provider.fetch("1495152")
+            self.assertNotIn("supersecret", str(ctx_fetch.exception))
+            self.assertIn("http://alice:***@proxy.example.com:8080", str(ctx_fetch.exception))
+
+        self.api_patcher.stop()
+        try:
+            mock_client = MagicMock()
+            mock_client.week_ranking.side_effect = secret_err
+            with (
+                patch.object(self.provider, "_make_api_client", return_value=mock_client),
+                patch("app.providers.jm.JM_USERNAME", ""),
+                patch("app.providers.jm.JM_PASSWORD", ""),
+            ):
+                with self.assertRaises(RuntimeError) as ctx_rank:
+                    self.provider.fetch_ranking("week")
+                self.assertNotIn("supersecret", str(ctx_rank.exception))
+                self.assertIn("http://alice:***@proxy.example.com:8080", str(ctx_rank.exception))
+        finally:
+            self.api_patcher.start()
+
+    def test_fetch_via_html_reraises_unexpected_parse_error(self) -> None:
+        """analyse_jm_album_html 抛出未知异常时必须原样上抛，避免 UnboundLocalError。"""
+        mock_html_client = MagicMock()
+        mock_album_resp = MagicMock()
+        mock_album_resp.url = "https://18comic.vip/album/1495152"
+        mock_album_resp.text = "<html>album</html>"
+        mock_album_resp.content = b"<html>album</html>"
+        mock_html_client.get.return_value = mock_album_resp
+
+        with (
+            patch.object(self.provider, "_make_html_client", return_value=mock_html_client),
+            patch("jmcomic.JmcomicText.analyse_jm_album_html", side_effect=KeyError("unexpected_field")),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.provider.fetch("1495152")
+            self.assertIn("unexpected_field", str(ctx.exception))
 
 
 if __name__ == "__main__":

@@ -236,7 +236,7 @@ def test_discovery_ranking_router():
         feed_hit = discovery_ranking(req, source="jm", timeframe="week", refresh=False)
         assert feed_hit.source == "jm"
         assert len(feed_hit.items) == 1
-        assert feed_hit.items[0].cover_url.startswith("https://cdn-msp.jmapiproxy1.cc/media/albums/12345_3x4.jpg")
+        assert feed_hit.items[0].cover_url.startswith("https://cdn-msp.jmdanjonproxy.vip/media/albums/12345_3x4.jpg")
 
         # When refresh=True but provider.fetch_ranking returns empty list, cached_feed should be preserved
         jm_prov = get_provider("jm")

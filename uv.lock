@@ -230,15 +230,6 @@ wheels = [
 ]
 
 [[package]]
-name = "commonx"
-version = "0.6.41"
-source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/94/c8/a88c58f5cd62bfa95b20b58819c2978eb901bcfed2fe1794fc1219212171/commonx-0.6.41.tar.gz", hash = "sha256:8d94b574b35155908c7c30d10fb878cda40aa80b7df7cd00711cbb8cf6f1566a", size = 26039, upload-time = "2026-10-22T14:47:20.44Z" }
-wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/92/3b/cfbf1eb4bc898b0e8bb76a2f094bbc89133ab8589edee9664992a22ef5e2/commonx-0.6.41-py3-none-any.whl", hash = "sha256:1108b2cd492cab6f0bb106682003cdf70d8f4b26e7ef4ef8ad4b9e0ab377ebe4", size = 34315, upload-time = "2026-10-22T14:47:19.244Z" },
-]
-
-[[package]]
 name = "curl-cffi"
 version = "0.16.2"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -352,18 +343,17 @@ wheels = [
 
 [[package]]
 name = "jmcomic"
-version = "2.7.4"
+version = "2.7.13"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 dependencies = [
-    { name = "commonx" },
     { name = "curl-cffi" },
     { name = "pillow" },
     { name = "pycryptodome" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/95/ca/cdd8666c2c45144b465b3b7d98443f32be36b587d687b98ee12480315bf6/jmcomic-2.7.4.tar.gz", hash = "sha256:be539879026ea5040fe769662ea36e200973800539f1992832d8d8c6657a70be", size = 107818, upload-time = "2026-08-11T17:12:33.46Z" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/54/6f/01f821ef3c343287f2d155beb6b9754c7014bc8ec1ceb476c3f3cb9876a7/jmcomic-2.7.13.tar.gz", hash = "sha256:8ccb64e3f02931eaafb9e8ad92806933a1573191b1e2e2269e5f13dfe504af61", size = 144000, upload-time = "2026-12-03T07:42:27.447Z" }
 wheels = [
-    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/4e/9b/80d934726f98652fa2d750a442532540d3b80a7e38fabd888959ce464b92/jmcomic-2.7.4-py3-none-any.whl", hash = "sha256:c02422c81956b7e8b985fdf28c84177c7dfb87ec4369e8d77adefb168a74e0ce", size = 110988, upload-time = "2026-08-11T17:12:32.181Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/31/c3/46ffbfd3cbc63257ecf97f9d32879aba3a91efdd5256e0215ae797eea01a/jmcomic-2.7.13-py3-none-any.whl", hash = "sha256:622179ad1633165b898ab5a40715a93f14ae37dab93f003af6e683acfa4998f3", size = 147937, upload-time = "2026-12-03T07:42:26.028Z" },
 ]
 
 [[package]]
@@ -633,7 +623,7 @@ requires-dist = [
     { name = "anyio", specifier = "==4.16.0" },
     { name = "curl-cffi", specifier = "==0.16.2" },
     { name = "fastapi", specifier = "==0.141.1" },
-    { name = "jmcomic", specifier = "==2.7.4" },
+    { name = "jmcomic", specifier = "==2.7.13" },
     { name = "pillow", specifier = "==12.3.0" },
     { name = "pycryptodome", specifier = "==3.23.0" },
     { name = "pydantic", specifier = "==2.14.3" },

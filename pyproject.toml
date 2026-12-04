@@ -7,7 +7,7 @@ requires-python = ">=3.14"
 # 直接依赖一律精准锁定（==），传递依赖由 uv.lock 全量锁死（见 docs/PITFALLS.md #168）。
 # 台词 OCR 与语义检索的推理依赖不在这张表里：前者是下面的 ocr / ocr-gpu 依赖组，后者见 DEPLOYMENT.md §5.1.2。
 dependencies = [
-  "jmcomic==2.7.4",
+  "jmcomic==2.7.13",
   "fastapi==0.141.1",
   "uvicorn==0.52.4",
   "curl-cffi==0.16.2",

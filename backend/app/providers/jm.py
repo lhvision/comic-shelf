@@ -12,7 +12,7 @@ import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from curl_cffi import requests as curl_requests
 
@@ -47,6 +47,18 @@ _FALLBACK_HTML_DOMAINS = [
     "18comic.vip",
     "18comic.ink",
 ]
+_JM_AUTHORIZED_COVER_SUFFIXES = (
+    "jmdanjonproxy.vip",
+    "jmdanjonproxy.xyz",
+    "jmapiproxy3.cc",
+    "jmapiproxy1.cc",
+    "jmapiproxy2.cc",
+    "jmapinodeudzn.net",
+    "18comic.vip",
+    "18comic.org",
+    "18comic.ink",
+)
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _DOMAIN_TTL_SECONDS = 6 * 60 * 60
 _PROXY_CRED_RE = re.compile(r"://([^:@\s]*):([^@\s]+)@")
 _JM_PUB_DATE_RE = re.compile(r"上架日期\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -176,6 +188,46 @@ def _is_safe_remote_domain(domain: str) -> bool:
         return False
 
     return True
+
+
+def _is_authorized_jm_cover_host(host: str) -> bool:
+    """判断主机名是否属于受信任的禁漫官方静态图床/站点后缀白名单。"""
+    h = host.strip().lower()
+    return any(h == suffix or h.endswith("." + suffix) for suffix in _JM_AUTHORIZED_COVER_SUFFIXES)
+
+
+def _safe_get_with_redirects(
+    session: Any,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: int = 10,
+    max_hops: int = 3,
+) -> Any:
+    """逐跳校验协议、端口与主机安全性的受控 GET，防止 302 重定向绕过 SSRF 防护。"""
+    curr_url = url
+    for _ in range(max_hops + 1):
+        parsed = urlparse(curr_url)
+        if parsed.scheme not in ("http", "https"):
+            raise RuntimeError(f"禁止跳转至非法协议: {parsed.scheme}")
+        if parsed.port and parsed.port not in (80, 443):
+            raise RuntimeError(f"禁止访问非常规端口目标: {parsed.port}")
+        host = (parsed.hostname or "").lower()
+        if not _is_safe_remote_domain(host):
+            raise RuntimeError(f"重定向目标域名受限或非法: {host}")
+
+        kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": False}
+        if headers is not None:
+            kwargs["headers"] = headers
+        resp = session.get(curr_url, **kwargs)
+        if getattr(resp, "status_code", None) not in _REDIRECT_STATUS_CODES:
+            return resp
+        resp_headers = getattr(resp, "headers", None)
+        location = (resp_headers.get("Location") or resp_headers.get("location")) if resp_headers is not None else None
+        if not location:
+            return resp
+        curr_url = urljoin(curr_url, str(location))
+    raise RuntimeError("远端请求重定向次数过多")
 
 
 def _is_valid_jm_html_response(resp: Any) -> bool:
@@ -458,7 +510,7 @@ class JMProvider(ComicProvider):
                                 cand = cand.strip()
                                 if cand and _is_safe_remote_domain(cand):
                                     try:
-                                        probe = session.get(f"https://{cand}/", timeout=4, allow_redirects=True)
+                                        probe = _safe_get_with_redirects(session, f"https://{cand}/", timeout=4)
                                         if _is_valid_jm_html_response(probe):
                                             cand_domain = urlparse(str(probe.url)).hostname or cand
                                             if cand_domain and _is_safe_remote_domain(cand_domain):
@@ -473,11 +525,7 @@ class JMProvider(ComicProvider):
                 if not domain:
                     for candidate in _FALLBACK_HTML_DOMAINS:
                         try:
-                            probe = session.get(
-                                f"https://{candidate}/",
-                                timeout=4,
-                                allow_redirects=True,
-                            )
+                            probe = _safe_get_with_redirects(session, f"https://{candidate}/", timeout=4)
                             if _is_valid_jm_html_response(probe):
                                 cand_domain = urlparse(str(probe.url)).hostname or candidate
                                 if cand_domain and _is_safe_remote_domain(cand_domain):
@@ -602,6 +650,7 @@ class JMProvider(ComicProvider):
             JmApiAdaptTool,
             JmPhotoDetail,
             MissingAlbumPhotoException,
+            RequestRetryAllFailException,
         )
 
         t_api_start = time.perf_counter()
@@ -624,7 +673,7 @@ class JMProvider(ComicProvider):
                         date_str = _format_addtime(raw_data.get("addtime"))
                         total_photos = int(raw_data.get("total_photos") or 0)
                         return detail_obj, date_str, total_photos
-            except MissingAlbumPhotoException:
+            except MissingAlbumPhotoException, RequestRetryAllFailException:
                 raise
             except Exception:
                 pass
@@ -684,9 +733,10 @@ class JMProvider(ComicProvider):
                         )
                         ep_date = _format_addtime(p_data.get("addtime"))
                         res = (photo_obj, ep_date)
-                        photo_cache[photo_id] = res
+                        if getattr(photo_obj, "page_arr", None):
+                            photo_cache[photo_id] = res
                         return res
-            except MissingAlbumPhotoException:
+            except MissingAlbumPhotoException, RequestRetryAllFailException:
                 raise
             except Exception:
                 pass
@@ -694,7 +744,8 @@ class JMProvider(ComicProvider):
             photo_obj = client.get_photo_detail(photo_id, fetch_album=False)
             photo_obj.from_album = detail
             res = (photo_obj, str(getattr(photo_obj, "pub_date", "") or ""))
-            photo_cache[photo_id] = res
+            if getattr(photo_obj, "page_arr", None):
+                photo_cache[photo_id] = res
             return res
 
         # 尽力式从网页端提取真实的 (上架日期, 更新日期)，弥补禁漫 API 在漫画修改后 addtime 漂移为更新日期的缺陷
@@ -820,6 +871,7 @@ class JMProvider(ComicProvider):
         except Exception as exc:
             if "album_id" in str(exc) or "pattern_html_album_" in str(exc):
                 raise ValueError(f"禁漫车号 JM{jm_id} 页面解析失败（可能不存在或已被删除）") from exc
+            raise
         uploader = self._parse_uploader(album_resp.text)
         if not getattr(detail, "pub_date", "") or not getattr(detail, "update_date", ""):
             h_pub, h_upd = self._extract_html_dates(album_resp.text)
@@ -889,14 +941,17 @@ class JMProvider(ComicProvider):
                     existing_pages_by_chap.setdefault(first_pid, []).append(p)
 
         api_has_page_count = int(detail.page_count or 0) > 0
+        has_existing_pages = bool(existing and existing.remote_pages)
         all_ids_match = (
             existing is not None
+            and has_existing_pages
             and multi
             and [c.id for c in existing.meta.chapters] == [ep[0] for ep in episodes]
             and (existing.meta.page_count == int(detail.page_count or 0) if api_has_page_count else True)
         )
         single_match = (
             existing is not None
+            and has_existing_pages
             and not multi
             and not existing.meta.chapters
             and (existing.meta.page_count == int(detail.page_count or 0) if api_has_page_count else True)
@@ -921,6 +976,9 @@ class JMProvider(ComicProvider):
             def _fetch_episode(pid: str, ptitle: str, ordinal: int):
                 nonlocal first_photo, latest_ep_date
                 photo = fetch_photo(pid)
+                page_arr = getattr(photo, "page_arr", None) or []
+                if not page_arr:
+                    raise RuntimeError(f"禁漫话数 {pid} 未返回有效画页列表（可能上游节点数据不完整）")
                 if getattr(photo, "data_original_0", None):
                     photo.data_original_query_params = photo.get_data_original_query_params(photo.data_original_0)
                 if first_photo is None:
@@ -930,7 +988,7 @@ class JMProvider(ComicProvider):
                     latest_ep_date = ep_pub
 
                 ep_pages: list[RemotePage] = []
-                for index in range(len(photo.page_arr)):
+                for index in range(len(page_arr)):
                     image = photo.create_image_detail(index)
                     filename = f"{index + 1:05d}{image.img_file_suffix}"
                     ep_pages.append(
@@ -1007,6 +1065,9 @@ class JMProvider(ComicProvider):
                 if existing
                 else ""
             )
+
+        if not remote_pages:
+            raise RuntimeError(f"禁漫车号 JM{jm_id} 未解析到任何有效画页，拒绝收录残缺作品")
 
         # 清洗 API 模式下被硬编码为 '0' 或 None 的字段，优先继承已有元数据
         raw_pub_date = str(getattr(detail, "pub_date", "") or "").strip()
@@ -1123,7 +1184,12 @@ class JMProvider(ComicProvider):
 
         # 2. 降级到既有的 HTML 网页客户端解析
         t_html_entry = time.perf_counter()
-        fetched = self._fetch_via_html(jm_id, existing=existing)
+        try:
+            fetched = self._fetch_via_html(jm_id, existing=existing)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(_mask_sensitive(exc)) from exc
         total_ms = int((time.perf_counter() - t_jm_fetch) * 1000)
         html_ms = int((time.perf_counter() - t_html_entry) * 1000)
         log_import_diag(
@@ -1194,7 +1260,7 @@ class JMProvider(ComicProvider):
             url = target_url if attempt == 0 else self._cache_bust(target_url, attempt)
 
             try:
-                resp = session.get(url, headers=headers, timeout=35, allow_redirects=True)
+                resp = _safe_get_with_redirects(session, url, headers=headers, timeout=35)
             except Exception as exc:
                 safe_exc = _mask_sensitive(exc)
                 last_err = RuntimeError(
@@ -1254,7 +1320,7 @@ class JMProvider(ComicProvider):
         """Synthesize canonical remote cover URL for JM album."""
         try:
             aid = self.normalize_id(source_id)
-            return f"https://cdn-msp.jmapiproxy1.cc/media/albums/{aid}_3x4.jpg"
+            return f"https://cdn-msp.jmdanjonproxy.vip/media/albums/{aid}_3x4.jpg"
         except ValueError, TypeError:
             return ""
 
@@ -1282,24 +1348,18 @@ class JMProvider(ComicProvider):
 
         from jmcomic import JmModuleConfig
 
-        # Ensure target domain is an authorized JM image CDN or official domain
-        is_authorized_host = original_host in JmModuleConfig.DOMAIN_IMAGE_LIST or any(
-            original_host == suffix or original_host.endswith("." + suffix)
-            for suffix in (
-                "jmapiproxy1.cc",
-                "jmapiproxy2.cc",
-                "jmapinodeudzn.net",
-                "18comic.vip",
-                "18comic.org",
-                "18comic.ink",
-            )
-        )
-        if not is_authorized_host:
+        # 仅信任静态官方 JM 图床/站点后缀，避免上游 /setting 动态注入的任意公网域名绕过封面代理白名单
+        if not _is_authorized_jm_cover_host(original_host):
             return None
 
         cdn_candidates: list[str] = [original_host]
         for cand in JmModuleConfig.DOMAIN_IMAGE_LIST:
-            if cand and _is_safe_remote_domain(cand) and cand not in cdn_candidates:
+            if (
+                cand
+                and _is_safe_remote_domain(cand)
+                and _is_authorized_jm_cover_host(cand)
+                and cand not in cdn_candidates
+            ):
                 cdn_candidates.append(cand)
 
         headers = {
@@ -1368,8 +1428,13 @@ class JMProvider(ComicProvider):
                     logger.warning("禁漫自愈刷新拉取榜单重试失败: %s，准备降级为匿名榜单", _mask_sensitive(exc_retry))
             if not retry_success:
                 logger.info("尝试降级为匿名客户端拉取禁漫排行榜...")
-                anon_client = self._make_api_client(anonymous=True)
-                resp = _query_ranking(anon_client)
+                try:
+                    anon_client = self._make_api_client(anonymous=True)
+                    resp = _query_ranking(anon_client)
+                except ValueError:
+                    raise
+                except Exception as exc_anon:
+                    raise RuntimeError(_mask_sensitive(exc_anon)) from exc_anon
 
         ranking_domain = self._cached_html_domain() or "18comic.vip"
 

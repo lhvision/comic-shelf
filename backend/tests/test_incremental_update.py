@@ -111,6 +111,7 @@ def test_incremental_fetch_unchanged():
     )
 
     with (
+        patch.object(provider, "_make_api_client", side_effect=RuntimeError("API disabled in offline test")),
         patch.object(provider, "_make_html_client", return_value=mock_client),
         patch("jmcomic.JmcomicText.analyse_jm_album_html", return_value=mock_detail),
     ):
@@ -178,6 +179,7 @@ def test_incremental_fetch_new_chapter():
     mock_photo_detail.create_image_detail.side_effect = fake_create_image_detail
 
     with (
+        patch.object(provider, "_make_api_client", side_effect=RuntimeError("API disabled in offline test")),
         patch.object(provider, "_make_html_client", return_value=mock_client),
         patch("jmcomic.JmcomicText.analyse_jm_album_html", return_value=mock_album_detail),
         patch("jmcomic.JmcomicText.analyse_jm_photo_html", return_value=mock_photo_detail),

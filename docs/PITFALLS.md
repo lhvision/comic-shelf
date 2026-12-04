@@ -969,6 +969,12 @@
 - **根因**：① 缩略图/章节封面 URL 未随 `custom_pages` 或分组重组附带 `?v=`，同秒连续修改 `updated_at` 未单调递增，且平移章节的 `{index:05d}.webp` 未同步重排；② Workbox `manga-images-covers-cache` 开启 `ignoreSearch: true` 吞掉了 `?v=` 与 `?w=360`，并把 `private` 隐藏本封面写入共享 `CacheStorage`。
 - **红线**：重装订统一用 `_next_monotonic_timestamp` 推进 `updated_at`，分组平移写 `raw.groups_revision`（跨 `save_fetched(refresh=True)` 保留），并对平移章节缩略图做两阶段重命名；前端原图、缩略图、章节封面统一经 `resolvePageCacheVersion` 透传 `?v=`；Workbox 封面桶严禁开 `ignoreSearch: true` 且须过滤 `private`/`no-store` 响应。
 
+### 188. JM 上游节点返回空画页假成功收录、2.7.13 重试报错凭据泄漏与单测隐式外联
+
+- **症状**：① 旧版 `jmcomic==2.7.4` 收录新本子时 `/album` 有页数但 `/chapter` 返回 `images=[]`，系统未拦截直接落盘 0 页残缺作品；② `jmcomic>=2.7.5` 的 `RequestRetryAllFailException` 携带底层代理重试详情，未脱敏直接进 502；③ `test_incremental_update.py` 跑单测时真实外联 `18comic.vip`。
+- **根因**：上游 `APP_VERSION` 与 API/图床域名漂移，且 `JMProvider` 缺少 0 页守卫、HTML/榜单降级出口缺少 `_mask_sensitive`、`_do_download`/`resolve_html_domain` 仍用 `allow_redirects=True`、`download_cover_by_url` 信任了 `2.7.13` `/setting` 动态注入的 `DOMAIN_IMAGE_LIST`；增量单测只 mock 了 HTML 客户端而漏了 `_make_api_client`。
+- **红线**：锁定 `jmcomic==2.7.13` 同步新域名与空页切节点重试；`_assemble_fetched_comic` 强校验单话与全书非空画页（API 0 页自动降级 HTML，双端皆空拒绝收录）；画页下载与域名探测走 `_safe_get_with_redirects` 逐跳防 302 SSRF，封面代理仅认静态官方后缀白名单；所有降级异常出口统一 `_mask_sensitive`；JM 离线单测必须同时隔离 `_make_api_client`。
+
 ---
 
 ## 🚦 交付门禁
