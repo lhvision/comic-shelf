@@ -486,16 +486,20 @@ graph TD
 
 ## 14. 视图轻量化（View Thinness）与高阶 Composable 聚合规范
 
-### 14.1 核心指标与实机达标基线
+### 14.1 分级上限与职责边界
 
-为彻底告别 Vue 视图组件动辄 300~500 行的“巨型神组件（God Component）”反模式，纸间前端架构确立**视图轻量化（View Thinness）**硬性门禁：`src/views/*.vue` 的 `<script setup>` 行数必须严格控制在 **≤ 150 行**，只负责路由参数捕获、装配树编排与顶层生命周期调度。
+为彻底告别 Vue 视图组件动辄 300~500 行的“巨型神组件（God Component）”反模式，同时避免因 `oxfmt` 换行展开顶层解构而催生 `// prettier-ignore` 压行或无测试的单调用方透传包装层，纸间前端架构确立**视图轻量化（View Thinness）**分级规则：
 
-经系统性代码治理，核心视图指标全线达标：
+- **职责边界**：`src/views/*.vue` 只做布局与顶层编排（路由参数捕获、Composable 装配树接线与顶层生命周期调度），状态与业务逻辑下沉到 `src/composables/`；
+- **行数上限**：`<script setup>` **常规建议 ≤ 150 行**，多状态机协调的**重编排视图硬上限 ≤ 250 行**（如 `ReaderView.vue`）；
+- **格式化红线**：**严禁使用 `// prettier-ignore` 压行凑数**，所有视图脚本必须接受 `vp fmt` 正常折行排版；超出常规建议时优先把纯业务逻辑下沉至领域 Composable，而非制造仅服务单一视图的薄透传门面。
 
-- `src/views/ComicDetailView.vue`：**142 行**（原 297 行，下沉 `useComicDetail` 与 `useComicDetailActions`）；
-- `src/views/ChapterView.vue`：**150 行**（原 336 行，下沉 `useChapterManagement` 与 `useChapterPageInfo`）；
-- `src/views/ReaderView.vue`：**146 行**（原 363 行，下沉 `useReaderInteraction`、`useReaderSync` 与 `useReaderCompletion`）；
-- `src/views/CreateComicView.vue`：**45 行**（原 86 行，公共分子 `FileStagingDropZone` 抽离）。
+各核心视图的状态下沉职责：
+
+- `src/views/ComicDetailView.vue`：下沉 `useComicDetail`、`useChapterNavigation`、`useChapterCache` 与 `useComicDetailActions`；
+- `src/views/ChapterView.vue`：下沉 `useChapterManagement`、`useChapterPageInfo` 与 `useChapterCache`；
+- `src/views/ReaderView.vue`：重编排视图（≤ 250 行），下沉 `useReaderData`、`useReaderPaging`、`useReaderNavigation`、`useReaderInteraction`、`useReaderCompletion`、`useAutoTurn`、`useReaderChrome` 等子状态机；
+- `src/views/CreateComicView.vue`：下沉 `useLocalWorkshop` 与公共分子 `FileStagingDropZone`。
 
 ### 14.2 跨层对象聚合契约（Sub-State Aggregation Pattern）
 

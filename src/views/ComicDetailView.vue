@@ -31,7 +31,7 @@ import type { CacheJob, ComicSource } from '@/types'
  * 本子详情页 —— 编排封面轮播 / 元数据 / 操作栏 / 章节目录 / 页面索引。
  *
  * 遵循 docs/agents/frontend.md 规范：
- * - 视图轻量化（View Thinness ≤150 行）；
+ * - 视图轻量化（View Thinness：常规建议 ≤150 行、重编排硬上限 ≤250 行）；
  * - 页面只做编排，状态与计算下沉至 composables；
  * - 契约自解释与顶层精准解构。
  */

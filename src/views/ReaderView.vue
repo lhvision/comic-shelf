@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * @file ReaderView.vue - 沉浸式阅读器主视图（纯编排视图，脚本严格 ≤150 行）
+ * @file ReaderView.vue - 沉浸式阅读器主视图（重编排视图，状态与逻辑下沉 composables，脚本 ≤250 行）
  */
 
 import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
@@ -59,55 +59,132 @@ const { detail, loading, loadingVariant, source, sourceId, scopeId, backToDetail
   readerData
 
 const readerPaging = useReaderPaging({ detail, scopeId, settings, currentPage, currentGroupIndex })
-// prettier-ignore
 const {
-  scopedPages, pageRecordsMap, pageCacheVersion, total, chapterLabel, chapterShortLabel, nextChapter, prevChapter,
-  atChapterEnd, atChapterStart, showEndCard, orderedGroups, isVertical,
-  rtlHorizontal, prevIcon, nextIcon, toLocalPage, currentGroupLabel,
-  lastGroupIndex, atLastGroup, atFinalPage,
+  scopedPages,
+  pageRecordsMap,
+  pageCacheVersion,
+  total,
+  chapterLabel,
+  chapterShortLabel,
+  nextChapter,
+  prevChapter,
+  atChapterEnd,
+  atChapterStart,
+  showEndCard,
+  orderedGroups,
+  isVertical,
+  rtlHorizontal,
+  prevIcon,
+  nextIcon,
+  toLocalPage,
+  currentGroupLabel,
+  lastGroupIndex,
+  atLastGroup,
+  atFinalPage,
 } = readerPaging
 
 const readerChrome = useReaderChrome({ settingsOpen, filmstripOpen, pipOpen })
 const { chromeVisible, showChromeTemporarily, showChromeOnMouseMove } = readerChrome
 
-// prettier-ignore
 const readerNavigation = useReaderNavigation({
-  scrollEl, settings, currentPage, currentGroupIndex,
-  pageGroups: readerPaging.pageGroups, lastGroupIndex,
-  clampToScope: readerPaging.clampToScope, groupIndexForPage: readerPaging.groupIndexForPage,
-  groupFirstPage: readerPaging.groupFirstPage, showChromeTemporarily,
+  scrollEl,
+  settings,
+  currentPage,
+  currentGroupIndex,
+  pageGroups: readerPaging.pageGroups,
+  lastGroupIndex,
+  clampToScope: readerPaging.clampToScope,
+  groupIndexForPage: readerPaging.groupIndexForPage,
+  groupFirstPage: readerPaging.groupFirstPage,
+  showChromeTemporarily,
   resetAutoTurnCountdown: () => readerAutoTurn.resetAutoTurnCountdown(),
-  source, sourceId, nextChapter, prevChapter, scopeId, router,
-  pageRecords: pageRecordsMap, pageCacheVersion,
+  source,
+  sourceId,
+  nextChapter,
+  prevChapter,
+  scopeId,
+  router,
+  pageRecords: pageRecordsMap,
+  pageCacheVersion,
 })
 const { progressValue, pillActive, isSwitchingChapter } = readerNavigation
 
-// prettier-ignore
 const readerAutoTurn = useAutoTurn({
-  settings, currentGroupIndex, lastGroupIndex,
+  settings,
+  currentGroupIndex,
+  lastGroupIndex,
   hasNextChapter: computed(() => Boolean(nextChapter.value)),
-  settingsOpen, filmstripOpen, pipOpen, pipBlocked,
-  canAdvanceInPip: computed(() => total.value > 0 && !atFinalPage.value), chromeVisible,
-  onAdvance: () => advanceAutoTurn(), onScheduleChromeHide: readerChrome.scheduleChromeHide,
+  settingsOpen,
+  filmstripOpen,
+  pipOpen,
+  pipBlocked,
+  canAdvanceInPip: computed(() => total.value > 0 && !atFinalPage.value),
+  chromeVisible,
+  onAdvance: () => advanceAutoTurn(),
+  onScheduleChromeHide: readerChrome.scheduleChromeHide,
 })
 const { isAutoTurnActive, autoTurnRemaining, autoTurnPaused, toggleAutoTurnPause } = readerAutoTurn
 
-// prettier-ignore
 const {
-  initReaderView, advanceAutoTurn, onPageReady, onViewportWheel,
-  onViewportTouchStart, onViewportTouchEnd, onUserInteract,
-  onContainerScroll, onContainerScrollEnd, onReaderClick, onSelectChapter, toggleFullscreen,
-  prevGroup, nextGroup, goToPage, goNextChapter, goPrevChapter,
-  isZoomed, zoomedPage, resetZoom, getPageZoomStyle, onPageDblClick,
-  onPagePointerDown, onPagePointerMove, onPagePointerUp, onPagePointerCancel,
-  onPageLostPointerCapture, isPipSupported, pipMountTarget, pipEndOpen,
-  togglePip, closePip, canPipPrev, canPipNext, pipPrevPage, pipNextPage, pipRestartComic,
-  onPipDrawerChange, syncPipPage, openPipEnd,
+  initReaderView,
+  advanceAutoTurn,
+  onPageReady,
+  onViewportWheel,
+  onViewportTouchStart,
+  onViewportTouchEnd,
+  onUserInteract,
+  onContainerScroll,
+  onContainerScrollEnd,
+  onReaderClick,
+  onSelectChapter,
+  toggleFullscreen,
+  prevGroup,
+  nextGroup,
+  goToPage,
+  goNextChapter,
+  goPrevChapter,
+  isZoomed,
+  zoomedPage,
+  resetZoom,
+  getPageZoomStyle,
+  onPageDblClick,
+  onPagePointerDown,
+  onPagePointerMove,
+  onPagePointerUp,
+  onPagePointerCancel,
+  onPageLostPointerCapture,
+  isPipSupported,
+  pipMountTarget,
+  pipEndOpen,
+  togglePip,
+  closePip,
+  canPipPrev,
+  canPipNext,
+  pipPrevPage,
+  pipNextPage,
+  pipRestartComic,
+  onPipDrawerChange,
+  syncPipPage,
+  openPipEnd,
 } = useReaderInteraction({
-  userInteracted, currentPage, currentGroupIndex, settingsOpen, filmstripOpen, toggleFilmstrip,
-  pipOpen, pipBlocked, reducedMotion,
-  route, router, settings: readerSettings, bubble: readerBubble, data: readerData,
-  paging: readerPaging, chrome: readerChrome, navigation: readerNavigation, autoTurn: readerAutoTurn,
+  userInteracted,
+  currentPage,
+  currentGroupIndex,
+  settingsOpen,
+  filmstripOpen,
+  toggleFilmstrip,
+  pipOpen,
+  pipBlocked,
+  reducedMotion,
+  route,
+  router,
+  settings: readerSettings,
+  bubble: readerBubble,
+  data: readerData,
+  paging: readerPaging,
+  chrome: readerChrome,
+  navigation: readerNavigation,
+  autoTurn: readerAutoTurn,
 })
 
 const {
