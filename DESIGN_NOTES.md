@@ -98,7 +98,7 @@
 
 ### 3.3 书架、卡片与封面预算
 
-- **案头报头与单源工作台**：全部藏书视图下 `LibraryHero.vue` 为单行紧凑案头报头（`.hero--masthead`：标题 + 内联 `tabular-nums` 两项统计 + 单一「收录新卷」`AppDropdown`），首屏直达封面；单源视图（`?source=...`）保留左右收录工作台与「← 返回全部藏书」面包屑逃生通道；顶栏馆长退出升格为 `AppPopover` 会话浮层防误触。
+- **典藏首屏与顶栏导览**：全部藏书视图下 `LibraryHero.vue` 采用单栏留白典藏首屏（两行大宋体标题 + 导语 + 三列朱砂 `tabular-nums` 统计 + 直达来源收录胶囊），单源视图（`?source=...`）保留左右收录工作台与「← 返回全部藏书」面包屑；`TagFilterBar.vue` 标签重置胶囊使用「全部标签」与阅读状态分段器「全部」消歧；顶栏 `AppHeader.vue` 保留带编号/「精选」角标的来源导览，馆长退出收拢为 `AppPopover` 会话浮层防误触。
 - **卡片交互与防双点**：悬浮位移与 3D 透视仅在交互态按需激活，作用域锚定至静止宿主 `.comic-card:hover .card-link`（严格收束于 `@media (hover: hover)`）与 `.comic-card:has(:focus-visible) .card-link`（**严禁泛化 `:focus-within`** 避免触屏触发伪悬停）；触屏不监听 `touchstart`、不注入叠牌 DOM、禁用卡内 `AppTextClamp` Tooltip，彻底根治移动端卡片需点击两次的问题（PITFALLS #185）。
 - **角标防碰撞与元数据洁净**：卡片四角错位排布（左上 `FavoriteButton`、右上阅读/新话印章、左下以图搜图 `.match-stamp`、右下车号 `.id-stamp`），归档抽屉内隐藏冗余「已读」角标，角标严禁 `backdrop-filter: blur`；无浏览量时 `<span v-if="comic.views">` 隐退，进度条通过 `.card-progress { margin-left: auto }` 保持右对齐。
 - **网格渲染与分批预算**：大容量动态网格（`comic-grid` / `page-grid` / `chapter-grid`）严禁 `<TransitionGroup>`（改用原生 `<div>` + `@starting-style`）与常驻 `viewTransitionName`（仅点击目标动态挂载 `comic-cover-active`）；书架每批 12 本（48 图预算），前 60 本平滑自动加载后触发折叠刹车，全量展开上限 240 本；详情页缩略图按 48 页切片。

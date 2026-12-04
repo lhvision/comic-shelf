@@ -167,7 +167,7 @@ function clearAllFilters() {
 
 <template>
   <div class="filter-toolbar">
-    <div class="filter-cluster cluster" aria-label="书库筛选与标签">
+    <div class="filter-cluster cluster" role="group" aria-label="书库筛选与标签">
       <AppChip class="favorite-filter" :pressed="favoritesOnly" @click="emit('toggleFavorites')">
         <template #prefix>
           <AppIcon class="heart-icon" :name="favoritesOnly ? 'heart-filled' : 'heart'" size="xs" />
@@ -188,7 +188,7 @@ function clearAllFilters() {
       <span v-if="tagCounts.length" class="filter-divider" aria-hidden="true" />
 
       <template v-if="tagCounts.length">
-        <AppChip :pressed="activeTags.length === 0" @click="clearFilter"> 全部 </AppChip>
+        <AppChip :pressed="activeTags.length === 0" @click="clearFilter"> 全部标签 </AppChip>
         <AppChip
           v-for="[tag, count] in primaryTags"
           :key="tag"
@@ -244,7 +244,7 @@ function clearAllFilters() {
                 <button
                   v-if="isOverflowActive"
                   type="button"
-                  class="overflow-clear-btn"
+                  class="overflow-clear-btn touch-target--y"
                   @click="clearFilter"
                 >
                   清除筛选
@@ -286,10 +286,10 @@ function clearAllFilters() {
       </template>
     </div>
 
-    <p v-if="hasActiveFilters" class="filter-note">
+    <p v-if="hasActiveFilters" class="filter-note" role="status" aria-live="polite">
       <span>正在查看{{ filterSummaryText }}的 {{ filteredCount }} 本</span>
       <button
-        class="copy-link-btn"
+        class="copy-link-btn touch-target--y"
         type="button"
         title="复制当前筛选直达链接"
         aria-label="复制当前筛选直达链接"
@@ -298,7 +298,9 @@ function clearAllFilters() {
         <AppIcon name="copy" size="xs" />
         <span>复制筛选链接</span>
       </button>
-      <button class="clear-btn" type="button" @click="clearAllFilters">清除筛选</button>
+      <button class="clear-btn touch-target--y" type="button" @click="clearAllFilters">
+        清除筛选
+      </button>
     </p>
   </div>
 </template>
@@ -404,6 +406,7 @@ function clearAllFilters() {
 }
 
 .overflow-clear-btn {
+  position: relative;
   background: transparent;
   border: none;
   color: var(--accent-strong);
@@ -414,8 +417,10 @@ function clearAllFilters() {
   text-underline-offset: 2px;
 }
 
-.overflow-clear-btn:hover {
-  color: var(--accent);
+@media (hover: hover) {
+  .overflow-clear-btn:hover {
+    color: var(--accent);
+  }
 }
 
 .overflow-active-row {
@@ -443,16 +448,16 @@ function clearAllFilters() {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding-right: var(--space-1);
-  padding-block: 2px;
+  padding-block: var(--space-0-5);
 }
 
 .filter-note {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-3);
   margin-top: var(--space-3);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
   border-radius: var(--radius-1);
   background: --mix(var(--paper-1), 60%);
   color: var(--ink-1);
@@ -462,6 +467,7 @@ function clearAllFilters() {
 
 .copy-link-btn,
 .clear-btn {
+  position: relative;
   background: transparent;
   border: none;
   color: var(--accent-strong);
@@ -474,13 +480,28 @@ function clearAllFilters() {
   transition: opacity var(--duration-1) var(--ease-out);
 }
 
-.copy-link-btn:hover,
-.clear-btn:hover {
-  opacity: 0.8;
+@media (hover: hover) {
+  .copy-link-btn:hover,
+  .clear-btn:hover {
+    opacity: 0.8;
+  }
 }
 
 .clear-btn {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .filter-cluster,
+  .overflow-cluster {
+    row-gap: var(--space-4);
+  }
+}
+
+@media (max-width: 680px) {
+  .filter-divider {
+    display: none;
+  }
 }
 </style>

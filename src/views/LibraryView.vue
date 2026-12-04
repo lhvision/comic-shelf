@@ -133,7 +133,7 @@ const {
               v-model="searchInput"
               type="search"
               role="combobox"
-              aria-label="搜索书架藏书或输入 / 唤出快捷命令"
+              aria-label="搜索书架藏书或输入 / 唤出快捷指令"
               aria-autocomplete="list"
               :aria-expanded="isComboboxExpanded"
               aria-haspopup="listbox"
@@ -271,7 +271,7 @@ const {
 .shelf,
 .site-foot {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
 }
 
 .shelf {
@@ -334,16 +334,20 @@ const {
   color: var(--ink-2);
 }
 
-.camera-btn:hover {
-  color: var(--ink-0);
+@media (hover: hover) {
+  .camera-btn:hover {
+    color: var(--ink-0);
+  }
 }
 
 .camera-btn.is-muted {
   opacity: 0.55;
 }
 
-.camera-btn.is-muted:hover {
-  opacity: 0.9;
+@media (hover: hover) {
+  .camera-btn.is-muted:hover {
+    opacity: 0.9;
+  }
 }
 
 .sort-field {
@@ -353,6 +357,12 @@ const {
   gap: var(--space-2);
   font-size: var(--text-sm);
   color: var(--ink-2);
+}
+
+@media (max-width: 680px) {
+  .shelf-head h2 {
+    font-size: var(--text-lg);
+  }
 }
 
 .offline-active-note {

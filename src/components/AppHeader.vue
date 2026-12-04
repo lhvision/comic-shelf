@@ -20,6 +20,7 @@ import type { ProviderInfo } from '@/types'
 interface NavItem {
   to: string
   label: string
+  index?: string
   sourceKey?: string
 }
 
@@ -83,9 +84,10 @@ const hasScrollRight = computed(() => !isEndVisible.value)
 const navItems = computed<NavItem[]>(() => {
   const items: NavItem[] = [
     { to: '/', label: '全部' },
-    ...providers.value.map((provider) => ({
+    ...providers.value.map((provider, index) => ({
       to: `/?source=${provider.key}`,
       label: provider.short_label || provider.label,
+      index: String(index + 1).padStart(2, '0'),
       sourceKey: provider.key,
     })),
   ]
@@ -93,6 +95,7 @@ const navItems = computed<NavItem[]>(() => {
     items.push({
       to: '/discovery',
       label: '发现',
+      index: '精选',
     })
   }
   return items
@@ -188,6 +191,7 @@ onAuthSuccess(fetchProviders)
           :aria-current="isActive(item) ? 'page' : undefined"
           @click="onNavClick(item)"
         >
+          <span v-if="item.index" class="nav-index">{{ item.index }}</span>
           <span class="nav-label">{{ item.label }}</span>
         </RouterLink>
         <span
@@ -438,6 +442,13 @@ onAuthSuccess(fetchProviders)
 .site-nav a.active::after {
   transform: scaleX(1);
   transform-origin: left;
+}
+
+.nav-index {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--ink-2);
+  line-height: 1;
 }
 
 .nav-label {
