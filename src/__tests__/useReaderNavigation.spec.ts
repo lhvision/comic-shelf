@@ -1285,4 +1285,72 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       globalThis.Image = OriginalImage
     }
   })
+
+  it('cancels an armed debounced preloadAround timer synchronously when sourceId, scopeId, or pageCacheVersion changes', () => {
+    const OriginalImage = globalThis.Image
+    const requestedUrls: string[] = []
+
+    class TrackingMockImage {
+      decoding = ''
+      fetchPriority = ''
+      complete = false
+      naturalWidth = 0
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      set src(val: string) {
+        this._src = val
+        if (val) requestedUrls.push(val)
+      }
+      get src() {
+        return this._src
+      }
+    }
+
+    globalThis.Image = TrackingMockImage as unknown as typeof Image
+
+    try {
+      const sourceId = ref('comic-a')
+      const scopeId = ref<string | null>('ch1')
+      const pageCacheVersion = ref<string | undefined>('v1')
+      const pageGroups = computed(() => [
+        [1, 2],
+        [3, 4],
+        [5, 6],
+      ])
+      const nav = createNavigation({
+        sourceId: computed(() => sourceId.value),
+        scopeId,
+        pageCacheVersion: computed(() => pageCacheVersion.value),
+        pageGroups,
+        lastGroupIndex: computed(() => 2),
+        groupIndexForPage: (p: number) => Math.floor((p - 1) / 2),
+      })
+
+      // Arm 150ms debounced preload on comic-a, then switch to uncached comic-b before debounce fires
+      void nav.preloadAround(3)
+      sourceId.value = 'comic-b'
+      vi.advanceTimersByTime(200)
+      expect(requestedUrls).toEqual([])
+
+      // Same cancellation applies on scopeId and pageCacheVersion changes
+      void nav.preloadAround(3)
+      scopeId.value = 'ch2'
+      vi.advanceTimersByTime(200)
+      expect(requestedUrls).toEqual([])
+
+      void nav.preloadAround(3)
+      pageCacheVersion.value = 'v2'
+      vi.advanceTimersByTime(200)
+      expect(requestedUrls).toEqual([])
+
+      // Subsequent preload on the active comic still works normally
+      void nav.preloadAround(3)
+      vi.advanceTimersByTime(200)
+      expect(requestedUrls.length).toBeGreaterThan(0)
+      expect(requestedUrls.every((url) => url.includes('/comic-b/'))).toBe(true)
+    } finally {
+      globalThis.Image = OriginalImage
+    }
+  })
 })

@@ -354,6 +354,7 @@ defineExpose({
 
 .reader-scroll.is-zoom-locked .reader-spread {
   content-visibility: visible !important;
+  contain: none !important;
 }
 
 .reader-scroll.is-zoom-locked .reader-webtoon-chapter-end,

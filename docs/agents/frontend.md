@@ -173,7 +173,7 @@
 - tile 使用 `/pages/{n}/thumbnail`（360px JPEG，服务端懒生成并缓存），
   不要用 `/pages/{n}/file` 原图做缩略图。
 - **分级渲染与隔离准则**：
-  - 页面索引 tile、章节卡片及定高翻页模式（`vertical-paged` / `horizontal`）的 `.reader-spread` 使用 `content-visibility: auto`（`.is-zoom-locked` 时覆写为 `visible`）；所有 `vertical-continuous`（含无缝与非无缝）的 `.reader-spread` 统一仅用 `contain: layout style`，严禁 `content-visibility: auto` / `100dvh` 内在尺寸（见 PITFALLS #111）与 `contain: paint`（见 PITFALLS #7）；
+  - 页面索引 tile、章节卡片及定高翻页模式（`vertical-paged` / `horizontal`）的 `.reader-spread` 使用 `content-visibility: auto`；所有 `vertical-continuous`（含无缝与非无缝）的 `.reader-spread` 统一仅用 `contain: layout style`，严禁 `content-visibility: auto` / `100dvh` 内在尺寸（见 PITFALLS #111）与 `contain: paint`（见 PITFALLS #7）；且 `.is-zoom-locked` 时必须同时将 `.reader-spread` 覆写为 `content-visibility: visible !important; contain: none !important;`，解除 `contain: layout` 创建的独立堆叠上下文，防放大态 `z-index: 20` 画框被后续兄弟页或底卡遮挡；
   - 书架卡片（`ComicCard`）：3D 扇形副封面采用交互延迟加载（鼠标 `pointerenter` / 非触屏 `focusin`，触屏不加载，见 PITFALLS #185），初始仅请求主封面（12 本 = 12 个请求，降低 75% 初始并发）；**严禁使用 `content-visibility: auto`**（防 `contain: paint` 剪切 Hover 浮动与柔和阴影），改用 `contain: layout style` + `container-type: inline-size` 配合 **12 本/批增量渲染**。
   - 所有存在文本截断的按钮、下拉框（`select`/`option`）、章节标题与元数据必须 100% 绑定原生 `:title` 属性，确保 a11y 与信息可读性。
 - 页面索引虚拟化与渲染：性能优化坚守 thumbnail + 增量 DOM（`CHAPTER_PAGE_STEP = 24` + sentinel 按需加载），禁止为 tile 引入 Canvas 渲染层以防显存暴涨与无法复用原生图片解码缓存。

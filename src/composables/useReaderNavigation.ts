@@ -944,12 +944,6 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     }
   }
 
-  watch(
-    [source, sourceId, () => scopeId?.value, () => pageCacheVersion?.value],
-    clearPredecodePool,
-    { flush: 'sync' },
-  )
-
   /** 预加载并后台预解码当前页前后相邻分组的图片资源（防抖 150ms，有界 LRU + 并发 ≤2，前向优先） */
   const preloadAround = useDebounceFn((page: number) => {
     if (typeof Image === 'undefined') return
@@ -980,6 +974,15 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       enqueuePredecode(targetPage)
     }
   }, ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS)
+
+  watch(
+    [source, sourceId, () => scopeId?.value, () => pageCacheVersion?.value],
+    () => {
+      preloadAround.cancel?.()
+      clearPredecodePool()
+    },
+    { flush: 'sync' },
+  )
 
   /** 切换章节作用域、对齐当前页码并替换当前路由 URL 查询参数 */
   function setScope(id: string, page: number) {

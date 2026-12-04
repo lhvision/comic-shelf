@@ -271,9 +271,10 @@ _原理：将所有解密漫画原图、封面图、缩略图强制缓存在距�
      (http.request.uri.path contains "/api/library/" and (http.request.uri.path.extension in {"webp" "jpg" "jpeg" "png" "avif" "gif"} or ends_with(http.request.uri.path, "/file") or ends_with(http.request.uri.path, "/thumbnail")))
      ```
    - **Cache eligibility（缓存资格）**：选择 **Eligible for cache (符合缓存条件)**。
-   - **Edge TTL（边缘缓存生存时间）**：选择 **Ignore cache-control header and use TTL** ➔ 设为 **1 个月 (1 month)** 或 **7 天**。
+   - **Edge TTL（边缘缓存生存时间）**：选择 **`Use cache-control header if present, bypass cache if not`**（推荐：遵守公开藏书 30 天 `public, immutable` 边缘强缓存，同时严格放过隐藏藏书 `hidden_from_guest=True` 的 `Cache-Control: private` 响应头，避免边缘节点将私密作品误缓存给访客或 `direct:` 单本沙箱；仅当全库无任何隐藏藏书时才可改为 `Ignore cache-control header and use TTL` ➔ `1 month`）。
    - **Browser TTL（浏览器客户端缓存）**：选择 **Respect origin headers (遵循源服务器 TTL)**。
 3. 点击右下角 **Deploy（部署）**。
+4. **公开藏书切换为隐藏时的清缓存提示**：若某本漫画此前已按公开状态被 Cloudflare 边缘节点缓存，随后被切换为 `hidden_from_guest=True`，源站新请求虽会改发 `Cache-Control: private`，但边缘节点上已命中的旧无版本 `/pages/*/file.*` 缓存条目不会自动失效；请前往 **Caching ➔ Configuration ➔ Purge Cache** 手动清理对应 URL（或执行 Purge Everything）。
 
 ### 6.4 配置 PWA / Service Worker 绕过边缘缓存规则（Bypass Cache —— 根治版本更新 404 与旧版卡死）
 

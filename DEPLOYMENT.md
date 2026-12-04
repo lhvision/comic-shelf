@@ -906,6 +906,7 @@ docker push yourname/paper-room:v1.0.0
      - **Cache eligibility**: `Eligible for cache`
      - **Edge TTL**: `Use cache-control header if present, bypass cache if not`（推荐：遵守公开藏书 30 天 `public, immutable` 同时严格放过隐藏藏书的 `private` 头；若全库均无隐藏藏书才可改为 `Override origin` → `1 month`）
      - **Browser TTL**: `Respect origin headers`（遵循纸间返回的 30 天 immutable 强缓存）
+   - **运维提示（公开转隐藏需手动 Purge）**：若某部此前已按公开状态被 Cloudflare 边缘缓存的作品后续被切换为 `hidden_from_guest=True`，请及时在 Cloudflare Dashboard 执行 Cache Purge 清理其先前的无版本 `/pages/*/file.*` 边缘缓存条目。
    - **效果**：首位读者翻阅或后台预热完成后，所有页面原图与缩略图直接由距离读者最近的 Cloudflare 边缘节点以 **HTTP/2 或 HTTP/3 (QUIC)** 多路复用毫秒级下发，源站回源流量降至 0。
 
 > 🛡️ **进阶零信任防护（防公网 IP 嗅探直连源站）**：

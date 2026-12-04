@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Generator
+from contextlib import contextmanager
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 
-from ..auth import can_read, get_current_user_id, is_curator, is_machine, require_curator
+from ..abuse import _TokenBucket
+from ..auth import can_read, get_client_ip, get_current_user_id, is_curator, is_machine, require_curator
 from ..db import (
     STORY_CONTEXT_MAX_LINES,
     dialogue_vector_status,
@@ -35,6 +41,58 @@ from .common import _require_meta, store
 
 router = APIRouter(tags=["search"])
 
+_IMAGE_SEARCH_SLOTS = threading.BoundedSemaphore(2)
+_IMAGE_RATE_LOCK = threading.Lock()
+_IMAGE_RATE_BUCKETS: OrderedDict[str, _TokenBucket] = OrderedDict()
+_IMAGE_RATE_MAX_BUCKETS = 4096
+_IMAGE_RATE_IDLE_SECONDS = 300.0
+_IMAGE_RATE_CAPACITY = 6.0
+_IMAGE_RATE_REFILL_PER_SEC = 0.5  # 30 次/分钟稳态，突发 6 次
+
+
+def reset_image_search_limits() -> None:
+    """Clear in-memory image search per-IP rate buckets (for test isolation)."""
+    with _IMAGE_RATE_LOCK:
+        _IMAGE_RATE_BUCKETS.clear()
+
+
+@contextmanager
+def _image_search_slot(request: Request) -> Generator[None]:
+    """非阻塞并发闸门（≤2）与按 IP 令牌桶限频，防止 AVIF 解码与搜图并发击穿内存/CPU。"""
+    if not _IMAGE_SEARCH_SLOTS.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail="以图搜图服务繁忙，请稍后重试",
+            headers={"Retry-After": "2"},
+        )
+    try:
+        client_ip = get_client_ip(request)
+        with _IMAGE_RATE_LOCK:
+            now = time.monotonic()
+            while (
+                _IMAGE_RATE_BUCKETS
+                and now - next(iter(_IMAGE_RATE_BUCKETS.values())).last_time > _IMAGE_RATE_IDLE_SECONDS
+            ):
+                _IMAGE_RATE_BUCKETS.popitem(last=False)
+            bucket = _IMAGE_RATE_BUCKETS.get(client_ip)
+            if bucket is None:
+                if len(_IMAGE_RATE_BUCKETS) >= _IMAGE_RATE_MAX_BUCKETS:
+                    _IMAGE_RATE_BUCKETS.popitem(last=False)
+                bucket = _IMAGE_RATE_BUCKETS[client_ip] = _TokenBucket(
+                    _IMAGE_RATE_CAPACITY,
+                    _IMAGE_RATE_REFILL_PER_SEC,
+                )
+            _IMAGE_RATE_BUCKETS.move_to_end(client_ip)
+            if not bucket.consume():
+                raise HTTPException(
+                    status_code=429,
+                    detail="以图搜图频率过高，请稍后重试",
+                    headers={"Retry-After": "2"},
+                )
+        yield
+    finally:
+        _IMAGE_SEARCH_SLOTS.release()
+
 
 @router.get("/api/search/image/status", response_model=ImageSearchStatusResponse)
 def image_search_status() -> ImageSearchStatusResponse:
@@ -50,20 +108,21 @@ async def image_search(request: Request, file: UploadFile = File(...)) -> list[I
         if not check_imsearch_status()["available"]:
             raise HTTPException(status_code=503, detail="以图搜图服务未启动或暂时不可用")
 
-        content = await file.read(MAX_SEARCH_IMAGE_SIZE + 1)
-        if len(content) > MAX_SEARCH_IMAGE_SIZE:
-            raise HTTPException(status_code=413, detail="上传图片体积超过 15MB 限制")
-        if not content:
-            raise HTTPException(status_code=400, detail="上传图片不能为空")
-        if not is_valid_search_image(content):
-            raise HTTPException(
-                status_code=400, detail="不支持的图片格式，请上传 JPG、PNG、WebP、AVIF、GIF 或 BMP 图片"
-            )
+        with _image_search_slot(request):
+            content = await file.read(MAX_SEARCH_IMAGE_SIZE + 1)
+            if len(content) > MAX_SEARCH_IMAGE_SIZE:
+                raise HTTPException(status_code=413, detail="上传图片体积超过 15MB 限制")
+            if not content:
+                raise HTTPException(status_code=400, detail="上传图片不能为空")
+            if not is_valid_search_image(content):
+                raise HTTPException(
+                    status_code=400, detail="不支持的图片格式，请上传 JPG、PNG、WebP、AVIF、GIF 或 BMP 图片"
+                )
 
-        try:
-            results = await asyncio.to_thread(search_imsearch, content)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            try:
+                results = await asyncio.to_thread(search_imsearch, content)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         filtered: list[ImageSearchItem] = []
         is_cur = is_curator(request)
         for r in results:

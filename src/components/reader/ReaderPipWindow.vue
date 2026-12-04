@@ -651,7 +651,8 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   min-height: 0;
 }
 
-.pip-page-slide :deep(.comic-page-image[data-state='loading']) {
+.pip-page-slide :deep(.comic-page-image[data-state='loading']),
+.pip-page-slide :deep(.comic-page-image[data-state='error']) {
   min-height: 0;
   aspect-ratio: auto;
 }

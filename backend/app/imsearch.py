@@ -27,8 +27,9 @@ _STATUS_CACHE_TTL = 3.0  # seconds
 _STATUS_CACHE_MAX_ENTRIES = 16
 
 MAX_SEARCH_IMAGE_SIZE = 15 * 1024 * 1024  # 15MB
-_MAX_AVIF_DIMENSION = 65535
-_DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
+_MAX_SEARCH_AVIF_PIXELS = 16_000_000
+_MAX_SEARCH_AVIF_SIDE = 8192
+_AVIF_TRANSCODE_ERROR_DETAIL = "无法解析上传的 AVIF 图片或尺寸超出限制"
 
 
 def _transcode_avif_for_imsearch(image_bytes: bytes) -> bytes:
@@ -36,21 +37,39 @@ def _transcode_avif_for_imsearch(image_bytes: bytes) -> bytes:
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
             w, h = int(img.size[0]), int(img.size[1])
-            max_pixels = Image.MAX_IMAGE_PIXELS or _DEFAULT_MAX_IMAGE_PIXELS
-            if not (1 <= w <= _MAX_AVIF_DIMENSION and 1 <= h <= _MAX_AVIF_DIMENSION and w * h <= max_pixels):
-                raise ValueError("AVIF 图片尺寸异常或超过像素上限")
+            max_pixels = (
+                min(_MAX_SEARCH_AVIF_PIXELS, Image.MAX_IMAGE_PIXELS)
+                if Image.MAX_IMAGE_PIXELS
+                else _MAX_SEARCH_AVIF_PIXELS
+            )
+            if not (1 <= w <= _MAX_SEARCH_AVIF_SIDE and 1 <= h <= _MAX_SEARCH_AVIF_SIDE and w * h <= max_pixels):
+                logger.warning("Rejected oversized AVIF for imsearch: %dx%d (limit=%d px)", w, h, max_pixels)
+                raise ValueError(_AVIF_TRANSCODE_ERROR_DETAIL)
             if getattr(img, "is_animated", False):
                 img.seek(0)
-            img = ImageOps.exif_transpose(img)
+            try:
+                transposed = ImageOps.exif_transpose(img)
+                if transposed is not None:
+                    img = transposed
+            except (KeyError, AttributeError, IndexError, OSError, ValueError, TypeError, struct.error) as exc:
+                logger.debug("Ignoring corrupt EXIF during AVIF imsearch transcode: %s", exc)
             if img.mode != "RGB":
                 img = img.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=92)
             return buf.getvalue()
-    except ValueError:
-        raise
-    except (Image.DecompressionBombError, OSError, SyntaxError, RuntimeError, TypeError, struct.error) as exc:
-        raise ValueError(f"无法解码 AVIF 图片：{exc}") from exc
+    except (
+        Image.DecompressionBombError,
+        OSError,
+        SyntaxError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        struct.error,
+    ) as exc:
+        if not (isinstance(exc, ValueError) and str(exc) == _AVIF_TRANSCODE_ERROR_DETAIL):
+            logger.warning("Failed to transcode AVIF for imsearch: %s", exc)
+        raise ValueError(_AVIF_TRANSCODE_ERROR_DETAIL) from exc
 
 
 def is_valid_search_image(data: bytes) -> bool:

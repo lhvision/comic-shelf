@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import ReaderViewport from '@/components/reader/ReaderViewport.vue'
+import readerViewportSource from '@/components/reader/ReaderViewport.vue?raw'
 import ReaderChapterBanners from '@/components/reader/ReaderChapterBanners.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
 import { DEFAULT_SETTINGS } from '@/composables/useReaderSettings'
@@ -267,6 +268,32 @@ describe('ReaderViewport', () => {
     await img1.trigger('load')
     await img2.trigger('load')
     expect(frame2El.style.aspectRatio).toBe('')
+  })
+
+  it('clears spread contain isolation when zoom-locked so zoomed pages in vertical-continuous escape sibling stacking contexts', () => {
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        settings: {
+          ...DEFAULT_SETTINGS,
+          mode: 'vertical-continuous',
+        },
+        isZoomed: true,
+        zoomedPage: 1,
+      },
+    })
+
+    const scrollEl = wrapper.find('.reader-scroll')
+    expect(scrollEl.attributes('data-mode')).toBe('vertical-continuous')
+    expect(scrollEl.classes()).toContain('is-zoom-locked')
+    expect(wrapper.find('#page-1 .page-frame').attributes('data-zoomed')).toBe('true')
+
+    const zoomSpreadRule = readerViewportSource.match(
+      /\.reader-scroll\.is-zoom-locked\s+\.reader-spread\s*\{([^}]*)\}/,
+    )
+    expect(zoomSpreadRule).not.toBeNull()
+    expect(zoomSpreadRule?.[1]).toContain('content-visibility: visible !important;')
+    expect(zoomSpreadRule?.[1]).toContain('contain: none !important;')
   })
 })
 

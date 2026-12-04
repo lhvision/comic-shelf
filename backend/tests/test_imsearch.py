@@ -79,8 +79,9 @@ def test_search_imsearch():
 def test_fastapi_endpoints():
     from fastapi import HTTPException
 
-    from app.routers.search import image_search, image_search_status, store
+    from app.routers.search import image_search, image_search_status, reset_image_search_limits, store
 
+    reset_image_search_limits()
     mock_req = MagicMock()
     mock_req.headers.get = lambda k, default="": ""
     mock_req.cookies.get = lambda k, default="": ""
@@ -264,6 +265,145 @@ def test_is_valid_search_image_avif():
     assert is_valid_search_image(b"\xff\xd8\xff\xe0fake-bytes")
 
 
+def test_avif_security_limits_exif_and_sanitized_errors():
+    from fastapi import HTTPException
+
+    from app.imsearch import _AVIF_TRANSCODE_ERROR_DETAIL
+    from app.routers.search import image_search, reset_image_search_limits
+
+    reset_image_search_limits()
+    mock_req = MagicMock()
+    mock_req.headers.get = lambda k, default="": ""
+    mock_req.cookies.get = lambda k, default="": ""
+    mock_req.query_params.get = lambda k, default="": ""
+    mock_req.client = MagicMock(host="10.0.0.10")
+
+    avif_bytes = _make_real_avif_bytes()
+
+    with patch("app.routers.search.check_imsearch_status", return_value={"available": True}):
+        # (a) >16 MP AVIF (e.g. 5000x4000 = 20 MP) is rejected before pixel decode with sanitized HTTP 400
+        fake_large_img = MagicMock()
+        fake_large_img.size = (5000, 4000)
+        fake_large_img.__enter__.return_value = fake_large_img
+        fake_large_img.__exit__.return_value = False
+        mock_upload_large = MagicMock()
+        mock_upload_large.read = AsyncMock(return_value=avif_bytes)
+        mock_upload_large.close = AsyncMock()
+        with patch("app.imsearch.Image.open", return_value=fake_large_img):
+            try:
+                asyncio.run(image_search(mock_req, mock_upload_large))
+                assert False, "Should reject >16 MP AVIF with HTTP 400"
+            except HTTPException as exc:
+                assert exc.status_code == 400
+                assert exc.detail == _AVIF_TRANSCODE_ERROR_DETAIL
+            assert fake_large_img.convert.call_count == 0
+            assert fake_large_img.save.call_count == 0
+
+        # (b) Side > 8192 px (e.g. 8200x2) is also rejected with sanitized HTTP 400
+        fake_wide_img = MagicMock()
+        fake_wide_img.size = (8200, 2)
+        fake_wide_img.__enter__.return_value = fake_wide_img
+        fake_wide_img.__exit__.return_value = False
+        mock_upload_wide = MagicMock()
+        mock_upload_wide.read = AsyncMock(return_value=avif_bytes)
+        mock_upload_wide.close = AsyncMock()
+        with patch("app.imsearch.Image.open", return_value=fake_wide_img):
+            try:
+                asyncio.run(image_search(mock_req, mock_upload_wide))
+                assert False, "Should reject AVIF side > 8192 with HTTP 400"
+            except HTTPException as exc:
+                assert exc.status_code == 400
+                assert exc.detail == _AVIF_TRANSCODE_ERROR_DETAIL
+
+        # (c) Internal Pillow exception text must NEVER leak into HTTP 400 detail
+        mock_upload_err = MagicMock()
+        mock_upload_err.read = AsyncMock(return_value=avif_bytes)
+        mock_upload_err.close = AsyncMock()
+        with patch("app.imsearch.Image.open", side_effect=OSError("pillow-internal-secret-trace")):
+            try:
+                asyncio.run(image_search(mock_req, mock_upload_err))
+                assert False, "Should reject broken AVIF with HTTP 400"
+            except HTTPException as exc:
+                assert exc.status_code == 400
+                assert exc.detail == _AVIF_TRANSCODE_ERROR_DETAIL
+                assert "pillow-internal-secret-trace" not in str(exc.detail)
+
+        # (d) Corrupt EXIF raising KeyError/AttributeError/IndexError falls back cleanly without HTTP 500
+        for exif_err in (KeyError("bad-tag"), AttributeError("bad-ifd"), IndexError("truncated-exif")):
+            reset_image_search_limits()
+            mock_upload_exif = MagicMock()
+            mock_upload_exif.read = AsyncMock(return_value=avif_bytes)
+            mock_upload_exif.close = AsyncMock()
+            with (
+                patch("app.imsearch.ImageOps.exif_transpose", side_effect=exif_err),
+                patch("app.imsearch._opener.open") as mock_open,
+            ):
+                mock_resp = MagicMock()
+                mock_resp.status = 200
+                mock_resp.read.return_value = json.dumps({"time": 5, "result": []}).encode("utf-8")
+                mock_open.return_value.__enter__.return_value = mock_resp
+                res = asyncio.run(image_search(mock_req, mock_upload_exif))
+                assert res == []
+                assert mock_open.call_count == 1
+
+
+def test_image_search_concurrency_and_rate_limits():
+    import threading
+
+    from fastapi import HTTPException
+
+    from app.routers import search
+
+    search.reset_image_search_limits()
+    mock_req = MagicMock()
+    mock_req.headers.get = lambda k, default="": ""
+    mock_req.cookies.get = lambda k, default="": ""
+    mock_req.query_params.get = lambda k, default="": ""
+    mock_req.client = MagicMock(host="10.0.0.20")
+
+    def _make_jpg_upload():
+        up = MagicMock()
+        up.read = AsyncMock(return_value=b"\xff\xd8\xff\xe0" + b"fake-bytes")
+        up.close = AsyncMock()
+        return up
+
+    with (
+        patch.object(search, "_IMAGE_SEARCH_SLOTS", threading.BoundedSemaphore(2)),
+        patch("app.routers.search.check_imsearch_status", return_value={"available": True}),
+        patch("app.routers.search.search_imsearch", return_value=[]) as mock_search,
+    ):
+        # (a) Concurrency gate: holding both slots forces immediate HTTP 429 with Retry-After
+        with search._image_search_slot(mock_req), search._image_search_slot(mock_req):
+            busy_upload = _make_jpg_upload()
+            try:
+                asyncio.run(search.image_search(mock_req, busy_upload))
+                assert False, "Should return HTTP 429 when concurrency slots are full"
+            except HTTPException as exc:
+                assert exc.status_code == 429
+                assert exc.headers is not None
+                assert exc.headers.get("Retry-After") == "2"
+            assert mock_search.call_count == 0
+            assert busy_upload.close.call_count == 1
+
+        # (b) Per-IP token bucket: exhausting burst capacity returns HTTP 429, refills with monotonic time
+        search.reset_image_search_limits()
+        with patch("time.monotonic", return_value=100.0):
+            for _ in range(int(search._IMAGE_RATE_CAPACITY)):
+                assert asyncio.run(search.image_search(mock_req, _make_jpg_upload())) == []
+            limited_upload = _make_jpg_upload()
+            try:
+                asyncio.run(search.image_search(mock_req, limited_upload))
+                assert False, "Should return HTTP 429 after exhausting per-IP burst capacity"
+            except HTTPException as exc:
+                assert exc.status_code == 429
+                assert exc.headers is not None
+                assert exc.headers.get("Retry-After") == "2"
+            assert limited_upload.close.call_count == 1
+
+        with patch("time.monotonic", return_value=102.5):
+            assert asyncio.run(search.image_search(mock_req, _make_jpg_upload())) == []
+
+
 if __name__ == "__main__":
     test_parse_imsearch_path()
     test_check_imsearch_status()
@@ -271,4 +411,6 @@ if __name__ == "__main__":
     test_fastapi_endpoints()
     test_search_imsearch_avif_transcoding_and_error_handling()
     test_is_valid_search_image_avif()
+    test_avif_security_limits_exif_and_sanitized_errors()
+    test_image_search_concurrency_and_rate_limits()
     print("All backend imsearch tests passed!")
