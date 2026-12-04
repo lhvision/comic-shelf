@@ -1,0 +1,98 @@
+# ADR 0042 — 阅读器画页清晰度增强、对白点读与端侧 AI 高清修复架构
+
+- **日期**：2026-12-04
+- **状态**：Accepted
+- **关联**：[领域术语](../../GLOSSARY.md)、[调研提案](../proposals/reader-clarity-and-upscaling.md)、[ADR 0001](./0001-reader-settings-global-state.md)、[ADR 0002](./0002-visual-search-sidecar-architecture.md)、[ADR 0008](./0008-guest-abuse-prevention-rate-limiting-and-cooling-lock.md)、[ADR 0012](./0012-dual-format-incremental-webp-cover-cache.md)、[ADR 0017](./0017-comic-dialogue-fts-and-bubble-overlay.md)、[ADR 0038](./0038-page-zoom-high-dpi-raster-separation.md)、[ADR 0041](./0041-ocr-file-extraction-boundary.md)
+
+## 背景与约束
+
+### 1. 真库画质退化与 ADR 0038 后的残余发糊根因
+
+对本地书库 `backend/data/library/` 抽样（50 部作品、1,139.57 MiB，正文 `pages/` 100% 为有损源图，0 PNG / 0 AVIF）表明：
+
+- `copymanga` 与 `picacg` 约 **29%** 的画页宽度 `<= 900px`，密排繁体汉字与假名仅 10–14px，伴随 8×8 DCT 振铃与 4:2:0 彩字劣化；
+- `jm` 源图（100% WebP）码率低至 **bpp 0.24**（中位 0.91），且经 `JmImageTool.decode_and_save()` 以默认 WebP q80 完成二次有损解扰，细笔画与密字涂抹明显。
+
+[ADR 0038](./0038-page-zoom-high-dpi-raster-separation.md) 已消除 CSS `scale(2.5)` 拉伸 1× GPU 纹理导致的假性模糊；残余发糊来自欠采样与重压缩源图在 2× Retina / 3× iPhone 上叠加 2.5× **画页放大**后的 **3×–5× 线性上采样**（将 1–2px 边缘拉宽成灰雾并诱发网点摩尔纹）。
+
+### 2. 生产基线、浏览器边界与部署硬件画像
+
+- **生产 OCR 零默认基线**：按 [ADR 0041](./0041-ocr-file-extraction-boundary.md)，`.ocr.json` 属可选离线提取资产，生产环境默认 0 份。零 OCR 依赖的**画页清晰度增强**（Track B1）必须与渐进式**对白点读**（Track B2）彻底解耦。
+- **目标浏览器基线与 WebGPU 实际支持**：项目基线为 **Chromium 139+ 与 Safari / iOS 27.3+（显式不考虑 Firefox）**。依据 Modern Web Guidance 核查，WebGPU 稳健支持起点为 **Chrome / Edge 144+ 与 Safari 26+**（Chrome 139–143 或受限 GPU 上 `navigator.gpu.requestAdapter()` 仍可能返回 `null`，且 `shader-f16` 属可选硬件特性），因此清晰度增强不能假设 WebGPU 100% 可用，必须提供完整的三级回退。
+- **部署硬件画像（决定本周期裁剪 3B）**：当前宿主机为无独立 GPU 的低功耗 **Intel N5050**（未来可能演进至 Mac mini M7+）。因此本周期**明确承诺纯 3A（端侧 WebGPU Worker Tile 超分）**，**彻底裁撤 3B（服务端 GPU / 离线超分）及 `DATA_DIR/enhanced/` 实现**。同时预先钉死未来演进不变量：若将来算力宿主到位并引入服务端派生超分缓存，派生目录**必须**独立置于 `DATA_DIR/library/` 之外（如 `DATA_DIR/enhanced/<source>/<source_id>/<profile>/<chapter>/<file>.webp`），绝不混入 `library/` 污染以图搜图（`scripts/reindex.sh` 递归扫描 `/app/data/library`）或破坏 `.ocr.json` `source_image` 校验，且必须在删除作品、**重新装订**、删章与章节分组调整时同步清理失效。
+- **不可破坏的核心不变量**：
+  1. 常态瀑布流与单双页画卷严禁整体替换为 `<canvas>`，保持原生 `<img>` 解码缓存与常驻骨架注水窗；
+  2. 严禁覆写 `backend/data/library/` 下的 `pages/` 原图与 `remote.json`；
+  3. 生产基础镜像维持轻量 `python:3.14-slim`（`uv sync --locked --no-dev --inexact`，零 torch/CUDA）；
+  4. `src/views/ReaderView.vue` `<script setup>` 现为 224 行，严守重编排视图硬上限 `≤ 250` 行且禁止 `// prettier-ignore` 压行——本架构落地对其净增代码行必须控制在 **`≤ +5` 行**。
+
+## 核心决策
+
+### 一、Track B1：画页清晰度增强（防振铃 RCAS，零 OCR 依赖）
+
+1. **按本独立隔离存储**：清晰度档位全局默认关闭（`off`），仅对低清/发软作品按本开启，绝不拖累原生高清本。偏好在 `useReaderSettings` 中以**独立于排版单本覆盖（`overrides`）的按本隔离映射**维护（同样施加有界淘汰上限），避免读者仅为某本开启清晰度便意外将其排版参数从**全局设置**分叉。
+2. **三档粒度与漫画防振铃参数**：提供「**关 / 柔和（默认开启档）/ 清晰**」三档，采用约 50 行零权重 **AMD FidelityFX FSR1 RCAS**（3×3 邻域 `[min, max]` 钳制抑制白底黑字振铃白晕；漫画专用参数将 `FSR_RCAS_LIMIT` 下调至 `0.10–0.125`、锐度控制在 `0.25–0.40`，保护细网点不炸裂）。
+3. **双入口联动与非侵入式低清感知**：在 `ReaderSettingsPanel.vue` 与抽离后的放大态悬浮栏 `ReaderZoomBar.vue`（「还原视图」胶囊旁）提供联动切换。**画页放大**保持现有 `2.5×` 倍率不变；利用详情已下发的 `PageRecord.w` 对 `w <= 900px` 低清页仅提供非侵入式轻提示，绝不弹窗打断或强制改写倍率。
+4. **强制三级渲染回退**：**WebGPU（WGSL，Chrome 144+ / Safari 26+）→ WebGL2（GLSL ES 3.00 兜底）→ 原生 `<img>`（无损回退）**。
+
+### 二、Track B2：对白点读（OCR 气泡矢量浮层，排期解耦于 B1 之后）
+
+1. **后置迭代与零资产静默契约**：B2 独立于 B1 后置迭代。当画页无 `.ocr.json` 伴生资产时，前端不展示空开关、不报错、完全静默；一旦馆长定向执行离线 OCR 提取，对应作品逐页自动具备**对白点读**能力。
+2. **直读 `.ocr.json` 的有界只读接口**：新增 `GET /api/library/{source}/{source_id}/pages/{index}/bubbles`。因 `comic_dialogues_fts` 未存储 `orientation` 与 `confidence`，接口须复用 `app.ocr.assets.read_sidecar()` 直读画页旁 `<stem>.ocr.json`（严格继承 [ADR 0041](./0041-ocr-file-extraction-boundary.md) `2 MiB / 1024 气泡 / 8192 字符` 有界预算，并支持 `source_image` 一致性校验），同时复用 `app.ocr.classification`（`is_noise_line`、`advertisement_page_reason`、`classify_dialogue_kind`）在接口层直接丢弃噪声与广告/副文本，**默认仅返回正文对白（`dialogue`）**；缺失伴生文件返回空列表。
+3. **权限隔离与防刮取限流边界**：接口经 `_require_meta` 强制守住**全局隐藏** 404 隔离；向**访客通行证**与**单本直达链接**开放单页点读，同时在认证中间件或路由层接入令牌桶限流（与 [ADR 0008](./0008-guest-abuse-prevention-rate-limiting-and-cooling-lock.md) 及 `/file` 限流体系对齐），防止访客按页遍历批量刮取整本台词；批量剧情导出 `/api/search/dialogue-context` 仍维持馆长与机器令牌独占边界。
+4. **双引擎无障碍浮层契约**：复用 `ReaderBubbleOverlay.vue` 归一化百分比坐标系 `[ymin, xmin, ymax, xmax]`（随 ADR 0038 放大等比缩放）与 `AppPopover.vue`。鉴于 Safari / iOS 不支持 `popover="hint"`、`interestfor` 及 `@container anchored`（且 Safari 会将 `popover="hint"` 降级为 `popover="manual"` 破坏 light-dismiss），点读浮层**强制采用交互式 `popover="auto"`（toggletip 范式）**：
+   - 在气泡旁侧呈现可复制矢量文本（按 `orientation` 自适应竖排/横排排版，低 `confidence` 温和标注），**永不遮盖原画**；
+   - 遵守 WCAG 1.4.13 / 3.2.1（悬停不抢占焦点、浮层可移入、支持 Esc / 失焦关闭），若同时提供悬停与点击触发则避免使用 `popovertargetaction="toggle"` 引发状态翻转冲突；
+   - 气泡命中区与**画页放大**双击及拖拽平移手势隔离，不劫持正常缩放与漫游。
+
+### 三、Track C：端侧 AI 画页高清修复（纯 3A，WebGPU Worker Tile SR）
+
+1. **轻量单权重本地自托管**：选定单个许可证合规、体积 `≤ 4 MB` 的 FP16 2× 漫画微调 **SPAN** ONNX 模型，随应用本地自托管并经浏览器 Cache API 按需持久化（严禁静默请求外网 HuggingFace 等外部 CDN）。将仓内 `pnpm-lock.yaml` 已锁定的 `onnxruntime-web@1.31.1` 显式升格为 `package.json` 直接依赖，沿用 `vite.config.ts` 的 `parallax-runtime` 独立分包、Workbox `globIgnores`（排除 `**/*.onnx` / `**/*.wasm` / `**/parallax-runtime*`）以及 `backend/app/main.py` 既有的 `.wasm` / `.onnx` MIME 注册。
+2. **显式独立开关与 `shader-f16` 硬门禁**：提供独立于清晰度增强的按本隔离开关（「**画页高清修复**」），**严格要求 `WebGPU + shader-f16` 同时可用**；硬件不支持或初始化失败时静默回退至 B1 RCAS，**明确不做慢速 WASM CPU 超分回退**（避免数秒级卡顿与机身发热）。
+3. **独立 Module Web Worker 与防 iOS OOM 管线**：
+   - 模型下载、会话初始化与静态 Tile 推理全部运行在**独立 Module Web Worker** 中（WebGPU 与 Cache API 均在 Worker 可用；250–600ms 移动端推理严禁占用主线程）；
+   - 仅在放大态且视口平移静止后触发，按可见裁剪区域切分 **2–4 块静态 `[1, 3, 256, 256]` Tile**（含 16–24px overlap 去接缝），配 `AbortSignal` 抢占取消，**严禁全页或全注水窗自动推理**；
+   - 所有 WebGPU 缓冲分配与指令提交均包裹 `'out-of-memory'` 与 `'validation'` error scopes（防止 `queue.submit()` 静默失败），监听 `uncapturederror` 与 `device.lost`（恢复时重新 `requestAdapter()`）；每次推理完成立即显式调用 `tensor.dispose()` / `buffer.destroy()`，将 VRAM 峰值压在 **`< 100 MB`**。
+
+### 四、单页放大沙箱统一 `<canvas>` 契约与 GPU 工程护栏
+
+1. **统一单页沙箱组件 `<ZoomClarityCanvas>`**：通过 `defineAsyncComponent` 懒加载，仅在唯一激活的 `.page-frame[data-zoomed='true']` 内挂载单个覆层 `<canvas>`。首帧由 B1 RCAS 即时锐化（`< 1–3ms`）；若本作启用 3A 且硬件就绪，在平移静止后于同一画布无缝升级为 Tile SR，避免双画布叠加与纹理重复上传。
+2. **`usePageZoom.ts` 静止视口与裁剪矩形契约**：扩展 `usePageZoom.ts` 暴露 `settledViewport` / `onPanEnd` 事件钩子与归一化/像素源图可见裁剪矩形 `srcRect`（覆盖 `toggleZoom` 进入、指针抬起/取消/丢失捕获、`panBy` 滚轮与键盘防抖落定三路径），彻底避免 watch 高频拖拽坐标。画布物理像素尺寸优先经 `ResizeObserver` `device-pixel-content-box` 测量（回退 `contentRect * dpr`）；鉴于 Safari 不支持 `scheduler.yield()` 与 `TaskController`，任务取消与异步让渡统一采用标准 `AbortController` + Module Worker。
+3. **Canvas 上下文互斥与节点替换**：在 WebGPU Device 与渲染管线完全就绪前，**严禁调用 `canvas.getContext('webgpu')`**；若初始化失败或遭遇 `device.lost` 需回退 WebGL2，必须卸载并重建全新 `<canvas>` DOM 节点（已绑定 WebGPU 的画布调用 `getContext('webgl2')` 恒返回 `null`）。
+4. **融合 `nsh-platform-web` 五项浏览器 GPU / Canvas 安全工程范式**：
+   - **共享 GPU 上下文 + 缩容迟滞（Hysteresis）**：阅读器维护单一懒加载共享 WebGPU Device / WebGL2 回退上下文；画布 backing buffer 按需扩容、缩容施加迟滞（如 1s 或 `resetZoom` 统一释放），避免缩放与窗口抖动引发帧间重分配；
+   - **iOS Safari 16.7 MP 静默白屏探测与视口硬钳制**：WebKit 超过 `16,777,216` 像素会静默绘白而不抛异常；`<ZoomClarityCanvas>` backing pixels 严格钳制在 `min(visibleViewportPx * dpr, maxTextureDimension2D, 4096)`（远低于 16.7 MP），并配角像素读取探测与失败尺寸记忆回退；
+   - **非破坏性覆层 + 首帧落盘揭示 + 异常瞬时露底**：原生 `<img>` 与气泡层留在底层承担命中测试与无障碍，`<ZoomClarityCanvas>` 声明 `pointer-events: none` 且仅在首个有效帧提交后显现；一旦发生 `device.lost`、`webglcontextlost` 或绘制异常，立即隐藏画布、瞬间露回原生 `<img>`，上下文恢复后自动重绘；
+   - **静止触发高精度重绘 + 显式显存释放**：高开销 Tile SR 仅在 `panEnd` / `zoomEnd` 后执行；退出放大（`resetZoom`）或组件卸载时立即显式销毁纹理/缓冲/张量并将 `canvas.width = 0`（JS GC 不追踪 GPU 显存）；
+   - **离屏回收组合防线**：不单独依赖 `contentvisibilityautostatechange`（部分浏览器不冒泡，且纸间条漫模式不设 `content-visibility: auto`、放大态亦强制 `content-visibility: visible !important`），改由 `resetZoom` + `onScopeDispose` + `IntersectionObserver` 组合触发 GPU 资源回收。
+5. **视图层编排边界**：清晰度偏好、GPU/Worker 生命周期、放大悬浮栏分别下沉至独立 composable 与子组件（`ReaderZoomBar.vue`、`ZoomClarityCanvas.vue`），经 `useReaderInteraction.ts` / `ReaderViewport.vue` 衔接，确保 `ReaderView.vue` `<script setup>` 净增 **`≤ +5` 行**（稳守 `≤ 250` 行硬上限）。
+
+## 否决的备选方案（Lock-in）
+
+以下方向经实测与架构核查明确否决，后续迭代不再重复讨论：
+
+| 否决方向                                                                            | 核心否决依据                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **AVIF 存量迁移 / 增量懒转码**                                                      | `q65` 损失 6%–23% 边缘能量致密字与网点失锐，`q75` 令 JM WebP 倒涨 +1%～+19%，`libaom`/`dav1d` 编解码慢，且破坏 `imsearch`、`source_image` 校验并造成 JM 三次有损（维持 [ADR 0012](./0012-dual-format-incremental-webp-cover-cache.md)）。                                   |
+| **渐进式分层编码 AVIF**                                                             | Safari / WebKit 不支持分层解码，Pillow 12.3.0 未暴露接口，且体积增加 10%–25%。                                                                                                                                                                                              |
+| **CSS `image-rendering`（`pixelated`/`crisp-edges`）**                              | 最近邻上采样导致有损漫画斜笔画锯齿断裂、放大 DCT 噪点与网点摩尔纹。                                                                                                                                                                                                         |
+| **SVG `<feConvolveMatrix>` / Canvas2D CPU 卷积**                                    | 无局部钳制的线性高通会放大白晕与网点，Safari Retina 存在亚像素核错位，CPU 卷积阻塞主线程。                                                                                                                                                                                  |
+| **Anime4K（WGSL CNN）**                                                             | 面向彩色赛璐璐动画训练，在黑白漫画上抹糊半调网点并粘连密排 CJK 小字笔画。                                                                                                                                                                                                   |
+| **Rust / WASM ML 运行时（`burn`/`candle`/`tract`/`ort`/PyO3）与 `migrate-to-rust`** | 仓内已锁定 `onnxruntime-web@1.31.1`（零新增 WASM 运行时）；后端为薄 I/O 胶水，`#![forbid(unsafe_code)]` 与 GPU/FFI 冲突。                                                                                                                                                   |
+| **`nsh` Rust/WASM 前端架构**                                                        | 其 Web 后端放弃浏览器原生 CSS 布局（改用 Taffy 绝对定位）并附带 1.1–1.4+ MB Brotli WASM 税，且 Web 端无 WebGPU、无 `GpuView`、无原生图片缓存池、无 Canvas 像素滤镜，对清晰度与超分零增益（仅吸收其 5 项浏览器 GPU/Canvas 工程实践；`nsh` 仅在未来独立原生客户端场景另议）。 |
+| **`html-in-canvas`（`<canvas content="drawable">`）**                               | 仅 Chrome / Edge 157 支持，Safari / iOS 27.3+ 不支持，违背双引擎基线；B1/3A 处理光栅 `<img>` 像素无需经由 HTML 重绘，B2 保持原生 DOM + `AppPopover`（`popover="auto"`）更锐利且全端一致。                                                                                   |
+| **3B 服务端 GPU / 离线超分（本周期裁撤）**                                          | 当前宿主机为无独立 GPU 的 Intel N5050，构建服务端超分管线无即时算力收益；保留上述 `DATA_DIR/enhanced/` 独立根目录红线供未来硬件升级时遵循。                                                                                                                                 |
+
+## 影响、风险与交付门禁
+
+- **正面收益**：
+  - B1 纯前端零后端依赖、上线即对全库低清与 JM 二次有损本立竿见影；
+  - B2 在不增加生产必选依赖的前提下，为已提取 OCR 的疑难小字本提供 100% 锐利可复制对白；
+  - 3A 复用了仓内既有 `onnxruntime-web`、分包、Workbox 忽略表与静态 MIME 基础设施，零服务端 GPU 门槛、不增大 Docker 镜像。
+- **关键风险与缓解**：
+  - **模型体积与开源许可合规**：3A 引入的 2× 漫画 SPAN 权重须在入仓或自托管前核验许可证与 `AGPL-3.0-or-later` 兼容性，并严控体积 `≤ 4 MB`；
+  - **移动端显存与热稳定性**：通过 256×256 静态 Tile（2–4 块）、视口像素硬钳制、角像素白屏探测、Worker 隔离与显式 `dispose`/`canvas.width = 0` 守住 `< 100 MB` VRAM 与 16.7 MP 安全红线；
+  - **端到端回退与权限回归**：每阶段交付须覆盖 WebGPU 不可用 → WebGL2 → 原生 `<img>` 回退、`<canvas>` 节点替换、B2 隐藏本 404 / 访客与单本直达限流单测。
+- **交付门禁**：
+  - 前端每阶段：`vp check --deny-warnings`、`vpr type-check`、相关 `vp test src/__tests__/<Target>.spec.ts`；涉及结构性 UI 变更（`ReaderZoomBar.vue`、`ReaderSettingsPanel.vue`、B2 浮层）须经独立子代理评审并执行 `vpr critique write`；
+  - 后端 Phase 2（B2 `/bubbles`）：`vpr check:py` + `vpr test:py`（严禁直接裸跑后端测试污染书库）。

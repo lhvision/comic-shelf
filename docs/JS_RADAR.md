@@ -27,7 +27,7 @@
    - [3.3 `Temporal API` — 新一代不可变高精度时间与时区系统（Stage 3-4）](#33-temporal-api--新一代不可变高精度时间与时区系统stage-3-4)
    - [3.4 Import Attributes（`with { type: 'json' }`）— 声明式静态模块导入属性（Baseline 2024 / ES2025）](#34-import-attributeswith--type-json--声明式静态模块导入属性baseline-2024--es2025)
    - [3.5 OPFS（Origin Private File System）— 源私有文件系统与流式高性能本地落盘（Baseline 2023）](#35-opfsorigin-private-file-system--源私有文件系统与流式高性能本地落盘baseline-2023)
-   - [3.6 WICG HTML-in-Canvas（`drawElementImage` & `<canvas layoutsubtree>`）— DOM 子树 Canvas 栅格化（WICG 2026 草案）](#36-wicg-html-in-canvasdrawelementimage--canvas-layoutsubtree--dom-子树-canvas-栅格化wicg-2026-草案)
+   - [3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome/Edge 157+）](#36-html-in-canvascanvas-contentdrawable--dom-子树-canvas-栅格化chromeedge-157)
    - [3.7 Vue 3.6 Vapor Mode — 去虚拟 DOM 响应式直接编译（Newly Available 2026）](#37-vue-36-vapor-mode--去虚拟-dom-响应式直接编译newly-available-2026)
    - [3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2025-2026）](#38-mathsumprecise--浮点无损精确求和与多维数值规约tc39-stage-4--baseline-2025-2026)
    - [3.9 WebMCP (`document.modelContext`) — 浏览器原生模型上下文协议与 Agent 意图直达（Origin Trial 2026）](#39-webmcpdocumentmodelcontextregistertool--浏览器原生模型上下文协议与-agent-意图直达origin-trial-2026)
@@ -73,7 +73,7 @@
 | **Vue 3.6 Vapor Mode (`<template vapor>`)** | 全支持 | 全支持  | 全支持 |      🔶 Vue 3.6 RC      |                         ✅ 局部探针已落地（`PageTile.vue`）                          |
 | **Vue `useTemplateRef()` 模板引用**         | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.5+ GA      |        ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）         |
 | **Vue `defineModel()` 声明式双向绑定**      | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.4+ GA      |       ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）        |
-| **WICG HTML-in-Canvas (`drawElement`)**     |  155+  |   ❌    |   ❌   |      🧪 WICG Draft      |             ⚠️ 前瞻雷达（严禁用于长列表；储备于未来富排版气泡/AVG合图）              |
+| **HTML-in-Canvas (`content="drawable"`)**   |  157+  |   ❌    |   ❌   |  🔶 Limited (2026-11)   |       ⚠️ 前瞻雷达（Safari 27.3+ 不支持；严禁用于长列表；仅作导出/着色器储备）        |
 | **模式匹配 (`match / when`)**               |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                           🚫 严禁引入转译插件，纯草案观测                            |
 | **管道运算符 (`\|>`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
 | **`Record & Tuple` (`#{} / #[]`)**          |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
@@ -637,29 +637,36 @@ const file = await handle.getFile()
 
 ---
 
-### 3.6 WICG HTML-in-Canvas（`drawElementImage` & `<canvas layoutsubtree>`）— DOM 子树 Canvas 栅格化（WICG 2026 草案）
+### 3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome/Edge 157+）
 
 **规范**：[WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas)  
-**实验支持**：Chromium 155+（需在 `chrome://flags/#canvas-draw-element` 开启）  
-**本项目探测工具**：`src/utils/canvasProbe.ts`（`isDrawElementSupported()` / `isLayoutSubtreeSupported()`）
+**支持状态**：🔶 Limited Availability · **Chrome 157+ / Edge 157+**（2026-11 正式发布，已取代早期 Chromium 155 `#canvas-draw-element` 实验旗与 `<canvas layoutsubtree>` 草案）· **Safari / iOS（含 27.3+）❌ · Firefox ❌**  
+**参考**：`modern-web-guidance`（`expose-canvas-content-to-browser-features` / `export-html-media-from-canvas` / `apply-webgl-shaders` / `interactive-content-in-3d-scenes`）  
+**本项目探测工具（待对齐）**：`src/utils/canvasProbe.ts` 当前仍沿用旧草案探测 `layoutSubtree` / `layoutsubtree`；后续实施阶段需将特性探测对齐为正式版 `'content' in HTMLCanvasElement.prototype`（并按需区分 2D `drawElementImage`、WebGL2 `texElementSubImage2D` 与 WebGPU `drawElementImageToTexture`）。
 
-#### 核心机制与规范原语
+#### 核心机制与正式 API 原语
 
-WICG HTML-in-Canvas 旨在允许 Web 开发者直接将 HTML DOM 子树的排版结果作为纹理栅格化绘制进 `<canvas>` 2D 上下文或 WebGL：
+HTML-in-Canvas 允许 Web 开发者将真实 HTML DOM 子树直接作为可绘制源渲染进 `<canvas>` 的 2D、WebGL2 或 WebGPU 上下文，同时保留底层 DOM 树与浏览器原生能力：
 
-1. **`<canvas layoutsubtree>` 属性**：声明该 canvas 容器接管并维护其子 DOM 元素的布局树；
-2. **`<div drawable>` 子元素**：必须作为 canvas 的直接子节点，声明其内部的 HTML/CSS 排版为可绘制源；
-3. **`CanvasRenderingContext2D.prototype.drawElementImage(element, x, y)`**：执行位图绘制快照；
-4. **`canvas.requestPaint()` 与 `onpaint` 事件**：驱动受控的异步重绘生命周期。
+1. **`<canvas content="drawable">` 与特性探测**：在 `<canvas>` 上声明 `content="drawable"` 以启用子 DOM 布局与绘制管线（取代旧草案 `layoutsubtree`）；运行时通过 `'content' in HTMLCanvasElement.prototype` 探测支持性；
+2. **`drawable` 子元素标记与安全边界**：为每个需要绘制的元素（包含 canvas 的直接子节点）声明 `drawable` 属性，自动捕获其子树但排除嵌套的其他 `drawable` 后代；**严禁嵌入跨域内容**（规范不支持）；
+3. **HiDPI 像素对齐与 `onpaint` 生命周期**：使用 `ResizeObserver`（优先 `{ box: 'device-pixel-content-box' }` 读取 `devicePixelContentBoxSize`，不支持时回退 `Math.round(contentRect.* * devicePixelRatio)`；严禁在 `onpaint` 回调内初始化 `ResizeObserver`）同步画布物理像素；所有绘制与纹理上传在 `canvas.onpaint` 中执行并由 `canvas.requestPaint()` 驱动，且须检查 `event.changedElements?.length > 0` 避免未变更时重复上传；
+4. **三渲染上下文绘制原语**：
+   - **2D**：`ctx.drawElementImage(element, x, y)` 执行绘制并自动同步命中测试与无障碍几何（如需手动管理或多次绘制同一元素，可传 `{ preserveElementGeometry: true }` 配合 `updateElementGeometry()`）；
+   - **WebGL2**：先以 `canvas.captureElementImage(element)` 获取物理画布像素尺寸（`Math.ceil` 后立即 `.close()`；尚无首绘记录抛错时调 `requestPaint()` 待下次 `paint` 重试），再用**可变存储** `gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)` 预分配（不可使用不可变 `texStorage2D`）并设 `TEXTURE_MIN_FILTER = LINEAR`，最后调用 `gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height })` 上传；
+   - **WebGPU**：同样按 `captureElementImage(element)` 尺寸创建具备 `TEXTURE_BINDING | COPY_DST | RENDER_ATTACHMENT` 用途的 `GPUTexture`（尺寸变动时销毁重建纹理与 BindGroup），通过 `device.queue.drawElementImageToTexture({ source: element }, { texture, size })` 拷贝（注：WebGPU 基础能力基线为 Chrome/Edge 144+ 与 Safari 26+，且 `shader-f16` 为可选适配器特性；而 `drawElementImageToTexture` 属 HTML-in-Canvas 扩展，仍仅限 Chrome/Edge 157+）；
+5. **原生交互与无障碍几何同步**：元素始终留在活跃 DOM 与辅助功能树（Accessibility Tree）中，支持原生点击、文本选择、表单输入、键盘 Tab 聚焦、读屏器焦点环、页内查找、浏览器翻译与打印；2D 上下文自动同步，WebGL2 / WebGPU 需计算 `DOMMatrix`（`Viewport * MVP * Normalization`）并调用 `canvas.updateElementGeometry(element, { canvasTransform, preserveHitTestOrder, canvasClip })` 对齐，隐藏元素时调用 `canvas.clearElementGeometry(element)` 移除命中测试。
 
 #### 纸间架构约束与避坑红线
 
 - **🚫 严禁用于文档流长列表 / 卡片网格（PITFALLS §78）**：
-  `<canvas>` 为固有尺寸可替换元素，在 CSS Grid 弹性容器中，`ResizeObserver` 将尺寸写回 `canvas.height` 会诱发轨道高度自激震荡并导致页面无限膨胀假死；且 50+ 独立 Canvas Backing Store 在 Retina 屏下吞噬 100MB+ 显存，极易触发 Context Loss。
-- **✅ 适用场景前瞻储备**：
-  1. **2D 互动 AVG 对话框与画卷混合**：富排版 HTML 样式气泡、复杂 CSS 描边文字与 Canvas 游戏画面的动态合成；
-  2. **海报 / 长图本地流式导出**：包含排版印章、元数据排版框的单体离线画卷导出；
-  3. **注意**：对于纯 SVG 矢量路径回放（如 VTracer 矢量图层），必须优先采用 Canvas 2D 原生 `new Path2D(d)` 硬件加速流式绘制，跳过 DOM 树以获得 120 FPS 极限性能。
+  即便正式版 `content="drawable"` + `updateElementGeometry()` 已补齐真实 DOM 与无障碍支持，长列表/多卡片画布化仍维持彻底否决：① **Safari / iOS 27.3+ 不支持**，违背纸间双引擎基线，强行引入必须全量双轨维护 DOM 回退；② **HiDPI 显存与 Context Loss 风险未消**，50+ 独立 Canvas Backing Store 在 2×–3× Retina 屏下仍吞噬 70–120MB+ 显存；③ `<canvas>` 作为可替换元素在 CSS Grid 弹性轨道中回写 `canvas.height` 仍存在 `ResizeObserver` 自激震荡风险。
+- **🚫 不用于阅读器清晰度增强与对白点读（ADR 0042）**：
+  放大态画页清晰度增强与端侧 AI 超分直接消费已解码 `<img>` 纹理上传 WebGPU/WebGL2（双引擎原生直通，无需经 HTML-in-Canvas）；对白点读浮层坚守原生 DOM（`ReaderBubbleOverlay` + `AppPopover`），避免 Chrome 单引擎栅格化劣化矢量字形。
+- **✅ 适用场景前瞻储备（Chrome/Edge 157+ 渐进增强，须配 CSS DOM 覆盖层或常规导出回退）**：
+  1. **海报 / 长图本地流式导出（`export-html-media-from-canvas`）**：包含排版印章、元数据框或对白标注的单体离线画卷导出；
+  2. **对 HTML 覆层施加 WebGL / WebGPU 着色器特效（`apply-webgl-shaders`）**：如未来 2D 互动 AVG 富排版气泡或翻页扭曲特效与 Canvas 画面动态合成；
+  3. **注意**：对于纯 SVG 矢量路径回放（如 VTracer 矢量图层），仍优先采用 Canvas 2D 原生 `new Path2D(d)` 硬件加速流式绘制，跳过 DOM 树以获得 120 FPS 极限性能。
 
 ---
 
