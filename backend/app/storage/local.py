@@ -70,7 +70,10 @@ def _unpack_server_pdf(
 ) -> tuple[list[tuple[int, Path, str]], dict[str, Any]]:
     pdf_staging = TMP_DIR / f"{prefix}_{uuid.uuid4().hex[:12]}"
     pdf_temp_dirs.append(pdf_staging)
-    return unpack_pdf(pdf_path, pdf_staging)
+    try:
+        return unpack_pdf(pdf_path, pdf_staging)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _unpack_uploaded_pdf(
@@ -83,14 +86,15 @@ def _unpack_uploaded_pdf(
     pdf_temp_dirs.append(pdf_staging)
     tmp_pdf = pdf_staging / "upload.pdf"
     tmp_pdf.write_bytes(content)
-    extracted_pages, pdf_meta = unpack_pdf(tmp_pdf, pdf_staging / "pages")
+    try:
+        extracted_pages, pdf_meta = unpack_pdf(tmp_pdf, pdf_staging / "pages")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return tmp_pdf, extracted_pages, pdf_meta
 
 
 class ComicStoreLocalMixin:
     """Provides local comic creation, folder/archive scanning, page appending, and page replacements."""
-
-    _natural_key = staticmethod(_natural_key)
 
     @staticmethod
     def _cached_page_record(index: int, file: str, ext: str, chapter: str, path: Path) -> PageRecord:
@@ -110,7 +114,7 @@ class ComicStoreLocalMixin:
             re.IGNORECASE,
         )
 
-        sorted_items = sorted(items, key=lambda x: cls._natural_key(x[0]))
+        sorted_items = sorted(items, key=lambda x: _natural_key(x[0]))
         matched_items: list[tuple[int, tuple[str, str, Any]]] = []
 
         for item in sorted_items:
@@ -134,7 +138,7 @@ class ComicStoreLocalMixin:
             groups[curr_chap].append(item)
 
         for group in groups.values():
-            group.sort(key=lambda x: cls._natural_key(x[0]))
+            group.sort(key=lambda x: _natural_key(x[0]))
 
         return groups
 
@@ -477,7 +481,7 @@ class ComicStoreLocalMixin:
         with self._lock_for("local", source_id):
             self._require_free_local_id(req.id, source_id)
 
-            pdf_files.sort(key=lambda f: self._natural_key(f.name))
+            pdf_files.sort(key=lambda f: _natural_key(f.name))
             target_pages_dir = self.pages_dir("local", source_id)
             target_pages_dir.mkdir(parents=True, exist_ok=True)
 
@@ -618,7 +622,7 @@ class ComicStoreLocalMixin:
             self._require_free_local_id(req.id, source_id)
 
             all_files = [f for f in staging_dir.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
-            all_files.sort(key=lambda f: self._natural_key(f.name))
+            all_files.sort(key=lambda f: _natural_key(f.name))
             if not all_files:
                 shutil.rmtree(staging_dir, ignore_errors=True)
                 raise HTTPException(status_code=400, detail="暂存目录中未找到解包画页文件。")
@@ -720,12 +724,14 @@ class ComicStoreLocalMixin:
                 return self._import_single_pdf(raw_path, req)
             raise HTTPException(status_code=400, detail=f"指定文件不是支持的漫画格式或 PDF：{raw_path.name}")
 
-        subdirs = [d for d in raw_path.iterdir() if d.is_dir() and not d.name.startswith(".")]
-        subdirs.sort(key=lambda d: self._natural_key(d.name))
+        subdirs = [
+            d for d in raw_path.iterdir() if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
+        ]
+        subdirs.sort(key=lambda d: _natural_key(d.name))
 
-        pdf_files = [f for f in raw_path.iterdir() if f.is_file() and is_pdf_file(f)]
+        pdf_files = _list_dir_pdfs(raw_path)
         if pdf_files and not subdirs:
-            img_files = [f for f in raw_path.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
+            img_files = _list_dir_images(raw_path)
             if not img_files:
                 if len(pdf_files) == 1:
                     return self._import_single_pdf(pdf_files[0], req)
@@ -739,9 +745,8 @@ class ComicStoreLocalMixin:
 
             multi_chap_dirs: list[tuple[str, str, list[Path]]] = []
             for d in subdirs:
-                imgs = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
+                imgs = _list_dir_images(d)
                 if imgs:
-                    imgs.sort(key=lambda f: self._natural_key(f.name))
                     multi_chap_dirs.append((provider.normalize_id(d.name), d.name, imgs))
 
             target_pages_dir = self.pages_dir("local", source_id)
@@ -781,8 +786,7 @@ class ComicStoreLocalMixin:
                         )
                     )
             else:
-                img_files = [f for f in raw_path.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
-                img_files.sort(key=lambda f: self._natural_key(f.name))
+                img_files = _list_dir_images(raw_path)
                 if not img_files:
                     raise HTTPException(
                         status_code=400, detail=f"目录中未找到支持的图片文件（支持 {', '.join(IMAGE_EXTS)}）"
@@ -917,7 +921,7 @@ class ComicStoreLocalMixin:
         tuple[list[tuple[int, Path, str]], list[dict[str, Any]]] | None,
     ]:
         items: list[tuple[str, str, bytes | Path]] = []
-        for filename, content in sorted(files, key=lambda f: self._natural_key(f[0])):
+        for filename, content in sorted(files, key=lambda f: _natural_key(f[0])):
             ext = Path(filename).suffix.lower() or ".webp"
             if ext != ".pdf" or not content:
                 if ext in IMAGE_EXTS:
@@ -1066,7 +1070,7 @@ class ComicStoreLocalMixin:
         chap_page_map: dict[str, list[PageRecord]] = {
             ch.id: [p for p in meta.pages if p.chapter == ch.id] for ch in meta.chapters
         }
-        chap_page_map.setdefault(chap_id, []).extend(
+        chap_page_map[chap_id].extend(
             PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id, w=w, h=h)
             for dest_name, ext, w, h in new_chap_pages
         )
@@ -1087,7 +1091,16 @@ class ComicStoreLocalMixin:
             if fetched is None:
                 raise HTTPException(status_code=404, detail="漫画不存在")
 
+            fetched = fetched.model_copy(deep=True)
             meta = fetched.meta
+            if target_chapter and not new_chapter_title:
+                if not meta.chapters:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"当前漫画为单卷平铺模式，不存在章节「{target_chapter}」",
+                    )
+                if not any(c.id == target_chapter for c in meta.chapters):
+                    raise HTTPException(status_code=404, detail=f"章节 {target_chapter} 不存在")
             pdf_temp_dirs: list[Path] = []
             try:
                 if files:
@@ -1136,6 +1149,17 @@ class ComicStoreLocalMixin:
         cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_name).strip("._").lower()
         return cleaned if cleaned and cleaned != "collection" else f"c{fallback_idx}"
 
+    @classmethod
+    def _alloc_unique_chapter_id(cls, raw_id: str, fallback_idx: int, used_ids: set[str]) -> str:
+        base_id = cls._clean_chapter_id(raw_id, fallback_idx)
+        c_id = base_id
+        counter = 1
+        while c_id in used_ids:
+            c_id = f"{base_id}_{counter}"
+            counter += 1
+        used_ids.add(c_id)
+        return c_id
+
     def _collect_replace_items(
         self: Any,
         files: list[tuple[str, bytes]] | None,
@@ -1147,16 +1171,6 @@ class ComicStoreLocalMixin:
     ) -> tuple[list[tuple[str, str, bytes | Path]], list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] | None]:
         valid_items: list[tuple[str, str, bytes | Path]] = []
         chapter_groups: list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] | None = None
-
-        def _alloc_unique_id(raw_id: str, fallback_idx: int, used_ids: set[str]) -> str:
-            base_id = self._clean_chapter_id(raw_id, fallback_idx)
-            c_id = base_id
-            counter = 1
-            while c_id in used_ids:
-                c_id = f"{base_id}_{counter}"
-                counter += 1
-            used_ids.add(c_id)
-            return c_id
 
         def _extract_pdf_chapters_if_any(
             pdf_p: Path, pages: list[tuple[int, Path, str]], doc_title: str
@@ -1170,7 +1184,7 @@ class ComicStoreLocalMixin:
                 matched = existing_chaps[idx - 1] if idx <= len(existing_chaps) else None
                 c_title = ch_spec.get("title") or (matched.title if matched else f"第 {idx} 话")
                 raw_id = matched.id if matched else (ch_spec.get("id") or f"c{idx}")
-                c_id = _alloc_unique_id(raw_id, idx, used_ids)
+                c_id = self._alloc_unique_chapter_id(raw_id, idx, used_ids)
                 c_start = ch_spec.get("start", 1)
                 c_count = ch_spec.get("page_count", 0)
                 c_files = [item for item in pages if c_start <= item[0] < c_start + c_count]
@@ -1191,7 +1205,7 @@ class ComicStoreLocalMixin:
             return [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages], None
 
         if files:
-            sorted_files = sorted(files, key=lambda f: self._natural_key(f[0]))
+            sorted_files = sorted(files, key=lambda f: _natural_key(f[0]))
             for filename, content in sorted_files:
                 ext = Path(filename).suffix.lower()
                 if ext == ".pdf" and content:
@@ -1217,11 +1231,11 @@ class ComicStoreLocalMixin:
 
         if raw_path.is_file():
             suffix = raw_path.suffix.lower()
-            if suffix == ".pdf" and _is_path_allowed(raw_path.resolve()):
+            if suffix == ".pdf":
                 return _unpack_replace_pdf(
                     raw_path, detect_chapters=not target_chapter, doc_title=raw_path.stem or meta.title
                 )
-            if suffix in IMAGE_EXTS and _is_path_allowed(raw_path.resolve()):
+            if suffix in IMAGE_EXTS:
                 return [(raw_path.name, suffix, raw_path)], None
             raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
 
@@ -1235,7 +1249,7 @@ class ComicStoreLocalMixin:
                 for d in raw_path.iterdir()
                 if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
             ),
-            key=lambda d: self._natural_key(d.name),
+            key=lambda d: _natural_key(d.name),
         )
         valid_chapter_subdirs: list[tuple[Path, list[Path]]] = []
         for d in candidate_subdirs:
@@ -1271,7 +1285,7 @@ class ComicStoreLocalMixin:
                     matched_ch.title if matched_ch and matched_ch.title else pdf_f.stem
                 ) or f"第 {chap_idx} 话"
                 raw_id = matched_ch.id if matched_ch else f"c{chap_idx}"
-                chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
+                chap_id = self._alloc_unique_chapter_id(raw_id, chap_idx, used_ids)
                 chap_items: list[tuple[str, str, bytes | Path]] = [
                     (f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages
                 ]
@@ -1285,7 +1299,7 @@ class ComicStoreLocalMixin:
                 matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
                 chap_title = (matched_ch.title if matched_ch and matched_ch.title else d.name) or f"第 {chap_idx} 话"
                 raw_id = matched_ch.id if matched_ch else d.name
-                chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
+                chap_id = self._alloc_unique_chapter_id(raw_id, chap_idx, used_ids)
                 dir_items: list[tuple[str, str, bytes | Path]] = [(f.name, f.suffix.lower(), f) for f in sub_imgs]
                 dir_groups.append((chap_id, chap_title, dir_items))
             return [], dir_groups
@@ -1305,6 +1319,7 @@ class ComicStoreLocalMixin:
             if fetched is None:
                 raise HTTPException(status_code=404, detail="漫画不存在")
 
+            fetched = fetched.model_copy(deep=True)
             meta = fetched.meta
             if target_chapter:
                 if not meta.chapters:
@@ -1317,6 +1332,7 @@ class ComicStoreLocalMixin:
 
             existing_chaps = meta.chapters or []
             pdf_temp_dirs: list[Path] = []
+            staging_dir: Path | None = None
             try:
                 valid_items, chapter_groups = self._collect_replace_items(
                     files=files,
@@ -1363,7 +1379,6 @@ class ComicStoreLocalMixin:
                         self._replace_live_with_staging(backup_dir, staging_dir, chap_dir)
                     except Exception:
                         self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
-                        shutil.rmtree(staging_dir, ignore_errors=True)
                         raise
 
                     old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
@@ -1381,11 +1396,7 @@ class ComicStoreLocalMixin:
                     meta.custom_pages = True
 
                     meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                    try:
-                        self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
-                    except Exception:
-                        shutil.rmtree(staging_dir, ignore_errors=True)
-                        raise
+                    self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
 
                     chap_thumbs_dir = self.thumbs_dir(source, source_id) / self._safe(target_chapter)
                     if chap_thumbs_dir.exists():
@@ -1417,17 +1428,24 @@ class ComicStoreLocalMixin:
                     composite_groups = self._group_by_composite_chapter_pattern(valid_items)
                     if composite_groups:
                         chapter_groups = []
+                        used_ids: set[str] = set()
                         for chap_idx, chap_num in enumerate(sorted(composite_groups.keys()), start=1):
                             matched_ch = next(
                                 (
                                     old_c
                                     for old_c in existing_chaps
-                                    if old_c.index == chap_num or old_c.id in (str(chap_num), f"c{chap_num}")
+                                    if old_c.id not in used_ids
+                                    and (old_c.index == chap_num or old_c.id in (str(chap_num), f"c{chap_num}"))
                                 ),
-                                existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None,
+                                None,
                             )
+                            if matched_ch is None and chap_idx <= len(existing_chaps):
+                                candidate = existing_chaps[chap_idx - 1]
+                                if candidate.id not in used_ids:
+                                    matched_ch = candidate
                             chap_title = matched_ch.title if matched_ch else f"第 {chap_num} 话"
-                            chap_id = matched_ch.id if matched_ch else f"c{chap_num}"
+                            raw_id = matched_ch.id if matched_ch else f"c{chap_num}"
+                            chap_id = self._alloc_unique_chapter_id(raw_id, chap_idx, used_ids)
                             chapter_groups.append((chap_id, chap_title, composite_groups[chap_num]))
 
                 if chapter_groups:
@@ -1436,37 +1454,32 @@ class ComicStoreLocalMixin:
                     rebuilt_remote: list[RemotePage] = []
                     global_idx = 1
 
-                    try:
-                        for chap_idx, (chap_id, chap_title, chap_items) in enumerate(chapter_groups, start=1):
-                            chap_staging_dir = staging_dir / self._safe(chap_id)
-                            chap_staging_dir.mkdir(parents=True, exist_ok=True)
+                    for chap_idx, (chap_id, chap_title, chap_items) in enumerate(chapter_groups, start=1):
+                        chap_staging_dir = staging_dir / self._safe(chap_id)
+                        chap_staging_dir.mkdir(parents=True, exist_ok=True)
 
-                            start_page = global_idx
-                            for local_i, (_filename, ext, content_or_path) in enumerate(chap_items, start=1):
-                                dest_name = f"{local_i:05d}{ext}"
-                                dest_path = chap_staging_dir / dest_name
-                                self._write_page_item(content_or_path, dest_path)
-                                rebuilt_pages.append(
-                                    self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
-                                )
-                                rebuilt_remote.append(
-                                    RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
-                                )
-                                global_idx += 1
-
-                            new_chapters.append(
-                                Chapter(
-                                    id=chap_id,
-                                    index=chap_idx,
-                                    title=chap_title,
-                                    page_count=len(chap_items),
-                                    start=start_page,
-                                )
+                        start_page = global_idx
+                        for local_i, (_filename, ext, content_or_path) in enumerate(chap_items, start=1):
+                            dest_name = f"{local_i:05d}{ext}"
+                            dest_path = chap_staging_dir / dest_name
+                            self._write_page_item(content_or_path, dest_path)
+                            rebuilt_pages.append(
+                                self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
                             )
-                    except Exception:
-                        shutil.rmtree(staging_dir, ignore_errors=True)
-                        raise
+                            rebuilt_remote.append(
+                                RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
+                            )
+                            global_idx += 1
 
+                        new_chapters.append(
+                            Chapter(
+                                id=chap_id,
+                                index=chap_idx,
+                                title=chap_title,
+                                page_count=len(chap_items),
+                                start=start_page,
+                            )
+                        )
                 else:
                     staged_names: list[tuple[str, str, int | None, int | None]] = []
                     for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
@@ -1493,7 +1506,6 @@ class ComicStoreLocalMixin:
                     self._replace_live_with_staging(backup_dir, staging_dir, target_pages_dir)
                 except Exception:
                     self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
-                    shutil.rmtree(staging_dir, ignore_errors=True)
                     raise
 
                 meta.pages = rebuilt_pages
@@ -1505,11 +1517,7 @@ class ComicStoreLocalMixin:
                 meta.cover_count = min(4, meta.page_count)
                 meta.cover_indices = []
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                try:
-                    self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
-                except Exception:
-                    shutil.rmtree(staging_dir, ignore_errors=True)
-                    raise
+                self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
 
                 thumbs_dir = self.thumbs_dir(source, source_id)
                 covers_dir = self.covers_dir(source, source_id)
@@ -1534,5 +1542,7 @@ class ComicStoreLocalMixin:
                         logger.warning("Failed to regenerate cover %d for %s/%s: %s", i, source, source_id, e)
                 return meta
             finally:
+                if staging_dir is not None and staging_dir.exists():
+                    shutil.rmtree(staging_dir, ignore_errors=True)
                 for d in pdf_temp_dirs:
                     shutil.rmtree(d, ignore_errors=True)

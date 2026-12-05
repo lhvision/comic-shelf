@@ -1129,9 +1129,16 @@ def test_mcp_malformed_params_are_protocol_errors_not_crashes():
     ]:
         assert rpc(method, params)["error"]["code"] == -32602, (method, params)
 
-    # name / uri 是不可哈希类型：按"未知工具 / 未知资源"回话
+    # name / uri 是不可哈希类型：按"未知工具 / 未知资源 / 未知提示词"回话
     assert rpc("tools/call", {"name": ["x"]})["result"]["isError"] is True
     assert rpc("resources/read", {"uri": ["x"]})["error"]["code"] == -32602
+    assert rpc("prompts/get", {"name": ["x"]})["error"]["code"] == -32601
+
+    # resources/read 遇到非 ValueError 内部异常时不得泄露底层堆栈/细节
+    with patch("app.routers.mcp.read_resource", side_effect=RuntimeError("sqlite internal path /secret/db")):
+        err_res = rpc("resources/read", {"uri": "comic://library/stats"})
+        assert err_res["error"]["code"] == -32603
+        assert err_res["error"]["message"] == "Internal error"
 
     # arguments 缺省或为 null 仍然合法
     assert "result" in rpc("prompts/get", {"name": "recommend_comic", "arguments": None})

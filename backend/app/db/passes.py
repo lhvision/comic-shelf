@@ -77,8 +77,8 @@ _UA_BROWSERS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("micromessenger",), "微信"),
     (("edg",), "Edge"),
     (("chrome", "crios"), "Chrome"),
-    (("safari",), "Safari"),
     (("firefox", "fxios"), "Firefox"),
+    (("safari",), "Safari"),
 )
 
 

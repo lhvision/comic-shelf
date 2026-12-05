@@ -927,6 +927,77 @@ class TestReplacePages(unittest.TestCase):
         finally:
             os.environ.pop("COMIC_SHELF_ALLOWED_DIRS", None)
 
+    def test_append_pages_rejects_invalid_target_chapter(self):
+        from app.models import Chapter
+
+        # 1. Flat comic + non-empty target_chapter -> 404 without corrupting indices
+        self._setup_sample_comic("local", "flat_append_guard")
+        img = self._create_sample_img("green")
+        with self.assertRaises(HTTPException) as ctx:
+            self.store.append_pages("flat_append_guard", source="local", files=[("p.webp", img)], target_chapter="c1")
+        self.assertEqual(ctx.exception.status_code, 404)
+        self.assertEqual(self.store.load_meta("local", "flat_append_guard").page_count, 4)
+        self.assertFalse((self.store.pages_dir("local", "flat_append_guard") / "c1").exists())
+
+        # 2. Multi-chapter comic + nonexistent target_chapter -> 404 without dropping pages
+        fetched = self._setup_sample_comic("local", "multi_append_guard")
+        fetched.meta.chapters = [Chapter(id="c1", index=1, title="第 1 话", page_count=4, start=1)]
+        for p in fetched.meta.pages:
+            p.chapter = "c1"
+        self.store.save_fetched(fetched)
+        with self.assertRaises(HTTPException) as ctx:
+            self.store.append_pages(
+                "multi_append_guard", source="local", files=[("p.webp", img)], target_chapter="c999"
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+        self.assertFalse((self.store.pages_dir("local", "multi_append_guard") / "c999").exists())
+
+    def test_replace_pages_composite_chapters_never_collide_ids(self):
+        from app.models import Chapter
+
+        fetched = self._setup_sample_comic("local", "composite_collision")
+        fetched.meta.chapters = [
+            Chapter(id="c1", index=1, title="第一话", page_count=2, start=1),
+            Chapter(id="c2", index=2, title="第二话", page_count=2, start=3),
+        ]
+        for i, p in enumerate(fetched.meta.pages):
+            p.chapter = "c1" if i < 2 else "c2"
+        self.store.save_fetched(fetched)
+
+        img_a = self._create_sample_img("green")
+        img_b = self._create_sample_img("yellow")
+        files = [("2-1.webp", img_a), ("2-2.webp", img_a), ("3-1.webp", img_b), ("3-2.webp", img_b)]
+        meta = self.store.replace_pages("local", "composite_collision", files=files)
+        chap_ids = [c.id for c in meta.chapters]
+        self.assertEqual(len(chap_ids), 2)
+        self.assertEqual(len(set(chap_ids)), 2)
+        self.assertEqual(meta.page_count, 4)
+
+    def test_append_pages_io_error_does_not_poison_meta_cache(self):
+        self._setup_sample_comic("local", "cache_isolation")
+        img = self._create_sample_img("green")
+        with patch.object(self.store, "_write_page_item", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.store.append_pages(
+                    "cache_isolation",
+                    source="local",
+                    files=[("01.webp", img)],
+                    new_chapter_title="新章节",
+                )
+        cached = self.store.load_meta("local", "cache_isolation")
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.page_count, 4)
+        self.assertEqual(len(cached.pages), 4)
+        self.assertEqual(cached.chapters, [])
+
+    def test_corrupt_pdf_returns_400_in_append_and_replace(self):
+        self._setup_sample_comic("local", "bad_pdf_400")
+        bad_pdf = b"not a real pdf payload"
+        for fn in (self.store.append_pages, lambda sid, **kw: self.store.replace_pages("local", sid, **kw)):
+            with self.assertRaises(HTTPException) as ctx:
+                fn("bad_pdf_400", files=[("broken.pdf", bad_pdf)])
+            self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1113,8 +1113,11 @@ async def _process_single_jsonrpc_request(req_data: Any) -> dict[str, Any] | Non
         case "resources/read":
             try:
                 return _jsonrpc_result(msg_id, await read_resource(params.get("uri")))
-            except Exception as err:
+            except ValueError as err:
                 return _jsonrpc_error(msg_id, -32602, str(err))
+            except Exception:
+                logger.exception("Unexpected MCP resource read error for '%s'", params.get("uri"))
+                return _jsonrpc_error(msg_id, -32603, "Internal error")
         case "prompts/list":
             return _jsonrpc_result(msg_id, {"prompts": MCP_PROMPTS})
         case "prompts/get":
