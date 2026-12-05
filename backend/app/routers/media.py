@@ -44,7 +44,7 @@ def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
     if fetched.meta.custom_pages:
         raise HTTPException(status_code=400, detail="该漫画画页已由馆长重新装订保护，禁止远端自动覆盖。")
 
-    store.reconcile_cached_pages(fetched.meta)
+    store.reconcile_cached_pages(fetched.meta, backfill_dims=False)
     cached = store.cached_page_count(fetched.meta)
     if cached >= fetched.meta.page_count:
         return CacheProgress(cached=cached, total=fetched.meta.page_count, complete=True)

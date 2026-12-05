@@ -620,6 +620,203 @@ class TestPicacgProvider(unittest.TestCase):
         self.assertEqual(ComicStore._resolve_cover_page_index(meta_generic, 2), 2)
         self.assertEqual(ComicStore._resolve_cover_page_index(meta_generic, 3), 3)
 
+    @patch.object(PicacgProvider, "_request")
+    def test_fetch_rejects_empty_chapter_pages(self, mock_request: MagicMock) -> None:
+        comic_id = "5ebe89bf63918511c2c362a7"
+
+        def side_effect(_method: str, path: str, **_kwargs):
+            if path == f"comics/{comic_id}":
+                return {"data": {"comic": {"title": "Empty Chapter Comic"}}}
+            if path == f"comics/{comic_id}/eps":
+                return {"data": {"eps": {"docs": [{"order": 1, "title": "第 1 话"}], "pages": 1}}}
+            if path == f"comics/{comic_id}/order/1/pages":
+                return {"data": {"pages": {"docs": [], "pages": 1}}}
+            return {}
+
+        mock_request.side_effect = side_effect
+        with self.assertRaises(RuntimeError) as ctx:
+            self.provider.fetch(comic_id)
+        self.assertIn("未返回有效画页列表", str(ctx.exception))
+
+    @patch.object(PicacgProvider, "_request")
+    def test_incremental_reuse_preserves_existing_filenames_and_repairs_zero_page_chapter(
+        self, mock_request: MagicMock
+    ) -> None:
+        from app.models import Chapter, ComicMeta, FetchedComic, PageRecord, RemotePage
+
+        comic_id = "5ebe89bf63918511c2c362a7"
+        existing = FetchedComic(
+            meta=ComicMeta(
+                source="picacg",
+                source_id=comic_id,
+                display_id=f"PICA_{comic_id}",
+                title="哔咔连载",
+                page_count=1,
+                chapters=[
+                    Chapter(id="1", index=1, title="第 1 话", page_count=0, start=1),
+                    Chapter(id="2", index=2, title="第 2 话", page_count=1, start=1),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00099.jpg", ext="jpg", cached=True, chapter="2"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(
+                    index=1,
+                    url="https://storage1.picacomic.com/static/ch2_1.jpg",
+                    file="00099.jpg",
+                    ext="jpg",
+                    chapter="2",
+                ),
+            ],
+        )
+
+        requested_paths: list[str] = []
+
+        def side_effect(_method: str, path: str, **_kwargs):
+            requested_paths.append(path)
+            if path == f"comics/{comic_id}":
+                return {"data": {"comic": {"title": "哔咔连载"}}}
+            if path == f"comics/{comic_id}/eps":
+                return {
+                    "data": {
+                        "eps": {
+                            "docs": [
+                                {"order": 1, "title": "第 1 话"},
+                                {"order": 2, "title": "第 2 话"},
+                            ],
+                            "pages": 1,
+                        }
+                    }
+                }
+            if path == f"comics/{comic_id}/order/1/pages":
+                return {
+                    "data": {
+                        "pages": {
+                            "docs": [
+                                {"media": {"fileServer": "https://storage1.picacomic.com", "path": "ch1_1.jpg"}},
+                                {"media": {"fileServer": "", "path": ""}},
+                                {"media": {"fileServer": "https://storage1.picacomic.com", "path": "ch1_2.jpg"}},
+                            ],
+                            "pages": 1,
+                        }
+                    }
+                }
+            raise AssertionError(f"Unexpected request path: {path}")
+
+        mock_request.side_effect = side_effect
+        fetched = self.provider.fetch(comic_id, existing=existing)
+
+        # 第 1 话原本为 0 页被靶向补拉，第 2 话被直接复用且保留原始物理文件名 00099.jpg
+        self.assertNotIn(f"comics/{comic_id}/order/2/pages", requested_paths)
+        self.assertEqual([c.page_count for c in fetched.meta.chapters], [2, 1])
+        self.assertEqual([c.start for c in fetched.meta.chapters], [1, 3])
+        self.assertEqual(fetched.meta.pages[2].file, "00099.jpg")
+        self.assertEqual(fetched.remote_pages[2].file, "00099.jpg")
+
+    @patch("app.routers.library.store.load_fetched")
+    @patch("app.routers.library.get_provider")
+    @patch("app.routers.library.store.save_fetched")
+    @patch("app.routers.library.start_job")
+    def test_import_self_healing_broken_zero_page_chapter(
+        self,
+        _mock_job: MagicMock,
+        mock_save: MagicMock,
+        mock_get_prov: MagicMock,
+        mock_load: MagicMock,
+    ) -> None:
+        from app.db import init_db
+        from app.models import Chapter, ComicMeta, FetchedComic, ImportRequest, PageRecord, RemotePage
+        from app.routers.library import import_comic
+
+        init_db()
+        broken_bundle = FetchedComic(
+            meta=ComicMeta(
+                source="picacg",
+                source_id="5ebe89bf63918511c2c362a7",
+                display_id="PICA_5ebe89bf63918511c2c362a7",
+                title="空话受损本",
+                page_count=2,
+                chapters=[
+                    Chapter(id="1", index=1, title="第 1 话", page_count=0, start=1),
+                    Chapter(id="2", index=2, title="第 2 话", page_count=2, start=1),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.jpg", ext="jpg", cached=True, chapter="2"),
+                    PageRecord(index=2, file="00002.jpg", ext="jpg", cached=True, chapter="2"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/1.jpg", file="00001.jpg", ext="jpg", chapter="2"),
+                RemotePage(index=2, url="https://cdn/2.jpg", file="00002.jpg", ext="jpg", chapter="2"),
+            ],
+        )
+        mock_load.return_value = broken_bundle
+
+        healed_meta = ComicMeta(
+            source="picacg",
+            source_id="5ebe89bf63918511c2c362a7",
+            display_id="PICA_5ebe89bf63918511c2c362a7",
+            title="空话受损本",
+            page_count=4,
+            chapters=[
+                Chapter(id="1", index=1, title="第 1 话", page_count=2, start=1),
+                Chapter(id="2", index=2, title="第 2 话", page_count=2, start=3),
+            ],
+        )
+        healed_bundle = FetchedComic(meta=healed_meta, remote_pages=[])
+        mock_prov = MagicMock()
+        mock_prov.normalize_id.return_value = "5ebe89bf63918511c2c362a7"
+        mock_prov.fetch.return_value = healed_bundle
+        mock_get_prov.return_value = mock_prov
+        mock_save.return_value = healed_meta
+
+        result = import_comic(ImportRequest(source="picacg", id="5ebe89bf63918511c2c362a7", refresh=False))
+        self.assertFalse(result.from_cache)
+        mock_prov.fetch.assert_called_once_with("5ebe89bf63918511c2c362a7", existing=broken_bundle)
+        mock_save.assert_called_once_with(healed_bundle, refresh=True)
+
+    @patch("app.routers.library.store.load_fetched")
+    @patch("app.routers.library.get_provider")
+    @patch("app.routers.library.store.save_fetched")
+    @patch("app.routers.library.start_job")
+    def test_import_never_overwrites_custom_pages_even_with_zero_page_chapter(
+        self,
+        _mock_job: MagicMock,
+        mock_save: MagicMock,
+        mock_get_prov: MagicMock,
+        mock_load: MagicMock,
+    ) -> None:
+        from app.db import init_db
+        from app.models import Chapter, ComicMeta, FetchedComic, ImportRequest
+        from app.routers.library import import_comic
+
+        init_db()
+        custom_bundle = FetchedComic(
+            meta=ComicMeta(
+                source="picacg",
+                source_id="5ebe89bf63918511c2c362a7",
+                display_id="PICA_5ebe89bf63918511c2c362a7",
+                title="馆长重订保护本",
+                page_count=2,
+                custom_pages=True,
+                chapters=[
+                    Chapter(id="1", index=1, title="第 1 话", page_count=0, start=1),
+                    Chapter(id="2", index=2, title="第 2 话", page_count=2, start=1),
+                ],
+            ),
+            remote_pages=[],
+        )
+        mock_load.return_value = custom_bundle
+        mock_prov = MagicMock()
+        mock_prov.normalize_id.return_value = "5ebe89bf63918511c2c362a7"
+        mock_get_prov.return_value = mock_prov
+
+        result = import_comic(ImportRequest(source="picacg", id="5ebe89bf63918511c2c362a7", refresh=False))
+        self.assertTrue(result.from_cache)
+        mock_prov.fetch.assert_not_called()
+        mock_save.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vite-plus/test'
 import { setActivePinia, createPinia } from 'pinia'
-import { useLibraryStore } from '@/stores/library'
+import { useLibraryStore, createPlaceholderDetail, createSummaryFromDetail } from '@/stores/library'
 import type { ComicDetail } from '@/types'
 
 function makeMockDetail(sourceId: string): ComicDetail {
@@ -119,5 +119,37 @@ describe('useLibraryStore detailCache', () => {
     expect(updated).toBeDefined()
     expect(updated?.last_page).toBe(15)
     expect(updated?.read_updated_at).toBeGreaterThanOrEqual(nowBefore)
+  })
+
+  it('preserves auto_update_interval_days in createPlaceholderDetail and createSummaryFromDetail', () => {
+    const placeholder = createPlaceholderDetail({
+      source: 'jm',
+      source_id: '286368',
+      display_id: 'JM286368',
+      title: 'Retired Series',
+      authors: [],
+      works: [],
+      actors: [],
+      tags: [],
+      favorite: false,
+      hidden_from_guest: false,
+      views: '0',
+      likes: '0',
+      uploaded_at: '',
+      published_at: '',
+      updated_at: '2024-01-01',
+      imported_at: '2024-01-01T00:00:00Z',
+      cover_paths: [],
+      cached_pages: 62,
+      cover_count: 4,
+      page_count: 62,
+      chapter_titles: ['第 1 话', '第 2 话'],
+      auto_update_interval_days: 0,
+    })
+
+    expect(placeholder.meta.auto_update_interval_days).toBe(0)
+
+    const roundtripSummary = createSummaryFromDetail(placeholder)
+    expect(roundtripSummary.auto_update_interval_days).toBe(0)
   })
 })

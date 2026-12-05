@@ -148,7 +148,13 @@ def test_fastapi_endpoints():
 
         store.save_fetched(
             FetchedComic(
-                meta=ComicMeta(source="jm", source_id="1242163", display_id="JM1242163", title="识图测试本"),
+                meta=ComicMeta(
+                    source="jm",
+                    source_id="1242163",
+                    display_id="JM1242163",
+                    title="识图测试本",
+                    page_count=5,
+                ),
                 remote_pages=[],
             )
         )

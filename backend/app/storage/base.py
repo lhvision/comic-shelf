@@ -57,6 +57,13 @@ class ComicStoreBase:
             max_workers=int(os.getenv("COMIC_SHELF_COVER_CONCURRENCY", "2")),
             thread_name_prefix="cover-worker",
         )
+        self._dim_backfill_inflight: set[tuple[str, str]] = set()
+        self._dim_backfill_last_run: dict[tuple[str, str], tuple[float, float]] = {}
+        self._dim_backfill_guard = threading.Lock()
+        self._dim_backfill_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="dim-backfill",
+        )
         self._download_waiters: dict[tuple[str, str, int], threading.Event] = {}
 
     # ------------------------------------------------------------------
@@ -194,8 +201,11 @@ class ComicStoreBase:
     def cached_page_count(self, meta: ComicMeta) -> int:
         return sum(1 for page in meta.pages if page.cached)
 
-    def reconcile_cached_pages(self, meta: ComicMeta) -> int:
+    def reconcile_cached_pages(self, meta: ComicMeta, *, backfill_dims: bool = True) -> int:
         return self.cached_page_count(meta)
+
+    def schedule_dimension_backfill(self, source: str, source_id: str) -> bool:
+        return False
 
     def _migrate_flat_to_chapter(self, meta: ComicMeta, first_chapter_id: str) -> list[tuple[Path, Path]]:
         return []
@@ -511,6 +521,18 @@ class ComicStoreBase:
     # ------------------------------------------------------------------
     # persistence
     # ------------------------------------------------------------------
+    @staticmethod
+    def _validate_remote_completeness(meta: ComicMeta) -> None:
+        """拒绝将空画页或含 0 页空章节的残缺远端作品落盘。"""
+        if meta.source == "local":
+            return
+        if meta.page_count <= 0 and meta.pages:
+            meta.page_count = len(meta.pages)
+        if meta.page_count <= 0:
+            raise ValueError(f"远端作品 {meta.source}/{meta.source_id} 画页为空，拒绝落盘残缺数据")
+        if any(chapter.page_count <= 0 for chapter in meta.chapters):
+            raise ValueError(f"远端作品 {meta.source}/{meta.source_id} 存在 0 页空章节，拒绝落盘残缺数据")
+
     def save_fetched(
         self,
         fetched: FetchedComic,
@@ -553,6 +575,9 @@ class ComicStoreBase:
                 meta.last_auto_checked_at = getattr(meta, "last_auto_checked_at", "") or getattr(
                     existing, "last_auto_checked_at", ""
                 )
+
+            if not (refresh and existing is not None and existing.custom_pages and not reset_custom_pages):
+                self._validate_remote_completeness(meta)
 
             # 完结识别自动关停（ADR 0029）：仅对默认 15 天生效，馆长自定义优先
             if getattr(meta, "auto_update_interval_days", 15) == 15 and meta.source != "local":
@@ -608,6 +633,26 @@ class ComicStoreBase:
             self._invalidate_cache(meta.source, meta.source_id)
             return meta
 
+    def retire_auto_update(self, source: str, source_id: str) -> bool:
+        """在作品锁内将默认 15 天自动追更归档为 0，并同步淘汰内存元数据缓存。"""
+        album_path = self.album_path(source, source_id)
+        if not album_path.exists():
+            return False
+        with self._lock_for(source, source_id):
+            if not album_path.exists():
+                return False
+            data = json.loads(album_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("auto_update_interval_days", 15) != 15:
+                return False
+            data["auto_update_interval_days"] = 0
+            _write_json_atomic(album_path, data)
+            with self._cache_guard:
+                self._meta_cache.pop((source, source_id), None)
+                self._fetched_cache.pop((source, source_id), None)
+            with self._dim_backfill_guard:
+                self._dim_backfill_last_run.pop((source, source_id), None)
+            return True
+
     def record_auto_checked(self, source: str, source_id: str, checked_at: str) -> None:
         """Atomically updates last_auto_checked_at in album.json, cache, and DB index under lock."""
         with self._lock_for(source, source_id):
@@ -631,12 +676,28 @@ class ComicStoreBase:
         """巡检发现新章节时写盘：只换章节与画页，其余资料以锁内重读的最新版为准。
 
         抓取要花几秒，期间馆长可能改了资料或删了这本；删了就返回 None，不再写回来。
+        静默自动追更严格执行零萎缩与非空章节不变量，拒绝覆盖既有完整画卷。
         """
         source, source_id = fetched.meta.source, fetched.meta.source_id
         with self._lock_for(source, source_id):
             latest = self.load_meta(source, source_id)
             if latest is None:
                 return None
+            self._validate_remote_completeness(fetched.meta)
+
+            latest_pages = latest.page_count or len(latest.pages)
+            incoming_pages = fetched.meta.page_count or len(fetched.meta.pages)
+            if incoming_pages < latest_pages:
+                raise ValueError(f"自动追更拒绝总页数萎缩（{source}/{source_id}: {latest_pages} -> {incoming_pages}）")
+            if len(fetched.meta.chapters) < len(latest.chapters):
+                raise ValueError(
+                    f"自动追更拒绝章节数减少（{source}/{source_id}: {len(latest.chapters)} -> {len(fetched.meta.chapters)}）"
+                )
+            existing_nonempty_ids = {chapter.id for chapter in latest.chapters if chapter.page_count > 0}
+            incoming_chap_ids = {chapter.id for chapter in fetched.meta.chapters}
+            if not existing_nonempty_ids.issubset(incoming_chap_ids):
+                raise ValueError(f"自动追更拒绝丢失既有非空章节（{source}/{source_id}）")
+
             merged = latest.model_copy(deep=True)
             merged.chapters = fetched.meta.chapters
             merged.pages = fetched.meta.pages
@@ -765,6 +826,18 @@ class ComicStoreBase:
             meta.views = format_count(meta.views)
             meta.likes = format_count(meta.likes)
 
+            if meta.source != "local":
+                zero_chap_count = sum(1 for chapter in meta.chapters if chapter.page_count <= 0)
+                if meta.page_count <= 0 or zero_chap_count > 0:
+                    logger.warning(
+                        "检测到残缺远端作品 %s/%s（page_count=%d, zero_chapters=%d/%d），可在详情页点击「刷新资料」靶向自愈",
+                        meta.source,
+                        meta.source_id,
+                        meta.page_count,
+                        zero_chap_count,
+                        len(meta.chapters),
+                    )
+
             with self._cache_guard:
                 self._meta_cache[(source, source_id)] = (mtime, meta)
             return meta
@@ -824,7 +897,10 @@ class ComicStoreBase:
 
     def detail(self, meta: ComicMeta) -> ComicDetail:
         meta_copy = meta.model_copy(deep=True)
-        cached = self.reconcile_cached_pages(meta_copy)
+        prev_cached = self.cached_page_count(meta_copy)
+        cached = self.reconcile_cached_pages(meta_copy, backfill_dims=False)
+        if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
+            self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
         return ComicDetail(
             meta=meta_copy,
             cached_pages=cached,

@@ -63,6 +63,7 @@ export function createSummaryFromDetail(detail: ComicDetail): LibrarySummary {
     cached_pages: cachedPages,
     cover_count: detail.cover_paths?.length || meta.cover_count || 1,
     chapter_titles: meta.chapters?.map((c) => c.title) || [],
+    auto_update_interval_days: meta.auto_update_interval_days,
     last_page: 0,
   }
 }
@@ -107,6 +108,7 @@ export function createPlaceholderDetail(s: LibrarySummary): ComicDetail {
       comment_count: 0,
       favorite: s.favorite,
       hidden_from_guest: s.hidden_from_guest,
+      auto_update_interval_days: s.auto_update_interval_days,
       source_url: '',
       published_at: s.published_at,
       updated_at: s.updated_at,

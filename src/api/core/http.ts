@@ -227,14 +227,18 @@ export async function request<T>(
 }
 
 /**
- * 漫画详情内存级 Memoize 缓存
+ * 漫画详情内存级 Memoize 缓存。
+ * 不将单个调用方的 AbortSignal 绑定至共享的在途请求，避免某次路由切换取消
+ * 共享 Promise 后殃及并发复用同一键的新调用方。
  */
 export const memoizedDetail = useMemoize(
   async (source: string, sourceId: string, options?: RequestOptions): Promise<ComicDetail> => {
     try {
-      return await request<ComicDetail>(`/library/${source}/${sourceId}`, {
-        signal: options?.signal,
-      })
+      return await request<ComicDetail>(
+        `/library/${source}/${sourceId}`,
+        undefined,
+        options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined,
+      )
     } catch (e) {
       memoizedDetail.delete(source, sourceId)
       throw e

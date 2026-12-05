@@ -39,7 +39,7 @@ def run_auto_update_cycle(
 
     Runs synchronously (intended to be executed in a background worker thread).
     """
-    candidates = get_comics_due_for_auto_update(max_count=max_check)
+    candidates = get_comics_due_for_auto_update(max_count=max_check, store=store)
     if not candidates:
         return {"total_due": 0, "checked": 0, "updated": 0, "errors": []}
 
@@ -80,9 +80,16 @@ def run_auto_update_cycle(
             checked_count += 1
             cached_bundle = store.load_fetched(source, source_id)
             prev_chaps = len(cached_bundle.meta.chapters) if cached_bundle else 0
-            prev_pages = cached_bundle.meta.page_count if cached_bundle else 0
+            prev_pages = (cached_bundle.meta.page_count or len(cached_bundle.meta.pages)) if cached_bundle else 0
+            has_broken_chapters = bool(
+                cached_bundle and any(chapter.page_count <= 0 for chapter in cached_bundle.meta.chapters)
+            )
             was_fully_cached = (
-                (prev_pages > 0 and store.cached_page_count(cached_bundle.meta) >= prev_pages)
+                (
+                    prev_pages > 0
+                    and not has_broken_chapters
+                    and store.cached_page_count(cached_bundle.meta) >= prev_pages
+                )
                 if cached_bundle
                 else False
             )
@@ -90,8 +97,18 @@ def run_auto_update_cycle(
             provider = get_provider(source)
             fetched = provider.fetch(source_id, existing=cached_bundle)
 
-            new_chapters_count = len(fetched.meta.chapters) - prev_chaps
-            has_new_content = new_chapters_count > 0 or fetched.meta.page_count > prev_pages
+            incoming_pages = fetched.meta.page_count or len(fetched.meta.pages)
+            incoming_chaps = len(fetched.meta.chapters)
+            if incoming_pages <= 0 or any(chapter.page_count <= 0 for chapter in fetched.meta.chapters):
+                raise ValueError(f"远端返回残缺画页或 0 页空章节（{source}/{source_id}），已拦截自动追更覆盖")
+            if incoming_pages < prev_pages or incoming_chaps < prev_chaps:
+                raise ValueError(
+                    f"远端返回数据萎缩（{source}/{source_id}: {prev_chaps}话/{prev_pages}页 -> "
+                    f"{incoming_chaps}话/{incoming_pages}页），已保留本地既有记录"
+                )
+
+            new_chapters_count = incoming_chaps - prev_chaps
+            has_new_content = new_chapters_count > 0 or incoming_pages > prev_pages or has_broken_chapters
 
             if has_new_content:
                 # 馆长编辑过的资料不动，只并入章节与画页；抓取期间被删的作品不写回

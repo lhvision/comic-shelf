@@ -188,14 +188,19 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         return
       }
 
-      // 离线容错降级：优先命中本地 IndexedDB 或书架概要占位
+      // 离线容错降级：优先命中本地 IndexedDB 完整离线详情；仅单话作品允许回退到书架概要占位（多话占位无真实章节页码）
       const offlineDetail = await store.getOrFetchOfflineDetail(
         source.value,
         sourceId.value,
         userId.value,
       )
       const summary = store.byId(source.value, sourceId.value)
-      const fallback = offlineDetail || (summary ? createPlaceholderDetail(summary) : null)
+      const canUseSummaryPlaceholder = Boolean(
+        summary && !(summary.chapter_titles && summary.chapter_titles.length > 1),
+      )
+      const fallback =
+        offlineDetail ||
+        (canUseSummaryPlaceholder && summary ? createPlaceholderDetail(summary) : null)
 
       if (fallback) {
         detail.value = fallback

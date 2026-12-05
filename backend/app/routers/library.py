@@ -107,6 +107,9 @@ def _row_to_library_summary(row: dict[str, Any]) -> LibrarySummary:
         actors=actors,
         tags=tags,
         chapter_titles=chapter_titles,
+        auto_update_interval_days=int(row["auto_update_interval_days"])
+        if row.get("auto_update_interval_days") is not None
+        else 15,
         page_count=page_count,
         cached_pages=int(row["cached_pages"]),
         cover_count=cover_count,
@@ -416,10 +419,16 @@ def import_comic(req: ImportRequest) -> ImportResult:
         log_import_diag("IMPORT-ERROR", f"source={req.source} id={req.id} stage=normalize_id error={exc}")
         raise HTTPException(status_code=400, detail=str(exc))
 
+    effective_refresh = req.refresh
+    existing: FetchedComic | None = None
+
     if not req.refresh:
         cached = store.load_fetched(req.source, source_id)
-        # Self-healing: if cached comic has 0 pages (broken historical record), bypass cache and re-fetch
-        if cached is not None and cached.meta.page_count > 0:
+        has_broken_chapters = cached is not None and any(chapter.page_count <= 0 for chapter in cached.meta.chapters)
+        # 重新装订受保护作品绝不走远端覆写自愈；正常完整作品直接命中本地缓存
+        if cached is not None and (
+            cached.meta.custom_pages or (cached.meta.page_count > 0 and not has_broken_chapters)
+        ):
             elapsed_ms = int((time.perf_counter() - t_start) * 1000)
             log_import_diag("IMPORT-HIT-CACHE", f"source={req.source} id={source_id} elapsed_ms={elapsed_ms}")
             mirrors = find_comic_mirrors(req.source, source_id, title=cached.meta.title, is_curator=True)
@@ -431,12 +440,11 @@ def import_comic(req: ImportRequest) -> ImportResult:
                 warnings=[],
                 cross_matches=cross_matches,
             )
-
-    # Metadata + URL discovery happen on the request thread: fast and necessary
-    # for a useful response. Page/cover downloads are the slow part, so they're
-    # pushed to a background daemon thread and the UI polls cache_progress.
-    existing: FetchedComic | None = None
-    if req.refresh:
+        # 存量部分章节为 0 页时走靶向补全：复用既有非空章节与本地设置，仅重拉空话
+        if cached is not None and has_broken_chapters and cached.meta.page_count > 0:
+            existing = cached
+            effective_refresh = True
+    else:
         cached_bundle = store.load_fetched(req.source, source_id)
         if cached_bundle is not None and cached_bundle.meta.page_count > 0:
             if cached_bundle.meta.custom_pages:
@@ -446,6 +454,9 @@ def import_comic(req: ImportRequest) -> ImportResult:
                 )
             existing = cached_bundle
 
+    # Metadata + URL discovery happen on the request thread: fast and necessary
+    # for a useful response. Page/cover downloads are the slow part, so they're
+    # pushed to a background daemon thread and the UI polls cache_progress.
     t_fetch = time.perf_counter()
     try:
         fetched = provider.fetch(source_id, existing=existing)
@@ -468,9 +479,12 @@ def import_comic(req: ImportRequest) -> ImportResult:
     fetched.meta.cover_count = max(1, min(req.prefetch_covers or fetched.meta.cover_count, fetched.meta.page_count))
     now_iso = datetime.now(UTC).isoformat()
     fetched.meta.last_auto_checked_at = now_iso
-    if not req.refresh and existing is None and get_guest_hide_new_comics():
+    if not effective_refresh and existing is None and get_guest_hide_new_comics():
         fetched.meta.hidden_from_guest = True
-    meta = store.save_fetched(fetched, refresh=req.refresh)
+    try:
+        meta = store.save_fetched(fetched, refresh=effective_refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     fetched.meta = meta
     save_ms = int((time.perf_counter() - t_save) * 1000)
     log_import_diag("IMPORT-SAVE-SUCCESS", f"source={req.source} id={source_id} save_ms={save_ms}")

@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_DIMENSION = 65535
 _DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
+_DIM_BACKFILL_COOLDOWN_SEC = 60.0
 
 
 def read_image_size(path: Path) -> tuple[int | None, int | None]:
@@ -272,8 +273,9 @@ class ComicStoreMediaMixin:
         source: str,
         source_id: str,
         dims_by_key: dict[tuple[int, str, str], tuple[int, int]],
+        cached_keys: set[tuple[int, str, str]] | None = None,
     ) -> None:
-        """Merge newly discovered page dimensions into album.json in a single atomic write."""
+        """Merge newly discovered page cached flags and dimensions into album.json in a single atomic write."""
         album_path = self.album_path(source, source_id)
         if not album_path.exists():
             return
@@ -292,15 +294,17 @@ class ComicStoreMediaMixin:
             for item in pages_data:
                 if not isinstance(item, dict):
                     continue
-                if item.get("w") is not None and item.get("h") is not None:
-                    continue
                 key = (item.get("index"), item.get("file"), item.get("chapter") or "")
                 dims = dims_by_key.get(key)
-                if dims is not None:
+                if dims is not None and (item.get("w") is None or item.get("h") is None):
                     if not item.get("cached"):
                         cached_flipped = True
                     item["cached"] = True
                     item["w"], item["h"] = dims
+                    changed = True
+                elif cached_keys and key in cached_keys and not item.get("cached"):
+                    item["cached"] = True
+                    cached_flipped = True
                     changed = True
             if not changed:
                 return
@@ -319,9 +323,59 @@ class ComicStoreMediaMixin:
                 except Exception:
                     pass
 
-    def reconcile_cached_pages(self: Any, meta: ComicMeta) -> int:
-        """Self-heal page.cached and backfill missing (w, h) against disk files in at most one album.json write."""
-        if not meta.pages or all(p.cached and p.w is not None and p.h is not None for p in meta.pages):
+    def schedule_dimension_backfill(self: Any, source: str, source_id: str) -> bool:
+        """按书与 album.json 版本去重并带冷却节流地投递异步宽高回填，避免阻塞热路径或对损坏图反复空转。"""
+        album_path = self.album_path(source, source_id)
+        try:
+            current_mtime = album_path.stat().st_mtime
+        except OSError:
+            return False
+
+        key = (source, source_id)
+        now_mono = time.monotonic()
+        with self._dim_backfill_guard:
+            if key in self._dim_backfill_inflight:
+                return False
+            last = self._dim_backfill_last_run.get(key)
+            if last is not None and last[0] == current_mtime and (now_mono - last[1]) < _DIM_BACKFILL_COOLDOWN_SEC:
+                return False
+            self._dim_backfill_inflight.add(key)
+
+        def _worker() -> None:
+            try:
+                latest = self.load_meta(source, source_id)
+                if latest is not None:
+                    self.reconcile_cached_pages(latest.model_copy(deep=True), backfill_dims=True)
+            except Exception as exc:
+                logger.warning("Background dimension backfill failed for %s/%s: %s", source, source_id, exc)
+            finally:
+                try:
+                    final_mtime: float | None = album_path.stat().st_mtime
+                except OSError:
+                    final_mtime = None
+                with self._dim_backfill_guard:
+                    self._dim_backfill_inflight.discard(key)
+                    if final_mtime is not None:
+                        self._dim_backfill_last_run[key] = (final_mtime, time.monotonic())
+                    else:
+                        self._dim_backfill_last_run.pop(key, None)
+
+        try:
+            self._dim_backfill_executor.submit(_worker)
+            return True
+        except RuntimeError:
+            with self._dim_backfill_guard:
+                self._dim_backfill_inflight.discard(key)
+            return False
+
+    def reconcile_cached_pages(self: Any, meta: ComicMeta, *, backfill_dims: bool = True) -> int:
+        """Self-heal page.cached and optionally backfill missing (w, h) against disk files in at most one write."""
+        if not meta.pages:
+            return 0
+        if backfill_dims:
+            if all(p.cached and p.w is not None and p.h is not None for p in meta.pages):
+                return self.cached_page_count(meta)
+        elif all(p.cached for p in meta.pages):
             return self.cached_page_count(meta)
 
         pages_base = self.pages_dir(meta.source, meta.source_id)
@@ -330,9 +384,10 @@ class ComicStoreMediaMixin:
 
         existing_by_dir: dict[Path, set[str]] = {}
         backfilled_dims: dict[tuple[int, str, str], tuple[int, int]] = {}
+        flipped_cached_keys: set[tuple[int, str, str]] = set()
 
         for page in meta.pages:
-            needs_dims = page.w is None or page.h is None
+            needs_dims = backfill_dims and (page.w is None or page.h is None)
             if page.cached and not needs_dims:
                 continue
             parent_dir = pages_base / self._safe(page.chapter) if page.chapter else pages_base
@@ -351,15 +406,23 @@ class ComicStoreMediaMixin:
 
             page_name = Path(page.file).name
             if page_name in existing_by_dir[parent_dir]:
+                was_cached = page.cached
                 page.cached = True
+                if not was_cached:
+                    flipped_cached_keys.add((page.index, page.file, page.chapter))
                 if needs_dims:
                     w, h = read_image_size(parent_dir / page_name)
                     if w is not None and h is not None:
                         page.w, page.h = w, h
                         backfilled_dims[(page.index, page.file, page.chapter)] = (w, h)
 
-        if backfilled_dims:
-            self._persist_page_dimensions(meta.source, meta.source_id, backfilled_dims)
+        if backfill_dims and (backfilled_dims or flipped_cached_keys):
+            self._persist_page_dimensions(
+                meta.source,
+                meta.source_id,
+                backfilled_dims,
+                cached_keys=flipped_cached_keys,
+            )
 
         return self.cached_page_count(meta)
 

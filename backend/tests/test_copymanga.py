@@ -678,6 +678,100 @@ class TestCopyMangaProvider(unittest.TestCase):
                 refreshed_meta = test_store.save_fetched(refreshed_fetched, refresh=True)
                 self.assertEqual(refreshed_meta.raw.get("groups_revision"), detail4.meta.raw["groups_revision"])
 
+    @patch.object(CopyMangaProvider, "_session")
+    def test_fetch_rejects_empty_chapter_urls_and_skips_broken_existing(self, mock_session_fn: MagicMock) -> None:
+        mock_sess = MagicMock()
+        mock_session_fn.return_value = mock_sess
+
+        key_str = "op0zzpvv.nmn.00p"
+        iv_str = "1234567890abcdef"
+        detail_html = f"""
+        <html><body>
+          <h6 title="空话拦截测试">空话拦截测试</h6>
+          <script>var ccz = '{key_str}';</script>
+          <span id="dnt" value="3"></span>
+        </body></html>
+        """
+        chapters_raw = {
+            "build": "1.0",
+            "groups": {
+                "default": {
+                    "name": "默認",
+                    "chapters": [
+                        {"id": "ch1", "name": "第01话", "type": 1},
+                        {"id": "ch2", "name": "第02话", "type": 1},
+                    ],
+                }
+            },
+        }
+        cipher1 = AES.new(key_str.encode("utf-8"), AES.MODE_CBC, iv_str.encode("utf-8"))
+        encrypted_chapters = (
+            iv_str + cipher1.encrypt(pad(json.dumps(chapters_raw).encode("utf-8"), AES.block_size)).hex()
+        )
+
+        def make_chap_html(pages_list: list) -> str:
+            cipher = AES.new(key_str.encode("utf-8"), AES.MODE_CBC, iv_str.encode("utf-8"))
+            payload = iv_str + cipher.encrypt(pad(json.dumps(pages_list).encode("utf-8"), AES.block_size)).hex()
+            return f"<html><script>var cct='{key_str}'; var contentKey='{payload}';</script></html>"
+
+        # 1. 上游返回空画页列表时必须抛错拒绝收录
+        def mock_get_empty(url: str, **_kwargs):
+            resp = MagicMock(status_code=200)
+            if "/comicdetail/" in url:
+                resp.json.return_value = {"code": 200, "results": encrypted_chapters}
+            elif "/chapter/ch1" in url:
+                resp.text = make_chap_html([{"url": "https://img/ch1_01.jpg"}])
+            elif "/chapter/ch2" in url:
+                resp.text = make_chap_html([])
+            else:
+                resp.text = detail_html
+            return resp
+
+        mock_sess.get.side_effect = mock_get_empty
+        with self.assertRaises(RuntimeError) as ctx:
+            self.provider.fetch("empty_test")
+        self.assertIn("未返回有效画页列表", str(ctx.exception))
+
+        # 2. 存量 0 页空章节不得复用，必须重新拉取并补全
+        broken_existing = FetchedComic(
+            meta=ComicMeta(
+                source="copymanga",
+                source_id="empty_test",
+                display_id="COPY_empty_test",
+                title="空话拦截测试",
+                page_count=1,
+                chapters=[
+                    Chapter(id="ch1", index=1, title="第01话", page_count=1, start=1, group="default"),
+                    Chapter(id="ch2", index=2, title="第02话", page_count=0, start=2, group="default"),
+                ],
+                pages=[PageRecord(index=1, file="00001.jpg", ext="jpg", cached=True, chapter="ch1")],
+                raw={"selected_groups": ["default"]},
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://img/ch1_01.jpg", file="00001.jpg", ext="jpg", chapter="ch1"),
+            ],
+        )
+
+        requested_urls: list[str] = []
+
+        def mock_get_repair(url: str, **_kwargs):
+            requested_urls.append(url)
+            resp = MagicMock(status_code=200)
+            if "/comicdetail/" in url:
+                resp.json.return_value = {"code": 200, "results": encrypted_chapters}
+            elif "/chapter/ch2" in url:
+                resp.text = make_chap_html([{"url": "https://img/ch2_01.jpg"}, {"url": "https://img/ch2_02.jpg"}])
+            else:
+                resp.text = detail_html
+            return resp
+
+        mock_sess.get.side_effect = mock_get_repair
+        repaired = self.provider.fetch("empty_test", existing=broken_existing)
+        self.assertFalse(any("/chapter/ch1" in u for u in requested_urls))
+        self.assertTrue(any("/chapter/ch2" in u for u in requested_urls))
+        self.assertEqual([c.page_count for c in repaired.meta.chapters], [1, 2])
+        self.assertEqual(repaired.meta.page_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

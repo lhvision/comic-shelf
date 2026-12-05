@@ -158,9 +158,10 @@ flowchart TD
   - **重新装订保护隔离**：作品被馆长执行重新装订（`custom_pages=True`）后，`remote.json` 原样冻结作为原始档案，调度层依据旗标自动短路远端追更，绝不物理擦除。
   - **整库数据根本与打包迁移**：`backend/data/` 目录为全站数据资产的根本。无论是备份、归档还是跨服务器迁移，整个 `backend/data/` 目录整体打包压缩转移（含所有图片、`album.json` 与 `remote.json`），绝不为了所谓的“脱敏”剥离损坏数据血缘。
 - **命中与缓存规则**：
-  - `POST /api/library/import` 先查 `album.json`；命中则 `from_cache=true`，**不请求远端**。
-  - 只有显式 `refresh=true` 才更新元数据。
+  - `POST /api/library/import` 先查 `album.json`；命中且元数据完整则 `from_cache=true`，**不请求远端**；若检测到任一章节 `page_count <= 0`（历史残缺档案），自动绕过缓存短路进入定向补抓自愈。
+  - 只有显式 `refresh=true` 才全量刷新元数据；远端源落盘统一经 `save_fetched` 校验 `page_count > 0` 且不存在 `0 页` 章节。
   - 图片按需懒下载；`POST .../cache` 才批量缓存。
+  - **详情读热路径非阻塞与占位态字段对齐**：`GET /api/library/{source}/{source_id}` 与 `POST .../cache` 仅以 `os.scandir` 快速对账（`backfill_dims=False`），严禁在 HTTP 请求路径同步打开数千张已缓存原图回填 `(w, h)`；缺失尺寸交由 `ComicStore.schedule_dimension_backfill` 单线程去重后台执行器异步回填，并在 FastAPI `lifespan` 关停时先于写锁排空；SQLite 书架摘要（`LibrarySummary`）同步透传 `auto_update_interval_days`，避免详情占位态误显「自动追更中 / 0 页」。
 - **时间契约与时序规范（Timezone & Timestamps）**：
   - **全局绝对时序标准**：全站所有 Provider、本地自建导入（`imported_at`）以及瞬态业务榜单缓存（`DiscoveryFeed.updated_at`）必须统一采用 ISO 8601 UTC 格式（`datetime.now(timezone.utc).isoformat()`），严禁使用带空格的本地时间字符串（如 `%Y-%m-%d %H:%M:%S`），确保 SQLite 文本字典序、缓存失效校验与前端 `Date.parse()` 跨时区计算完全一致。
   - **收录恒定性与防重置**：`imported_at` 初次入库确定后永久保持恒定；增量追更、补页、刷新资料或重新装订均严格继承原有时间戳，绝不发生时序漂移。
@@ -356,7 +357,8 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - **自动追更准入边界**：仅当藏书满足 `len(chapters) > 1`（多章节作品）且 `source != 'local'`（排除本地自建源）且 `custom_pages == false`（未受重新装订保护）时，才向远端探测；不满足的到期项跳过探测，但照样写入 `last_auto_checked_at`，防止永远占住每轮名额。
 - **单线程串行巡检与关停顺序**：受 `COMIC_SHELF_ENABLE_AUTO_UPDATE` 控制（默认开启）；FastAPI `lifespan` 启动单一后台线程 `auto_update_worker`，开机宽限 30 秒后每 2 天（默认 172800 秒，支持 `COMIC_SHELF_AUTO_UPDATE_INTERVAL_SECONDS` 自定义）唤醒扫描一次；到期项（`now - last_auto_checked_at >= 实际周期 * 86400`，默认 15 天，0 为关闭）串行处理，每本之间休眠 3 秒，单轮最多 10 本。增量探测复用 `provider.fetch(..., existing=existing)`，章节未变时不抓画页（JM 只发一个详情请求）。关停时先置位 `stop_event`，再 join 线程，最后才释放书库写锁。
 - **60 天休眠退避与静默自愈（Dormancy Backoff）**：仅对系统默认 15 天生效。若作品距最后更新/发布时间（兜底入库时间）已超 60 天，巡检间隔自动平滑退避拉长至 60 天（无谓网络请求骤降 75%）；一旦发现新章节，更新日期自动刷新并立即自愈恢复为 15 天基准周期；若馆长显式自定义了周期（如 7 天或 30 天），馆长意志绝对优先，不触发退避。
-- **完结自动识别与 120 天硬关停（Completion Retirement & Dormancy Cutoff）**：仅对系统默认 15 天生效。调度网关（`get_comics_due_for_auto_update`）作为单一判定与关停出口，发现匹配完结特征或停更满 120 天（4 个月）的作品，原子将其追更周期置零（`auto_update_interval_days = 0`）并持久化至 `album.json` 与 SQLite 索引，彻底避免无谓后台网络开销与上层执行器的冗余重检；存储写入网关（`save_fetched`）作为元数据唯一落盘点，在初次导入或追加新话时单点捍卫完结置零；若馆长显式自定义了周期（如 7 天或 30 天），馆长意志绝对优先，不自动关停亦不退避。
+- **完结自动识别与 120 天硬关停（Completion Retirement & Dormancy Cutoff）**：仅对系统默认 15 天生效。调度网关（`get_comics_due_for_auto_update`）作为单一判定与关停出口，发现匹配完结特征或停更满 120 天（4 个月）的作品，经由 `ComicStore.retire_auto_update` 在 `_lock_for` 作品锁内原子将其追更周期置零（`auto_update_interval_days = 0`）写盘、逐出 `_meta_cache` / `_fetched_cache` 并同步 SQLite 索引，彻底避免裸写竞态、内存脏读与无谓后台网络开销；存储写入网关（`save_fetched`）作为元数据唯一落盘点，在初次导入或追加新话时单点捍卫完结置零；若馆长显式自定义了周期（如 7 天或 30 天），馆长意志绝对优先，不自动关停亦不退避。
+- **全图源非空与无人值守防萎缩不变量（2026-12-06 修订）**：JM / PicAcg / CopyManga 抓取层及 `save_fetched` 严禁将 `0 页` 章节或空书落盘；JM 多章节不再用不稳定的 `album.total_photos` / `detail.page_count` 作废既有章节触发全话重抓，直接复用 `remote.json` 中已有的非空章节并只补抓新增话与残缺（`0 页`）话；PicAcg 增量复用旧章节必须保留既有物理文件名（`cached_p.file`）并按有效页计数。后台无人值守 `auto_update` / `save_auto_update` 强制执行零萎缩硬闸——禁止总页数减少、禁止话数减少、禁止既有非空章节退化为 `0 页`，触线立即中止落盘并保留本地旧档；开机 `sync_library_index` 扫描并告警历史残缺远端本（不主动请求远端）。
 - **馆长资料不被覆盖与日期偏序自愈**：只有探测到新章节或新增页才写盘，且只把 `chapters`、`pages`、`page_count` 合并进现有 meta，同时应用**日期时序偏序不变式**（`published_at` 单调不后移 `min()` 且治愈历史哨兵 `"0"`，`updated_at` 单调不前移 `max()`，且始终满足 `published_at <= updated_at`），标题、标签、简介等馆长自定编辑保持原样。合并基底必须是写盘时在作品锁内重读的最新 meta（`ComicStore.save_auto_update`），不能用抓取前的快照：抓取要几秒，期间馆长的编辑不能被旧快照盖掉，期间被删的作品也不能被写回来。无新内容只记录 `last_auto_checked_at`。收录与手动刷新同样写入巡检时间，新收录的作品不会立即到期。
 - **阅读状态与缓存自愈**：追更到新章节后，若作品原处于「已读」状态，必须自愈回退为「在读」重新浮现于书架案头；若原处于「全本缓存」状态，自动投递新章节画页离线预缓存任务，否则仅追加元数据。
 - **案头未读更新置顶与新话印章（Recent Updates Priority）**：凡此前翻阅过但后来追加了新画页的作品（`ci.page_count > urp.total_pages` 且 `urp.total_pages > 0`），在书架默认 `recent` 排序中赋予 Tier 0 最高置顶优先级，排在案头最前方并按最新更新时间倒序；封面卡片悬挂朱砂印章 `新话 · last_page P / page_count P` 强化视觉感知；读者翻阅新话后，阅读记录自动对齐总页数，无感自愈归位。

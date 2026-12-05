@@ -190,7 +190,7 @@
 - **预热机制（Pre-warming）**：后台预缓存任务在拉取原图的同时自动生成 360px 缩略图，详情页访问 100% 命中暖缓存；后端同时配备 `COMIC_SHELF_THUMB_CONCURRENCY` 门禁，防止多用户并发动态生成导致 CPU 击穿。进入阅读器可 100% 本地秒开。禁止在阅读器大图使用 LQIP（模糊马赛克底图）以防破坏纸质质感。
 - **意图预热与即时元数据占位（Prefetch on Intent & SWR Hero Placeholder）**：
   - **意图预热（卡片与按钮）**：`ComicCard` 在 `pointerenter`（任意 `pointerType`，含触屏按下）/ `focusin` 时去重静默预热 `ComicDetailView.vue` 路由 chunk 与 `api.detail` 接口（写入 `useMemoize` 内存）；`DetailActionBar` 在悬停阅读按钮时同步预热 `ReaderView.vue`；
-  - **SWR Hero 占位（消灭白屏/闪烁）**：从书架跳入详情页时，初始直接调用 `createPlaceholderDetail(store.byId(source, sourceId))` 渲染 Hero 头部（真实标题、封面轮播与元数据），使浏览器 View Transition 精准捕获到真正的 `comic-cover-active` 并连贯执行共享封面形变（Shared Cover Morph），彻底杜绝捕获纯灰骨架屏导致的二次闪烁。
+  - **SWR Hero 占位与边界守卫（消灭白屏/闪烁且杜绝假 0 页与误覆写）**：从书架跳入详情页时，初始调用 `createPlaceholderDetail(store.byId(source, sourceId))` 渲染 Hero 头部（真实标题、封面轮播与透传了 `auto_update_interval_days` 的元数据），使浏览器 View Transition 精准捕获 `comic-cover-active` 完成共享封面形变；同时 `useComicDetail` 暴露 `isPlaceholder` 与 `loadError`，占位期间 `ComicDetailView` / `ChapterView` 仅渲染中性加载骨架（失败且无 IndexedDB 真实离线副本时显式暴露报错与重试按钮，绝不渲染假 `0 页 / 已存档 0%` 章节卡），锁定写操作按钮防止「编辑资料」抹空简介与封面、阅读跳转不拼假 `?chapter=`，`MetadataPanel` 对未载入字段显示中性文案，`useReaderData` 仅对单话作品允许回退概要占位（见 PITFALLS #191）。
 
 ### 6.5.1 超大画卷常驻骨架与非对称迟滞注水视窗（Permanent DOM Shell with Hysteresis Hydration Window）
 
@@ -265,8 +265,8 @@
   当用户进入章节子路由或浏览画页网格时，`PageTile.vue` 请求 `/thumbnail` 缩略图。在后端实现中，生成缩略图会按需解密并落盘完整画页，将服务端的 `page.cached` 置为 `true`。前端通过 `PageTile` 的 `@load="onThumbLoad"` 监听，当发现 `!props.cached` 时向上触发 `cached(index)`；`PageIndexGrid` 将其转发为 `@page-cached`，由 `ChapterView` 与 `ComicDetailView` 捕获并就地更新内存中对应 `pages[index].cached = true`，同时累加 `cached_pages` 与校验 `cache_complete`，彻底消除“缩略图已渲染但徽标仍为待缓存”的视觉脱节。
 - **单话粒度缓存轮询**：
   `ChapterView.vue` 内触发章节缓存时，轮询端点必须严格请求 `api.chapterCacheProgress(source, sourceId, chapterId)`，严禁调用全书级别的 `api.cacheProgress`，防止进度百分比与单话状态失真。
-- **客户端内存缓存穿透（Bypass Cache）**：
-  `api.detail` 在底层使用了 `useMemoize` 进行数据复用。在后台缓存任务完成或服务端推送数据变更时，重新拉取详情必须传递 `{ bypassCache: true }`（触发内部 `memoizedDetail.delete` 并回源重新请求），防止前端读到旧的未缓存快照。
+- **客户端内存缓存穿透与取消信号隔离（Bypass Cache & Abort Isolation）**：
+  `api.detail` 在底层使用 `useMemoize` 复用在途/已解析请求；`memoizedDetail` 严禁将单个调用方的 `AbortSignal` 绑定进共享在途 Promise（防止路由切换取消连坐同键新请求，见 PITFALLS #191）。在后台缓存任务完成、手动「刷新资料」或服务端推送数据变更时，重新拉取详情必须传递 `{ bypassCache: true }`（触发内部 `memoizedDetail.delete` 并回源重新请求），防止前端读到旧的未缓存快照。
 - **任务驱动 SSE 与 BroadcastChannel 双轨同步**：
   `ChapterView` 与 `ComicDetailView` 均通过 `useSystemEvents` 监听 `lastLibraryEvent`（服务端 `library_changed` SSE 事件流与同源多标签页 `BroadcastChannel` 本地事件通道）。
   - **按需长连接拉起**：当触发后台缓存或导入时，通过 `beginTask` 动态建立长连接；全部任务完成后延迟 5 秒（`TASK_TEARDOWN_COOLDOWN_MS = 5000`）防抖注销，常态浏览保持 0 pending 请求；

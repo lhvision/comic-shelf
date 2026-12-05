@@ -987,6 +987,16 @@
 - **根因**：Python 中 `==` 与任何类型比较均安全返回 `False`，而 `dict.get(key)` 必须先对 `key` 求哈希，遇到 `list` / `dict` 等不可哈希 JSON 值立即抛 `TypeError`。
 - **红线**：对来自 JSON-RPC / MCP / 原始请求体等未做强类型校验的入参做字典查表前，必须先用 `isinstance(val, str)`（或等价可哈希类型守卫）收敛，再调用 `TABLE.get(val)`，并在单测中覆盖 `list`/`dict` 畸形入参。
 
+### 191. 多图源 0 页残缺落盘、详情热路径同步读图阻塞与占位态伪装「0 页 / 自动追更中」叠加陷阱
+
+- **症状**：① 线上部分多章节本子出现「共 220 话、总页数 62 P、大量章节 0 页 / 已存档 0%」，点击「刷新资料」后恢复并弹出「旧存档已保留」；② 全图源部分已全本缓存或久未更新的藏书进入详情页时，先显示「0 页 / 自动追更中」，等待数秒后突然跳回正常页数并变成「已关闭自动巡检」，弱网或慢盘下甚至静默卡死在占位态。
+- **根因**：两类独立缺陷叠加——（A）后端：JM 多章节以不准确的 `album.total_photos` / `detail.page_count` 作废既有非空章节触发全话重抓，遇上游节点偶发空画页即生成 `0 页` 章节；三家图源与 `save_fetched` 缺少单话非空校验，后台 `auto_update` 缺少零萎缩硬闸，覆写损坏了 `album.json`（同时 PicAcg 复用旧话曾按全局页号改写物理文件名，`_retire_album_auto_update` 无锁直写且未逐出缓存）；（B）读链路与前端：`store.detail()` 在 HTTP 热路径同步对全本已缓存原图调用 `read_image_size` 回填 `(w, h)`，千页长篇拖慢或击穿 15 秒超时；同时 `LibrarySummary` 漏传 `auto_update_interval_days` 使 `createPlaceholderDetail` 默认假显「自动追更中」并伪造 `page_count: 0` 章节卡片，`memoizedDetail` 共享在途 Promise 绑定了首个调用者的 `AbortSignal` 导致导航取消连坐同键请求，且 `useComicDetail` 在无离线详情失败时静默停留在占位态。
+- **红线**：
+  1. 全图源（JM / PicAcg / CopyManga）与 `save_fetched` 严禁落盘空书或 `0 页` 章节；JM 多章节严禁用 `total_photos` 触发全话重抓，仅补抓新增或 `0 页` 话；PicAcg 增量复用须保留 `cached_p.file`。
+  2. 无人值守 `auto_update` / `save_auto_update` 严禁总页数减少、话数减少或既有非空章节归零；120 天停更关停写盘必须经 `ComicStore.retire_auto_update` 持 `_lock_for` 锁并逐出内存缓存；`import` 命中缓存但存在 `0 页` 章节时绕过缓存靶向自愈（但 `custom_pages=True` 重订本绝不穿透覆写）。
+  3. `GET detail` 与 `POST /cache` 热路径仅 `os.scandir` 对账（`backfill_dims=False`），缺失 `(w, h)` 或 `cached` 补齐走单线程去重且带版本冷却节流（60s）的异步执行器，并在 `lifespan` 先于写锁排空，防止损坏图反复空转读盘。
+  4. `LibrarySummary` 透传 `auto_update_interval_days`；`ComicDetailView` / `ChapterView` 在 `isPlaceholder` 期间展示中性加载态/失败重试态并锁定写操作（严禁对不完整占位态打开「编辑资料」导致清空简介与封面）；`useReaderData` 仅对单话作品允许回退概要占位；`memoizedDetail` 共享在途请求严禁绑定单个调用方的 `AbortSignal`；`useComicDetail` 仅存在真实 IndexedDB 离线副本时静默降级，否则显式暴露 `loadError` 与错误提示。
+
 ---
 
 ## 🚦 交付门禁

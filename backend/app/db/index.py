@@ -513,13 +513,17 @@ def _parse_candidate_date(candidate_date: Any) -> float:
         return 0.0
 
 
-def _retire_album_auto_update(source: str, source_id: str) -> None:
-    """Best-effort atomic update of album.json so retirement persists across index rebuilds."""
+def _retire_album_auto_update(source: str, source_id: str, store: Any | None = None) -> None:
+    """Best-effort locked atomic update of album.json so retirement persists across index rebuilds."""
     try:
+        if store is not None and hasattr(store, "retire_auto_update"):
+            store.retire_auto_update(source, source_id)
+            return
+
         album_path = LIBRARY_DIR / source / source_id / "album.json"
         if album_path.exists():
             data = json.loads(album_path.read_text(encoding="utf-8"))
-            if data.get("auto_update_interval_days", 15) == 15:
+            if isinstance(data, dict) and data.get("auto_update_interval_days", 15) == 15:
                 data["auto_update_interval_days"] = 0
                 _write_json_atomic(album_path, data)
     except Exception as exc:
@@ -531,16 +535,18 @@ def _retire_album_auto_update(source: str, source_id: str) -> None:
         )
 
 
-def _retire_comic_index_and_album(conn: sqlite3.Connection, source: str, source_id: str) -> None:
+def _retire_comic_index_and_album(
+    conn: sqlite3.Connection, source: str, source_id: str, store: Any | None = None
+) -> None:
     """Atomically retire comic auto-update in SQLite index and album.json."""
     conn.execute(
         "UPDATE comics_index SET auto_update_interval_days = 0 WHERE source = ? AND source_id = ?",
         (source, source_id),
     )
-    _retire_album_auto_update(source, source_id)
+    _retire_album_auto_update(source, source_id, store=store)
 
 
-def get_comics_due_for_auto_update(max_count: int = 10) -> list[dict[str, Any]]:
+def get_comics_due_for_auto_update(max_count: int = 10, store: Any | None = None) -> list[dict[str, Any]]:
     """获取所有已到期需要进行自动追更巡检的非本地多章节漫画。
 
     过滤条件与策略：
@@ -591,7 +597,7 @@ def get_comics_due_for_auto_update(max_count: int = 10) -> list[dict[str, Any]]:
                 except Exception:
                     tags = []
                 if is_comic_completed(r["title"], tags, chaps):
-                    _retire_comic_index_and_album(conn, r["source"], r["source_id"])
+                    _retire_comic_index_and_album(conn, r["source"], r["source_id"], store=store)
                     continue
 
                 # 2. 停更时效计算：最后更新/发布/入库时间
@@ -605,7 +611,7 @@ def get_comics_due_for_auto_update(max_count: int = 10) -> list[dict[str, Any]]:
                     diff_seconds = now_ts - ref_ts
                     # 120 天硬关停（Dormancy Expiration Cutoff）：停更满 120 天永久关停归档
                     if diff_seconds >= (120 * 86400):
-                        _retire_comic_index_and_album(conn, r["source"], r["source_id"])
+                        _retire_comic_index_and_album(conn, r["source"], r["source_id"], store=store)
                         continue
                     # 60 天休眠退避（Dormancy Backoff）：停更满 60 天平滑退避拉长至 60 天巡检
                     elif diff_seconds >= (60 * 86400):
@@ -630,6 +636,29 @@ def record_comic_auto_checked(source: str, source_id: str, checked_at: str) -> N
             (checked_at, source, source_id),
         )
         conn.commit()
+
+
+def list_suspect_corrupted_comics() -> list[dict[str, Any]]:
+    """从影子索引快速筛出疑似残缺的远端作品（总页数为 0 或多章节总页数小于话数，必然含空话）。"""
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT source, source_id, display_id, page_count,
+                   json_array_length(chapter_titles_json) AS chapter_count
+            FROM comics_index
+            WHERE source != 'local'
+              AND (
+                page_count <= 0
+                OR (
+                  json_valid(chapter_titles_json)
+                  AND json_array_length(chapter_titles_json) > 1
+                  AND page_count < json_array_length(chapter_titles_json)
+                )
+              )
+            ORDER BY source ASC, source_id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def find_comic_mirrors(
@@ -923,6 +952,7 @@ def query_library_index(
             ci.updated_at,
             ci.imported_at,
             ci.hidden_from_guest,
+            ci.auto_update_interval_days,
             COALESCE(uf.user_id IS NOT NULL, 0) as is_favorite,
             COALESCE(urp.last_page, 0) as last_page,
             COALESCE(urp.total_pages, 0) as read_total_pages,

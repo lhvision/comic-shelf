@@ -211,7 +211,10 @@ def update_comic_groups(
         fetched.meta.raw["groups_revision"] = _next_monotonic_timestamp(prev_rev)
 
     # 2. Transactionally save updated metadata and remote page index first
-    meta = store.save_fetched(fetched, refresh=True, reset_custom_pages=True)
+    try:
+        meta = store.save_fetched(fetched, refresh=True, reset_custom_pages=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     # 3. Safely purge removed chapter directories and cached covers only after metadata committed
     for cid in removed_cids:

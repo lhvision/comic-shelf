@@ -927,12 +927,21 @@ class JMProvider(ComicProvider):
 
         api_has_page_count = int(detail.page_count or 0) > 0
         has_existing_pages = bool(existing and existing.remote_pages)
+        all_existing_chaps_have_pages = bool(
+            existing
+            and all(
+                c.page_count > 0 and len(existing_pages_by_chap.get(c.id, ())) == c.page_count
+                for c in existing.meta.chapters
+            )
+        )
+        # 多章节 JM 不再拿不可靠的 album total_photos 比对总页数（避免误触发全本重拉），
+        # 只要既有章节无 0 页残缺且每话均有摄取页清单，即可零网络开销复用。
         all_ids_match = (
             existing is not None
             and has_existing_pages
             and multi
+            and all_existing_chaps_have_pages
             and [c.id for c in existing.meta.chapters] == [ep[0] for ep in episodes]
-            and (existing.meta.page_count == int(detail.page_count or 0) if api_has_page_count else True)
         )
         single_match = (
             existing is not None
@@ -1013,22 +1022,22 @@ class JMProvider(ComicProvider):
                         )
                     )
 
-            def _pull_all_episodes() -> None:
-                nonlocal remote_pages, chapters, first_photo
-                remote_pages = []
-                chapters = []
-                first_photo = None
-                for ord_idx, (p_id, p_title) in enumerate(episodes, start=1):
-                    e_pages, c_title = _fetch_episode(p_id, p_title, ord_idx)
-                    _append_episode(e_pages, p_id, c_title, ord_idx)
-
             for ordinal, (pid, ptitle) in enumerate(episodes, start=1):
                 cached_pages = existing_pages_by_chap.get(pid)
                 cached_chap = existing_chapter_map.get(pid)
+                can_reuse_chap = bool(
+                    cached_pages
+                    and (
+                        (
+                            cached_chap is not None
+                            and cached_chap.page_count > 0
+                            and len(cached_pages) == cached_chap.page_count
+                        )
+                        or (existing and not existing.meta.chapters and ordinal == 1)
+                    )
+                )
 
-                if cached_pages and (
-                    cached_chap is not None or (existing and not existing.meta.chapters and ordinal == 1)
-                ):
+                if can_reuse_chap and cached_pages is not None:
                     copied = [RemotePage.model_validate(p.model_dump()) for p in cached_pages]
                     for p in copied:
                         p.chapter = pid if multi else ""
@@ -1037,10 +1046,6 @@ class JMProvider(ComicProvider):
                 else:
                     ep_pages, chap_title = _fetch_episode(pid, ptitle, ordinal)
                     _append_episode(ep_pages, pid, chap_title, ordinal)
-
-            expected_total = int(detail.page_count or 0)
-            if expected_total > 0 and len(remote_pages) != expected_total and existing is not None:
-                _pull_all_episodes()
 
             page_count = len(remote_pages) or int(detail.page_count or 0)
             image_domain = (
@@ -1051,9 +1056,11 @@ class JMProvider(ComicProvider):
                 else ""
             )
 
-        # 防御性不变量守卫：确保任何分支都不可能落盘 0 页残缺作品
+        # 防御性不变量守卫：确保任何分支都不可能落盘 0 页残缺作品或空章节
         if not remote_pages:
             raise RuntimeError(f"禁漫车号 JM{jm_id} 未解析到任何有效画页，拒绝收录残缺作品")
+        if any(c.page_count <= 0 for c in chapters):
+            raise RuntimeError(f"禁漫车号 JM{jm_id} 存在 0 页空章节，拒绝收录残缺作品")
 
         # 清洗 API 模式下被硬编码为 '0' 或 None 的字段，优先继承已有元数据
         raw_pub_date = str(getattr(detail, "pub_date", "") or "").strip()

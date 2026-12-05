@@ -48,6 +48,10 @@ export interface UseComicDetailReturn {
   detail: Ref<ComicDetail | null>
   /** 是否处于初次加载/刷新中 */
   loading: Ref<boolean>
+  /** 当前 detail 是否仍为书架概要构造的轻量占位态（尚未收到真实详情） */
+  isPlaceholder: Ref<boolean>
+  /** 占位态下详情加载失败且无离线完整详情时的错误说明 */
+  loadError: Ref<string>
   /** 手动触发详情加载（支持静默与绕过缓存） */
   load: (silent?: boolean, bypassCache?: boolean) => Promise<void>
 }
@@ -71,6 +75,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   const detail = ref<ComicDetail | null>(
     existingDetail ?? (cachedSummary ? createPlaceholderDetail(cachedSummary) : null),
   )
+  const isPlaceholder = ref(!existingDetail && Boolean(cachedSummary))
+  const loadError = ref('')
   const loading = ref(!detail.value)
   let loadAbortController: AbortController | null = null
 
@@ -85,6 +91,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     }
     const controller = new AbortController()
     loadAbortController = controller
+    loadError.value = ''
 
     if (!silent && !detail.value) {
       loading.value = true
@@ -98,6 +105,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       if (controller.signal.aborted) return
 
       detail.value = data
+      isPlaceholder.value = false
+      loadError.value = ''
       store.setDetail(data, userId.value)
       onLoaded?.(data)
 
@@ -113,25 +122,37 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     } catch (err) {
       if (controller.signal.aborted) return
 
-      // 离线容错降级：优先命中本地 IndexedDB 或书架概要占位
+      // 离线容错降级：仅命中真实 IndexedDB 完整离线详情时才静默接管，绝不静默卡死在假 0 页占位态
       const offlineDetail = await store.getOrFetchOfflineDetail(
         source.value,
         sourceId.value,
         userId.value,
       )
-      const summary = store.byId(source.value, sourceId.value)
-      const fallback = offlineDetail || (summary ? createPlaceholderDetail(summary) : null)
+      if (controller.signal.aborted) return
 
-      if (fallback) {
-        detail.value = fallback
-        onFallback?.(fallback)
+      if (offlineDetail) {
+        detail.value = offlineDetail
+        isPlaceholder.value = false
+        loadError.value = ''
+        onFallback?.(offlineDetail)
+        return
+      }
+
+      const msg = err instanceof Error ? err.message : String(err)
+      if (detail.value) {
+        if (isPlaceholder.value) {
+          loadError.value = msg
+          toast(msg, 'error')
+        } else if (!silent) {
+          toast(msg, 'error')
+        }
         return
       }
 
       if (onError) {
         onError(err)
       } else {
-        toast(err instanceof Error ? err.message : String(err), 'error')
+        toast(msg, 'error')
       }
     } finally {
       if (loadAbortController === controller) {
@@ -148,6 +169,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       const summary = store.byId(source.value, sourceId.value)
       const existing = store.getDetail(source.value, sourceId.value)
       detail.value = existing ?? (summary ? createPlaceholderDetail(summary) : null)
+      isPlaceholder.value = !existing && Boolean(summary)
+      loadError.value = ''
       loading.value = !detail.value
       void load()
     },
@@ -184,6 +207,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   return {
     detail,
     loading,
+    isPlaceholder,
+    loadError,
     load,
   }
 }

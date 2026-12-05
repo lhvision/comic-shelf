@@ -14,6 +14,7 @@ import { useComicDetail } from '@/composables/useComicDetail'
 import { useComicDetailActions } from '@/composables/useComicDetailActions'
 import CoverCarousel from '@/components/CoverCarousel.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import { calculateProgressPercent } from '@/utils/progress'
 import DetailActionBar from '@/components/detail/DetailActionBar.vue'
 import ChapterIndex from '@/components/detail/ChapterIndex.vue'
@@ -49,7 +50,7 @@ const lastRead = useLastRead(source, sourceId)
 // 声明 syncJobState 委托，解耦 useComicDetail 与 useChapterCache 的初始化依赖
 let syncJobStateDelegate: ((job: CacheJob) => void) | undefined
 
-const { detail, loading, load } = useComicDetail({
+const { detail, loading, isPlaceholder, loadError, load } = useComicDetail({
   source,
   sourceId,
   onLoaded: (data) => {
@@ -126,7 +127,7 @@ const {
   detail,
   chapters,
   lastReadPage,
-  chapterForPage,
+  chapterForPage: (page) => (isPlaceholder.value ? null : chapterForPage(page)),
   load,
   lastRead,
   cacheAll,
@@ -176,7 +177,12 @@ onMounted(async () => {
           :covers="detail.cover_paths"
           :title="detail.meta.title"
         />
-        <MetadataPanel class="detail-meta" :meta="detail.meta" :mirrors="detail.mirrors" />
+        <MetadataPanel
+          class="detail-meta"
+          :meta="detail.meta"
+          :mirrors="detail.mirrors"
+          :loading="isPlaceholder"
+        />
       </div>
 
       <DetailActionBar
@@ -189,7 +195,7 @@ onMounted(async () => {
         :cache-complete="detail.cache_complete"
         :cached-pages="detail.cached_pages"
         :page-count="detail.meta.page_count"
-        :can-write="canWrite && isOnline && !store.isOffline"
+        :can-write="canWrite && isOnline && !store.isOffline && !isPlaceholder"
         :source="source"
         :custom-pages="detail.meta.custom_pages"
         :has-multiple-groups="hasMultipleGroups"
@@ -209,8 +215,42 @@ onMounted(async () => {
         @share-direct="directPassOpen = true"
       />
 
+      <section v-if="isPlaceholder && loadError" class="detail-index-state surface" role="alert">
+        <div class="detail-index-state__error">
+          <AppIcon name="info" size="md" class="detail-index-state__icon" />
+          <div class="detail-index-state__copy">
+            <strong>详情加载失败</strong>
+            <p>{{ loadError }}</p>
+          </div>
+          <AppButton
+            variant="primary"
+            size="sm"
+            icon="refresh"
+            type="button"
+            @click="load(false, true)"
+          >
+            重试加载
+          </AppButton>
+        </div>
+      </section>
+
+      <section
+        v-else-if="isPlaceholder"
+        class="detail-index-state surface"
+        aria-live="polite"
+        aria-busy="true"
+      >
+        <div class="detail-index-state__head">
+          <h2>{{ isMulti ? '章节目录' : '页面索引' }}</h2>
+          <p>{{ isMulti ? '正在载入章节目录与存档进度…' : '正在载入页面索引…' }}</p>
+        </div>
+        <div class="detail-index-skeleton-grid" aria-hidden="true">
+          <div v-for="slot in 6" :key="slot" class="skeleton detail-index-skeleton-card" />
+        </div>
+      </section>
+
       <ChapterIndex
-        v-if="isMulti"
+        v-else-if="isMulti"
         :source="source"
         :source-id="sourceId"
         :chapters="chapters"
@@ -218,7 +258,7 @@ onMounted(async () => {
         :running="caching"
         :running-chapter-id="runningChapterId"
         :initial-visible-chapter="lastReadChapter?.index"
-        :can-write="canWrite && isOnline && !store.isOffline"
+        :can-write="canWrite && isOnline && !store.isOffline && !isPlaceholder"
         :cache-version="resolvePageCacheVersion(detail.meta)"
         @cache-chapter="handleCacheChapter"
         @add-chapter="
@@ -321,6 +361,7 @@ onMounted(async () => {
 
 .detail-hero,
 .detail-loading,
+.detail-index-state,
 :deep(.detail-actions),
 :deep(.chapter-index),
 :deep(.page-section) {
@@ -369,5 +410,73 @@ onMounted(async () => {
   padding: if(media(width <= 680px): var(--space-4) var(--space-2); else: var(--space-5));
   border-left: if(media(width <= 960px): 0; else: 1px solid var(--line));
   border-top: if(media(width <= 960px): 1px solid var(--line); else: 0);
+}
+
+.detail-index-state {
+  margin-top: var(--space-8);
+  padding: var(--space-5);
+}
+
+.detail-index-state__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-index-state__head h2 {
+  font-size: var(--text-2xl);
+  margin: 0;
+}
+
+.detail-index-state__head p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.detail-index-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.detail-index-skeleton-card {
+  height: 6.25rem;
+  border-radius: var(--radius-2);
+}
+
+.detail-index-state__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.detail-index-state__icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.detail-index-state__copy {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.detail-index-state__copy strong {
+  display: block;
+  font-size: var(--text-md);
+  color: var(--ink-0);
+}
+
+.detail-index-state__copy p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 </style>

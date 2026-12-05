@@ -41,7 +41,7 @@ export interface UseComicDetailActionsOptions {
   /** 全局页码到所属章节映射函数 */
   chapterForPage: (page: number) => string | null | undefined
   /** 重新加载详情回调 */
-  load: () => Promise<void>
+  load: (silent?: boolean, forceNetwork?: boolean) => Promise<void>
   /** 上次阅读页码引用（可选，用于声明式 WebMCP 交互） */
   lastRead?: Ref<number>
   /** 全部缓存回调（可选，用于声明式 WebMCP 交互） */
@@ -149,7 +149,7 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
         prefetch_covers: 4,
         refresh: true,
       })
-      await load()
+      await load(true, true)
       const nextPageCount = result.meta.page_count ?? 0
       const nextChapterCount = result.meta.chapters?.length ?? 0
       const nextPubDate = normalizeDate(result.meta.published_at)

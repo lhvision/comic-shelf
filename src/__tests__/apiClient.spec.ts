@@ -402,4 +402,53 @@ describe('combineSignals and withWidth', () => {
     )
     expect(withWidth('http://[invalid', 360)).toBe('http://[invalid?w=360')
   })
+
+  it('isolates caller abort signal from shared memoizedDetail in-flight request', async () => {
+    let resolveFetch!: (resp: Response) => void
+    const pendingFetch = new Promise<Response>((resolve) => {
+      resolveFetch = resolve
+    })
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation((_input, init) => {
+      const sig = init?.signal
+      return new Promise<Response>((resolve, reject) => {
+        if (sig?.aborted) {
+          reject(sig.reason)
+          return
+        }
+        sig?.addEventListener('abort', () => reject(sig.reason), { once: true })
+        void pendingFetch.then(resolve, reject)
+      })
+    })
+    globalThis.fetch = fetchMock
+
+    const c1 = new AbortController()
+    const c2 = new AbortController()
+    const p1 = api.detail('jm', '286368', { signal: c1.signal, bypassCache: true })
+    const p2 = api.detail('jm', '286368', { signal: c2.signal })
+
+    // Aborting caller 1 must not abort the underlying shared fetch or reject caller 2
+    c1.abort(new DOMException('Aborted', 'AbortError'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    resolveFetch(
+      mockJsonResponse({
+        meta: {
+          source: 'jm',
+          source_id: '286368',
+          display_id: 'JM286368',
+          title: 'Shared Detail',
+          page_count: 100,
+          pages: [],
+          chapters: [],
+        },
+        cached_pages: 100,
+        cache_complete: true,
+        cover_paths: [],
+      }),
+    )
+
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1.meta.title).toBe('Shared Detail')
+    expect(r2.meta.title).toBe('Shared Detail')
+  })
 })

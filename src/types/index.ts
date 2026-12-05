@@ -91,6 +91,8 @@ export interface LibrarySummary {
   cover_count: number
   /** T11：章节标题，书架搜索可命中「第 5 话」等 */
   chapter_titles?: string[]
+  /** 自动追更巡检周期天数（0 表示关闭，默认 15），用于详情页占位态首帧对齐 */
+  auto_update_interval_days?: number
   /** 用户个人阅读进度：上次翻到的页码（0 表示未读） */
   last_page?: number
   /** 用户上次翻阅时记录的全书总页数（用于识别追更追加的新画页） */

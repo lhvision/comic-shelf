@@ -1862,6 +1862,163 @@ class TestJMProvider(unittest.TestCase):
                 self.provider.fetch("1495152")
             self.assertIn("unexpected_field", str(ctx.exception))
 
+    def test_multi_chapter_incremental_ignores_unreliable_album_page_count(self) -> None:
+        """多章节 JM 增量更新不得因不可靠的 album total_photos/page_count 不符而抛弃旧话全量重拉。"""
+        from types import SimpleNamespace
+
+        from app.models import Chapter, PageRecord
+
+        existing = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="286368",
+                display_id="JM286368",
+                title="长篇连载",
+                page_count=4,
+                chapters=[
+                    Chapter(id="101", index=1, title="第 1 話", page_count=2, start=1),
+                    Chapter(id="102", index=2, title="第 2 話", page_count=2, start=3),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="101"),
+                    PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="101"),
+                    PageRecord(index=3, file="00001.webp", ext=".webp", cached=True, chapter="102"),
+                    PageRecord(index=4, file="00002.webp", ext=".webp", cached=True, chapter="102"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/101/1.webp", file="00001.webp", ext=".webp", chapter="101"),
+                RemotePage(index=2, url="https://cdn/101/2.webp", file="00002.webp", ext=".webp", chapter="101"),
+                RemotePage(index=3, url="https://cdn/102/1.webp", file="00001.webp", ext=".webp", chapter="102"),
+                RemotePage(index=4, url="https://cdn/102/2.webp", file="00002.webp", ext=".webp", chapter="102"),
+            ],
+        )
+
+        # album.page_count (62) 与全部章节总页数 (6) 不符，且新增了第 3 话
+        detail = SimpleNamespace(
+            name="长篇连载",
+            authors=["作者"],
+            works=[],
+            actors=[],
+            tags=["连载"],
+            description="",
+            pub_date="2021-10-22",
+            update_date="2026-11-27",
+            views="1000",
+            likes="100",
+            comment_count=0,
+            page_count=62,
+            episode_list=[("101", "1", "第 1 話"), ("102", "2", "第 2 話"), ("103", "3", "第 3 話")],
+        )
+        fetched_pids: list[str] = []
+
+        def fake_fetch_photo(pid: str):
+            fetched_pids.append(pid)
+            photo = MagicMock()
+            photo.name = f"话 {pid}"
+            photo.scramble_id = "220000"
+            photo.page_arr = ["00001.webp", "00002.webp"]
+            photo.data_original_0 = None
+            photo.data_original_domain = "cdn-msp.jmdanjonproxy.vip"
+            photo.pub_date = "2026-11-27"
+
+            def _create(idx: int):
+                img = MagicMock()
+                img.download_url = f"https://cdn/{pid}/{idx + 1}.webp"
+                img.img_file_suffix = ".webp"
+                return img
+
+            photo.create_image_detail.side_effect = _create
+            return photo
+
+        result = self.provider._assemble_fetched_comic(
+            jm_id="286368",
+            detail=detail,
+            fetch_photo=fake_fetch_photo,
+            existing=existing,
+            source_url="https://18comic.vip/album/286368",
+        )
+        self.assertEqual(fetched_pids, ["103"])
+        self.assertEqual(result.meta.page_count, 6)
+        self.assertEqual([c.page_count for c in result.meta.chapters], [2, 2, 2])
+
+    def test_multi_chapter_same_ids_with_zero_page_chapter_repairs_broken_only(self) -> None:
+        """存量坏书含 0 页空章节时，即便章节 ID 完全一致也不得短路，须靶向只补拉空话。"""
+        from types import SimpleNamespace
+
+        from app.models import Chapter, PageRecord
+
+        broken_existing = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="286368",
+                display_id="JM286368",
+                title="受损长篇",
+                page_count=2,
+                chapters=[
+                    Chapter(id="101", index=1, title="第 1 話", page_count=0, start=1),
+                    Chapter(id="102", index=2, title="第 2 話", page_count=2, start=1),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="102"),
+                    PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="102"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/102/1.webp", file="00001.webp", ext=".webp", chapter="102"),
+                RemotePage(index=2, url="https://cdn/102/2.webp", file="00002.webp", ext=".webp", chapter="102"),
+            ],
+        )
+
+        # 故意让 detail.page_count == broken_existing.meta.page_count (2)，验证不再误短路
+        detail = SimpleNamespace(
+            name="受损长篇",
+            authors=["作者"],
+            works=[],
+            actors=[],
+            tags=[],
+            description="",
+            pub_date="2021-10-22",
+            update_date="2026-11-27",
+            views="1000",
+            likes="100",
+            comment_count=0,
+            page_count=2,
+            episode_list=[("101", "1", "第 1 話"), ("102", "2", "第 2 話")],
+        )
+        fetched_pids: list[str] = []
+
+        def fake_fetch_photo(pid: str):
+            fetched_pids.append(pid)
+            photo = MagicMock()
+            photo.name = f"话 {pid}"
+            photo.scramble_id = "220000"
+            photo.page_arr = ["00001.webp", "00002.webp", "00003.webp"]
+            photo.data_original_0 = None
+            photo.data_original_domain = "cdn-msp.jmdanjonproxy.vip"
+            photo.pub_date = "2021-10-22"
+
+            def _create(idx: int):
+                img = MagicMock()
+                img.download_url = f"https://cdn/{pid}/{idx + 1}.webp"
+                img.img_file_suffix = ".webp"
+                return img
+
+            photo.create_image_detail.side_effect = _create
+            return photo
+
+        repaired = self.provider._assemble_fetched_comic(
+            jm_id="286368",
+            detail=detail,
+            fetch_photo=fake_fetch_photo,
+            existing=broken_existing,
+            source_url="https://18comic.vip/album/286368",
+        )
+        self.assertEqual(fetched_pids, ["101"])
+        self.assertEqual(repaired.meta.page_count, 5)
+        self.assertEqual([c.page_count for c in repaired.meta.chapters], [3, 2])
+        self.assertEqual([c.start for c in repaired.meta.chapters], [1, 4])
+
 
 if __name__ == "__main__":
     unittest.main()

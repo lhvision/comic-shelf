@@ -250,4 +250,16 @@ describe('MetadataPanel', () => {
     expect(metaId.attributes('title')).toBe(longId)
     expect(wrapper.find('.auto-update-badge').exists()).toBe(true)
   })
+
+  it('shows neutral loading copy for placeholder-absent fields when loading is true', () => {
+    const wrapper = mount(MetadataPanel, {
+      props: {
+        meta: makeMeta({ uploader: '', description: '' }),
+        loading: true,
+      },
+    })
+    expect(wrapper.text()).toContain('加载中…')
+    expect(wrapper.text()).toContain('正在载入作品简介…')
+    expect(wrapper.text()).not.toContain('原页面没有填写叙述。')
+  })
 })

@@ -208,6 +208,10 @@ class LibrarySummary(BaseModel):
         default_factory=list,
         description="Chapter titles, so the shelf search can match '第 5 话' too",
     )
+    auto_update_interval_days: int = Field(
+        default=15,
+        description="Auto update check interval in days for multi-chapter comics; 0 disables auto update",
+    )
 
 
 class LibraryPageResponse(BaseModel):

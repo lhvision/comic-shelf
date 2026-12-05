@@ -446,11 +446,16 @@ class CopyMangaProvider(ComicProvider):
 
         def _fetch_chapter_pages(chap_item: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             cid = chap_item["id"]
-            # Check if we can reuse existing
-            if cid in existing_chapter_map and cid in existing_pages_by_chap:
-                cached_pages = existing_pages_by_chap[cid]
-                if cached_pages:
-                    return chap_item, [p.url for p in cached_pages]
+            # Check if we can reuse existing non-empty chapter
+            cached_chap = existing_chapter_map.get(cid)
+            cached_pages = existing_pages_by_chap.get(cid)
+            if (
+                cached_chap is not None
+                and cached_chap.page_count > 0
+                and cached_pages
+                and len(cached_pages) == cached_chap.page_count
+            ):
+                return chap_item, [p.url for p in cached_pages]
 
             chap_url = f"{self.base_url}/comic/{comic_id}/chapter/{cid}"
             sess = self._session()
@@ -483,9 +488,11 @@ class CopyMangaProvider(ComicProvider):
                 decrypted_pages_str = aes_decrypt(cct, ckey)
                 pages_arr = json.loads(decrypted_pages_str)
                 urls = [item["url"] for item in pages_arr if isinstance(item, dict) and "url" in item]
-                return chap_item, urls
             except Exception as exc:
                 raise RuntimeError(f"解密章节「{chap_item['name']}」画页列表失败: {exc}") from exc
+            if not urls:
+                raise RuntimeError(f"拷贝漫画章节「{chap_item['name']}」未返回有效画页列表（可能上游数据不完整）")
+            return chap_item, urls
 
         # 12. Fetch all chapters with concurrency pool (3 polite workers)
         fetched_chapter_pages: dict[str, list[str]] = {}
@@ -565,7 +572,11 @@ class CopyMangaProvider(ComicProvider):
                 global_page_index += 1
 
         total_pages = len(page_records)
-        effective_cover_count = min(COVER_COUNT, total_pages) if total_pages > 0 else 0
+        if total_pages <= 0:
+            raise RuntimeError(f"拷贝漫画作品 {comic_id} 未解析到任何有效画页，拒绝收录残缺作品")
+        if any(c.page_count <= 0 for c in chapters):
+            raise RuntimeError(f"拷贝漫画作品 {comic_id} 存在 0 页空章节，拒绝收录残缺作品")
+        effective_cover_count = min(COVER_COUNT, total_pages)
 
         # Construct final pure domain ComicMeta
         meta = ComicMeta(

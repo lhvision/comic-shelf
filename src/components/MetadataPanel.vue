@@ -14,6 +14,8 @@ const MAX_COLLAPSED_DESCRIPTION_LENGTH = 90
 const props = defineProps<{
   meta: ComicMeta
   mirrors?: DuplicateCheckMatch[]
+  /** 是否仍处于书架概要构造的占位态（避免将尚未加载的上传者/简介误判为空） */
+  loading?: boolean
 }>()
 
 const [descExpanded, toggleDesc] = useToggle(false)
@@ -40,7 +42,7 @@ const fieldRows = computed(() => {
     { label: '作品', value: props.meta.works.join(' / ') || '—' },
     { label: '登场人物', value: props.meta.actors.join(' / ') || '—' },
     { label: '作者', value: props.meta.authors.join(' / ') || '佚名' },
-    { label: '上传者', value: props.meta.uploader || '未返回' },
+    { label: '上传者', value: props.meta.uploader || (props.loading ? '加载中…' : '未返回') },
     { label: '页数', value: props.meta.page_count ? `${props.meta.page_count} P` : '—' },
     {
       label: '章节',
@@ -206,7 +208,7 @@ const autoUpdateLabel = computed(() => {
             'is-expanded': descExpanded && hasLongDescription,
           }"
         >
-          {{ meta.description || '原页面没有填写叙述。' }}
+          {{ meta.description || (loading ? '正在载入作品简介…' : '原页面没有填写叙述。') }}
         </p>
       </div>
     </div>

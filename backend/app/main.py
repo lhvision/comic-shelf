@@ -39,6 +39,7 @@ from .db import (
     clean_expired_direct_passes,
     get_all_indexed_mtimes,
     init_db,
+    list_suspect_corrupted_comics,
     purge_comic_db_records,
 )
 from .events import router as events_router
@@ -72,6 +73,7 @@ def sync_library_index(store: ComicStore) -> None:
             return
         existing_mtimes = get_all_indexed_mtimes()
         disk_keys: set[tuple[str, str]] = set()
+        corrupted_display_ids: set[str] = set()
 
         for source_dir in store.root.iterdir():
             if not source_dir.is_dir() or source_dir.name.startswith("."):
@@ -95,6 +97,10 @@ def sync_library_index(store: ComicStore) -> None:
                 meta = store.load_meta(source, source_id)
                 if meta is None:
                     continue
+                if meta.source != "local" and (
+                    meta.page_count <= 0 or any(chapter.page_count <= 0 for chapter in meta.chapters)
+                ):
+                    corrupted_display_ids.add(f"{meta.source}/{meta.source_id} ({meta.display_id})")
 
                 # Auto-heal: If album.json on disk was missing imported_at or not normalized, persist healed value
                 healed_persisted = False
@@ -122,6 +128,18 @@ def sync_library_index(store: ComicStore) -> None:
 
         for source, source_id in set(existing_mtimes.keys()) - disk_keys:
             purge_comic_db_records(source, source_id)
+
+        for row in list_suspect_corrupted_comics():
+            corrupted_display_ids.add(f"{row['source']}/{row['source_id']} ({row['display_id']})")
+        if corrupted_display_ids:
+            sample = ", ".join(sorted(corrupted_display_ids)[:20])
+            suffix = f" 等共 {len(corrupted_display_ids)} 部" if len(corrupted_display_ids) > 20 else ""
+            logger.warning(
+                "启动扫库检测到 %d 部疑似残缺远端作品（存在 0 页或空章节）: %s%s；可在详情页点击「刷新资料」靶向补全",
+                len(corrupted_display_ids),
+                sample,
+                suffix,
+            )
     except Exception as exc:
         logger.warning("sync_library_index error: %s", exc)
 
@@ -157,10 +175,11 @@ async def lifespan(app: FastAPI):
 
         yield
     finally:
-        # 巡检线程写完手上这本才能放写锁，否则新起的实例会和它同时写书库
+        # 巡检与异步宽高回填线程写完手上这本才能放写锁，否则新起的实例会和它同时写书库
         auto_update_stop_event.set()
         if auto_update_thread is not None:
             await asyncio.to_thread(auto_update_thread.join)
+        await asyncio.to_thread(store._dim_backfill_executor.shutdown, True)
         os.close(lock_fd)
         shutdown_events()
 

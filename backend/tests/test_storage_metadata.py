@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from app.models import Chapter, ComicMeta, FetchedComic, PageRecord, RemotePage
 from app.storage import ComicStore
+from app.storage.media import read_image_size
 from app.storage.utils import _write_json_atomic
 from tests.helpers import create_sample_image
 
@@ -24,6 +25,7 @@ class TestStorageMetadata(unittest.TestCase):
         self.addCleanup(temp_dir.cleanup)
         self.store = ComicStore(root=Path(temp_dir.name))
         self.addCleanup(self.store._cover_executor.shutdown)
+        self.addCleanup(self.store._dim_backfill_executor.shutdown)
         self.path = self.store.album_path("jm", "12345")
         self.path.parent.mkdir(parents=True)
         meta = ComicMeta(
@@ -902,8 +904,8 @@ class TestStorageMetadata(unittest.TestCase):
 
         remote_before = self.store.remote_path("jm", "12345").read_bytes()
 
-        # Even when cached_page_count == page_count AND a concurrent edit updated album.json on disk,
-        # detail() backfills missing (w, h) in exactly 1 atomic write without clobbering concurrent edits.
+        # detail() returns immediately without blocking on synchronous read_image_size or album.json writes,
+        # and schedules background dimension backfill that persists (w, h) in 1 atomic write while keeping edits.
         stale = self.store.load_meta("jm", "12345")
         assert stale is not None
         disk_edited = json.loads(self.path.read_text(encoding="utf-8"))
@@ -911,15 +913,20 @@ class TestStorageMetadata(unittest.TestCase):
         disk_edited["hidden_from_guest"] = True
         self.path.write_text(json.dumps(disk_edited), encoding="utf-8")
 
-        with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy:
+        with (
+            patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy,
+            patch("app.storage.media.read_image_size", wraps=read_image_size) as size_spy,
+        ):
+            # Hold backfill queue until after verifying detail() did zero synchronous image opens/writes
+            gate = threading.Event()
+            self.store._dim_backfill_executor.submit(gate.wait, 5.0)
             detail1 = self.store.detail(stale)
+            self.assertEqual(detail1.cached_pages, 3)
+            write_spy.assert_not_called()
+            size_spy.assert_not_called()
+            gate.set()
+            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             self.assertEqual(write_spy.call_count, 1)
-
-        self.assertEqual(detail1.cached_pages, 3)
-        self.assertEqual((detail1.meta.pages[0].w, detail1.meta.pages[0].h), (240, 360))
-        self.assertEqual((detail1.meta.pages[1].w, detail1.meta.pages[1].h), (300, 420))
-        self.assertIsNone(detail1.meta.pages[2].w)
-        self.assertIsNone(detail1.meta.pages[2].h)
 
         # Persisted album.json keeps concurrent edits and gains backfilled dimensions; remote.json untouched.
         saved = json.loads(self.path.read_text(encoding="utf-8"))
@@ -930,28 +937,37 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertIsNone(saved["pages"][2]["w"])
         self.assertEqual(self.store.remote_path("jm", "12345").read_bytes(), remote_before)
 
-        # Second detail() call performs 0 album.json writes even though page 3 is corrupt/unreadable.
+        # Second detail() within cooldown skips redundant disk reads & writes when page 3 is still corrupt.
         reloaded = self.store.load_meta("jm", "12345")
         assert reloaded is not None
-        with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy2:
+        with (
+            patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy2,
+            patch("app.storage.media.read_image_size", wraps=read_image_size) as size_spy2,
+        ):
             self.store.detail(reloaded)
+            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             write_spy2.assert_not_called()
+            size_spy2.assert_not_called()
 
-        # Once page 3 becomes valid, one more detail() fills it in 1 write, and subsequent calls skip scanning.
+        # Once cooldown expires and page 3 becomes valid, background backfill fills it in 1 write.
         p3.write_bytes(create_sample_image(size=(400, 500)))
+        self.store._dim_backfill_last_run.clear()
         with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy3:
             self.store.detail(reloaded)
+            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             self.assertEqual(write_spy3.call_count, 1)
 
         fully_filled = self.store.load_meta("jm", "12345")
         assert fully_filled is not None
         with (
             patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy4,
-            patch("app.storage.media.read_image_size") as size_spy,
+            patch("app.storage.media.read_image_size") as size_spy4,
+            patch.object(self.store, "schedule_dimension_backfill") as schedule_spy,
         ):
             self.store.detail(fully_filled)
             write_spy4.assert_not_called()
-            size_spy.assert_not_called()
+            size_spy4.assert_not_called()
+            schedule_spy.assert_not_called()
 
     def test_detail_does_not_mutate_cached_meta_in_place_and_syncs_db_cached_pages(self):
         meta = ComicMeta(
@@ -980,15 +996,19 @@ class TestStorageMetadata(unittest.TestCase):
 
         with patch("app.db.update_comic_cached_pages") as sync_cached_spy:
             detail_res = self.store.detail(cached_ref)
+            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             sync_cached_spy.assert_called_once_with("jm", "99887", 1)
 
         # Caller's / _meta_cache's original ComicMeta instance was NOT mutated unlocked in-place
         self.assertFalse(cached_ref.pages[0].cached)
         self.assertIsNone(cached_ref.pages[0].w)
-        # Returned detail reflects reconciled state and persisted dimensions
+        # Returned detail reflects reconciled cached state immediately, and persisted album.json gains (w, h)
         self.assertEqual(detail_res.cached_pages, 1)
         self.assertTrue(detail_res.meta.pages[0].cached)
-        self.assertEqual((detail_res.meta.pages[0].w, detail_res.meta.pages[0].h), (320, 480))
+        reloaded = self.store.load_meta("jm", "99887")
+        assert reloaded is not None
+        self.assertTrue(reloaded.pages[0].cached)
+        self.assertEqual((reloaded.pages[0].w, reloaded.pages[0].h), (320, 480))
 
 
 if __name__ == "__main__":

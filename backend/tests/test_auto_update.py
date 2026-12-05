@@ -1046,6 +1046,233 @@ class TestAutoUpdateEngine(unittest.TestCase):
         self.assertEqual(reloaded.page_count, 6)
         self.assertEqual(reloaded.auto_update_interval_days, 0, "更新最终话后应自动将 auto_update_interval_days 设为 0")
 
+    def test_auto_update_rejects_page_shrinkage_even_when_chapter_count_increases(self):
+        """回归：远端新增 1 话但总页数萎缩（或含 0 页空话）时，自动追更必须拒收并保留本地原档。"""
+        chapters = [
+            Chapter(id="c1", index=1, title="第 1 话", page_count=5, start=1),
+            Chapter(id="c2", index=2, title="第 2 话", page_count=5, start=6),
+        ]
+        pages = [
+            PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=True, chapter="c1" if i <= 5 else "c2")
+            for i in range(1, 11)
+        ]
+        remote_pages = [
+            RemotePage(
+                index=i,
+                url=f"https://cdn/{i}.webp",
+                file=f"{i:05d}.webp",
+                ext=".webp",
+                chapter="c1" if i <= 5 else "c2",
+            )
+            for i in range(1, 11)
+        ]
+        meta = ComicMeta(
+            source="jm",
+            source_id="shrink_guard",
+            display_id="JM_shrink",
+            title="防萎缩测试",
+            page_count=10,
+            chapters=chapters,
+            pages=pages,
+            auto_update_interval_days=15,
+            last_auto_checked_at="",
+        )
+        self.store.save_fetched(FetchedComic(meta=meta, remote_pages=remote_pages))
+
+        # 模拟上游返回 3 话（话数 +1），但总页数从 10 暴跌至 3
+        shrunk = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="shrink_guard",
+                display_id="JM_shrink",
+                title="防萎缩测试",
+                page_count=3,
+                chapters=[
+                    Chapter(id="c1", index=1, title="第 1 话", page_count=1, start=1),
+                    Chapter(id="c2", index=2, title="第 2 话", page_count=1, start=2),
+                    Chapter(id="c3", index=3, title="第 3 话", page_count=1, start=3),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=False, chapter="c1"),
+                    PageRecord(index=2, file="00001.webp", ext=".webp", cached=False, chapter="c2"),
+                    PageRecord(index=3, file="00001.webp", ext=".webp", cached=False, chapter="c3"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/1.webp", file="00001.webp", ext=".webp", chapter="c1"),
+                RemotePage(index=2, url="https://cdn/2.webp", file="00001.webp", ext=".webp", chapter="c2"),
+                RemotePage(index=3, url="https://cdn/3.webp", file="00001.webp", ext=".webp", chapter="c3"),
+            ],
+        )
+        mock_provider = MagicMock()
+        mock_provider.fetch.return_value = shrunk
+
+        with patch("app.auto_update.get_provider", return_value=mock_provider):
+            res = run_auto_update_cycle(self.store, max_check=10, sleep_seconds=0)
+            self.assertEqual(res["updated"], 0)
+            self.assertEqual(len(res["errors"]), 1)
+
+        reloaded = self.store.load_meta("jm", "shrink_guard")
+        assert reloaded is not None
+        self.assertEqual(reloaded.page_count, 10)
+        self.assertEqual(len(reloaded.chapters), 2)
+
+        # 存储网关 save_fetched 与 save_auto_update 同样单点拦截空章节与萎缩
+        with self.assertRaises(ValueError):
+            self.store.save_auto_update(shrunk, datetime.now(UTC).isoformat())
+
+        zero_chap_fetched = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="zero_chap_reject",
+                display_id="JM_zero",
+                title="空话拦截",
+                page_count=2,
+                chapters=[
+                    Chapter(id="c1", index=1, title="第 1 话", page_count=0, start=1),
+                    Chapter(id="c2", index=2, title="第 2 话", page_count=2, start=1),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=False, chapter="c2"),
+                    PageRecord(index=2, file="00002.webp", ext=".webp", cached=False, chapter="c2"),
+                ],
+            ),
+            remote_pages=[],
+        )
+        with self.assertRaises(ValueError):
+            self.store.save_fetched(zero_chap_fetched)
+
+    def test_auto_update_heals_existing_zero_page_chapters(self):
+        """存量已被写坏含 0 页空章节的旧档，在到期自动追更拿到完整画页后应自动补全自愈。"""
+        import json
+
+        album_path = self.store.album_path("jm", "broken_old")
+        album_path.parent.mkdir(parents=True, exist_ok=True)
+        broken_meta = ComicMeta(
+            source="jm",
+            source_id="broken_old",
+            display_id="JM_broken_old",
+            title="受损旧档",
+            page_count=2,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=0, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=2, start=1),
+            ],
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="c2"),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="c2"),
+            ],
+            auto_update_interval_days=15,
+            last_auto_checked_at="",
+        )
+        album_path.write_text(json.dumps(broken_meta.model_dump()), encoding="utf-8")
+        self.store.upsert_index_row(broken_meta, album_path.stat().st_mtime)
+
+        repaired = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="broken_old",
+                display_id="JM_broken_old",
+                title="受损旧档",
+                page_count=4,
+                chapters=[
+                    Chapter(id="c1", index=1, title="第 1 话", page_count=2, start=1),
+                    Chapter(id="c2", index=2, title="第 2 话", page_count=2, start=3),
+                ],
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=False, chapter="c1"),
+                    PageRecord(index=2, file="00002.webp", ext=".webp", cached=False, chapter="c1"),
+                    PageRecord(index=3, file="00001.webp", ext=".webp", cached=False, chapter="c2"),
+                    PageRecord(index=4, file="00002.webp", ext=".webp", cached=False, chapter="c2"),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/1.webp", file="00001.webp", ext=".webp", chapter="c1"),
+                RemotePage(index=2, url="https://cdn/2.webp", file="00002.webp", ext=".webp", chapter="c1"),
+                RemotePage(index=3, url="https://cdn/3.webp", file="00001.webp", ext=".webp", chapter="c2"),
+                RemotePage(index=4, url="https://cdn/4.webp", file="00002.webp", ext=".webp", chapter="c2"),
+            ],
+        )
+        mock_provider = MagicMock()
+        mock_provider.fetch.return_value = repaired
+
+        with (
+            patch("app.auto_update.get_provider", return_value=mock_provider),
+            patch("app.auto_update.broadcast_event"),
+        ):
+            res = run_auto_update_cycle(self.store, max_check=10, sleep_seconds=0)
+            self.assertEqual(res["updated"], 1)
+
+        reloaded = self.store.load_meta("jm", "broken_old")
+        assert reloaded is not None
+        self.assertEqual(reloaded.page_count, 4)
+        self.assertEqual([c.page_count for c in reloaded.chapters], [2, 2])
+
+    def test_retire_auto_update_syncs_store_cache_and_library_summary_and_corrupted_scan(self):
+        """验证停更归档经 store 锁刷新缓存、书架概要透出 auto_update_interval_days 且扫库识别疑似坏书。"""
+        from app.db import list_suspect_corrupted_comics, query_library_index
+        from app.routers.library import _row_to_library_summary
+
+        now = datetime.now(UTC)
+        old_date = (now - timedelta(days=150)).strftime("%Y-%m-%d")
+        meta = ComicMeta(
+            source="jm",
+            source_id="retire_sync",
+            display_id="JM_retire",
+            title="停更老书",
+            updated_at=old_date,
+            page_count=4,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=2, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=2, start=3),
+            ],
+            pages=[
+                PageRecord(index=1, file="01.webp", ext=".webp", cached=False, chapter="c1"),
+                PageRecord(index=2, file="02.webp", ext=".webp", cached=False, chapter="c1"),
+                PageRecord(index=3, file="03.webp", ext=".webp", cached=False, chapter="c2"),
+                PageRecord(index=4, file="04.webp", ext=".webp", cached=False, chapter="c2"),
+            ],
+            auto_update_interval_days=15,
+            last_auto_checked_at=(now - timedelta(days=70)).isoformat(),
+        )
+        self.store.save_fetched(FetchedComic(meta=meta, remote_pages=[]))
+        # 先预热 _meta_cache
+        cached_before = self.store.load_meta("jm", "retire_sync")
+        assert cached_before is not None
+        self.assertEqual(cached_before.auto_update_interval_days, 15)
+
+        due = get_comics_due_for_auto_update(max_count=10, store=self.store)
+        self.assertEqual(due, [])
+
+        cached_after = self.store.load_meta("jm", "retire_sync")
+        assert cached_after is not None
+        self.assertEqual(cached_after.auto_update_interval_days, 0)
+
+        rows, _ = query_library_index(user_id="curator", is_curator=True)
+        row = next(r for r in rows if r["source_id"] == "retire_sync")
+        summary = _row_to_library_summary(row)
+        self.assertEqual(summary.auto_update_interval_days, 0)
+
+        # 验证 list_suspect_corrupted_comics 命中「总页数 < 话数」的受损远端本子，但忽略本地与健康本子
+        upsert_comic_index(
+            make_comic_index_item(
+                source="jm",
+                source_id="286368",
+                chapter_titles_json='["话1", "话2", "话3", "话4"]',
+                page_count=2,
+            )
+        )
+        upsert_comic_index(
+            make_comic_index_item(
+                source="local",
+                source_id="loc_empty",
+                chapter_titles_json="[]",
+                page_count=0,
+            )
+        )
+        suspects = list_suspect_corrupted_comics()
+        self.assertEqual([(s["source"], s["source_id"]) for s in suspects], [("jm", "286368")])
+
 
 if __name__ == "__main__":
     unittest.main()

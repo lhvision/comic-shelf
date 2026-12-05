@@ -39,7 +39,7 @@ const lastRead = useLastRead(source, sourceId)
 // 声明 syncJobState 委托，解耦 useComicDetail 与 useChapterCache 的初始化依赖
 let syncJobStateDelegate: ((job: CacheJob) => void) | undefined
 
-const { detail, loading, load } = useComicDetail({
+const { detail, loading, isPlaceholder, loadError, load } = useComicDetail({
   source,
   sourceId,
   onLoaded: () => {
@@ -149,10 +149,26 @@ onMounted(() => {
 
 <template>
   <div class="chapter-view container">
-    <div v-if="loading" class="chapter-loading">
+    <div v-if="loading || (isPlaceholder && !loadError)" class="chapter-loading">
       <div class="skeleton chapter-head-skeleton" />
       <div class="skeleton chapter-grid-skeleton" />
     </div>
+
+    <section v-else-if="isPlaceholder && loadError" class="chapter-error surface" role="alert">
+      <div class="chapter-error-copy">
+        <strong>章节详情加载失败</strong>
+        <p>{{ loadError }}</p>
+      </div>
+      <AppButton
+        variant="primary"
+        size="sm"
+        icon="refresh"
+        type="button"
+        @click="load(false, true)"
+      >
+        重试加载
+      </AppButton>
+    </section>
 
     <template v-else-if="detail && activeChapter">
       <section class="chapter-head surface">
@@ -425,9 +441,31 @@ onMounted(() => {
 
 .chapter-head,
 .chapter-loading,
+.chapter-error,
 :deep(.page-section) {
   position: relative;
   z-index: 1;
+}
+
+.chapter-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.chapter-error-copy strong {
+  display: block;
+  font-size: var(--text-md);
+  color: var(--ink-0);
+}
+
+.chapter-error-copy p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 
 .chapter-loading {

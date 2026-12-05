@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -440,10 +441,16 @@ class PicacgProvider(ComicProvider):
             cached_pages = existing_pages_by_chap.get(chap_id)
             cached_chap = existing_chapter_map.get(chap_id)
 
-            # Incremental optimization: if existing has this chapter with matching page count, reuse it
-            if cached_pages and cached_chap and len(cached_pages) == cached_chap.page_count:
+            # Incremental optimization: if existing has this non-empty chapter with matching page count, reuse it
+            if (
+                cached_pages
+                and cached_chap
+                and cached_chap.page_count > 0
+                and len(cached_pages) == cached_chap.page_count
+            ):
                 for cached_p in cached_pages:
-                    file_name = f"{global_page_index:05d}.{cached_p.ext}"
+                    # 保留既有落盘文件名，避免前话页数变动导致后话物理存档脱节
+                    file_name = Path(cached_p.file).name if cached_p.file else f"{global_page_index:05d}.{cached_p.ext}"
                     remote_pages.append(
                         RemotePage(
                             index=global_page_index,
@@ -495,6 +502,7 @@ class PicacgProvider(ComicProvider):
                     break
                 p += 1
 
+            valid_ep_pages = 0
             for doc in ep_pages:
                 media = doc.get("media", {})
                 file_server = (media.get("fileServer") or "").rstrip("/")
@@ -526,19 +534,28 @@ class PicacgProvider(ComicProvider):
                     )
                 )
                 global_page_index += 1
+                valid_ep_pages += 1
+
+            if valid_ep_pages <= 0:
+                raise RuntimeError(f"哔咔漫画章节「{ep_title}」未返回有效画页列表（可能上游节点数据不完整）")
 
             chapters.append(
                 Chapter(
                     id=str(ep_order),
                     index=ep_idx,
                     title=ep_title,
-                    page_count=len(ep_pages),
+                    page_count=valid_ep_pages,
                     start=ep_start,
                 )
             )
 
+        if not remote_pages:
+            raise RuntimeError(f"哔咔漫画 {comic_id} 未解析到任何有效画页，拒绝收录残缺作品")
+        if any(c.page_count <= 0 for c in chapters):
+            raise RuntimeError(f"哔咔漫画 {comic_id} 存在 0 页空章节，拒绝收录残缺作品")
+
         total_page_count = len(remote_pages)
-        cover_count = min(COVER_COUNT, total_page_count) if total_page_count else COVER_COUNT
+        cover_count = min(COVER_COUNT, total_page_count)
         # Dual-source cover fusion: Cover 1 uses official thumb (fallback to page 1), Cover 2~4 map to pages 1, 2, 3
         cover_indices = ([1] + list(range(1, cover_count)))[:cover_count] if total_page_count else []
 
