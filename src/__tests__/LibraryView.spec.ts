@@ -1,0 +1,91 @@
+import { defineComponent } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import LibraryView from '@/views/LibraryView.vue'
+import { useLibraryStore } from '@/stores/library'
+import { useShelfState } from '@/composables/useShelfState'
+import { api, DEFAULT_PROVIDERS } from '@/api/client'
+
+const RouterHost = defineComponent({
+  components: { RouterView },
+  template: '<RouterView />',
+})
+
+async function mountLibraryView(initialUrl = '/') {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useShelfState().resetAllShelfState()
+
+  const store = useLibraryStore()
+  vi.spyOn(store, 'loadItems').mockResolvedValue()
+  vi.spyOn(store, 'loadFacets').mockResolvedValue()
+  vi.spyOn(store, 'startPollingIfActive').mockImplementation(() => {})
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: LibraryView }],
+  })
+  await router.push(initialUrl)
+  await router.isReady()
+
+  const warnings: string[] = []
+  const warnHandler = vi.fn<(msg: string) => void>((msg) => {
+    warnings.push(msg)
+  })
+
+  const wrapper = mount(RouterHost, {
+    global: {
+      plugins: [pinia, router],
+      config: {
+        warnHandler,
+      },
+    },
+  })
+  await flushPromises()
+
+  return { wrapper, warnHandler, warnings }
+}
+
+describe('LibraryView', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'providers').mockResolvedValue(DEFAULT_PROVIDERS)
+    vi.spyOn(api, 'imageSearchStatus').mockResolvedValue({ available: false })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('mounts cleanly with zero Vue runtime warnings and renders native <search> landmark', async () => {
+    const { wrapper, warnHandler, warnings } = await mountLibraryView('/')
+
+    expect(warnings).toEqual([])
+    expect(warnHandler).not.toHaveBeenCalled()
+
+    const searchLandmark = wrapper.find('search.search-field')
+    expect(searchLandmark.exists()).toBe(true)
+    expect(searchLandmark.element.tagName).toBe('SEARCH')
+    expect(searchLandmark.find('input[type="search"]').exists()).toBe(true)
+    expect(searchLandmark.find('button.camera-btn').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('keeps rendering native <search> landmark with zero warnings when search query is non-empty', async () => {
+    const { wrapper, warnHandler, warnings } = await mountLibraryView('/?q=naruto')
+
+    expect(warnings).toEqual([])
+    expect(warnHandler).not.toHaveBeenCalled()
+
+    const searchLandmark = wrapper.find('search.search-field')
+    expect(searchLandmark.exists()).toBe(true)
+    expect(searchLandmark.element.tagName).toBe('SEARCH')
+    const input = searchLandmark.find<HTMLInputElement>('input[type="search"]')
+    expect(input.exists()).toBe(true)
+    expect(input.element.value).toBe('naruto')
+
+    wrapper.unmount()
+  })
+})

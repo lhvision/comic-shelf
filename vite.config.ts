@@ -113,7 +113,10 @@ export default defineConfig({
     vue({
       template: {
         compilerOptions: {
-          isCustomElement: (tag) => tag === 'img-auto-parallax',
+          // img-auto-parallax 为自定义 Web Component；
+          // search 为 HTML Living Standard 原生语义地标（Baseline 2023），Vue 3.6 @vue/shared HTML_TAGS 尚未收录，
+          // 显式排除组件解析以避免被误编译为组件或与同名 <script setup> 变量冲突
+          isCustomElement: (tag) => tag === 'img-auto-parallax' || tag === 'search',
         },
       },
     }),

@@ -935,7 +935,7 @@ overflow: hidden;
 2. **现代无障碍隐藏 `clip-path: inset(50%)`（`src/styles/main.css`）**：
    - `.visually-hidden` 以 `clip-path: inset(50%) !important` + `:where(:not(:focus-within, :active))` 取代已废弃的 `clip: rect(0 0 0 0) !important`，保留屏幕阅读器可读性与键盘聚焦可见。
 3. **原生 `<search>` 与原生 `<form>` / IME 安全提交**：
-   - `LibraryView.vue` 将 `<div role="search">` 升级为原生 `<search>` 语义地标（Chrome / Android 118+、Firefox 118+、Safari / iOS 17+，✅ Baseline 2023）；
+   - `LibraryView.vue` 将 `<div role="search">` 升级为原生 `<search>` 语义地标（Chrome / Android 118+、Firefox 118+、Safari / iOS 17+，✅ Baseline 2023）；由于 Vue 3.6 `@vue/shared` 的 `HTML_TAGS` 尚未收录 `search`，已在 `vite.config.ts` 的 `vue({ template: { compilerOptions: { isCustomElement } } })` 显式透传 `'search'`（见 `PITFALLS #189`）；
    - `ChapterView.vue` 采用原生 `<form id="edit-chap-form" @submit.prevent>` + `<AppButton type="submit" form="edit-chap-form">` 取代手写 `@keydown.enter.prevent`；`TagManager.vue` 与 `ChapterJumpPopover.vue` 补齐 `isComposing || keyCode === 229` 组合输入法防护（兼顾 Safari WebKit bug 165004）。
 4. **Media / Container Query Level 4 范围语法（全站 24 个样式与组件文件）**：
    - **兼容性**：`@media` 范围语法 Chrome / Android 104+、Safari / iOS 16.4+；`@container` 范围语法 Chrome / Android 105+、Safari / iOS 16+（✅ Baseline 2023）；

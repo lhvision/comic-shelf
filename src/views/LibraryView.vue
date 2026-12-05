@@ -44,7 +44,7 @@ const {
   onClearAllFilters,
   onFavoriteToggled,
   openComic,
-  search,
+  search: searchQuery,
   activeTags,
   favoritesOnly,
   readingStatus,
@@ -243,7 +243,7 @@ const {
         :has-any-items="totalBooks > 0 || store.items.length > 0"
         :live-cache="store.liveCache"
         :search-match-map="imageSearchMatchMap"
-        :is-recent-sort="sortBy === 'recent' && !imageSearchPreviewUrl && !search.trim()"
+        :is-recent-sort="sortBy === 'recent' && !imageSearchPreviewUrl && !searchQuery.trim()"
         :has-more="store.hasMore"
         :loading-more="store.loadingMore"
         :total-count="store.total"

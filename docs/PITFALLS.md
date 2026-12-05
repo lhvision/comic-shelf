@@ -975,6 +975,12 @@
 - **根因**：上游 `APP_VERSION` 与 API/图床域名漂移，且 `JMProvider` 缺少 0 页守卫、HTML/榜单降级出口缺少 `_mask_sensitive`、`_do_download`/`resolve_html_domain` 仍用 `allow_redirects=True`、`download_cover_by_url` 信任了 `2.7.13` `/setting` 动态注入的 `DOMAIN_IMAGE_LIST`；增量单测只 mock 了 HTML 客户端而漏了 `_make_api_client`。
 - **红线**：锁定 `jmcomic==2.7.13` 同步新域名与空页切节点重试；`_assemble_fetched_comic` 强校验单话与全书非空画页（API 0 页自动降级 HTML，双端皆空拒绝收录）；画页下载与域名探测统一走 `providers/base.py` 的 `safe_get_with_redirects` 逐跳防 302 SSRF，登录请求禁用自动重定向，封面代理仅认静态官方后缀白名单；所有降级异常出口统一 `_mask_sensitive` 且 `from None` 截断原始异常链；JM 离线单测必须同时隔离 `_make_api_client`。
 
+### 189. Vue 3.6 `HTML_TAGS` 未收录 `<search>` 触发组件误判与 `<script setup>` 同名变量劫持
+
+- **症状**：书架首页控制台抛出 `[Vue warn]: Invalid vnode type when creating vnode: .`，且整个搜索栏（输入框、图标、以图搜图按钮）在 DOM 中凭空消失变成注释节点。
+- **根因**：Vue 3.6 `@vue/shared` 的 `HTML_TAGS` 尚未包含 HTML Living Standard 的 `<search>` 语义元素（`isHTMLTag('search') === false`），SFC 编译器将其误判为 Vue 组件；恰逢 `LibraryView.vue` `<script setup>` 解构了同名响应式字符串 `search`（初始值 `""`），编译器直接生成 `_createVNode(_unref(search), ...)`，运行时以空字符串创建 VNode 触发警告并退化为注释节点。
+- **红线**：使用 `@vue/shared` `HTML_TAGS` 尚未收录的新标准原生 HTML 元素（如 `<search>`）前，必须在 `vite.config.ts` 的 `vue({ template: { compilerOptions: { isCustomElement } } })` 显式透传，避免 `<script setup>` 绑定同名变量，并在单测中通过 `warnHandler` 校验 0 运行时 Vue 警告。
+
 ---
 
 ## 🚦 交付门禁
