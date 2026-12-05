@@ -1004,16 +1004,85 @@ async def read_resource(uri: str | None) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------------
+# Prompt Builder Registry
+# ----------------------------------------------------------------------
+def _prompt_find_comic_by_scene(arguments: dict[str, Any]) -> dict[str, Any]:
+    clue = arguments.get("clue", "")
+    return {
+        "description": "名场面与台词联合定位",
+        "messages": [
+            {
+                "role": "user",
+                "content": {
+                    "type": "text",
+                    "text": (
+                        "请在纸间漫画库中查找以下线索对应的漫画作品与具体页码：记得原话先用 search_by_dialogue，"
+                        "只记得大意或字面没命中时用 search_by_meaning，有截图用 search_by_image；"
+                        "定位到本子后要看前后剧情再用 get_story_context 取那几页的台词。\n\n"
+                        f"【线索】：{clue}"
+                    ),
+                },
+            }
+        ],
+    }
+
+
+def _prompt_recommend_comic(arguments: dict[str, Any]) -> dict[str, Any]:
+    pref = arguments.get("preference", "热门")
+    return {
+        "description": "漫画推荐提示",
+        "messages": [
+            {
+                "role": "user",
+                "content": {
+                    "type": "text",
+                    "text": f"请结合 query_shelf 与 recommend_unread 工具，为读者推荐符合偏好（{pref}）且尚未阅读的纸间藏书，并附上直达阅读链接。",
+                },
+            }
+        ],
+    }
+
+
+PROMPT_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "find_comic_by_scene": _prompt_find_comic_by_scene,
+    "recommend_comic": _prompt_recommend_comic,
+}
+
+
+# ----------------------------------------------------------------------
 # JSON-RPC 2.0 Request Processor
 # ----------------------------------------------------------------------
+def _jsonrpc_result(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def _jsonrpc_error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def _build_initialize_result() -> dict[str, Any]:
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {
+            "tools": {"listChanged": False},
+            "resources": {"subscribe": False, "listChanged": False},
+            "prompts": {"listChanged": False},
+        },
+        "serverInfo": {
+            "name": SERVER_NAME,
+            "version": SERVER_VERSION,
+        },
+        "instructions": (
+            "纸间 (Paper Room) 本地漫画收藏馆 MCP 服务端。提供以图搜图、台词全文检索、"
+            "书架藏书筛选、详情获取与单本临时直达阅读票据签发能力。"
+        ),
+    }
+
+
 async def _process_single_jsonrpc_request(req_data: Any) -> dict[str, Any] | None:
     """Processes an individual JSON-RPC 2.0 request or notification and returns a response."""
     if not isinstance(req_data, dict):
-        return {
-            "jsonrpc": "2.0",
-            "id": None,
-            "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
-        }
+        return _jsonrpc_error(None, -32600, "Invalid Request: expected JSON object")
 
     msg_id = req_data.get("id")
     method = req_data.get("method")
@@ -1028,150 +1097,41 @@ async def _process_single_jsonrpc_request(req_data: Any) -> dict[str, Any] | Non
     # params 与 params.arguments 都必须是对象：否则下面的 .get() 会抛 AttributeError，变成一个 500
     arguments = (params.get("arguments") or {}) if isinstance(params, dict) else None
     if not isinstance(arguments, dict):
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "error": {"code": -32602, "message": "Invalid params: params 与 params.arguments 必须是 JSON 对象"},
-        }
+        return _jsonrpc_error(msg_id, -32602, "Invalid params: params 与 params.arguments 必须是 JSON 对象")
 
-    if method == "initialize":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {
-                    "tools": {"listChanged": False},
-                    "resources": {"subscribe": False, "listChanged": False},
-                    "prompts": {"listChanged": False},
-                },
-                "serverInfo": {
-                    "name": SERVER_NAME,
-                    "version": SERVER_VERSION,
-                },
-                "instructions": (
-                    "纸间 (Paper Room) 本地漫画收藏馆 MCP 服务端。提供以图搜图、台词全文检索、"
-                    "书架藏书筛选、详情获取与单本临时直达阅读票据签发能力。"
-                ),
-            },
-        }
-
-    elif method == "ping":
-        return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
-
-    elif method == "tools/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {"tools": MCP_TOOLS},
-        }
-
-    elif method == "tools/call":
-        tool_name = params.get("name")
-        tool_result = await execute_tool(tool_name, arguments)
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": tool_result,
-        }
-
-    elif method == "resources/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {"resources": MCP_RESOURCES},
-        }
-
-    elif method == "resources/read":
-        uri = params.get("uri")
-        try:
-            res_content = await read_resource(uri)
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": res_content,
-            }
-        except Exception as err:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32602, "message": str(err)},
-            }
-
-    elif method == "prompts/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {"prompts": MCP_PROMPTS},
-        }
-
-    elif method == "prompts/get":
-        prompt_name = params.get("name")
-        if prompt_name == "find_comic_by_scene":
-            clue = arguments.get("clue", "")
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "description": "名场面与台词联合定位",
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": {
-                                "type": "text",
-                                "text": (
-                                    "请在纸间漫画库中查找以下线索对应的漫画作品与具体页码：记得原话先用 search_by_dialogue，"
-                                    "只记得大意或字面没命中时用 search_by_meaning，有截图用 search_by_image；"
-                                    "定位到本子后要看前后剧情再用 get_story_context 取那几页的台词。\n\n"
-                                    f"【线索】：{clue}"
-                                ),
-                            },
-                        }
-                    ],
-                },
-            }
-        elif prompt_name == "recommend_comic":
-            pref = arguments.get("preference", "热门")
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "description": "漫画推荐提示",
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": {
-                                "type": "text",
-                                "text": f"请结合 query_shelf 与 recommend_unread 工具，为读者推荐符合偏好（{pref}）且尚未阅读的纸间藏书，并附上直达阅读链接。",
-                            },
-                        }
-                    ],
-                },
-            }
-        else:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32601, "message": f"Prompt not found: {prompt_name}"},
-            }
-
-    else:
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "error": {"code": -32601, "message": f"Method not found: {method}"},
-        }
+    match method:
+        case "initialize":
+            return _jsonrpc_result(msg_id, _build_initialize_result())
+        case "ping":
+            return _jsonrpc_result(msg_id, {})
+        case "tools/list":
+            return _jsonrpc_result(msg_id, {"tools": MCP_TOOLS})
+        case "tools/call":
+            return _jsonrpc_result(msg_id, await execute_tool(params.get("name"), arguments))
+        case "resources/list":
+            return _jsonrpc_result(msg_id, {"resources": MCP_RESOURCES})
+        case "resources/read":
+            try:
+                return _jsonrpc_result(msg_id, await read_resource(params.get("uri")))
+            except Exception as err:
+                return _jsonrpc_error(msg_id, -32602, str(err))
+        case "prompts/list":
+            return _jsonrpc_result(msg_id, {"prompts": MCP_PROMPTS})
+        case "prompts/get":
+            prompt_name = params.get("name")
+            handler = PROMPT_HANDLERS.get(prompt_name) if isinstance(prompt_name, str) else None
+            if handler is None:
+                return _jsonrpc_error(msg_id, -32601, f"Prompt not found: {prompt_name}")
+            return _jsonrpc_result(msg_id, handler(arguments))
+        case _:
+            return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
 
 
 async def process_jsonrpc_request(req_data: Any) -> Any:
     """Processes an incoming JSON-RPC 2.0 request, batch array, or notification."""
     if isinstance(req_data, list):
         if not req_data:
-            return {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32600, "message": "Invalid Request: empty batch"},
-            }
+            return _jsonrpc_error(None, -32600, "Invalid Request: empty batch")
         results = []
         for single_req in req_data:
             res = await _process_single_jsonrpc_request(single_req)

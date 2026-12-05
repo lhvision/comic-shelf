@@ -1154,6 +1154,30 @@ class ComicStoreLocalMixin:
                 groups.append((c_id, c_title, [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in c_files]))
             return groups
 
+        def _list_dir_images(directory: Path) -> list[Path]:
+            imgs = [
+                f
+                for f in directory.iterdir()
+                if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
+            ]
+            imgs.sort(key=lambda f: self._natural_key(f.name))
+            return imgs
+
+        def _unpack_server_pdf(
+            pdf_p: Path, detect_chapters: bool, doc_title: str
+        ) -> tuple[
+            list[tuple[str, str, bytes | Path]],
+            list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] | None,
+        ]:
+            pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
+            extracted_pages, pdf_meta = unpack_pdf(pdf_p, pdf_staging)
+            pdf_temp_dirs.append(pdf_staging)
+            if detect_chapters:
+                groups = _extract_pdf_chapters_if_any(pdf_p, extracted_pages, pdf_meta.get("title") or doc_title)
+                if groups:
+                    return [], groups
+            return [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages], None
+
         if files:
             sorted_files = sorted(files, key=lambda f: self._natural_key(f[0]))
             for filename, content in sorted_files:
@@ -1171,140 +1195,98 @@ class ComicStoreLocalMixin:
                         )
                     tmp_pdf.unlink(missing_ok=True)
                     if not chapter_groups:
-                        for _pno, f_path, p_ext in extracted_pages:
-                            valid_items.append((f_path.name, p_ext, f_path))
+                        valid_items.extend((f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages)
                 elif ext in IMAGE_EXTS and content:
                     valid_items.append((filename, ext, content))
+            return valid_items, chapter_groups
 
-        elif server_path:
-            clean_path = server_path.strip()
-            if not clean_path:
-                raise HTTPException(status_code=400, detail="请提供有效非空的服务器路径（server_path 或 path）")
-            raw_path = self._resolve_and_verify_server_path(clean_path, must_be_dir=False)
+        if not server_path:
+            return [], None
 
-            if raw_path.is_file():
-                if raw_path.suffix.lower() == ".pdf" and _is_path_allowed(raw_path.resolve()):
-                    pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
-                    extracted_pages, pdf_meta = unpack_pdf(raw_path, pdf_staging)
-                    pdf_temp_dirs.append(pdf_staging)
-                    if not target_chapter:
-                        chapter_groups = _extract_pdf_chapters_if_any(
-                            raw_path, extracted_pages, pdf_meta.get("title") or raw_path.stem or meta.title
-                        )
-                    if not chapter_groups:
-                        for _pno, f_path, p_ext in extracted_pages:
-                            valid_items.append((f_path.name, p_ext, f_path))
-                elif raw_path.suffix.lower() in IMAGE_EXTS and _is_path_allowed(raw_path.resolve()):
-                    valid_items.append((raw_path.name, raw_path.suffix.lower(), raw_path))
-                else:
-                    raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
+        clean_path = server_path.strip()
+        if not clean_path:
+            raise HTTPException(status_code=400, detail="请提供有效非空的服务器路径（server_path 或 path）")
+        raw_path = self._resolve_and_verify_server_path(clean_path, must_be_dir=False)
 
-            elif raw_path.is_dir():
-                pdf_files = [
-                    f for f in raw_path.iterdir() if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())
+        if raw_path.is_file():
+            suffix = raw_path.suffix.lower()
+            if suffix == ".pdf" and _is_path_allowed(raw_path.resolve()):
+                return _unpack_server_pdf(
+                    raw_path, detect_chapters=not target_chapter, doc_title=raw_path.stem or meta.title
+                )
+            if suffix in IMAGE_EXTS and _is_path_allowed(raw_path.resolve()):
+                return [(raw_path.name, suffix, raw_path)], None
+            raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
+
+        if not raw_path.is_dir():
+            raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
+
+        pdf_files = [f for f in raw_path.iterdir() if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())]
+        candidate_subdirs = sorted(
+            (
+                d
+                for d in raw_path.iterdir()
+                if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
+            ),
+            key=lambda d: self._natural_key(d.name),
+        )
+        valid_chapter_subdirs: list[tuple[Path, list[Path]]] = []
+        for d in candidate_subdirs:
+            if sub_imgs := _list_dir_images(d):
+                valid_chapter_subdirs.append((d, sub_imgs))
+
+        if target_chapter:
+            if len(pdf_files) > 1 or valid_chapter_subdirs:
+                raise HTTPException(
+                    status_code=400,
+                    detail="单话重订仅支持单个 PDF 文件或单话图片目录，检测到目录下包含多卷 PDF 或多个章节子目录",
+                )
+            if len(pdf_files) == 1:
+                return _unpack_server_pdf(pdf_files[0], detect_chapters=False, doc_title="")
+            return [(f.name, f.suffix.lower(), f) for f in _list_dir_images(raw_path)], None
+
+        if pdf_files and valid_chapter_subdirs:
+            raise HTTPException(
+                status_code=400,
+                detail="指定目录下同时包含 PDF 文件与章节子目录，请规范目录结构后再试",
+            )
+
+        if len(pdf_files) == 1:
+            return _unpack_server_pdf(pdf_files[0], detect_chapters=True, doc_title=pdf_files[0].stem or meta.title)
+
+        if pdf_files:
+            pdf_files.sort(key=lambda f: self._natural_key(f.name))
+            pdf_groups: list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] = []
+            used_ids: set[str] = set()
+            for chap_idx, pdf_f in enumerate(pdf_files, start=1):
+                pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}_{chap_idx}"
+                extracted_pages, _ = unpack_pdf(pdf_f, pdf_staging)
+                pdf_temp_dirs.append(pdf_staging)
+                matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
+                chap_title = (
+                    matched_ch.title if matched_ch and matched_ch.title else pdf_f.stem
+                ) or f"第 {chap_idx} 话"
+                raw_id = matched_ch.id if matched_ch else f"c{chap_idx}"
+                chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
+                chap_items: list[tuple[str, str, bytes | Path]] = [
+                    (f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages
                 ]
-                candidate_subdirs = [
-                    d
-                    for d in raw_path.iterdir()
-                    if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
-                ]
-                candidate_subdirs.sort(key=lambda d: self._natural_key(d.name))
-                valid_chapter_subdirs: list[tuple[Path, list[Path]]] = []
-                for d in candidate_subdirs:
-                    sub_imgs = [
-                        f
-                        for f in d.iterdir()
-                        if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-                    ]
-                    if sub_imgs:
-                        sub_imgs.sort(key=lambda f: self._natural_key(f.name))
-                        valid_chapter_subdirs.append((d, sub_imgs))
+                pdf_groups.append((chap_id, chap_title, chap_items))
+            return [], pdf_groups
 
-                if target_chapter:
-                    if len(pdf_files) > 1 or len(valid_chapter_subdirs) > 0:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="单话重订仅支持单个 PDF 文件或单话图片目录，检测到目录下包含多卷 PDF 或多个章节子目录",
-                        )
-                    if len(pdf_files) == 1:
-                        pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
-                        extracted_pages, _ = unpack_pdf(pdf_files[0], pdf_staging)
-                        pdf_temp_dirs.append(pdf_staging)
-                        for _pno, f_path, p_ext in extracted_pages:
-                            valid_items.append((f_path.name, p_ext, f_path))
-                    else:
-                        img_files = [
-                            f
-                            for f in raw_path.iterdir()
-                            if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-                        ]
-                        img_files.sort(key=lambda f: self._natural_key(f.name))
-                        for f in img_files:
-                            valid_items.append((f.name, f.suffix.lower(), f))
-                else:
-                    if pdf_files and valid_chapter_subdirs:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="指定目录下同时包含 PDF 文件与章节子目录，请规范目录结构后再试",
-                        )
-                    if pdf_files and not valid_chapter_subdirs:
-                        if len(pdf_files) == 1:
-                            pdf_f = pdf_files[0]
-                            pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
-                            extracted_pages, pdf_meta = unpack_pdf(pdf_f, pdf_staging)
-                            pdf_temp_dirs.append(pdf_staging)
-                            chapter_groups = _extract_pdf_chapters_if_any(
-                                pdf_f, extracted_pages, pdf_meta.get("title") or pdf_f.stem or meta.title
-                            )
-                            if not chapter_groups:
-                                for _pno, f_path, p_ext in extracted_pages:
-                                    valid_items.append((f_path.name, p_ext, f_path))
-                        else:
-                            pdf_files.sort(key=lambda f: self._natural_key(f.name))
-                            chapter_groups = []
-                            used_ids: set[str] = set()
-                            for chap_idx, pdf_f in enumerate(pdf_files, start=1):
-                                pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}_{chap_idx}"
-                                extracted_pages, _ = unpack_pdf(pdf_f, pdf_staging)
-                                pdf_temp_dirs.append(pdf_staging)
-                                matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
-                                chap_title = (
-                                    matched_ch.title if matched_ch and matched_ch.title else pdf_f.stem
-                                ) or f"第 {chap_idx} 话"
-                                raw_id = matched_ch.id if matched_ch else f"c{chap_idx}"
-                                chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
-                                chap_items: list[tuple[str, str, bytes | Path]] = [
-                                    (f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages
-                                ]
-                                chapter_groups.append((chap_id, chap_title, chap_items))
+        if valid_chapter_subdirs:
+            dir_groups: list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] = []
+            used_ids = set()
+            for chap_idx, (d, sub_imgs) in enumerate(valid_chapter_subdirs, start=1):
+                matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
+                chap_title = (matched_ch.title if matched_ch and matched_ch.title else d.name) or f"第 {chap_idx} 话"
+                raw_id = matched_ch.id if matched_ch else d.name
+                chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
+                dir_items: list[tuple[str, str, bytes | Path]] = [(f.name, f.suffix.lower(), f) for f in sub_imgs]
+                dir_groups.append((chap_id, chap_title, dir_items))
+            return [], dir_groups
 
-                    elif valid_chapter_subdirs:
-                        chapter_groups = []
-                        used_ids: set[str] = set()
-                        for chap_idx, (d, sub_imgs) in enumerate(valid_chapter_subdirs, start=1):
-                            matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
-                            chap_title = (
-                                matched_ch.title if matched_ch and matched_ch.title else d.name
-                            ) or f"第 {chap_idx} 话"
-                            raw_id = matched_ch.id if matched_ch else d.name
-                            chap_id = _alloc_unique_id(raw_id, chap_idx, used_ids)
-                            chap_items: list[tuple[str, str, bytes | Path]] = [
-                                (f.name, f.suffix.lower(), f) for f in sub_imgs
-                            ]
-                            chapter_groups.append((chap_id, chap_title, chap_items))
-                    else:
-                        img_files = [
-                            f
-                            for f in raw_path.iterdir()
-                            if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-                        ]
-                        img_files.sort(key=lambda f: self._natural_key(f.name))
-                        for f in img_files:
-                            valid_items.append((f.name, f.suffix.lower(), f))
-            else:
-                raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
-
-        return valid_items, chapter_groups
+        return [(f.name, f.suffix.lower(), f) for f in _list_dir_images(raw_path)], None
 
     def replace_pages(
         self: Any,
@@ -1437,141 +1419,135 @@ class ComicStoreLocalMixin:
                                 logger.warning("Failed to regenerate cover %d for %s/%s: %s", i, source, source_id, e)
                     return meta
 
-                else:
-                    if not chapter_groups and valid_items:
-                        composite_groups = self._group_by_composite_chapter_pattern(valid_items)
-                        if composite_groups:
-                            sorted_chap_nums = sorted(composite_groups.keys())
-                            chapter_groups = []
-                            for chap_idx, chap_num in enumerate(sorted_chap_nums, start=1):
-                                matched_ch = None
-                                for old_c in existing_chaps:
-                                    if (
-                                        old_c.index == chap_num
-                                        or old_c.id == str(chap_num)
-                                        or old_c.id == f"c{chap_num}"
-                                    ):
-                                        matched_ch = old_c
-                                        break
-                                if not matched_ch and chap_idx <= len(existing_chaps):
-                                    matched_ch = existing_chaps[chap_idx - 1]
+                if not chapter_groups and valid_items:
+                    composite_groups = self._group_by_composite_chapter_pattern(valid_items)
+                    if composite_groups:
+                        chapter_groups = []
+                        for chap_idx, chap_num in enumerate(sorted(composite_groups.keys()), start=1):
+                            matched_ch = next(
+                                (
+                                    old_c
+                                    for old_c in existing_chaps
+                                    if old_c.index == chap_num or old_c.id in (str(chap_num), f"c{chap_num}")
+                                ),
+                                existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None,
+                            )
+                            chap_title = matched_ch.title if matched_ch else f"第 {chap_num} 话"
+                            chap_id = matched_ch.id if matched_ch else f"c{chap_num}"
+                            chapter_groups.append((chap_id, chap_title, composite_groups[chap_num]))
 
-                                chap_title = matched_ch.title if matched_ch else f"第 {chap_num} 话"
-                                chap_id = matched_ch.id if matched_ch else f"c{chap_num}"
-                                chapter_groups.append((chap_id, chap_title, composite_groups[chap_num]))
+                if chapter_groups:
+                    new_chapters: list[Chapter] = []
+                    rebuilt_pages: list[PageRecord] = []
+                    rebuilt_remote: list[RemotePage] = []
+                    global_idx = 1
 
-                    if chapter_groups:
-                        new_chapters: list[Chapter] = []
-                        rebuilt_pages: list[PageRecord] = []
-                        rebuilt_remote: list[RemotePage] = []
-                        global_idx = 1
+                    try:
+                        for chap_idx, (chap_id, chap_title, chap_items) in enumerate(chapter_groups, start=1):
+                            chap_staging_dir = staging_dir / self._safe(chap_id)
+                            chap_staging_dir.mkdir(parents=True, exist_ok=True)
 
-                        try:
-                            for chap_idx, (chap_id, chap_title, chap_items) in enumerate(chapter_groups, start=1):
-                                chap_staging_dir = staging_dir / self._safe(chap_id)
-                                chap_staging_dir.mkdir(parents=True, exist_ok=True)
-
-                                start_page = global_idx
-                                for local_i, (_filename, ext, content_or_path) in enumerate(chap_items, start=1):
-                                    dest_name = f"{local_i:05d}{ext}"
-                                    dest_path = chap_staging_dir / dest_name
-                                    if isinstance(content_or_path, Path):
-                                        self._link_or_copy_file(content_or_path, dest_path)
-                                    else:
-                                        dest_path.write_bytes(content_or_path)
-                                    rebuilt_pages.append(
-                                        self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
-                                    )
-                                    rebuilt_remote.append(
-                                        RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
-                                    )
-                                    global_idx += 1
-
-                                new_chapters.append(
-                                    Chapter(
-                                        id=chap_id,
-                                        index=chap_idx,
-                                        title=chap_title,
-                                        page_count=len(chap_items),
-                                        start=start_page,
-                                    )
+                            start_page = global_idx
+                            for local_i, (_filename, ext, content_or_path) in enumerate(chap_items, start=1):
+                                dest_name = f"{local_i:05d}{ext}"
+                                dest_path = chap_staging_dir / dest_name
+                                if isinstance(content_or_path, Path):
+                                    self._link_or_copy_file(content_or_path, dest_path)
+                                else:
+                                    dest_path.write_bytes(content_or_path)
+                                rebuilt_pages.append(
+                                    self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
                                 )
-                        except Exception:
-                            shutil.rmtree(staging_dir, ignore_errors=True)
-                            raise
+                                rebuilt_remote.append(
+                                    RemotePage(index=global_idx, url="", file=dest_name, ext=ext, chapter=chap_id)
+                                )
+                                global_idx += 1
 
-                    else:
-                        staged_names: list[tuple[str, str, int | None, int | None]] = []
-                        for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
-                            dest_name = f"{idx:05d}{ext}"
-                            dest_path = staging_dir / dest_name
-                            if isinstance(content_or_path, Path):
-                                self._link_or_copy_file(content_or_path, dest_path)
-                            else:
-                                dest_path.write_bytes(content_or_path)
-                            w, h = read_image_size(dest_path)
-                            staged_names.append((dest_name, ext, w, h))
-
-                        new_chapters = []
-                        rebuilt_pages = [
-                            PageRecord(index=i, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h)
-                            for i, (dest_name, ext, w, h) in enumerate(staged_names, start=1)
-                        ]
-                        rebuilt_remote = [
-                            RemotePage(index=i, url="", file=dest_name, ext=ext, chapter="")
-                            for i, (dest_name, ext, _w, _h) in enumerate(staged_names, start=1)
-                        ]
-
-                    album_path = self.album_path(source, source_id)
-                    remote_path = self.remote_path(source, source_id)
-                    backup_dir = self._begin_metadata_backup(album_path, remote_path)
-                    installed = False
-                    try:
-                        self._replace_live_with_staging(backup_dir, staging_dir, target_pages_dir)
-                        installed = True
-                    except Exception:
-                        if not installed:
-                            self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
-                        shutil.rmtree(staging_dir, ignore_errors=True)
-                        raise
-
-                    meta.pages = rebuilt_pages
-                    fetched.remote_pages = rebuilt_remote
-                    meta.page_count = len(rebuilt_pages)
-                    meta.chapters = new_chapters
-
-                    meta.custom_pages = True
-                    meta.cover_count = min(4, meta.page_count)
-                    meta.cover_indices = []
-                    meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                    try:
-                        self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
+                            new_chapters.append(
+                                Chapter(
+                                    id=chap_id,
+                                    index=chap_idx,
+                                    title=chap_title,
+                                    page_count=len(chap_items),
+                                    start=start_page,
+                                )
+                            )
                     except Exception:
                         shutil.rmtree(staging_dir, ignore_errors=True)
                         raise
 
-                    thumbs_dir = self.thumbs_dir(source, source_id)
-                    covers_dir = self.covers_dir(source, source_id)
-                    shutil.rmtree(thumbs_dir, ignore_errors=True)
-                    shutil.rmtree(covers_dir, ignore_errors=True)
-                    thumbs_dir.mkdir(parents=True, exist_ok=True)
-                    covers_dir.mkdir(parents=True, exist_ok=True)
+                else:
+                    staged_names: list[tuple[str, str, int | None, int | None]] = []
+                    for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
+                        dest_name = f"{idx:05d}{ext}"
+                        dest_path = staging_dir / dest_name
+                        if isinstance(content_or_path, Path):
+                            self._link_or_copy_file(content_or_path, dest_path)
+                        else:
+                            dest_path.write_bytes(content_or_path)
+                        w, h = read_image_size(dest_path)
+                        staged_names.append((dest_name, ext, w, h))
 
-                    if meta.chapters:
-                        for ch in meta.chapters:
-                            try:
-                                self.ensure_webp_chapter_cover(meta, fetched, ch)
-                                self.ensure_webp_chapter_cover(meta, fetched, ch, COVER_THUMB_WIDTH)
-                            except Exception as e:
-                                logger.warning("Failed to generate chapter cover for %s: %s", ch.id, e)
+                    new_chapters = []
+                    rebuilt_pages = [
+                        PageRecord(index=i, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h)
+                        for i, (dest_name, ext, w, h) in enumerate(staged_names, start=1)
+                    ]
+                    rebuilt_remote = [
+                        RemotePage(index=i, url="", file=dest_name, ext=ext, chapter="")
+                        for i, (dest_name, ext, _w, _h) in enumerate(staged_names, start=1)
+                    ]
 
-                    for i in range(1, min(5, meta.page_count + 1)):
+                album_path = self.album_path(source, source_id)
+                remote_path = self.remote_path(source, source_id)
+                backup_dir = self._begin_metadata_backup(album_path, remote_path)
+                installed = False
+                try:
+                    self._replace_live_with_staging(backup_dir, staging_dir, target_pages_dir)
+                    installed = True
+                except Exception:
+                    if not installed:
+                        self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    raise
+
+                meta.pages = rebuilt_pages
+                fetched.remote_pages = rebuilt_remote
+                meta.page_count = len(rebuilt_pages)
+                meta.chapters = new_chapters
+
+                meta.custom_pages = True
+                meta.cover_count = min(4, meta.page_count)
+                meta.cover_indices = []
+                meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
+                try:
+                    self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
+                except Exception:
+                    shutil.rmtree(staging_dir, ignore_errors=True)
+                    raise
+
+                thumbs_dir = self.thumbs_dir(source, source_id)
+                covers_dir = self.covers_dir(source, source_id)
+                shutil.rmtree(thumbs_dir, ignore_errors=True)
+                shutil.rmtree(covers_dir, ignore_errors=True)
+                thumbs_dir.mkdir(parents=True, exist_ok=True)
+                covers_dir.mkdir(parents=True, exist_ok=True)
+
+                if meta.chapters:
+                    for ch in meta.chapters:
                         try:
-                            self.ensure_webp_cover(meta, fetched, i)
-                            self.ensure_webp_cover(meta, fetched, i, COVER_THUMB_WIDTH)
+                            self.ensure_webp_chapter_cover(meta, fetched, ch)
+                            self.ensure_webp_chapter_cover(meta, fetched, ch, COVER_THUMB_WIDTH)
                         except Exception as e:
-                            logger.warning("Failed to regenerate cover %d for %s/%s: %s", i, source, source_id, e)
-                    return meta
+                            logger.warning("Failed to generate chapter cover for %s: %s", ch.id, e)
+
+                for i in range(1, min(5, meta.page_count + 1)):
+                    try:
+                        self.ensure_webp_cover(meta, fetched, i)
+                        self.ensure_webp_cover(meta, fetched, i, COVER_THUMB_WIDTH)
+                    except Exception as e:
+                        logger.warning("Failed to regenerate cover %d for %s/%s: %s", i, source, source_id, e)
+                return meta
             finally:
                 for d in pdf_temp_dirs:
                     shutil.rmtree(d, ignore_errors=True)

@@ -708,6 +708,56 @@ def batch_find_comic_mirrors(
     return res
 
 
+_STATUS_FILTER_CLAUSES: dict[str, str] = {
+    "reading": "COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0",
+    "completed": "COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0",
+    "unread": "COALESCE(urp.last_page, 0) = 0",
+}
+
+_SEARCH_SCOPE_COLUMNS: dict[str, tuple[str, ...]] = {
+    "id": ("ci.display_id", "ci.source_id"),
+    "author": ("ci.authors_json",),
+    "tag": ("ci.tags_json",),
+    "title_id": ("ci.title", "ci.display_id"),
+}
+
+_DEFAULT_SEARCH_COLUMNS: tuple[str, ...] = (
+    "ci.title",
+    "ci.display_id",
+    "ci.authors_json",
+    "ci.works_json",
+    "ci.actors_json",
+    "ci.tags_json",
+    "ci.chapter_titles_json",
+)
+
+_RECENT_TIER_ORDER = """CASE
+                WHEN COALESCE(urp.total_pages, 0) > 0 AND ci.page_count > COALESCE(urp.total_pages, 0) THEN 0
+                WHEN COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0
+                     AND ci.source || '/' || ci.source_id = (
+                         SELECT u.source || '/' || u.source_id
+                         FROM user_reading_progress u
+                         JOIN comics_index c ON c.source = u.source AND c.source_id = u.source_id
+                         WHERE u.user_id = :user_id
+                           AND (:source IS NULL OR u.source = :source)
+                           AND (:is_curator = 1 OR c.hidden_from_guest = 0)
+                           AND COALESCE(u.last_page, 0) > 0
+                           AND COALESCE(u.last_page, 0) < c.page_count
+                         ORDER BY COALESCE(u.updated_at, 0) DESC, c.imported_at DESC, u.source ASC, u.source_id ASC
+                         LIMIT 1
+                     ) THEN 1
+                WHEN COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0 THEN 3
+                ELSE 2
+            END ASC"""
+
+_SORT_PRIMARY_CLAUSES: dict[str, str] = {
+    "recent": _RECENT_TIER_ORDER,
+    "title": "ci.title COLLATE NOCASE ASC",
+    "pages": "ci.page_count DESC",
+    "cached": "(CAST(ci.cached_pages AS REAL) / MAX(ci.page_count, 1)) DESC",
+}
+
+
 def query_library_index(
     user_id: str,
     is_curator: bool,
@@ -762,14 +812,8 @@ def query_library_index(
     if favorite:
         conditions.append("uf.user_id IS NOT NULL")
 
-    if status == "reading":
-        conditions.append(
-            "COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0"
-        )
-    elif status == "completed":
-        conditions.append("COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0")
-    elif status == "unread":
-        conditions.append("COALESCE(urp.last_page, 0) = 0")
+    if status_clause := _STATUS_FILTER_CLAUSES.get(status):
+        conditions.append(status_clause)
 
     # Multi-Tag Compound Filter: Collect all tags for AND-intersection filtering
     all_tags: list[str] = []
@@ -801,30 +845,13 @@ def query_library_index(
         # 汉化组元数据简繁混用、无法规范，书架检索只能在查询侧展开简繁变体（ADR 0017 2026-09-23 修订）
         from ..zh_conv import expand_search_variants
 
+        scope_columns = _SEARCH_SCOPE_COLUMNS.get(scope, _DEFAULT_SEARCH_COLUMNS)
         groups = []
-        for i, v in enumerate([v for v in expand_search_variants(raw_q) if v]):
+        for i, v in enumerate(v for v in expand_search_variants(raw_q) if v):
             p_key = f"needle_{i}"
             params[p_key] = f"%{_escape_like(v)}%"
-            if scope == "id":
-                groups.append(f"(ci.display_id LIKE :{p_key} ESCAPE '\\' OR ci.source_id LIKE :{p_key} ESCAPE '\\')")
-            elif scope == "author":
-                groups.append(f"(ci.authors_json LIKE :{p_key} ESCAPE '\\')")
-            elif scope == "tag":
-                groups.append(f"(ci.tags_json LIKE :{p_key} ESCAPE '\\')")
-            elif scope == "title_id":
-                groups.append(f"(ci.title LIKE :{p_key} ESCAPE '\\' OR ci.display_id LIKE :{p_key} ESCAPE '\\')")
-            else:
-                groups.append(
-                    f"""(
-                    ci.title LIKE :{p_key} ESCAPE '\\'
-                    OR ci.display_id LIKE :{p_key} ESCAPE '\\'
-                    OR ci.authors_json LIKE :{p_key} ESCAPE '\\'
-                    OR ci.works_json LIKE :{p_key} ESCAPE '\\'
-                    OR ci.actors_json LIKE :{p_key} ESCAPE '\\'
-                    OR ci.tags_json LIKE :{p_key} ESCAPE '\\'
-                    OR ci.chapter_titles_json LIKE :{p_key} ESCAPE '\\'
-                )"""
-                )
+            clause = " OR ".join(f"{col} LIKE :{p_key} ESCAPE '\\'" for col in scope_columns)
+            groups.append(f"({clause})")
         if groups:
             conditions.append("(" + " OR ".join(groups) + ")")
 
@@ -840,48 +867,21 @@ def query_library_index(
 
     where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
-    relevance_order = ""
+    order_parts: list[str] = []
     if q and q.strip() and scope == "all" and "needle_0" in params:
         params["exact_q"] = raw_q
-        relevance_order = """CASE
+        order_parts.append(
+            """CASE
             WHEN ci.title = :exact_q COLLATE NOCASE OR ci.display_id = :exact_q COLLATE NOCASE OR ci.source_id = :exact_q COLLATE NOCASE THEN 0
             WHEN ci.title LIKE :needle_0 ESCAPE '\\' THEN 1
             WHEN ci.authors_json LIKE :needle_0 ESCAPE '\\' THEN 2
             ELSE 3
-        END ASC, """
-
-    order_sql = f"ORDER BY {relevance_order}ci.imported_at DESC, ci.source ASC, ci.source_id ASC"
-    if sort == "recent":
-        order_sql = f"""ORDER BY {relevance_order}
-            CASE
-                WHEN COALESCE(urp.total_pages, 0) > 0 AND ci.page_count > COALESCE(urp.total_pages, 0) THEN 0
-                WHEN COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0 
-                     AND ci.source || '/' || ci.source_id = (
-                         SELECT u.source || '/' || u.source_id 
-                         FROM user_reading_progress u 
-                         JOIN comics_index c ON c.source = u.source AND c.source_id = u.source_id
-                         WHERE u.user_id = :user_id 
-                           AND (:source IS NULL OR u.source = :source)
-                           AND (:is_curator = 1 OR c.hidden_from_guest = 0)
-                           AND COALESCE(u.last_page, 0) > 0 
-                           AND COALESCE(u.last_page, 0) < c.page_count
-                         ORDER BY COALESCE(u.updated_at, 0) DESC, c.imported_at DESC, u.source ASC, u.source_id ASC
-                         LIMIT 1
-                     ) THEN 1
-                WHEN COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0 THEN 3
-                ELSE 2
-            END ASC,
-            ci.imported_at DESC,
-            ci.source ASC,
-            ci.source_id ASC"""
-    elif sort == "title":
-        order_sql = f"ORDER BY {relevance_order}ci.title COLLATE NOCASE ASC, ci.imported_at DESC, ci.source ASC, ci.source_id ASC"
-    elif sort == "pages":
-        order_sql = (
-            f"ORDER BY {relevance_order}ci.page_count DESC, ci.imported_at DESC, ci.source ASC, ci.source_id ASC"
+        END ASC"""
         )
-    elif sort == "cached":
-        order_sql = f"ORDER BY {relevance_order}(CAST(ci.cached_pages AS REAL) / MAX(ci.page_count, 1)) DESC, ci.imported_at DESC, ci.source ASC, ci.source_id ASC"
+    if primary_order := _SORT_PRIMARY_CLAUSES.get(sort):
+        order_parts.append(primary_order)
+    order_parts.append("ci.imported_at DESC, ci.source ASC, ci.source_id ASC")
+    order_sql = "ORDER BY " + ", ".join(order_parts)
 
     count_sql = f"""
         SELECT COUNT(*) as cnt

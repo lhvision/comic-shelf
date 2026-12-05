@@ -118,6 +118,14 @@ ENABLE_HOTLINK_PROTECTION = os.getenv("COMIC_SHELF_ENABLE_HOTLINK_PROTECTION", "
 GLOBAL_PROXY = os.getenv("COMIC_SHELF_PROXY", "").strip()
 
 
+_SOURCE_PROXY_ENV_VARS: dict[str, str] = {
+    "copymanga": "COPY_PROXY",
+    "copy": "COPY_PROXY",
+    "jm": "JM_PROXY",
+    "picacg": "PICA_PROXY",
+}
+
+
 def get_proxy_for_source(source: str) -> str:
     """Resolve proxy for a given source following the cascade hierarchy:
     1. Provider-specific proxy: COPY_PROXY, JM_PROXY, PICA_PROXY
@@ -125,17 +133,9 @@ def get_proxy_for_source(source: str) -> str:
     3. System environment proxy: ALL_PROXY, HTTPS_PROXY, HTTP_PROXY
     4. Direct connection ("")
     """
-    key = source.lower().strip()
-    if key in ("copymanga", "copy"):
-        val = os.getenv("COPY_PROXY", "").strip()
-        if val:
-            return val
-    elif key == "jm":
-        val = os.getenv("JM_PROXY", "").strip()
-        if val:
-            return val
-    elif key == "picacg":
-        val = os.getenv("PICA_PROXY", "").strip()
+    env_var = _SOURCE_PROXY_ENV_VARS.get(source.lower().strip())
+    if env_var:
+        val = os.getenv(env_var, "").strip()
         if val:
             return val
 

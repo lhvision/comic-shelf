@@ -466,7 +466,23 @@ class JMProvider(ComicProvider):
                 if proxies:
                     session.proxies = proxies
 
+                def _probe_domain(candidate: str) -> str:
+                    try:
+                        probe = safe_get_with_redirects(
+                            session,
+                            f"https://{candidate}/",
+                            host_validator=_validate_jm_redirect_host,
+                            timeout=4,
+                        )
+                        if not _is_valid_jm_html_response(probe):
+                            return ""
+                        cand_domain = urlparse(str(probe.url)).hostname or candidate
+                        return cand_domain if cand_domain and _is_safe_remote_domain(cand_domain) else ""
+                    except Exception:
+                        return ""
+
                 # 1. 优先尝试从禁漫官方静态发布页动态解析最新的国际通用域名
+                publish_candidates: list[str] = []
                 try:
                     pub_resp = safe_get_with_redirects(
                         session,
@@ -485,43 +501,23 @@ class JMProvider(ComicProvider):
                         pub_text = getattr(pub_resp, "text", "") or ""
                         m_intl = re.search(r"class=[\"\']international[\"\'][^>]*>([\s\S]*?)</div>", pub_text)
                         if m_intl:
-                            for cand in re.findall(r"([a-z0-9-]+\.[a-z0-9.-]+)", m_intl.group(1)):
-                                cand = cand.strip()
-                                if cand and _is_safe_remote_domain(cand):
-                                    try:
-                                        probe = safe_get_with_redirects(
-                                            session,
-                                            f"https://{cand}/",
-                                            host_validator=_validate_jm_redirect_host,
-                                            timeout=4,
-                                        )
-                                        if _is_valid_jm_html_response(probe):
-                                            cand_domain = urlparse(str(probe.url)).hostname or cand
-                                            if cand_domain and _is_safe_remote_domain(cand_domain):
-                                                domain = cand_domain
-                                                break
-                                    except Exception:
-                                        continue
+                            publish_candidates = re.findall(r"([a-z0-9-]+\.[a-z0-9.-]+)", m_intl.group(1))
                 except Exception:
                     pass
+
+                for raw_cand in publish_candidates:
+                    cand = raw_cand.strip()
+                    if cand and _is_safe_remote_domain(cand):
+                        domain = _probe_domain(cand)
+                        if domain:
+                            break
 
                 # 2. 若发布页未解析出可用域名，使用官方活跃域名列表兜底探测
                 if not domain:
                     for candidate in _FALLBACK_HTML_DOMAINS:
-                        try:
-                            probe = safe_get_with_redirects(
-                                session,
-                                f"https://{candidate}/",
-                                host_validator=_validate_jm_redirect_host,
-                                timeout=4,
-                            )
-                            if _is_valid_jm_html_response(probe):
-                                cand_domain = urlparse(str(probe.url)).hostname or candidate
-                                if cand_domain and _is_safe_remote_domain(cand_domain):
-                                    domain = cand_domain
-                                    break
-                        except Exception:
-                            continue
+                        domain = _probe_domain(candidate)
+                        if domain:
+                            break
 
             if not domain:
                 res_ms = int((time.perf_counter() - t_res_start) * 1000)

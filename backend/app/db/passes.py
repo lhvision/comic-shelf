@@ -64,39 +64,30 @@ def sanitize_username(name: str, max_length: int = 20) -> str:
     return cleaned[:max_length].strip()
 
 
+_UA_PLATFORMS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("iphone",), "iPhone"),
+    (("ipad",), "iPad"),
+    (("android",), "Android"),
+    (("macintosh", "mac os"), "macOS"),
+    (("windows",), "Windows"),
+    (("linux",), "Linux"),
+)
+
+_UA_BROWSERS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("micromessenger",), "微信"),
+    (("edg",), "Edge"),
+    (("chrome", "crios"), "Chrome"),
+    (("safari",), "Safari"),
+    (("firefox", "fxios"), "Firefox"),
+)
+
+
 def parse_device_name(ua: str) -> str:
     if not ua:
         return "未知设备"
     ua_lower = ua.lower()
-
-    # Platform
-    platform = "未知系统"
-    if "iphone" in ua_lower:
-        platform = "iPhone"
-    elif "ipad" in ua_lower:
-        platform = "iPad"
-    elif "android" in ua_lower:
-        platform = "Android"
-    elif "macintosh" in ua_lower or "mac os" in ua_lower:
-        platform = "macOS"
-    elif "windows" in ua_lower:
-        platform = "Windows"
-    elif "linux" in ua_lower:
-        platform = "Linux"
-
-    # Browser
-    browser = "浏览器"
-    if "micromessenger" in ua_lower:
-        browser = "微信"
-    elif "edg" in ua_lower:
-        browser = "Edge"
-    elif "chrome" in ua_lower or "crios" in ua_lower:
-        browser = "Chrome"
-    elif "safari" in ua_lower and "chrome" not in ua_lower and "crios" not in ua_lower:
-        browser = "Safari"
-    elif "firefox" in ua_lower or "fxios" in ua_lower:
-        browser = "Firefox"
-
+    platform = next((name for tokens, name in _UA_PLATFORMS if any(t in ua_lower for t in tokens)), "未知系统")
+    browser = next((name for tokens, name in _UA_BROWSERS if any(t in ua_lower for t in tokens)), "浏览器")
     return f"{platform} · {browser}"
 
 
