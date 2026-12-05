@@ -57,7 +57,7 @@
 | **`AbortSignal.any()`**                                                 |                                   116+                                    |               124+               |        17.4+        |         ✅ Baseline 2024          |                         ✅ 已落地（`src/api/core/http.ts` 原生复合取消，已移除旧版 `addEventListener` 回退）                         |
 | **`AbortSignal.timeout()`**                                             |                                   124+                                    |               100+               |         16+         |         ✅ Baseline 2024          |                              ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）                               |
 | **`Set` 集合运算 (`isSubsetOf` 等)**                                    |                                   122+                                    |               127+               |         17+         |         ✅ Baseline 2024          |                  ✅ 已落地（`src/utils/libraryFilterCore.ts`：`WeakMap` 标签集缓存 + `Set.prototype.isSubsetOf()`）                  |
-| **`Map.groupBy` / `Object.groupBy`**                                    |                                   117+                                    |               119+               |        17.4+        |         ✅ Baseline 2024          |                                             ✅ 已落地（漫画多章节切片与 Provider 分组）                                              |
+| **`Map.groupBy` / `Object.groupBy`**                                    |                                   117+                                    |               119+               |        17.4+        |         ✅ Baseline 2024          |                                    📋 基线已就绪（待按需落地，当前 `src/` 0 处调用，见 Phase 4b）                                    |
 | **`Array` 不可变与索引方法 (`toSorted` / `with` / `toSpliced` / `at`)** |                            110+<br>_(at 92+)_                             |        115+<br>_(at 90+)_        | 16+<br>_(at 15.4+)_ |         ✅ Baseline 2023          |                       ✅ 已落地（`useUploadQueue` / `useFileStaging` / `stores/library` / `useSearchHistory`）                       |
 | **`URL.parse()`**                                                       |                                   126+                                    |               126+               |         18+         |         ✅ Baseline 2024          |                                      ✅ 已落地（`src/api/core/urls.ts` `withWidth` 零异常解析）                                      |
 | **`Element` `scrollend` 事件**                                          |                                   114+                                    |               109+               |        26.2+        |       ✅ Baseline 2025/2026       |                       ✅ 已落地（`useReaderNavigation.ts` 原生直调，已移除 `onscrollend` 探测与每帧进度回退）                        |
@@ -322,9 +322,9 @@ const matches = selectedTagsSet.isSubsetOf(getTagSet(comic))
 **MDN**：[Map.groupBy()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/groupBy) · [Object.groupBy()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/groupBy)  
 **Baseline**：2024 · Chrome 117+ · Firefox 119+ · Safari 17.4+ · Node.js 21.0+
 
-#### 纸间多章节切片实战
+#### 潜在应用场景（基线已就绪，待按需落地）
 
-在详情页和阅读器目录树中，需要将拍平的 `pages`（1..N）按章节 ID 或分卷聚合：
+当前 `src/` 尚未引入调用点（规划于 Phase 4b 按需采用）；未来在详情页和阅读器目录树中若需要将拍平的 `pages`（1..N）按章节 ID 或分卷聚合，可直接原生采用：
 
 ```ts
 // 传统写法：手写 reduce 样板代码，并需要防御性创建空数组

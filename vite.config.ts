@@ -71,7 +71,7 @@ export default defineConfig({
       {
         files: ['**/*.vue'],
         rules: {
-          // Vue 模板 ref 等语法由 vue-tsc (pnpm type-check) 的 noUnusedLocals 严格验证，规避 oxlint 对 SFC 模板 ref 的误报
+          // Vue 模板 ref 等语法由 vue-tsc (vpr type-check) 的 noUnusedLocals 严格验证，规避 oxlint 对 SFC 模板 ref 的误报
           'no-unused-vars': 'off',
         },
       },
@@ -244,6 +244,11 @@ export default defineConfig({
     },
   },
   build: {
+    target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3'],
+    cssTarget: ['chrome139', 'edge139', 'safari27.3', 'ios27.3'],
+    modulePreload: {
+      polyfill: false,
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

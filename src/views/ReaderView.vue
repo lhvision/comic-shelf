@@ -511,7 +511,6 @@ onUnmounted(() => {
 
 /* 纵向与横向 LTR 模式：从左向右生长 */
 .reader-view :deep(.reader-progress span) {
-  transform: none;
   animation-name: reader-progress;
   animation-duration: auto;
   animation-timing-function: linear;
@@ -522,7 +521,6 @@ onUnmounted(() => {
 
 /* 横向 RTL 日漫模式：从右向左生长 */
 .reader-view[data-mode='horizontal'] :deep(.reader-progress.is-rtl span) {
-  transform: none;
   animation-name: reader-progress-rtl;
   animation-duration: auto;
   animation-timing-function: linear;

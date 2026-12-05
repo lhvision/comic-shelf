@@ -308,7 +308,7 @@ async function handleConfirmReturn() {
   font-family: var(--font-display);
   color: var(--ink-0);
   letter-spacing: 0.02em;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .privilege-note {

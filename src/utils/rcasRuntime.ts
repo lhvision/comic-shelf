@@ -1036,10 +1036,8 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           activeGpuBitmapTex.width === bmpW &&
           activeGpuBitmapTex.height === bmpH
         let srTexture: GPUTexture
-        let bindGroup: GPUBindGroup
         if (reuseSized && activeGpuBitmapTex) {
           srTexture = activeGpuBitmapTex.texture
-          bindGroup = activeGpuBitmapTex.bindGroup
         } else {
           destroyActiveGpuBitmapTexture()
           srTexture = state.device.createTexture({
@@ -1047,13 +1045,28 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
             format: 'rgba8unorm',
             usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
           })
-          bindGroup = createTextureBindGroup(state, state.passthroughPipeline, srTexture)
         }
-        state.device.queue.copyExternalImageToTexture(
-          { source: bitmap!, origin: { x: 0, y: 0 } },
-          { texture: srTexture },
-          { width: bmpW, height: bmpH },
-        )
+        let bindGroup: GPUBindGroup
+        try {
+          bindGroup =
+            reuseSized && activeGpuBitmapTex
+              ? activeGpuBitmapTex.bindGroup
+              : createTextureBindGroup(state, state.passthroughPipeline, srTexture)
+          state.device.queue.copyExternalImageToTexture(
+            { source: bitmap!, origin: { x: 0, y: 0 } },
+            { texture: srTexture },
+            { width: bmpW, height: bmpH },
+          )
+        } catch (err) {
+          if (!reuseSized) {
+            try {
+              srTexture.destroy()
+            } catch {
+              // ignore
+            }
+          }
+          throw err
+        }
         activeGpuBitmapTex = {
           texture: srTexture,
           bindGroup,

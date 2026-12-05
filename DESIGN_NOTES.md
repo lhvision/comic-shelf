@@ -37,7 +37,7 @@
 
 ### 2.1 色彩体系
 
-- **纸张底色（Paper）**：`--paper-0`（暖纸主底 `#f7f2e9` / 暗色 `#191b19`）、`--paper-1`（次级暖纸卡片面 `#efe6d8`）、`--paper-2`（深层纸背与凹槽垫底 `#e5d9c6`），全系采用 Hex + `oklch()` 双层声明与暗色自适应。
+- **纸张底色（Paper）**：`--paper-0`（暖纸主底 `oklch(0.965 0.014 88)` / 暗色暖炭底）、`--paper-1`（次级暖纸卡片面 `oklch(0.925 0.018 86)`）、`--paper-2`（深层纸背与凹槽垫底 `oklch(0.883 0.026 85)`），全系以原生 `oklch()` 与 `--mix()` 声明并随暗色模式自适应（仅 `--accent-contrast: #fff8f2` 保留单处 Hex 字色）。
 - **墨色层级（Ink）**：`--ink-0`（主标题浓墨）、`--ink-1`（正文墨色）、`--ink-2`（次要信息与元数据淡墨）。
 - **品牌点缀与角标（Accent & Stamp）**：`--accent`（朱砂 `oklch(0.59 0.17 38)`）、`--accent-soft`（印泥淡底）、`--accent-strong`（深朱砂激活态）、`--accent-contrast`（`#fff8f2`，实底按钮与角标反衬字色，暗色模式严禁用 `--paper-0` 替代）、`--stamp-accent-bg`（封面角标统一底色，亮色 92% / 暗色 68% 压暗朱砂）。
 - **状态与线条（Status & Line）**：`--success`（松石绿）、`--warning`（赭石黄）、`--amber`（琥珀）、`--danger` / `--danger-soft`（朱红警示）、`--line` / `--line-strong`（纸质装订压痕线）。
@@ -78,7 +78,7 @@
 
 ### 2.6 现代 CSS 架构与浏览器基线
 
-- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+ 与 Safari / iOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`popover="hint"`、`@container anchored`）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
+- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`@container anchored`）及基线内低版本仅部分支持特性（`popover="hint"` 在 Safari 27.3+ 已支持，因 Chrome/Android 139–150 仅部分支持保留兜底）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
 - **级联与洁净契约（ADR 0021）**：`src/styles/main.css` 确立 `@layer reset, base, components, utilities;`（具体共享类名以 `main.css` 为准，保持零死类且不引入原子拼接类）；除 `tokens.css` 外全站 0 Hex、0 `var(--x, #fallback)` 虚假兜底；SFC 嵌套 ≤3 层；严禁 `<style scoped>` 覆写 `@layer components` 共享类名；纯色用 `transition: background-color`、渐变用 `@property` 插值（禁 `transition: all/background`）；通用 `@keyframes` 收敛至 `main.css`。
 
 ---

@@ -319,7 +319,6 @@ defineExpose({
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  word-break: break-word;
   pointer-events: auto;
   user-select: text;
   cursor: default;

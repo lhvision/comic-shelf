@@ -133,7 +133,7 @@ async function ensureParallaxReady(): Promise<boolean> {
   }
   try {
     const supported = await initPromise
-    if (!open.value) return false
+    if (!open.value || reducedMotion.value) return false
     if (!supported) {
       status.value = 'unsupported'
       return false
@@ -141,7 +141,7 @@ async function ensureParallaxReady(): Promise<boolean> {
     return true
   } catch {
     initPromise = null
-    if (open.value) {
+    if (open.value && !reducedMotion.value) {
       status.value = 'error'
     }
     return false

@@ -553,7 +553,7 @@ function onMouseEnterItem(index: number) {
   font-size: var(--text-xs);
   line-height: var(--leading-body);
   color: var(--ink-0);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .dialogue-mark {

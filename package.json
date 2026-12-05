@@ -27,7 +27,6 @@
     "type-check": "vue-tsc --build",
     "lint": "run-s \"lint:*\"",
     "lint:oxlint": "vp lint . --fix",
-    "lint:eslint": "vp lint . --fix",
     "format": "vp fmt src/",
     "prepare": "vp config",
     "ai-e2e:test": "ai-e2e run",

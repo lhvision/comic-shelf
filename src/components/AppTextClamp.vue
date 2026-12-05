@@ -161,7 +161,6 @@ watch(
 .app-text-clamp {
   --_focus-offset: 2px;
   --_focus-radius: var(--radius-1);
-  word-break: break-word;
   overflow-wrap: anywhere;
   text-wrap: wrap;
   max-width: 100%;

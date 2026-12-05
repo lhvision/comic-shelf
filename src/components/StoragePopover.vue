@@ -10,6 +10,7 @@
  */
 
 import { onMounted, ref, useTemplateRef } from 'vue'
+import { useTimeoutFn } from '@vueuse/core'
 import AppPopover from '@/components/AppPopover.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StorageHeader from './storage/StorageHeader.vue'
@@ -75,19 +76,25 @@ async function handleClearImages() {
   toast(`已释放 ${displayFreed} 设备存储`, 'success')
 }
 
+const { start: scheduleReload } = useTimeoutFn(
+  () => {
+    try {
+      window.location.reload()
+    } catch {
+      // jsdom 环境容错
+    }
+  },
+  600,
+  { immediate: false },
+)
+
 async function handleResetAll() {
   if (clearing.value) return
   const freedBytes = await resetAllStorage()
   toast(`已彻底重置离线环境（释放 ${formatBytes(freedBytes)}），即将刷新...`, 'info')
   isOpen.value = false
   if (typeof window !== 'undefined') {
-    setTimeout(() => {
-      try {
-        window.location.reload()
-      } catch {
-        // jsdom 环境容错
-      }
-    }, 600)
+    scheduleReload()
   }
 }
 </script>

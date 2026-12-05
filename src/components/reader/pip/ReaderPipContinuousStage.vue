@@ -110,11 +110,8 @@ function scrollContinuousToPage(page: number, behavior: ScrollBehavior = 'instan
     isProgrammaticContinuousScroll = true
     stopContinuousScrollUnlock()
     startContinuousScrollUnlock()
-    const pipWin = el.ownerDocument.defaultView
-    if (pipWin && 'onscrollend' in pipWin) {
-      el.removeEventListener('scrollend', unlockContinuousScroll)
-      el.addEventListener('scrollend', unlockContinuousScroll, { once: true })
-    }
+    el.removeEventListener('scrollend', unlockContinuousScroll)
+    el.addEventListener('scrollend', unlockContinuousScroll, { once: true })
   } else {
     unlockContinuousScroll()
   }

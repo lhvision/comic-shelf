@@ -1711,7 +1711,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **`popover="hint"` 与 Interest Invokers 渐进增强**：`AppTooltip.vue` 落地非互斥浮层规范与 `interest-delay` 延迟声明；
 - [x] **全局与局域双轨 View Transitions (`useViewTransition.ts`)**：封装 `document` 与 `Element.prototype.startViewTransition` 门面，完善 Promise 异常拦截与 Rule 8 边界防护；
 - [x] **CSS Grid 复合轨道无级折叠动效**：已在 `TagFilterBar.vue` 与 `ImportPanel.vue` 落地；
-- [x] **色彩双层回退基线固化**：坚持 `#hex` + `oklch()` 双层声明；
+- [x] **`oklch()` 色彩基线演进**：早期采用 `#hex` + `oklch()` 双层回退，2026-12 双引擎基线对齐后已清理 `tokens.css` 30 行冗余 `#hex`（仅保留 `--accent-contrast: #fff8f2`）；
 - [x] **`AppProgressBar.vue` 统一 CSS 进度条架构**：全站进度条收敛为 CSS 变量 `--progress` + GPU 合成层驱动；
 - [x] **`font-size-adjust` 字形度量规范确立**：确立在 `--text-caption` (11px) 微标与多语言混排中取代 `transform: scale()` 盒模型副作用的渐进增强方案；
 - [x] **`CSS Gap Decorations` 双轨渐进增强**：已在详情页 `MetadataPanel.vue` 双列网格落地 `column-rule` / `row-rule` 与 `rule-visibility-items: between`，彻底消灭奇偶伪类边框修补代码；

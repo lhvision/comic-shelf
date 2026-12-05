@@ -372,8 +372,8 @@
 
 ## 8. 淘汰反模式：HTML-in-Canvas 列表渲染（Deprecated & Rejected）
 
-- **技术评估与实机复盘**：曾基于早期 Chromium 155 实验旗草案（`#canvas-draw-element` / `<canvas layoutsubtree>`）探索将书架卡片绘制进 Canvas。该规范现已于 **Chrome / Edge 157（2026-11）** 以 `<canvas content="drawable">` + `drawElementImage()` / `updateElementGeometry()` 正式发布（详见 `docs/JS_RADAR.md` §3.6），**能够保留真实 DOM 文本选择、键盘 Tab 导航与原生辅助功能树（Accessibility Tree）**——早期“Canvas 必然丢失无障碍与选中能力”的旧论断已不再成立。但针对长列表/多卡片 UI 的架构禁令依然严格维持，已拔除且严禁后续再次引入：
-  1. **双引擎基线不满足（Safari / iOS 27.3+ 不支持）**：HTML-in-Canvas 目前仅限 Chrome / Edge 157+，Safari / iOS 27.3+（及 Firefox）均不支持；全站仍须维护完整的原生 DOM/CSS 渲染路径，引入列表代理层只会增加双轨维护成本与体验分叉；
+- **技术评估与实机复盘**：曾基于早期 Chromium 155 实验旗草案（`#canvas-draw-element` / `<canvas layoutsubtree>`）探索将书架卡片绘制进 Canvas。该规范现已于 **Chrome / Edge / Android 157（2026-11）** 以 `<canvas content="drawable">` + `drawElementImage()` / `updateElementGeometry()` 正式发布（详见 `docs/JS_RADAR.md` §3.6），**能够保留真实 DOM 文本选择、键盘 Tab 导航与原生辅助功能树（Accessibility Tree）**——早期“Canvas 必然丢失无障碍与选中能力”的旧论断已不再成立。但针对长列表/多卡片 UI 的架构禁令依然严格维持，已拔除且严禁后续再次引入：
+  1. **双引擎基线不满足（仅 Chrome / Edge / Android 157+ 支持）**：HTML-in-Canvas 目前仅限 Chrome / Edge / Android 157+，基线内的 Chromium 139–156 及 Safari / iOS / iPadOS 27.3+（及 Firefox）均不支持；全站仍须维护完整的原生 DOM/CSS 渲染路径，引入列表代理层只会增加双轨维护成本与体验分叉；
   2. **GPU 显存暴涨与上下文丢失风险**：Retina 屏（2x~~3x DPR）下单张卡片 Canvas 仍需分配独立 GPU Backing Store 离屏位图，书架 50 本漫画即额外占用 70MB~~120MB 未压缩显存，导致移动端与集成显卡面临 WebGL/Canvas 上下文丢失（Context Loss）风险；
   3. **可替换元素布局与 ResizeObserver 自激震荡**：`<canvas>` 为固有尺寸可替换元素（Replaced Element），在 CSS Grid 下将尺寸写回 `canvas.height` 易撑开 Grid 轨道高度并再次触发 `ResizeObserver` 回调，形成恶性尺寸膨胀循环与额外布局成本；
   4. **规范设计定位错位**：HTML-in-Canvas 的主战场是 3D WebGL/WebGPU 场景内嵌交互 UI、对 HTML 施加自定义着色器特效与富排版画布导出，而非长列表/卡片阵列承载；

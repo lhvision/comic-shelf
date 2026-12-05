@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import CoverParallaxModal from '@/components/CoverParallaxModal.vue'
 
 const reducedMotionRef = ref(false)
@@ -173,6 +173,49 @@ describe('CoverParallaxModal', () => {
       expect(wrapper.find('img.parallax-media').exists()).toBe(true)
       expect(wrapper.find('img-auto-parallax').exists()).toBe(false)
       expect(wrapper.find('.parallax-status').text()).toContain('暂不支持立体视差')
+      wrapper.unmount()
+    } finally {
+      if (origGpu) {
+        Object.defineProperty(navigator, 'gpu', origGpu)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+    }
+  })
+
+  it('preserves reduced-motion status if prefers-reduced-motion enables while adapter probe is pending', async () => {
+    const adapterDeferred = Promise.withResolvers<null>()
+    const origGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<null>>(() => adapterDeferred.promise),
+      },
+    })
+
+    try {
+      const wrapper = mount(CoverParallaxModal, {
+        props: {
+          open: true,
+          covers,
+          title: '测试漫画',
+        },
+        global: {
+          stubs: { Modal: ModalStub },
+        },
+      })
+
+      await Promise.resolve()
+      reducedMotionRef.value = true
+      await nextTick()
+      expect(wrapper.find('.parallax-status').text()).toContain('减弱动效')
+
+      adapterDeferred.resolve(null)
+      await flushPromises()
+
+      expect(wrapper.find('.parallax-status').text()).toContain('减弱动效')
+      expect(wrapper.find('img.parallax-media').exists()).toBe(true)
+      expect(wrapper.find('img-auto-parallax').exists()).toBe(false)
       wrapper.unmount()
     } finally {
       if (origGpu) {

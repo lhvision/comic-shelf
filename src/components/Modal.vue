@@ -232,20 +232,19 @@ function onDialogClick(event: MouseEvent) {
   }
 }
 
-// 关键变动批处理中（preventClose=true）防误触刷新或关闭标签页
-useEventListener(
-  typeof window !== 'undefined' ? window : null,
-  'beforeunload',
-  (event: BeforeUnloadEvent) => {
-    if (open.value && props.preventClose) {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-  },
+// 关键变动批处理中（preventClose=true）防误触刷新或关闭标签页；休眠期不注册监听以保护 bfcache
+const beforeUnloadTarget = computed(() =>
+  open.value && props.preventClose && typeof window !== 'undefined' ? window : null,
 )
+useEventListener(beforeUnloadTarget, 'beforeunload', (event: BeforeUnloadEvent) => {
+  if (!open.value || !props.preventClose) return
+  event.preventDefault()
+  event.returnValue = ''
+})
 
-// 键盘 Escape 与焦点辅助监听（兼顾测试环境与老旧浏览器无障碍）
-useEventListener(window, 'keydown', (event: KeyboardEvent) => {
+// 键盘 Escape 与焦点辅助监听（休眠期 0 全局监听，兼顾测试环境与无障碍焦点循环）
+const keydownTarget = computed(() => (open.value && typeof window !== 'undefined' ? window : null))
+useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
   if (!open.value) return
   if (event.key === 'Escape') {
     event.preventDefault()

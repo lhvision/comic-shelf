@@ -209,12 +209,12 @@ export function float16BitsToFloat32(bits: number): number {
 
   if (exp === 0) {
     if (mant === 0) return sign === -1 ? -0 : 0
-    return sign * Math.pow(2, -14) * (mant / 1024)
+    return sign * 2 ** -14 * (mant / 1024)
   }
   if (exp === 0x1f) {
     return mant === 0 ? sign * Number.POSITIVE_INFINITY : Number.NaN
   }
-  return sign * Math.pow(2, exp - 15) * (1 + mant / 1024)
+  return sign * 2 ** (exp - 15) * (1 + mant / 1024)
 }
 
 /**

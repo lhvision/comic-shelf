@@ -243,7 +243,6 @@ const autoUpdateLabel = computed(() => {
   font-size: var(--text-xl);
   line-height: var(--leading-tight);
   letter-spacing: -0.01em;
-  word-break: break-word;
   overflow-wrap: anywhere;
 }
 
@@ -421,7 +420,6 @@ const autoUpdateLabel = computed(() => {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .description-content {
@@ -432,7 +430,6 @@ const autoUpdateLabel = computed(() => {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-  word-break: break-word;
   interpolate-size: allow-keywords;
   transition: if(
     media(prefers-reduced-motion: reduce): none; else: height var(--duration-2) var(--ease-out);

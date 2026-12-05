@@ -1127,34 +1127,19 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
   })
 
   it('removes stale scrollend listener from a 0px smooth scroll before a later instant jump (PITFALLS #158)', () => {
-    const hadOnScrollEnd = 'onscrollend' in window
-    if (!hadOnScrollEnd) {
-      Object.defineProperty(window, 'onscrollend', {
-        value: null,
-        writable: true,
-        configurable: true,
-      })
-    }
+    const nav = createNavigation()
 
-    try {
-      const nav = createNavigation()
+    // Smooth scroll with 0px delta: registers { once: true } scrollend, which never fires
+    nav.scrollToGroup(0, 'smooth')
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
 
-      // Smooth scroll with 0px delta: registers { once: true } scrollend, which never fires
-      nav.scrollToGroup(0, 'smooth')
-      expect(nav.isProgrammaticScrolling.value).toBe(true)
+    // Later non-chapter instant jump (isSwitchingChapter & isChapterSettling are both false)
+    nav.scrollToGroup(2, 'instant')
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
 
-      // Later non-chapter instant jump (isSwitchingChapter & isChapterSettling are both false)
-      nav.scrollToGroup(2, 'instant')
-      expect(nav.isProgrammaticScrolling.value).toBe(true)
-
-      // Browser fires scrollend for the instant jump -> must NOT prematurely unlock!
-      mockContainer.dispatchEvent(new Event('scrollend'))
-      expect(nav.isProgrammaticScrolling.value).toBe(true)
-    } finally {
-      if (!hadOnScrollEnd) {
-        delete (window as unknown as Record<string, unknown>).onscrollend
-      }
-    }
+    // Browser fires scrollend for the instant jump -> must NOT prematurely unlock!
+    mockContainer.dispatchEvent(new Event('scrollend'))
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
   })
 
   it('reports progressValue = 1 for zero-scroll 1-page chapters in both RTL and LTR', () => {

@@ -96,7 +96,7 @@ const emit = defineEmits<{
   color: var(--ink-0);
   font-weight: 700;
   max-width: 100%;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .voucher-sub {

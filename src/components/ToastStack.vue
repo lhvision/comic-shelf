@@ -100,7 +100,7 @@ const { toasts, dismiss } = useToast()
 .toast-text {
   margin: 0;
   line-height: 1.5;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .toast-close {

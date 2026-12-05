@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vite-plus/test'
+import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import Modal from '@/components/Modal.vue'
@@ -238,6 +238,63 @@ describe('Modal Component', () => {
     expect(beforeUnloadEvent.returnValue).toBeFalsy()
 
     wrapper.unmount()
+  })
+
+  it('registers no window beforeunload or keydown listeners while closed and toggles them reactively', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    const countEvent = (spy: typeof addSpy, type: string) =>
+      spy.mock.calls.filter(([eventType]) => eventType === type).length
+
+    try {
+      const wrapper = mount(Modal, {
+        props: {
+          open: false,
+          title: '休眠态监听器测试',
+          preventClose: true,
+        },
+        global: {
+          stubs: {
+            Teleport: true,
+          },
+        },
+        attachTo: document.body,
+      })
+
+      expect(countEvent(addSpy, 'beforeunload')).toBe(0)
+      expect(countEvent(addSpy, 'keydown')).toBe(0)
+
+      const idleUnload = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(idleUnload)
+      expect(idleUnload.defaultPrevented).toBe(false)
+
+      // Opening without preventClose attaches only keydown (keeps bfcache clean)
+      await wrapper.setProps({ open: true, preventClose: false } as Record<string, unknown>)
+      expect(countEvent(addSpy, 'keydown')).toBe(1)
+      expect(countEvent(addSpy, 'beforeunload')).toBe(0)
+
+      // Enabling preventClose while open attaches beforeunload
+      await wrapper.setProps({ preventClose: true } as Record<string, unknown>)
+      expect(countEvent(addSpy, 'beforeunload')).toBe(1)
+
+      const activeUnload = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(activeUnload)
+      expect(activeUnload.defaultPrevented).toBe(true)
+
+      // Closing tears down both global listeners
+      await wrapper.setProps({ open: false } as Record<string, unknown>)
+      expect(countEvent(removeSpy, 'beforeunload')).toBe(1)
+      expect(countEvent(removeSpy, 'keydown')).toBe(1)
+
+      const closedUnload = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(closedUnload)
+      expect(closedUnload.defaultPrevented).toBe(false)
+
+      wrapper.unmount()
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
   })
 
   it('hides close button when showCloseButton=false', () => {

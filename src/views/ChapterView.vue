@@ -487,7 +487,7 @@ onMounted(() => {
   font-size: var(--text-xl);
   line-height: var(--leading-tight);
   color: var(--ink-0);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .chapter-head-meta {
@@ -495,7 +495,7 @@ onMounted(() => {
   font-size: var(--text-xs);
   color: var(--ink-2);
   line-height: 1.4;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .chapter-head-actions {
