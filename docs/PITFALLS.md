@@ -995,7 +995,7 @@
   1. 全图源（JM / PicAcg / CopyManga）与 `save_fetched` 严禁落盘空书或 `0 页` 章节；JM 多章节严禁用 `total_photos` 触发全话重抓，仅补抓新增或 `0 页` 话；PicAcg 增量复用须保留 `cached_p.file`。
   2. 无人值守 `auto_update` / `save_auto_update` 严禁总页数减少、话数减少或既有非空章节归零；120 天停更关停写盘必须经 `ComicStore.retire_auto_update` 持 `_lock_for` 锁并逐出内存缓存；`import` 命中缓存但存在 `0 页` 章节时绕过缓存靶向自愈（但 `custom_pages=True` 重订本绝不穿透覆写）。
   3. `GET detail` 与 `POST /cache` 热路径仅 `os.scandir` 对账（`backfill_dims=False`），缺失 `(w, h)` 或 `cached` 补齐走单线程去重且带版本冷却节流（60s）的异步执行器，并在 `lifespan` 先于写锁排空，防止损坏图反复空转读盘。
-  4. `LibrarySummary` 透传 `auto_update_interval_days`；`ComicDetailView` / `ChapterView` 在 `isPlaceholder` 期间展示中性加载态/失败重试态并锁定写操作（严禁对不完整占位态打开「编辑资料」导致清空简介与封面）；`useReaderData` 仅对单话作品允许回退概要占位；`memoizedDetail` 共享在途请求严禁绑定单个调用方的 `AbortSignal`；`useComicDetail` 仅存在真实 IndexedDB 离线副本时静默降级，否则显式暴露 `loadError` 与错误提示。
+  4. `LibrarySummary` 透传 `auto_update_interval_days`；`ComicDetailView` / `ChapterView` 在 `isPlaceholder` 期间展示中性加载态/失败重试态并锁定写操作（严禁对不完整占位态打开「编辑资料」导致清空简介与封面）；`useReaderData` 仅对单话作品允许回退概要占位；`memoizedDetail` 使用 50 条有界 LRU 且共享在途请求严禁绑定单个调用方的 `AbortSignal`；`useComicDetail` 仅存在真实 IndexedDB 离线副本时静默降级，否则显式暴露 `loadError` 与错误提示。
 
 ---
 

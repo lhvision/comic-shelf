@@ -15,6 +15,7 @@ import {
   resolvePageCacheVersion,
   withWidth,
 } from '@/api/client'
+import { clearApiDetailCache, MAX_MEMOIZED_DETAIL_ENTRIES } from '@/api/core/http'
 
 function mockJsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -450,5 +451,49 @@ describe('combineSignals and withWidth', () => {
     const [r1, r2] = await Promise.all([p1, p2])
     expect(r1.meta.title).toBe('Shared Detail')
     expect(r2.meta.title).toBe('Shared Detail')
+  })
+
+  it('evicts least-recently-used entries from memoizedDetail when exceeding cap', async () => {
+    clearApiDetailCache()
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const id = url.split('/').pop() || '0'
+      return Promise.resolve(
+        mockJsonResponse({
+          meta: {
+            source: 'jm',
+            source_id: id,
+            display_id: `JM${id}`,
+            title: `Book ${id}`,
+            page_count: 10,
+            pages: [],
+            chapters: [],
+          },
+          cached_pages: 10,
+          cache_complete: true,
+          cover_paths: [],
+        }),
+      )
+    })
+    globalThis.fetch = fetchMock
+
+    for (let i = 1; i <= MAX_MEMOIZED_DETAIL_ENTRIES; i++) {
+      await api.detail('jm', String(i))
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES)
+
+    // Promote entry '1' to MRU; inserting one more entry should evict '2' while keeping '1'
+    await api.detail('jm', '1')
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES)
+
+    await api.detail('jm', String(MAX_MEMOIZED_DETAIL_ENTRIES + 1))
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES + 1)
+
+    // '1' is still cached (0 extra fetch); '2' was evicted (1 extra fetch)
+    await api.detail('jm', '1')
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES + 1)
+
+    await api.detail('jm', '2')
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES + 2)
   })
 })

@@ -265,8 +265,8 @@
   当用户进入章节子路由或浏览画页网格时，`PageTile.vue` 请求 `/thumbnail` 缩略图。在后端实现中，生成缩略图会按需解密并落盘完整画页，将服务端的 `page.cached` 置为 `true`。前端通过 `PageTile` 的 `@load="onThumbLoad"` 监听，当发现 `!props.cached` 时向上触发 `cached(index)`；`PageIndexGrid` 将其转发为 `@page-cached`，由 `ChapterView` 与 `ComicDetailView` 捕获并就地更新内存中对应 `pages[index].cached = true`，同时累加 `cached_pages` 与校验 `cache_complete`，彻底消除“缩略图已渲染但徽标仍为待缓存”的视觉脱节。
 - **单话粒度缓存轮询**：
   `ChapterView.vue` 内触发章节缓存时，轮询端点必须严格请求 `api.chapterCacheProgress(source, sourceId, chapterId)`，严禁调用全书级别的 `api.cacheProgress`，防止进度百分比与单话状态失真。
-- **客户端内存缓存穿透与取消信号隔离（Bypass Cache & Abort Isolation）**：
-  `api.detail` 在底层使用 `useMemoize` 复用在途/已解析请求；`memoizedDetail` 严禁将单个调用方的 `AbortSignal` 绑定进共享在途 Promise（防止路由切换取消连坐同键新请求，见 PITFALLS #191）。在后台缓存任务完成、手动「刷新资料」或服务端推送数据变更时，重新拉取详情必须传递 `{ bypassCache: true }`（触发内部 `memoizedDetail.delete` 并回源重新请求），防止前端读到旧的未缓存快照。
+- **客户端内存缓存穿透、有界 LRU 与取消信号隔离（Bypass Cache, Bounded LRU & Abort Isolation）**：
+  `api.detail` 在底层使用 `useMemoize` 配合 **50 条有界 LRU 缓存**复用在途/已解析请求（防止长生命周期标签页或 iPad PWA 内存无界增长）；`memoizedDetail` 严禁将单个调用方的 `AbortSignal` 绑定进共享在途 Promise（防止路由切换取消连坐同键新请求，见 PITFALLS #191）。在后台缓存任务完成、手动「刷新资料」或服务端推送数据变更时，重新拉取详情必须传递 `{ bypassCache: true }`（触发内部 `memoizedDetail.delete` 并回源重新请求），防止前端读到旧的未缓存快照。
 - **任务驱动 SSE 与 BroadcastChannel 双轨同步**：
   `ChapterView` 与 `ComicDetailView` 均通过 `useSystemEvents` 监听 `lastLibraryEvent`（服务端 `library_changed` SSE 事件流与同源多标签页 `BroadcastChannel` 本地事件通道）。
   - **按需长连接拉起**：当触发后台缓存或导入时，通过 `beginTask` 动态建立长连接；全部任务完成后延迟 5 秒（`TASK_TEARDOWN_COOLDOWN_MS = 5000`）防抖注销，常态浏览保持 0 pending 请求；

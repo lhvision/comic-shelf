@@ -11,7 +11,7 @@
  *    纯函数过滤 `undefined`、`null` 与空白字符串，支持数组转逗号字符串。
  */
 
-import { useMemoize } from '@vueuse/core'
+import { useMemoize, type UseMemoizeCache } from '@vueuse/core'
 import type { ComicDetail, ProviderInfo } from '@/types'
 
 export const BASE = '/api'
@@ -226,8 +226,41 @@ export async function request<T>(
   }
 }
 
+/** `memoizedDetail` 内存 LRU 缓存条目上限，防止长生命周期标签页/PWA 内存无界增长 */
+export const MAX_MEMOIZED_DETAIL_ENTRIES = 50
+
+const detailMemoStore = new Map<string, Promise<ComicDetail>>()
+
+const boundedDetailCache: UseMemoizeCache<string, Promise<ComicDetail>> = {
+  get(key) {
+    const entry = detailMemoStore.get(key)
+    if (entry !== undefined) {
+      detailMemoStore.delete(key)
+      detailMemoStore.set(key, entry)
+    }
+    return entry
+  },
+  set(key, value) {
+    detailMemoStore.delete(key)
+    detailMemoStore.set(key, value)
+    if (detailMemoStore.size > MAX_MEMOIZED_DETAIL_ENTRIES) {
+      const oldestKey = detailMemoStore.keys().next().value
+      if (oldestKey !== undefined) {
+        detailMemoStore.delete(oldestKey)
+      }
+    }
+  },
+  has: (key) => detailMemoStore.has(key),
+  delete: (key) => {
+    detailMemoStore.delete(key)
+  },
+  clear: () => {
+    detailMemoStore.clear()
+  },
+}
+
 /**
- * 漫画详情内存级 Memoize 缓存。
+ * 漫画详情内存级 Memoize 缓存（上限 50 条 LRU）。
  * 不将单个调用方的 AbortSignal 绑定至共享的在途请求，避免某次路由切换取消
  * 共享 Promise 后殃及并发复用同一键的新调用方。
  */
@@ -245,6 +278,7 @@ export const memoizedDetail = useMemoize(
     }
   },
   {
+    cache: boundedDetailCache,
     getKey: (source: string, sourceId: string, _options?: RequestOptions) =>
       `${source}/${sourceId}`,
   },
