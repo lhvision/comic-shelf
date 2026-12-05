@@ -24,6 +24,11 @@ const pool = new Map<string, ComicRatioPoolEntry>()
 /** 仅在新漫画条目首次写入 pool 时递增，确保只读 getPageRatio/defaultComicRatio 能建立响应式依赖 */
 const poolVersion = ref(0)
 
+/** 显式读取版本号以在池未命中时建立 Vue 响应式依赖 */
+function trackPoolVersion(): number {
+  return poolVersion.value
+}
+
 /**
  * 仅在命中现有条目时刷新其 LRU 位置（供写入与切换漫画时调用，不在渲染热路径触发）
  */
@@ -79,7 +84,7 @@ export function useComicRatioPool(comicKey: Ref<string>) {
   const defaultComicRatio = computed<string | null>(() => {
     const entry = pool.get(comicKey.value)
     if (!entry) {
-      void poolVersion.value
+      trackPoolVersion()
       return null
     }
     return entry.defaultRatio.value
@@ -107,7 +112,7 @@ export function useComicRatioPool(comicKey: Ref<string>) {
   function getPageRatio(page: number): string | null {
     const entry = pool.get(comicKey.value)
     if (!entry) {
-      void poolVersion.value
+      trackPoolVersion()
       return null
     }
     return entry.pageRatios.get(page) ?? entry.defaultRatio.value

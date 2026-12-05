@@ -3,7 +3,7 @@
 一个本地优先的个人漫画书架。
 支持 JMComic 禁漫收录与反混淆解密、哔咔漫画（PicAcg）原生集成与容灾分流、拷贝漫画（CopyManga）动态解密与全分组支持、PDF 漫画画卷无损解包与多卷合订，同时提供本地图集与视频拆帧自建工坊。第一次收录后元数据和高清图片全部落在本机；之后浏览、重读、封面都走本地持久化缓存，**0 外部网络冗余请求**。
 
-- **前端**：Vite+（`vp` 工具链 / Vite 8 / Rolldown / Vitest 4 / Oxlint / Oxfmt）+ Vue 3 + TypeScript + Vue Router + Pinia + VueUse
+- **前端**：Vite+（`vp` 工具链 / Vite 8 / Rolldown / Vitest 5 / Oxlint / Oxfmt）+ Vue 3 + TypeScript + Vue Router + Pinia + VueUse
 - **样式**：现代原生 CSS（`@layer`、Nesting、`@function`、`if()`、`progress()`、`color-mix()`、`oklch()`、`clamp()`、CSS Anchor Positioning、Scroll-Driven Animations）
 - **后端**：FastAPI + PyMuPDF + Pillow + SQLite (FTS5) + jmcomic + curl_cffi + pycryptodome（基于 Provider 抽象，内置禁漫、哔咔、拷贝、PDF 与本地图集多源支持）
 - **搜图**：`imsearch`（独立 Docker Sidecar，基于 OpenCV ORB 局部特征点 + Faiss 倒排索引）

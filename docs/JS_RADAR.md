@@ -418,7 +418,7 @@ function getSearchText(item: LibrarySummary): string {
 ### 2.10 Vue 3.5/3.6 现代语法与零胶水实现（`useTemplateRef`、`defineModel`、`shallowRef` 与动态休眠）
 
 **官方规范**：[Vue 3.5 Released](https://blog.vuejs.org/posts/vue-3-5) · [Vue 3.4 Released](https://blog.vuejs.org/posts/vue-3-4)  
-**规范状态**：Vue 3.4+ / 3.5+ GA（本项目当前运行于 Vue `3.6.0-rc.17`）  
+**规范状态**：Vue 3.4+ / 3.5+ GA（本项目当前运行于 Vue `3.6.0-rc.18`）  
 **本项目落地位置**：
 
 - `src/stores/library.ts`（全量藏书 `items`、详情缓存 `detailCache`、统计汇总 `facets` 升级为 `shallowRef`，彻底杜绝深层代理消耗）
@@ -678,7 +678,7 @@ HTML-in-Canvas 允许 Web 开发者将真实 HTML DOM 子树直接作为可绘�
 ### 3.7 Vue 3.6 Vapor Mode — 去虚拟 DOM 响应式直接编译（Newly Available 2026）
 
 **官方规范**：[Vue 3.6 Vapor Mode RFC](https://github.com/vuejs/rfcs)  
-**实验状态**：Vue 3.6 RC (`3.6.0-rc.17`) · `@vue/runtime-vapor`  
+**实验状态**：Vue 3.6 RC (`3.6.0-rc.18`) · `@vue/runtime-vapor`  
 **本项目落地位置**：
 
 - `src/components/detail/PageTile.vue`（详情页与章节页画卷索引缩略图高密度探针）
@@ -820,7 +820,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
   - 在 `useViewTransition.ts`、`router/index.ts`、`useOfflineStorage.ts` 及单元测试插桩中全面实装 `Promise.withResolvers` 与 `Promise.try`；
   - 确立 `env.d.ts` 全局标准契约，确保 `vpr type-check` 与 `vp check` 0 报错。
 - [x] **Phase 2: Vue 3.6 Vapor Mode 局部探针与渐进增强（2026-09 已完成首批闭环）**
-  - 全局依赖锁定 `vue@3.6.0-rc.17`，全站默认成熟 VDOM；
+  - 全局依赖锁定 `vue@3.6.0-rc.18`，全站默认成熟 VDOM；
   - 高密度生产叶子探针 `PageTile.vue`（`<template vapor>` + 原生链接直驱）接入画页索引网格；
   - 独立基准沙盒已于 2026-09-20 下线，历史测量结果保留在 ADR 0023；
   - 固化 ADR 0023 与 `docs/PITFALLS.md` §97 禁忌原语防线。

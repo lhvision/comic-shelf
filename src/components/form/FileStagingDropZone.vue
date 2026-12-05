@@ -103,9 +103,7 @@ function handleClear() {
       <slot name="summary" :files="filesModel" :clear="handleClear">
         <div v-if="filesModel.length > 0" class="file-summary">
           <span class="staged-names truncate" :title="stagedSummary">
-            已就绪 <strong>{{ filesModel.length }}</strong> 张画页（首尾：{{
-              filesModel[0]?.name
-            }}
+            已就绪 <strong>{{ filesModel.length }}</strong> 张画页（首尾：{{ filesModel[0]?.name }}
             ~ {{ filesModel[filesModel.length - 1]?.name }}）
           </span>
           <AppButton
