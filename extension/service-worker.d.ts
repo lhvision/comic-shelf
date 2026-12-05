@@ -23,22 +23,12 @@ export declare function detectComicFromTab(
   options?: DetectComicOptions,
 ): Promise<{ comic?: ResolvedComic; error?: string } | null>
 
-export declare function getConfig(): Promise<{
-  serverUrl: string
-  token: string
-  enableNotifications: boolean
-}>
 export declare function setBadge(
   text: string,
   color?: string,
   options?: { autoClearMs?: number },
 ): Promise<void>
 export declare function registerContextMenu(): Promise<void>
-export declare function showNotification(
-  title: string,
-  message: string,
-  targetUrl?: string | null,
-): Promise<void>
 export declare function importComic(
   comic: ResolvedComic,
   options?: { openTab?: boolean; silent?: boolean },

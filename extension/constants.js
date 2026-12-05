@@ -76,10 +76,16 @@ export function isValidDomain(raw) {
   }
   const labels = clean.split('.')
   if (labels.length < 2) return false
-  return labels.every(
-    (label) =>
-      label.length > 0 && label.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label),
-  )
+  if (
+    !labels.every(
+      (label) =>
+        label.length > 0 && label.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label),
+    )
+  ) {
+    return false
+  }
+  const tld = labels.at(-1)
+  return /^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9-]{2,}$/.test(tld)
 }
 
 /**

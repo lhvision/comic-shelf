@@ -41,6 +41,46 @@ function createSvgIcon(elements, { className = 'icon-svg', size } = {}) {
 }
 
 /**
+ * 校验并规范化纸间服务 URL（RFC 规范防御性校验）：
+ * - 先大小写不敏感检测已有协议头（区分 hostname:port 与显式 scheme），杜绝 HTTPS:// 降级或 ftp/file/javascript 穿透；
+ * - 拒绝凭据段（user:pass@）及查询参数/锚点（?/#），确保后续 API 路径拼接安全。
+ * @param {string} raw
+ * @returns {{ ok: true, url: string } | { ok: false, msg: string }}
+ */
+export function validateServerUrl(raw) {
+  if (!raw || typeof raw !== 'string') return { ok: false, msg: '服务地址不能为空' }
+  let url = raw.trim()
+  if (!url) return { ok: false, msg: '服务地址不能为空' }
+  if (url.startsWith('//')) {
+    return { ok: false, msg: '请输入合法的 URL 地址 (如 http://localhost:8000)' }
+  }
+  const hasHostPort = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i.test(url)
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)
+  if (!hasScheme || hasHostPort) {
+    url = `http://${url}`
+  } else if (/^https?:/i.test(url) && !/^https?:\/\/[^/]/i.test(url)) {
+    return { ok: false, msg: '请输入合法的 URL 地址 (如 http://localhost:8000)' }
+  }
+  const parsed = URL.parse(url)
+  if (!parsed) {
+    return { ok: false, msg: '请输入合法的 URL 地址 (如 http://localhost:8000)' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, msg: '服务地址必须使用 http:// 或 https:// 协议' }
+  }
+  if (!parsed.hostname) {
+    return { ok: false, msg: '服务地址缺少有效主机名' }
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, msg: '服务地址不能包含用户名或密码凭据' }
+  }
+  if (parsed.search || parsed.hash || url.includes('?') || url.includes('#')) {
+    return { ok: false, msg: '服务地址不能包含查询参数或锚点' }
+  }
+  return { ok: true, url: parsed.href.replace(/\/+$/, '') }
+}
+
+/**
  * 在用户手势同步阶段直接向浏览器请求非本机服务源的可选主机权限
  * （遵循 MV3 Rule #20：严禁在其前执行任何 await；已授权源会直接静默解析为 true）
  * @param {string} serverUrl
@@ -161,27 +201,7 @@ export async function initOptionsPage({ signal } = {}) {
     }
   }
 
-  // 2. 校验服务 URL (RFC 规范防御性校验)
-  function validateServerUrl(raw) {
-    if (!raw) return { ok: false, msg: '服务地址不能为空' }
-    let url = raw.trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = `http://${url}`
-    }
-    url = url.replace(/\/+$/, '')
-    const parsed = URL.parse(url)
-    if (!parsed) {
-      return { ok: false, msg: '请输入合法的 URL 地址 (如 http://localhost:8000)' }
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { ok: false, msg: '服务地址必须使用 http:// 或 https:// 协议' }
-    }
-    if (!parsed.hostname) {
-      return { ok: false, msg: '服务地址缺少有效主机名' }
-    }
-    return { ok: true, url }
-  }
-
+  // 2. 服务 URL 错误提示状态控制
   function clearServerUrlError() {
     serverUrlInput.removeAttribute('aria-invalid')
     serverUrlError.textContent = ''
@@ -457,6 +477,17 @@ export async function initOptionsPage({ signal } = {}) {
     const skippedInvalid = []
     const skippedCollisions = []
 
+    // 0. 预解析纸间服务自身主机名，防范将自身服务作为图源分流添加
+    let serverHost = ''
+    const rawServer = serverUrlInput.value.trim()
+    if (rawServer) {
+      const validatedServer = validateServerUrl(rawServer)
+      const parsedServer = validatedServer.ok ? URL.parse(validatedServer.url) : null
+      if (parsedServer) {
+        serverHost = parsedServer.hostname.toLowerCase()
+      }
+    }
+
     for (const segment of segments) {
       const domain = sanitizeDomain(segment)
       if (!domain || !isValidDomain(domain)) {
@@ -464,16 +495,6 @@ export async function initOptionsPage({ signal } = {}) {
         continue
       }
 
-      // 0. 防范将纸间服务自身主机名作为图源分流添加
-      let serverHost = ''
-      const rawServer = serverUrlInput.value.trim()
-      if (rawServer) {
-        const urlStr = rawServer.startsWith('http') ? rawServer : `http://${rawServer}`
-        const parsedServer = URL.parse(urlStr)
-        if (parsedServer) {
-          serverHost = parsedServer.hostname.toLowerCase()
-        }
-      }
       if (serverHost && (domain === serverHost || domain.endsWith(`.${serverHost}`))) {
         skippedCollisions.push(`${domain}（为当前纸间服务自身地址，不可作为图源分流）`)
         continue
@@ -606,7 +627,8 @@ export async function initOptionsPage({ signal } = {}) {
   savedSnapshot = {
     serverUrl: stored.serverUrl || 'http://localhost:8000',
     token: stored.token || '',
-    enableNotifications: stored.enableNotifications !== false,
+    enableNotifications:
+      stored.enableNotifications !== false && stored.enableNotifications !== 'false',
     customDomains: cloneCustomDomains(migratedCustomMap),
   }
 
@@ -693,6 +715,7 @@ export async function initOptionsPage({ signal } = {}) {
     (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
+        if (e.repeat) return
         void handleSave()
       }
     },

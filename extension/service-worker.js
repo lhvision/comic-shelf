@@ -5,13 +5,15 @@
 import {
   DEFAULT_DOMAINS,
   sanitizeDomain,
+  isValidDomain,
   matchDomainToProvider,
   migrateCustomDomains,
   getAllConfiguredDomains,
   getOptionalOriginPattern,
 } from './constants.js'
 
-const IN_FLIGHT_SET = new Set()
+/** @type {Map<string, { notifyOnFinish: boolean, settled: boolean }>} */
+const IN_FLIGHT_MAP = new Map()
 
 /**
  * 校验 URL 协议安全性（严格限定 http/https，防范 javascript:/file: 注入）
@@ -49,11 +51,13 @@ function resolveComicInfo(rawUrl, sourceHint = null) {
     if (pica) return { source: 'picacg', id: pica[1].toLowerCase(), name: '哔咔漫画' }
   }
 
-  // 3. 拷贝漫画：/comic/<slug>
+  // 3. 拷贝漫画：/comic/<slug>（拦截 . / .. 路径穿越片段）
   if (!sourceHint || sourceHint === 'copymanga') {
     const copy =
       pathname.match(/\/comic\/([a-zA-Z0-9_\-.]+)/) || hash.match(/\/comic\/([a-zA-Z0-9_\-.]+)/)
-    if (copy) return { source: 'copymanga', id: copy[1], name: '拷贝漫画' }
+    if (copy && copy[1] !== '.' && copy[1] !== '..') {
+      return { source: 'copymanga', id: copy[1], name: '拷贝漫画' }
+    }
   }
 
   return null
@@ -270,13 +274,13 @@ function buildUrlPatterns(domains) {
   for (const d of domains) {
     if (!d || typeof d !== 'string') continue
     const clean = sanitizeDomain(d)
-    if (!clean) continue
+    if (!clean || !isValidDomain(clean)) continue
 
-    // 区分 IPv4 地址 / localhost 与标准域名
+    // 区分 IPv4 地址 / localhost 与标准域名（与 isValidDomain 保持单一校验源，支持 Punycode TLD）
     const isIpOrLocalhost = /^(\d{1,3}\.){3}\d{1,3}$/.test(clean) || clean === 'localhost'
     if (isIpOrLocalhost) {
       patterns.push(`*://${clean}/*`)
-    } else if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(clean)) {
+    } else {
       patterns.push(`*://*.${clean}/*`)
     }
   }
@@ -348,18 +352,17 @@ async function rebuildContextMenuOnce() {
  */
 function registerContextMenu() {
   const previous = menuRebuildQueue
-  const task = (async () => {
+  const next = (async () => {
     await previous
-    await rebuildContextMenuOnce()
-  })()
-  menuRebuildQueue = (async () => {
     try {
-      await task
-    } catch {
-      // 单次失败不阻断后续队列任务
+      await rebuildContextMenuOnce()
+    } catch (err) {
+      // 单次失败不阻断后续队列任务，也不令 onStartup 中断后续清理
+      console.warn('[Paper Room] 重建右键菜单异常:', err)
     }
   })()
-  return task
+  menuRebuildQueue = next
+  return next
 }
 
 /**
@@ -408,10 +411,13 @@ async function pruneStaleNotifications() {
  * @returns {Promise<{ ok: boolean, detailUrl?: string, fromCache?: boolean }>}
  */
 async function importComic(comic, { openTab = false, silent = false } = {}) {
-  // 防重入与并发风暴防护：如果同一漫画正在收录中，阻断重复请求
+  // 防重入与并发风暴防护：如果同一漫画正在收录中，阻断重复请求；
+  // 若先导为静默预热而用户随后显式右键触发，则升格终态反馈确保角标完整收口
   const inFlightKey = `${comic.source}:${comic.id}`
-  if (IN_FLIGHT_SET.has(inFlightKey)) {
-    if (!silent) {
+  const existingFlight = IN_FLIGHT_MAP.get(inFlightKey)
+  if (existingFlight) {
+    if (!silent && !existingFlight.settled) {
+      existingFlight.notifyOnFinish = true
       await setBadge('...', '#d97706', { autoClearMs: 0 })
       await showNotification(
         '正在收录中',
@@ -420,7 +426,8 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     }
     return { ok: false }
   }
-  IN_FLIGHT_SET.add(inFlightKey)
+  const flight = { notifyOnFinish: !silent, settled: false }
+  IN_FLIGHT_MAP.set(inFlightKey, flight)
 
   let serverUrl = 'http://localhost:8000'
   try {
@@ -429,6 +436,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     const { token } = config
 
     if (!isSafeUrl(serverUrl)) {
+      flight.settled = true
       await setBadge('ERR', '#e5484d')
       await showNotification(
         '纸间服务地址无效',
@@ -447,6 +455,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
         console.warn('[Paper Room] 检查主机权限异常:', err)
       }
       if (!hasPermission) {
+        flight.settled = true
         await setBadge('PERM', '#e5484d')
         await showNotification(
           '缺少远程服务访问权限',
@@ -489,6 +498,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     }
 
     if (response.status === 401 || response.status === 403) {
+      flight.settled = true
       await setBadge('AUTH', '#e5484d')
       await showNotification(
         '纸间访问认证失败',
@@ -499,6 +509,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     }
 
     if (!response.ok) {
+      flight.settled = true
       let detailMsg = response.statusText || `HTTP ${response.status}`
       try {
         const errJson = await response.json()
@@ -517,9 +528,10 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     const result = await response.json()
     const title = result.meta?.title || comic.id
     const sourceId = result.meta?.source_id || comic.id
-    const detailUrl = `${serverUrl}/comic/${comic.source}/${sourceId}`
+    const detailUrl = `${serverUrl}/comic/${encodeURIComponent(comic.source)}/${encodeURIComponent(sourceId)}`
 
-    if (!silent) {
+    flight.settled = true
+    if (flight.notifyOnFinish) {
       if (result.from_cache) {
         await setBadge('已在', '#d97706')
         await showNotification(
@@ -543,6 +555,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
 
     return { ok: true, detailUrl, fromCache: Boolean(result.from_cache) }
   } catch (error) {
+    flight.settled = true
     await setBadge('ERR', '#e5484d')
     const isTimeout = error?.name === 'AbortError'
     const msg = isTimeout
@@ -551,7 +564,8 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     await showNotification('连接纸间失败', msg)
     return { ok: false }
   } finally {
-    IN_FLIGHT_SET.delete(inFlightKey)
+    flight.settled = true
+    IN_FLIGHT_MAP.delete(inFlightKey)
   }
 }
 
@@ -609,7 +623,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
 
     if (detection?.comic) {
       const { comic } = detection
-      const detailUrl = `${serverUrl}/comic/${comic.source}/${comic.id}`
+      const detailUrl = `${serverUrl}/comic/${encodeURIComponent(comic.source)}/${encodeURIComponent(comic.id)}`
       // 立即直达纸间本子详情页（解决系统通知拦截/只有声音无法点击直达的痛点）
       await safeCreateTab(detailUrl)
       // 后台静默预热作品（纯页面跳转交互，绝不显示「已在」或「✓」等入库角标与通知，避免用户误解）
@@ -737,9 +751,7 @@ export {
   buildUrlPatterns,
   isSafeUrl,
   detectComicFromTab,
-  getConfig,
   setBadge,
   registerContextMenu,
-  showNotification,
   importComic,
 }

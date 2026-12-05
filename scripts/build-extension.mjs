@@ -36,8 +36,13 @@ try {
   execFileSync('python3', ['-c', pythonScript, srcDir, zipFile], { stdio: 'inherit' })
 } catch {
   fs.rmSync(zipFile, { force: true })
-  execFileSync('zip', ['-r', zipFile, '.', '-x', '*.md', '*.d.ts', '*.map', '.*', '*/.*'], {
-    cwd: srcDir,
-    stdio: 'inherit',
-  })
+  execFileSync(
+    'zip',
+    ['-r', '-y', '-D', zipFile, '.', '-x', '*.md', '*.d.ts', '*.map', '.*', '*/.*'],
+    {
+      cwd: srcDir,
+      stdio: 'inherit',
+    },
+  )
+  console.log(`✅ Successfully packaged ${zipFile} (${fs.statSync(zipFile).size} bytes)`)
 }

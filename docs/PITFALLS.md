@@ -893,11 +893,11 @@
 - **根因**：`tryResumeSession` 仅读单机 LocalStorage 未向服务端核验，且捕获异常未区分 404/401/403 与弱网离线。
 - **红线**：冷启动恢复须以 600ms 探针优先对齐服务端进度（异端完读自动完结、超时/离线再降级本地，见 ADR 0039）；服务端返回 404/401/403 时必须 `clearSession()` 并留书架，严禁降级恢复幽灵会话。
 
-### 176. Manifest V3 Service Worker 异步丢 Promise 导致后台过早休眠截断网络请求
+### 176. Manifest V3 Service Worker 异步丢 Promise、右键菜单竞态与手势丢失
 
-- **症状**：Chrome 插件收录慢网大册时后台请求静默中断，图标临时徽标（`'...'`/`'✓'`）长期冻结。
-- **根因**：MV3 事件监听内写 `void asyncFn()` 丢弃 Promise，Chrome 误判任务结束回收 SW，杀死在途 fetch 与 `setTimeout`。
-- **红线**：MV3 异步事件监听必须将完整 Promise 通过 `await` / `return` 透传保活；延迟状态复位须防休眠并在 `chrome.runtime.onStartup` 主动清空残留 badge。
+- **症状**：Chrome 插件收录慢网大册时后台请求静默中断、临时徽标（`'...'`/`'✓'`）长期冻结；并发重装右键菜单报重复 ID 错误；远程服务按需申请权限被浏览器静默拒绝。
+- **根因**：MV3 事件监听内写 `void asyncFn()` 丢弃 Promise 致 SW 被回收；`contextMenus.create` 未检 `runtime.lastError` 且未串行化；`chrome.permissions.request()` 位于 `await` 之后导致用户手势上下文失效。
+- **红线**：MV3 异步事件监听必须通过 `await` / `return` 透传完整 Promise 保活并在 `onStartup` 清空残留 badge；`chrome.contextMenus.create` 须在回调检查 `chrome.runtime.lastError` 并经串行队列防并发重入与重复 ID 竞态；`chrome.permissions.request()` 必须在用户手势同步阶段、首个 `await` 之前发起。
 
 ### 177. 复合 3D 透视卡片生搬 Stretched Link 致层叠上下文拦截与交互瘫痪
 

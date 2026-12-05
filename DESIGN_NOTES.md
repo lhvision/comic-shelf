@@ -134,7 +134,7 @@
   - **双轨设置透明化**：设置面板顶部提供 `本作偏好 / 全局默认` 分段切换，支持即改即分离与「恢复跟随全局」。
   - **胶片轨抽屉（`ReaderFilmstrip`）**：底部磨砂覆盖零重排，展开时隐藏 HUD 并挂起自动切换，RTL 容器配 `dir="rtl"`，鼠标滚轮转横向，依托 `useComicRatioPool`（24 条 LRU）瞬态定盘，触控端抑制悬停预览，遵循三级 `Escape` 级联（设置 → 胶片轨 → 退出阅读器）。
   - **末页接卷与离线态**：`ReaderEndCard` 仅在 `useIntersectionObserver` 真实入屏时标记完读，使用 `<AppButton theme="reader">` 提供双向出口；断网时无手动开关，静默切入「纸室离线模式」暗印与水墨缺页骨架（`.page-error.is-offline`）。
-- **浏览器扩展选项页（`extension/options.html`）**：对齐 `tokens.css` 亮暗双模（浅色 `--ink-2` 加深保 WCAG AA 5.3:1），原生 `<details>::details-content` 平滑折叠内置域名，删除分流 Chip 后焦点平滑移至相邻项，保存前提供脏状态提示与 `Ctrl/Cmd+S` 拦截。
+- **浏览器扩展选项页（`extension/options.html`）**：对齐 `tokens.css` 亮暗双模（浅色 `--ink-2` 实测 5.94:1 / 6.68:1，亮暗主按钮采用压暗朱砂底 `--stamp-accent-bg` 托白字、状态横幅与图源徽章全态达 WCAG AA ≥4.5:1），原生 `<details>::details-content` 平滑折叠内置域名，删除分流 Chip 后焦点平滑移至相邻项，保存前提供脏状态提示与 `Ctrl/Cmd+S` 拦截。
 
 ---
 

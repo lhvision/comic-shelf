@@ -24,7 +24,7 @@ import {
   getAllConfiguredDomains,
   getOptionalOriginPattern,
 } from '../../extension/constants.js'
-import { initOptionsPage } from '../../extension/options.js'
+import { initOptionsPage, validateServerUrl } from '../../extension/options.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const extensionDir = path.resolve(__dirname, '../../extension')
@@ -260,6 +260,17 @@ describe('extension service-worker', () => {
       expect(resolveComicInfo('https://github.com/torvalds/linux')).toBeNull()
       expect(resolveComicInfo('not-a-url')).toBeNull()
     })
+
+    it('rejects dot-segment traversal slugs (. and ..) for CopyManga', () => {
+      expect(resolveComicInfo('https://mangacopy.com/#/comic/.')).toBeNull()
+      expect(resolveComicInfo('https://mangacopy.com/#/comic/..')).toBeNull()
+      expect(resolveComicInfo('https://mangacopy.com/#/comic/../secret', 'copymanga')).toBeNull()
+      expect(resolveComicInfo('https://mangacopy.com/comic/valid.slug-1', 'copymanga')).toEqual({
+        source: 'copymanga',
+        id: 'valid.slug-1',
+        name: '拷贝漫画',
+      })
+    })
   })
 
   describe('buildUrlPatterns', () => {
@@ -290,6 +301,17 @@ describe('extension service-worker', () => {
     it('deduplicates domains and drops invalid entries', () => {
       const patterns = buildUrlPatterns(['18comic.vip', '18comic.vip', '', '   '])
       expect(patterns).toEqual(['*://*.18comic.vip/*'])
+    })
+
+    it('aligns Punycode TLD support and rejects numeric TLDs consistently with isValidDomain', () => {
+      expect(isValidDomain('foo.xn--p1ai')).toBe(true)
+      expect(isValidDomain('manga.xn--fiqs8s')).toBe(true)
+      expect(isValidDomain('foo.123')).toBe(false)
+      expect(isValidDomain('foo.xn--a')).toBe(false)
+
+      expect(
+        buildUrlPatterns(['foo.xn--p1ai', 'manga.xn--fiqs8s', 'foo.123', 'foo.xn--a']),
+      ).toEqual(['*://*.foo.xn--p1ai/*', '*://*.manga.xn--fiqs8s/*'])
     })
   })
 
@@ -625,6 +647,13 @@ describe('extension service-worker', () => {
       expect(optionsHtml).toContain('aria-label="分流域名"')
       expect(optionsHtml).toContain('role="switch"')
       expect(optionsHtml).toContain('inputmode="url"')
+      expect(optionsHtml).toContain('COMIC_SHELF_SECRET')
+      expect(optionsHtml).not.toContain('AUTH_SECRET')
+      expect(optionsHtml).not.toMatch(/<input\b[^>]*\s+switch(?:\s|>|\/)/i)
+      expect(optionsHtml).not.toContain('label .tag-badge')
+      expect(optionsHtml).not.toContain('--shadow-1')
+      expect(optionsHtml).not.toContain('--radius-3')
+      expect(optionsHtml).not.toContain('--duration-3')
       expect(optionsHtml).not.toContain('role="main"')
       expect(optionsHtml).not.toContain('style="display: none"')
     })
@@ -856,6 +885,82 @@ describe('extension service-worker', () => {
       expect(callOrder.indexOf('storage.set')).toBe(0)
       expect(callOrder.indexOf('contextMenus.removeAll')).toBe(1)
     })
+
+    it('recovers registerContextMenu queue after a rejection and lets onStartup finish pruneStaleNotifications', async () => {
+      const staleTs = Date.now() - 25 * 60 * 60 * 1000
+      const { chrome, store } = createChromeMock({
+        notif_stale_item: { url: 'http://localhost:8000/comic/jm/1', createdAt: staleTs },
+      })
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      chrome.contextMenus.removeAll.mockRejectedValueOnce(new Error('Transient removeAll failure'))
+      setGlobalChrome(chrome)
+
+      vi.resetModules()
+      const freshSw = await import('../../extension/service-worker.js')
+
+      const onStartupHandler = chrome.runtime.onStartup.addListener.mock.calls[0]?.[0] as
+        | (() => Promise<void>)
+        | undefined
+      expect(typeof onStartupHandler).toBe('function')
+
+      // Must resolve cleanly despite removeAll rejecting, and still prune stale notifications
+      await expect(onStartupHandler?.()).resolves.toBeUndefined()
+      expect(warnSpy).toHaveBeenCalled()
+      expect('notif_stale_item' in store).toBe(false)
+
+      // Subsequent registerContextMenu call recovers without a poisoned queue
+      await expect(freshSw.registerContextMenu()).resolves.toBeUndefined()
+      expect(chrome.contextMenus.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('upgrades in-flight silent import when user explicitly re-triggers so loading badge clears on finish', async () => {
+      vi.useFakeTimers()
+      const { chrome } = createChromeMock({ serverUrl: 'http://localhost:8000' })
+      setGlobalChrome(chrome)
+
+      let resolveFetch!: (resp: Response) => void
+      globalThis.fetch = vi.fn<FetchFn>().mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve
+          }),
+      )
+
+      const comic = { source: 'copymanga', id: 'dandadan', name: '拷贝漫画' }
+      const silentFlight = importComic(comic, { openTab: false, silent: true })
+      await flushMicrotasks()
+      expect(chrome.action.setBadgeText).not.toHaveBeenCalled()
+
+      // Duplicate explicit right-click while silent import is still in flight
+      const dupRes = await importComic(comic, { openTab: false, silent: false })
+      expect(dupRes).toEqual({ ok: false })
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '...' })
+
+      // Even after 10s while still in flight, badge stays '...'
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '...' })
+
+      // Once silent flight completes, it must replace '...' with final badge and auto-clear after 4s
+      resolveFetch(
+        new Response(
+          JSON.stringify({
+            from_cache: false,
+            meta: { title: '胆大党', source_id: 'slug/with?query#hash' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      const res = await silentFlight
+      expect(res).toEqual({
+        ok: true,
+        detailUrl: 'http://localhost:8000/comic/copymanga/slug%2Fwith%3Fquery%23hash',
+        fromCache: false,
+      })
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '✓' })
+
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' })
+    })
   })
 
   describe('options.js MV3 & modern web behavior', () => {
@@ -1065,6 +1170,101 @@ describe('extension service-worker', () => {
       resetBtn.click()
       expect(beforeUnloadRemoves().length).toBe(1)
       expect(beforeUnloadRemoves()[0]?.[1]).toBe(beforeUnloadAdds()[0]?.[1])
+    })
+
+    it('validates server URL schemes case-insensitively and blocks unsafe schemes, credentials, query, and hash', () => {
+      // Case-insensitive HTTPS preserved (never downgraded to http://https...)
+      expect(validateServerUrl('HTTPS://nas.example.com:8443/')).toEqual({
+        ok: true,
+        url: 'https://nas.example.com:8443',
+      })
+      // Schemeless host:port, http-* hostname, IPv4, IPv6
+      expect(validateServerUrl('localhost:8000')).toEqual({
+        ok: true,
+        url: 'http://localhost:8000',
+      })
+      expect(validateServerUrl('http-nas.local:8000')).toEqual({
+        ok: true,
+        url: 'http://http-nas.local:8000',
+      })
+      expect(validateServerUrl('192.168.1.10:8000/')).toEqual({
+        ok: true,
+        url: 'http://192.168.1.10:8000',
+      })
+      expect(validateServerUrl('[::1]:8000')).toEqual({
+        ok: true,
+        url: 'http://[::1]:8000',
+      })
+
+      // Non-http(s) schemes rejected rather than rewritten to http://
+      for (const badScheme of [
+        'ftp://files.example.com',
+        'FTP://files.example.com',
+        'file:///etc/passwd',
+        'javascript:alert(1)',
+        'javascript:1234',
+        'data:text/html,<h1>hi</h1>',
+      ]) {
+        expect(validateServerUrl(badScheme)).toEqual({
+          ok: false,
+          msg: '服务地址必须使用 http:// 或 https:// 协议',
+        })
+      }
+
+      // Credentials rejected
+      expect(validateServerUrl('http://user:pass@localhost:8000').ok).toBe(false)
+      expect(validateServerUrl('http://user@localhost:8000').ok).toBe(false)
+
+      // Query & hash rejected
+      expect(validateServerUrl('http://localhost:8000/?q=1').ok).toBe(false)
+      expect(validateServerUrl('http://localhost:8000/#h').ok).toBe(false)
+      expect(validateServerUrl('http://localhost:8000/?').ok).toBe(false)
+      expect(validateServerUrl('http://localhost:8000/#').ok).toBe(false)
+
+      // Protocol-relative & missing slashes rejected
+      expect(validateServerUrl('//evil.example.com').ok).toBe(false)
+      expect(validateServerUrl('http:localhost:8000').ok).toBe(false)
+    })
+
+    it('blocks adding own http-* server hostname as a custom provider domain', async () => {
+      const { chrome } = createChromeMock({ serverUrl: 'http-nas.local:8000' })
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const domainInput = document.getElementById('domainInput') as HTMLInputElement
+      const addDomainBtn = document.getElementById('addDomainBtn') as HTMLButtonElement
+      const domainFeedback = document.getElementById('domainFeedback') as HTMLElement
+
+      domainInput.value = 'http-nas.local'
+      addDomainBtn.click()
+      expect(document.querySelectorAll('.domain-chip').length).toBe(0)
+      expect(domainFeedback.textContent).toContain('为当前纸间服务自身地址')
+
+      domainInput.value = 'sub.http-nas.local'
+      addDomainBtn.click()
+      expect(document.querySelectorAll('.domain-chip').length).toBe(0)
+      expect(domainFeedback.textContent).toContain('为当前纸间服务自身地址')
+    })
+
+    it('treats legacy string "false" for enableNotifications as disabled and ignores repeated Ctrl+S', async () => {
+      const { chrome } = createChromeMock({ enableNotifications: 'false' })
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const toggle = document.getElementById('enableNotifications') as HTMLInputElement
+      expect(toggle.checked).toBe(false)
+
+      const repeatEvent = new KeyboardEvent('keydown', {
+        key: 's',
+        ctrlKey: true,
+        repeat: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(repeatEvent)
+      await flushMicrotasks()
+
+      expect(repeatEvent.defaultPrevented).toBe(true)
+      expect(chrome.storage.local.set).not.toHaveBeenCalled()
     })
   })
 })

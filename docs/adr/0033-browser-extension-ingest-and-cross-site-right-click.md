@@ -24,7 +24,7 @@
 
 1. **源码内聚在 `extension/` 目录**：
    - 随主工程同步演进，依托现有 Node 工具链，在 `package.json` 提供 `vpr build:ext` 脚本；
-   - 产出解压即用的 `dist/extension/` 与 GitHub Release 附件 `dist/paper-room-extension.zip`（体积 < 50KB）。
+   - 产出 GitHub Release 离线包 `dist/paper-room-extension.zip`（体积约 64 KB，排除文档、类型声明与隐藏文件）。
 2. **纯原生 Web 标准 (Vanilla MV3)**：
    - 采用标准 Manifest V3，仅由 `service-worker.js` 与原生精简 `options.html` 组成；
    - 坚决杜绝重型 UI 框架与历史记录面板，贯彻「无感即最佳」理念。
@@ -61,4 +61,12 @@
 
 1. **收录体验跃升**：淘书时鼠标右键「一键收录」，秒级响应，彻底消除繁琐复制切换；
 2. **高抗逆力与稳定性**：纯 Service Worker 架构不依赖第三方网页 DOM 与生命周期，对各种反爬、CSP 策略与换域具备极强免疫力；
-3. **交付极其轻量**：整包体积仅 46KB，零复杂依赖，加载速度 0ms，开箱即用。
+3. **交付极其轻量**：整包体积约 64 KB，零复杂依赖，加载速度 0ms，开箱即用。
+
+## 演进补充（2026-12）
+
+在 Chrome / Edge 139+ 基线收敛与安全硬化轮次中，扩展落地以下边界加固：
+
+1. **最小权限收窄**：`manifest.json` 锁定 `minimum_chrome_version: "139"`，剔除高危 `tabs` 全局浏览权限，仅保留上下文 `activeTab`；静态 `host_permissions` 收敛至本机 `http://localhost/*` 与 `http://127.0.0.1/*`，局域网或远程公网服务通过 `optional_host_permissions` 按需单源弹窗授权（在选项页用户手势首个 `await` 前同步发起 `chrome.permissions.request()`），后台 `fetch` 前强制执行 `chrome.permissions.contains()`（异常默认 fail-closed）。
+2. **MV3 生命周期与并发安全**：`chrome.contextMenus.create` 严格检查 `chrome.runtime.lastError` 并经串行队列消除 `onInstalled` / `onStartup` / `storage.onChanged` 并发重入与重复 ID 竞态；在途收录追踪支持静默预热到显式右键的终态反馈升格，杜绝角标滞留；`resolveComicInfo` 拦截 `.` / `..` 路径穿越片段并对 `detailUrl` 参数执行 `encodeURIComponent`。
+3. **零 `innerHTML` 与 WCAG AA 可访问性**：`options.js` 全面采用原生 DOM API 与 `createElementNS`（零 `innerHTML`），服务地址校验按 RFC 大小写不敏感判协议并拦截凭据与 `?`/`#` 参数；选项页亮暗双模（含暗色压暗朱砂主按钮底色与状态横幅）全态达到 WCAG AA（≥ 4.5:1）对比度。
