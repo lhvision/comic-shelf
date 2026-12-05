@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import { useIntersectionObserver } from '@vueuse/core'
 import { api, DEFAULT_PROVIDERS, onAuthSuccess } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useBrandIcon } from '@/composables/useBrandIcon'
@@ -53,34 +52,6 @@ async function handleCuratorLogout() {
   }
 }
 const { resetAllShelfState } = useShelfState()
-
-// 零重排（Zero-Reflow）滚动边缘感知：基于原生 IntersectionObserver 哨兵架构
-// 彻底废除 useScroll 引起的初始几何重排（消除 57ms Forced Reflow）
-const navScrollEl = useTemplateRef<HTMLElement>('navScrollEl')
-const sentinelStartEl = useTemplateRef<HTMLElement>('sentinelStartEl')
-const sentinelEndEl = useTemplateRef<HTMLElement>('sentinelEndEl')
-
-const isStartVisible = ref(true)
-const isEndVisible = ref(true)
-
-useIntersectionObserver(
-  sentinelStartEl,
-  ([entry]) => {
-    isStartVisible.value = Boolean(entry?.isIntersecting)
-  },
-  { root: navScrollEl, threshold: 0.1 },
-)
-
-useIntersectionObserver(
-  sentinelEndEl,
-  ([entry]) => {
-    isEndVisible.value = Boolean(entry?.isIntersecting)
-  },
-  { root: navScrollEl, threshold: 0.1 },
-)
-
-const hasScrollLeft = computed(() => !isStartVisible.value)
-const hasScrollRight = computed(() => !isEndVisible.value)
 
 const navItems = computed<NavItem[]>(() => {
   const items: NavItem[] = [
@@ -171,21 +142,7 @@ onAuthSuccess(fetchProviders)
         </span>
       </div>
 
-      <nav
-        v-if="!isDirectPass"
-        ref="navScrollEl"
-        class="site-nav scrollbar-none"
-        :class="{
-          'has-scroll-left': hasScrollLeft,
-          'has-scroll-right': hasScrollRight,
-        }"
-        aria-label="来源导航"
-      >
-        <span
-          ref="sentinelStartEl"
-          class="nav-scroll-sentinel nav-scroll-sentinel--start"
-          aria-hidden="true"
-        />
+      <nav v-if="!isDirectPass" class="site-nav scrollbar-none" aria-label="来源导航">
         <RouterLink
           v-for="item in navItems"
           :key="item.key"
@@ -197,11 +154,6 @@ onAuthSuccess(fetchProviders)
           <span v-if="item.index" class="nav-index" aria-hidden="true">{{ item.index }}</span>
           <span class="nav-label">{{ item.label }}</span>
         </RouterLink>
-        <span
-          ref="sentinelEndEl"
-          class="nav-scroll-sentinel nav-scroll-sentinel--end"
-          aria-hidden="true"
-        />
       </nav>
     </div>
 
@@ -356,6 +308,18 @@ onAuthSuccess(fetchProviders)
   white-space: nowrap;
 }
 
+@keyframes nav-fade-start {
+  to {
+    --mask-left: 1.25rem;
+  }
+}
+
+@keyframes nav-fade-end {
+  from {
+    --mask-right: 1.5rem;
+  }
+}
+
 .site-nav {
   position: relative;
   display: flex;
@@ -365,45 +329,23 @@ onAuthSuccess(fetchProviders)
   min-width: 0;
   overflow-x: auto;
   padding: 0 var(--space-2);
-  /* 优雅的纸卷渐变边缘羽化遮罩，感知与引导横向滑动手势 */
+  scroll-padding-inline: 1.5rem;
+  /* 纯 CSS 滚动驱动纸卷边缘羽化遮罩（零 JS 监听、零哨兵节点） */
   mask-image: linear-gradient(
     to right,
     transparent 0,
-    black var(--mask-left, 0px),
-    black calc(100% - var(--mask-right, 0px)),
+    black var(--mask-left),
+    black calc(100% - var(--mask-right)),
     transparent 100%
   );
-  transition:
-    --mask-left var(--duration-2) var(--ease-out),
-    --mask-right var(--duration-2) var(--ease-out);
-}
-
-.site-nav.has-scroll-left {
-  --mask-left: 1.25rem;
-}
-
-.site-nav.has-scroll-right {
-  --mask-right: 1.5rem;
-}
-
-.nav-scroll-sentinel {
-  display: inline-block;
-  width: 1px;
-  min-width: 1px;
-  height: 1px;
-  flex-shrink: 0;
-  pointer-events: none;
-  opacity: 0;
-}
-
-.nav-scroll-sentinel--start {
-  /* 抵消 flex gap 与自身 1px 宽度，确保首个导航链接与内边距边缘完全精准贴合 */
-  margin-right: calc(-1 * var(--space-4) - 1px);
-}
-
-.nav-scroll-sentinel--end {
-  /* 抵消 flex gap 与自身 1px 宽度，确保末尾导航链接与内边距边缘完全精准贴合 */
-  margin-left: calc(-1 * var(--space-4) - 1px);
+  animation-name: nav-fade-start, nav-fade-end;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 1.25rem,
+    calc(100% - 1.5rem) 100%;
 }
 
 .site-nav a {
@@ -509,7 +451,7 @@ onAuthSuccess(fetchProviders)
   color: var(--ink-2);
 }
 
-@media (max-width: 960px) {
+@media (width <= 960px) {
   .site-header,
   .header-left {
     gap: var(--space-3);
@@ -539,7 +481,7 @@ onAuthSuccess(fetchProviders)
   }
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .site-header {
     gap: var(--space-2);
     padding: 0 var(--space-3);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * 书架网格 —— 骨架屏加载态 / DOM 或 Canvas 卡片 / 空状态。
- * 三种输出形态统一由 loading 与 useCanvas 决定，卡片选择逻辑收敛在此。
+ * 书架网格 —— 骨架屏加载态 / 书架卡片网格 / 空状态。
+ * 三种输出形态统一由 loading 与书目列表决定，网格编排与折叠逻辑收敛在此。
  *
  * 48 图预算增量折叠渲染：
  * 每本漫画包含 4 张展示封面（1 主封面 + 3 叠牌封面），默认按 12 本/批（48 张图）
@@ -144,7 +144,7 @@ const {
   },
 })
 
-// 3. 全局单网格（非 splitMode 时：如全已读、全未读、非最近收录、Canvas 模式）
+// 3. 全局单网格（非 splitMode 时：如全已读、全未读、非最近收录）
 const {
   visibleItems: rawVisibleItems,
   remainingCount,

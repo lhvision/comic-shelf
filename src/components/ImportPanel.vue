@@ -553,7 +553,7 @@ function incConcurrency() {
   color: var(--accent);
 }
 
-@media (max-width: 960px) {
+@media (width <= 960px) {
   .import-panel,
   .import-panel.is-source-locked {
     display: flex;
@@ -583,7 +583,7 @@ function incConcurrency() {
   }
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .download-settings {
     flex-direction: column;
     align-items: stretch;

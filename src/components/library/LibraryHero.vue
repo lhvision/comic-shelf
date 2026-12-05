@@ -242,7 +242,7 @@ const heroLede = computed(() =>
   }
 }
 
-@media (max-width: 960px) {
+@media (width <= 960px) {
   .hero {
     grid-template-columns: 1fr;
     gap: var(--space-4);
@@ -250,7 +250,7 @@ const heroLede = computed(() =>
   }
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .hero,
   .hero.hero--single {
     padding-block: var(--space-4) var(--space-2);

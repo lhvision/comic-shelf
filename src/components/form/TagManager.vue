@@ -65,6 +65,7 @@ function addTag(tagText: string) {
 }
 
 function onTagKeyDown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
   if (e.key === 'Enter' || e.key === ',' || e.key === '，' || e.key === ' ') {
     e.preventDefault()
     addTag(newTagInput.value)

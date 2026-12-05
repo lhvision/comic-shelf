@@ -382,7 +382,7 @@ function resetFilters() {
   animation: if(media(prefers-reduced-motion: reduce): none; else: spin 1s linear infinite);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .roster-toolbar {
     flex-direction: row;
     align-items: center;

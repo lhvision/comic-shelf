@@ -502,35 +502,33 @@ onUnmounted(() => {
   color: var(--reader-muted);
 }
 
-/* ---------------- 进度条（scroll-timeline 增强） ----------------
-   ReaderProgress 组件提供 JS 兜底的 inline transform；
-   支持 scroll() 的浏览器用以下动画接管同一属性（动画优先于 inline）。 */
-@supports (animation-timeline: scroll()) {
-  .reader-view {
-    timeline-scope: --reader-scroll;
-  }
+/* ---------------- 进度条（原生 scroll-timeline 驱动） ----------------
+   双引擎（Chromium 139+ & Safari/iOS 27.3+）原生支持 scroll-timeline，直接由合成线程驱动进度条；
+   ReaderProgress 组件同步维护 ARIA 语义与无滚动区回退值。 */
+.reader-view {
+  timeline-scope: --reader-scroll;
+}
 
-  /* 纵向与横向 LTR 模式：从左向右生长 */
-  .reader-view :deep(.reader-progress span) {
-    transform: none;
-    animation-name: reader-progress;
-    animation-duration: auto;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: --reader-scroll;
-    transform-origin: 0 50%;
-  }
+/* 纵向与横向 LTR 模式：从左向右生长 */
+.reader-view :deep(.reader-progress span) {
+  transform: none;
+  animation-name: reader-progress;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: --reader-scroll;
+  transform-origin: 0 50%;
+}
 
-  /* 横向 RTL 日漫模式：从右向左生长 */
-  .reader-view[data-mode='horizontal'] :deep(.reader-progress.is-rtl span) {
-    transform: none;
-    animation-name: reader-progress-rtl;
-    animation-duration: auto;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: --reader-scroll;
-    transform-origin: 100% 50%;
-  }
+/* 横向 RTL 日漫模式：从右向左生长 */
+.reader-view[data-mode='horizontal'] :deep(.reader-progress.is-rtl span) {
+  transform: none;
+  animation-name: reader-progress-rtl;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: --reader-scroll;
+  transform-origin: 100% 50%;
 }
 
 @keyframes reader-progress {

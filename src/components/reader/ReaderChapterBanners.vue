@@ -134,7 +134,7 @@ defineEmits<{
   max-width: clamp(5rem, 36vw, 14rem);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .reader-chapter-banner {
     bottom: calc(
       var(--control-md) + max(var(--space-5), env(safe-area-inset-bottom, 0px)) + var(--space-4)

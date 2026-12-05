@@ -153,6 +153,12 @@ function selectJumpChapter(id: string) {
   }
 }
 
+function onJumpEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  submitJumpQuery()
+}
+
 function submitJumpQuery() {
   const first = filteredJump.value.items[0]
   if (first) {
@@ -197,7 +203,7 @@ defineExpose({ openAt })
           class="field-input chapter-jump-input"
           placeholder="输入话号（如 680）或标题，回车直达"
           aria-label="输入话号或标题关键词"
-          @keydown.enter.prevent="submitJumpQuery"
+          @keydown.enter="onJumpEnter"
         />
 
         <div

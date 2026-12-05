@@ -28,8 +28,8 @@ const WINDOW_SIZE = WINDOW_RADIUS * 2 + 1
  *   消除数千节点 DOM 与 O(N²) 查找开销，并在外侧挂载 `ChapterJumpPopover` 快速跳话浮层。
  * - 选中 chip 的横向居中：通过几何差值计算当前激活卡片在容器视口的中心位置。
  *   首屏挂载 / 尺寸变化采用瞬间直达（behavior: 'auto'），用户切话采用平滑平移（减弱动效时退化为 auto）。
- * - 边缘渐隐提示：优先使用纯 CSS `animation-timeline: scroll(self inline)` + `@property` 遮罩，
- *   不支持时回退至首尾哨兵 `IntersectionObserver`，全程零滚动监听重渲染。
+ * - 边缘渐隐提示：双引擎原生采用纯 CSS `animation-timeline: scroll(self inline)` + `@property` 遮罩
+ *   驱动（Chromium 120+ 渐进增强 `mask-clip: no-clip` 保留焦点环不裁切），全程零滚动监听与零哨兵节点。
  * - 键盘操作：左/右方向键与 Home/End 在全书章节间移动，窗口滑动后自动还原焦点并避免强制抢滚。
  */
 const props = withDefaults(
@@ -45,8 +45,6 @@ const props = withDefaults(
 const emit = defineEmits<{ change: [id: string] }>()
 
 const listEl = useTemplateRef<HTMLElement>('listEl')
-const startSentinelEl = useTemplateRef<HTMLElement>('startSentinelEl')
-const endSentinelEl = useTemplateRef<HTMLElement>('endSentinelEl')
 const jumpPopoverEl = useTemplateRef<InstanceType<typeof ChapterJumpPopover>>('jumpPopoverEl')
 const buttonEls = new Map<string, HTMLElement>()
 
@@ -91,12 +89,6 @@ const rightEdgeRange = computed(() => {
   const last = chapterList.value[len - 1]?.index ?? len
   return first === last ? String(first) : `${first}–${last}`
 })
-
-const supportsScrollTimeline =
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('animation-timeline', 'scroll()') &&
-  CSS.supports('mask', 'linear-gradient(black, black) no-clip subtract')
 
 function setButtonRef(id: string, el: unknown) {
   if (el instanceof HTMLElement) {
@@ -203,33 +195,6 @@ useResizeObserver(listEl, () => {
   }
 })
 
-// 不支持 CSS scroll-driven fades 时，回退为首尾哨兵 IntersectionObserver，直接切换 dataset 属性避免 Vue 重渲染
-if (!supportsScrollTimeline) {
-  watch(
-    [listEl, startSentinelEl, endSentinelEl],
-    ([container, startEl, endEl]) => {
-      if (!container || !startEl || !endEl || typeof IntersectionObserver === 'undefined') return
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.target === startEl) {
-              container.dataset.scrollLeft = String(!entry.isIntersecting)
-            } else if (entry.target === endEl) {
-              container.dataset.scrollRight = String(!entry.isIntersecting)
-            }
-          }
-        },
-        { root: container, threshold: 0 },
-      )
-      observer.observe(startEl)
-      observer.observe(endEl)
-      onWatcherCleanup(() => observer.disconnect())
-    },
-    { flush: 'post' },
-  )
-}
-
 useEventListener(listEl, 'keydown', (event: KeyboardEvent) => {
   const idx = activeIndex.value
   let nextId: string | null = null
@@ -279,13 +244,6 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
       role="group"
       aria-label="章节"
     >
-      <span
-        v-if="!supportsScrollTimeline"
-        ref="startSentinelEl"
-        class="scroll-sentinel scroll-sentinel--start"
-        aria-hidden="true"
-      />
-
       <button
         v-if="leftEdgeRange"
         type="button"
@@ -327,13 +285,6 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
         <AppIcon name="more" size="xs" />
         <span class="chapter-edge-range">{{ rightEdgeRange }}</span>
       </button>
-
-      <span
-        v-if="!supportsScrollTimeline"
-        ref="endSentinelEl"
-        class="scroll-sentinel scroll-sentinel--end"
-        aria-hidden="true"
-      />
     </div>
 
     <ChapterJumpPopover
@@ -385,21 +336,6 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
 /* pager 模式：嵌在上一话/下一话之间 */
 .chapter-switcher[data-pager='true'] {
   padding: var(--space-1);
-}
-
-.scroll-sentinel {
-  flex: 0 0 1px;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-}
-
-.scroll-sentinel--start {
-  margin-inline-end: calc(-1 * var(--switcher-gap));
-}
-
-.scroll-sentinel--end {
-  margin-inline-start: calc(-1 * var(--switcher-gap));
 }
 
 .chapter-chip,
@@ -487,7 +423,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
   background: --mix(var(--accent), 10%, var(--paper-1));
 }
 
-/* 现代 CSS 滚动驱动边缘渐隐提示（零滚动监听、零 Vue 重渲染） */
+/* 双引擎原生 CSS 滚动驱动边缘渐隐提示（Chromium 139+ & Safari/iOS 27.3+，零 JS / 零哨兵） */
 @keyframes chapter-fade-start {
   to {
     --mask-left: var(--fade-size);
@@ -500,50 +436,36 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
   }
 }
 
-@supports (animation-timeline: scroll()) and (mask: linear-gradient(black, black) no-clip subtract) {
+.chapter-switcher {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black var(--mask-left),
+    black calc(100% - var(--mask-right)),
+    transparent 100%
+  );
+  animation-name: chapter-fade-start, chapter-fade-end;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 var(--fade-size),
+    calc(100% - var(--fade-size)) 100%;
+}
+
+/* Chromium 120+ 渐进增强：mask-clip: no-clip 保留焦点环外溢不裁切（Safari 27.3 尚不支持 no-clip，自动沿用上方 mask-image） */
+@supports (mask: linear-gradient(black, black) no-clip subtract) {
   .chapter-switcher {
     mask:
       linear-gradient(black, black) no-clip subtract,
       linear-gradient(to right, black, transparent) 0 0 / var(--mask-left) 100% no-repeat no-clip,
       linear-gradient(to right, transparent, black) 100% 0 / var(--mask-right) 100% no-repeat
         no-clip;
-    animation:
-      chapter-fade-start linear both,
-      chapter-fade-end linear both;
-    animation-timeline: scroll(self inline);
-    animation-range:
-      0 var(--fade-size),
-      calc(100% - var(--fade-size)) 100%;
   }
 }
 
-/* 回退分支：IntersectionObserver 哨兵驱动 data-scroll-left/right */
-@supports not (
-  (animation-timeline: scroll()) and (mask: linear-gradient(black, black) no-clip subtract)
-) {
-  .chapter-switcher {
-    mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      black var(--mask-left),
-      black calc(100% - var(--mask-right)),
-      transparent 100%
-    );
-    transition:
-      --mask-left var(--duration-1) var(--ease-out),
-      --mask-right var(--duration-1) var(--ease-out);
-  }
-
-  .chapter-switcher[data-scroll-left='true'] {
-    --mask-left: var(--fade-size);
-  }
-
-  .chapter-switcher[data-scroll-right='true'] {
-    --mask-right: var(--fade-size);
-  }
-}
-
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .chapter-switcher-shell {
     margin-inline: calc(-1 * var(--space-3-5));
   }

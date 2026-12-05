@@ -113,7 +113,7 @@ const {
         </div>
 
         <div ref="searchContainerEl" class="search-container">
-          <div class="search-field field" role="search">
+          <search class="search-field field">
             <AppIcon name="search" size="xs" aria-hidden="true" />
             <SearchCommandChip
               v-if="searchActiveCommand"
@@ -158,7 +158,7 @@ const {
               :aria-label="cameraBtnTooltip"
               @click="onCameraClick"
             />
-          </div>
+          </search>
 
           <!-- 快捷指令选单浮层 -->
           <SearchCommandMenu
@@ -357,7 +357,7 @@ const {
   color: var(--ink-2);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .shelf-head h2 {
     font-size: var(--text-lg);
   }

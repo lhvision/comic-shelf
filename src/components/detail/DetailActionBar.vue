@@ -403,7 +403,7 @@ function prefetchReader() {
   white-space: nowrap;
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .action-bar {
     gap: var(--space-2);
     padding: var(--space-3);

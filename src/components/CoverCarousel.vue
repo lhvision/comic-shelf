@@ -291,25 +291,28 @@ function onSlideClick(index: number) {
   color: var(--ink-0);
 }
 
-/* Scroll-driven cover-flow. Browsers without animation-timeline still get
-   a normal scroll-snap carousel above. */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .cover-slide {
-      view-timeline-name: --cover-slide;
-      view-timeline-axis: inline;
-      animation: cover-flow linear both;
-      animation-timeline: --cover-slide;
-      animation-range: cover 0% cover 100%;
-      perspective: 42rem;
-      transform-style: preserve-3d;
-    }
+/* Scroll-driven cover-flow (natively supported in Chromium 139+ & Safari/iOS 27.3+). */
+@media (prefers-reduced-motion: no-preference) {
+  .cover-slide {
+    view-timeline-name: --cover-slide;
+    view-timeline-axis: inline;
+    animation-name: cover-flow;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: --cover-slide;
+    animation-range: cover 0% cover 100%;
+    perspective: 42rem;
+    transform-style: preserve-3d;
+  }
 
-    .cover-slide-inner {
-      animation: cover-shade linear both;
-      animation-timeline: --cover-slide;
-      animation-range: cover 0% cover 100%;
-    }
+  .cover-slide-inner {
+    animation-name: cover-shade;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: --cover-slide;
+    animation-range: cover 0% cover 100%;
   }
 }
 

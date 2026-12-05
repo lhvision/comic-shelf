@@ -468,7 +468,7 @@ const autoUpdateLabel = computed(() => {
 }
 
 /* 仅在面板容器自身过窄（如手机端或极窄半屏）时退化为单列；桌面端 detail-hero 右栏约 452px，保留双列 */
-@container (max-width: 400px) {
+@container (width <= 400px) {
   .meta-grid {
     grid-template-columns: minmax(0, 1fr);
   }

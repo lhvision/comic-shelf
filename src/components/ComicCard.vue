@@ -530,7 +530,7 @@ const effectiveCover = computed(() => {
   margin-left: auto;
 }
 
-@container (max-width: 220px) {
+@container (width <= 220px) {
   .card-foot {
     align-items: flex-start;
     flex-direction: column;

@@ -816,7 +816,7 @@ function handleThumbLoad(page: number, e: Event) {
   opacity: 0;
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .filmstrip-header {
     padding-inline: max(var(--space-3), env(safe-area-inset-left))
       max(var(--space-3), env(safe-area-inset-right));

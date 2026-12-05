@@ -46,6 +46,20 @@ describe('TagManager', () => {
     expect(wrapper.emitted('update:modelValue')![0]![0]).toEqual(['全彩', '精选'])
   })
 
+  it('ignores Enter and Space during IME composition', async () => {
+    const wrapper = mount(TagManager, {
+      props: {
+        modelValue: ['全彩'],
+      },
+    })
+    const input = wrapper.find('.tag-input-box')
+    await input.setValue('tongren')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    await input.trigger('keydown', { key: ' ', isComposing: true })
+    await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+  })
+
   it('displays popular tags from store.facets.top_tags when available', () => {
     const store = useLibraryStore()
     store.facets = {

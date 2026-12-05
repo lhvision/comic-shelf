@@ -234,7 +234,7 @@ function onCoverError() {
   cursor: not-allowed;
 }
 
-@container (max-width: 300px) {
+@container (width <= 300px) {
   .chapter-meta-row {
     flex-direction: column;
     align-items: flex-start;

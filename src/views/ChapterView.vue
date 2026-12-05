@@ -306,7 +306,7 @@ onMounted(() => {
         :prevent-close="savingTitle"
         @cancel="!savingTitle && (editOpen = false)"
       >
-        <div class="edit-chap-form">
+        <form id="edit-chap-form" class="edit-chap-form" @submit.prevent="saveChapterTitle">
           <label class="form-label" for="chap-title-input">章节名称</label>
           <input
             id="chap-title-input"
@@ -316,9 +316,8 @@ onMounted(() => {
             placeholder="例如：第 1 话 · 初始篇"
             maxlength="100"
             :disabled="savingTitle"
-            @keydown.enter.prevent="saveChapterTitle"
           />
-        </div>
+        </form>
 
         <template #footer>
           <AppButton
@@ -333,10 +332,10 @@ onMounted(() => {
           <AppButton
             variant="primary"
             size="sm"
-            type="button"
+            type="submit"
+            form="edit-chap-form"
             :loading="savingTitle"
             :disabled="savingTitle"
-            @click="saveChapterTitle"
           >
             {{ savingTitle ? '保存中…' : '保存' }}
           </AppButton>
@@ -555,7 +554,7 @@ onMounted(() => {
   min-width: 0;
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .chapter-head {
     padding: var(--space-3-5);
     gap: var(--space-3);

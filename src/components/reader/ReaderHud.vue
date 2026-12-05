@@ -261,7 +261,7 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   line-height: 1;
 }
 
-@media (max-width: 680px), (max-height: 560px) {
+@media (width <= 680px), (height <= 560px) {
   .reader-hud {
     flex-direction: row;
     align-items: center;

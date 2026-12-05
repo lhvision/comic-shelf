@@ -253,7 +253,7 @@ watch(
   flex-wrap: wrap;
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .chapter-grid {
     grid-template-columns: 1fr;
   }

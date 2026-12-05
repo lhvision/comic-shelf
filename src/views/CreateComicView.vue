@@ -817,7 +817,7 @@ const {
   padding-inline: var(--space-5);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .create-head {
     flex-direction: column;
     align-items: flex-start;

@@ -383,7 +383,7 @@ defineExpose({
 .reader-scroll[data-mode='horizontal'] .reader-spread {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 100dvh;
-  contain-intrinsic-inline-size: auto 100vw;
+  contain-intrinsic-inline-size: auto 100dvw;
 }
 
 /* 竖向连续模式（含无缝与非无缝）：严禁 content-visibility: auto / 100dvh（PITFALLS #111）与 contain: paint（PITFALLS #7），统一仅隔离 layout style */
@@ -733,31 +733,29 @@ defineExpose({
   letter-spacing: 0.16em;
 }
 
-/* ---------------- 连续模式页面进场（view-timeline 增强） ----------------
-   支持 view() 的浏览器在连续模式下提供微位移与淡入（≤6px），提升翻阅物理质感；
+/* ---------------- 连续模式页面进场（原生 view-timeline 驱动） ----------------
+   双引擎（Chromium 139+ & Safari/iOS 27.3+）原生支持 view()，提供微位移与淡入（≤6px）提升翻阅物理质感；
    采用 entry 0% entry 100% 覆盖区间，确保超高条漫切页也能稳定过渡；
-   并在 prefers-reduced-motion: reduce 下秒级静默禁用。 */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true']):not(.is-zoom-locked)
-      .reader-page.is-hydrated {
-      animation-name: reader-page-appear;
-      animation-duration: auto;
-      animation-timing-function: var(--ease-out);
-      animation-fill-mode: both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 100%;
-    }
+   并在 prefers-reduced-motion: reduce 下静默禁用。 */
+@media (prefers-reduced-motion: no-preference) {
+  .reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true']):not(.is-zoom-locked)
+    .reader-page.is-hydrated {
+    animation-name: reader-page-appear;
+    animation-duration: auto;
+    animation-timing-function: var(--ease-out);
+    animation-fill-mode: both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 100%;
+  }
 
-    @keyframes reader-page-appear {
-      from {
-        opacity: 0.15;
-        transform: translateY(6px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
+  @keyframes reader-page-appear {
+    from {
+      opacity: 0.15;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
     }
   }
 }

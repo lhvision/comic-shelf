@@ -527,7 +527,7 @@ function handleClose() {
   gap: var(--space-2);
 }
 
-@container (max-width: 440px) {
+@container (width <= 440px) {
   .duration-grid {
     grid-template-columns: repeat(2, 1fr);
   }

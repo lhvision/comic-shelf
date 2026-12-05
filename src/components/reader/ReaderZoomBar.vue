@@ -424,7 +424,7 @@ function selectClarity(level: ClarityLevel) {
   }
 }
 
-@media (max-width: 680px), (max-width: 42.5em) {
+@media (width <= 680px), (width <= 42.5em) {
   .reader-zoom-bar {
     gap: var(--space-1-5);
     padding: var(--space-1-5);
@@ -447,13 +447,13 @@ function selectClarity(level: ClarityLevel) {
   }
 }
 
-@media (max-width: 480px) {
+@media (width <= 480px) {
   .reader-zoom-bar {
     max-width: calc(100% - var(--space-2) * 2);
   }
 }
 
-@media (max-width: 360px) {
+@media (width <= 360px) {
   .zoom-clarity-label {
     display: none;
   }

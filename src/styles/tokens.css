@@ -1,7 +1,7 @@
 /* ============================================================
    Design tokens — “私人阅览室 / 卡片目录”
    禁紫渐变、禁廉价玻璃拟态。纸张暖灰 + 墨色 + 朱砂强调。
-   Target baseline: Chromium 139+ & Safari/iOS 27.3+ (no Firefox).
+   Target baseline: Chromium 139+ (desktop & Android) & Safari/iOS 27.3+ (no Firefox).
    Native CSS features used: @function (--mix), if(), calc(), clamp(),
    min(), max(), color-mix(), oklch().
    ============================================================ */
@@ -70,21 +70,13 @@
   --target-size: if(media(pointer: coarse): 44px; else: 24px);
 
   /* light palette */
-  --paper-0: #f7f2e9;
   --paper-0: oklch(0.965 0.014 88);
-  --paper-1: #efe6d8;
   --paper-1: oklch(0.925 0.018 86);
-  --paper-2: #e5d9c6;
   --paper-2: oklch(0.883 0.026 85);
-  --ink-0: #211f1c;
   --ink-0: oklch(0.225 0.012 70);
-  --ink-1: #4f4941;
   --ink-1: oklch(0.425 0.016 75);
-  --ink-2: #766e62;
   --ink-2: oklch(0.55 0.02 78);
-  --accent: #c74c35;
   --accent: oklch(0.59 0.17 38);
-  --accent-strong: #a23a27;
   --accent-strong: oklch(0.48 0.16 36);
   --accent-soft: --mix(var(--accent), 13%);
   --accent-contrast: #fff8f2;
@@ -92,29 +84,19 @@
   --stamp-accent-bg: --mix(var(--accent), 92%, black);
   --line: --mix(var(--ink-0), 15%);
   --line-strong: --mix(var(--ink-0), 28%);
-  --success: #3f6d4e;
   --success: oklch(0.52 0.1 145);
-  --warning: #9a6b17;
   --warning: oklch(0.6 0.11 75);
-  --amber: #d97706;
   --amber: oklch(0.66 0.16 70);
-  --danger: #e5484d;
   --danger: oklch(0.55 0.22 25);
   --danger-soft: --mix(var(--danger), 13%);
 
   /* reader room — 固定暗室，不随亮/暗主题切换 */
-  --reader-bg: #0d0e0c;
   --reader-bg: oklch(0.162 0.004 129);
-  --reader-page-bg: #11120f;
   --reader-page-bg: oklch(0.18 0.006 122);
-  --reader-ink: #eee7da;
   --reader-ink: oklch(0.93 0.019 83);
   --reader-text: var(--reader-ink);
-  --reader-muted: #938d80;
   --reader-muted: oklch(0.645 0.02 86);
-  --reader-accent: #e87a58;
   --reader-accent: oklch(0.71 0.15 38);
-  --reader-warning: #e5b24c;
   --reader-warning: oklch(0.78 0.13 78);
   --reader-line: --mix(var(--reader-ink), 14%);
   --reader-line-strong: --mix(var(--reader-ink), 20%);
@@ -164,34 +146,22 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper-0: #191b19;
     --paper-0: oklch(0.225 0.012 120);
-    --paper-1: #20231f;
     --paper-1: oklch(0.275 0.014 120);
-    --paper-2: #2a2d28;
     --paper-2: oklch(0.335 0.016 120);
-    --ink-0: #f2ecdf;
     --ink-0: oklch(0.935 0.016 88);
-    --ink-1: #c9c0b0;
     --ink-1: oklch(0.79 0.02 85);
-    --ink-2: #9a9387;
     --ink-2: oklch(0.66 0.018 82);
-    --accent: #e27452;
     --accent: oklch(0.67 0.16 38);
-    --accent-strong: #f08a68;
     --accent-strong: oklch(0.74 0.14 40);
     --accent-soft: --mix(var(--accent), 18%);
     --stamp-accent-bg: --mix(var(--accent), 68%, black);
     --line: --mix(var(--ink-0), 13%);
     --line-strong: --mix(var(--ink-0), 24%);
-    --success: #5ea072;
     --success: oklch(0.67 0.11 145);
-    --warning: #e5a93c;
     --warning: oklch(0.76 0.13 78);
-    --danger: #ff6b6b;
     --danger: oklch(0.65 0.2 25);
     --danger-soft: --mix(var(--danger), 18%);
-    --amber: #f59e0b;
     --amber: oklch(0.75 0.16 72);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
     --shadow-2: 0 14px 34px rgb(0 0 0 / 42%);

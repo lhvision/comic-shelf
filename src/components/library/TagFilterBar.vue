@@ -512,7 +512,7 @@ function clearAllFilters() {
   }
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .filter-divider {
     display: none;
   }

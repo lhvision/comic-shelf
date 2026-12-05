@@ -402,7 +402,7 @@ useIntersectionObserver(
   margin-top: var(--space-2);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .reader-end {
     min-height: 100dvh;
     padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3)

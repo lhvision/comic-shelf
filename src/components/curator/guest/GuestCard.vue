@@ -630,7 +630,7 @@ function handleRemovePass() {
   color: var(--ink-1);
 }
 
-@media (max-width: 680px) {
+@media (width <= 680px) {
   .card-footer {
     flex-direction: column;
     align-items: stretch;

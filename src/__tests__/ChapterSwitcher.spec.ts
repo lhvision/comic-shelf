@@ -494,76 +494,40 @@ describe('ChapterSwitcher', () => {
     wrapper.unmount()
   })
 
-  it('falls back to sentinel IntersectionObserver when scroll-timeline is unsupported', async () => {
-    const hadCSS = 'CSS' in globalThis
-    const originalCSS = globalThis.CSS
-    const originalIO = globalThis.IntersectionObserver
+  it('uses pure CSS scroll-timeline without rendering IntersectionObserver sentinels', () => {
+    const wrapper = mount(ChapterSwitcher, {
+      props: {
+        chapters: makeChapters(5),
+        activeId: 'chap_3',
+      },
+    })
 
-    let capturedCallback: IntersectionObserverCallback | null = null
-    const observedTargets: Element[] = []
-    const disconnectSpy = vi.fn<() => void>()
+    expect(wrapper.find('.scroll-sentinel').exists()).toBe(false)
+    wrapper.unmount()
+  })
 
-    globalThis.CSS = {
-      ...globalThis.CSS,
-      supports: () => false,
-    } as typeof CSS
+  it('ignores Enter during IME composition in quick jump input', async () => {
+    const chapters = makeChapters(100)
+    const wrapper = mount(ChapterSwitcher, {
+      props: {
+        chapters,
+        activeId: 'chap_1',
+      },
+      attachTo: document.body,
+    })
 
-    globalThis.IntersectionObserver = class MockIO {
-      constructor(cb: IntersectionObserverCallback) {
-        capturedCallback = cb
-      }
-      observe(target: Element) {
-        observedTargets.push(target)
-      }
-      disconnect() {
-        disconnectSpy()
-      }
-      unobserve() {}
-      takeRecords() {
-        return []
-      }
-      readonly root = null
-      readonly rootMargin = ''
-      readonly thresholds = [0]
-    } as unknown as typeof IntersectionObserver
+    await wrapper.find('.chapter-jump-trigger').trigger('click')
+    await nextTick()
 
-    try {
-      const wrapper = mount(ChapterSwitcher, {
-        props: {
-          chapters: makeChapters(5),
-          activeId: 'chap_3',
-        },
-        attachTo: document.body,
-      })
+    const input = wrapper.find('.chapter-jump-input')
+    await input.setValue('68')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    expect(wrapper.emitted('change')).toBeFalsy()
 
-      await nextTick()
-      expect(observedTargets.length).toBe(2)
-      expect(capturedCallback).toBeTruthy()
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('change')?.[0]).toEqual(['chap_68'])
 
-      const startSentinel = wrapper.find('.scroll-sentinel--start').element
-      const endSentinel = wrapper.find('.scroll-sentinel--end').element
-
-      capturedCallback!(
-        [
-          { target: startSentinel, isIntersecting: false } as IntersectionObserverEntry,
-          { target: endSentinel, isIntersecting: true } as IntersectionObserverEntry,
-        ],
-        {} as IntersectionObserver,
-      )
-
-      const container = wrapper.find('.chapter-switcher').element as HTMLElement
-      expect(container.dataset.scrollLeft).toBe('true')
-      expect(container.dataset.scrollRight).toBe('false')
-
-      wrapper.unmount()
-      expect(disconnectSpy).toHaveBeenCalled()
-    } finally {
-      if (hadCSS) {
-        globalThis.CSS = originalCSS
-      } else {
-        delete (globalThis as Partial<typeof globalThis>).CSS
-      }
-      globalThis.IntersectionObserver = originalIO
-    }
+    wrapper.unmount()
   })
 })
