@@ -386,51 +386,46 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
 
     // 搜索历史浮层键盘交互
     if (isHistoryOpen.value && isHistoryListboxShown.value) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        if (searchHistory.value.length > 0) {
-          if (historyFocusedIndex.value < searchHistory.value.length - 1) {
-            historyFocusedIndex.value++
-          } else {
-            historyFocusedIndex.value = 0
-          }
-        }
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        if (searchHistory.value.length > 0) {
-          if (historyFocusedIndex.value > 0) {
-            historyFocusedIndex.value--
-          } else {
-            historyFocusedIndex.value = searchHistory.value.length - 1
-          }
-        }
-        return
-      }
-      if (e.key === 'Delete') {
-        const item = searchHistory.value[historyFocusedIndex.value]
-        if (item) {
+      const historyLen = searchHistory.value.length
+      switch (e.key) {
+        case 'ArrowDown':
           e.preventDefault()
-          handleRemoveHistory(item.id)
-        }
-        return
-      }
-      if (e.key === 'Enter') {
-        const item = searchHistory.value[historyFocusedIndex.value]
-        if (item) {
+          if (historyLen > 0) {
+            historyFocusedIndex.value =
+              historyFocusedIndex.value < historyLen - 1 ? historyFocusedIndex.value + 1 : 0
+          }
+          return
+        case 'ArrowUp':
           e.preventDefault()
-          handleSelectHistory(item)
+          if (historyLen > 0) {
+            historyFocusedIndex.value =
+              historyFocusedIndex.value > 0 ? historyFocusedIndex.value - 1 : historyLen - 1
+          }
+          return
+        case 'Delete': {
+          const item = searchHistory.value[historyFocusedIndex.value]
+          if (item) {
+            e.preventDefault()
+            handleRemoveHistory(item.id)
+          }
           return
         }
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeHistory()
-        return
-      }
-      if (e.key === 'Tab') {
-        closeHistory()
+        case 'Enter': {
+          const item = searchHistory.value[historyFocusedIndex.value]
+          if (item) {
+            e.preventDefault()
+            handleSelectHistory(item)
+            return
+          }
+          break
+        }
+        case 'Escape':
+          e.preventDefault()
+          closeHistory()
+          return
+        case 'Tab':
+          closeHistory()
+          break
       }
     }
 
@@ -452,14 +447,20 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
       closeHistory()
     }
 
-    if (searchActiveCommand.value === 'dialogue' && isDialogueOpen.value) {
-      if (e.key === 'ArrowDown') {
+    if (searchActiveCommand.value !== 'dialogue' || !isDialogueOpen.value) {
+      return
+    }
+
+    switch (e.key) {
+      case 'ArrowDown':
         e.preventDefault()
         nextDialogueResult()
-      } else if (e.key === 'ArrowUp') {
+        return
+      case 'ArrowUp':
         e.preventDefault()
         prevDialogueResult()
-      } else if (e.key === 'Enter') {
+        return
+      case 'Enter': {
         if (dialogueResults.value.length > 0) {
           const targetIndex = dialogueFocusedIndex.value >= 0 ? dialogueFocusedIndex.value : 0
           const targetItem = dialogueResults.value[targetIndex]
@@ -467,14 +468,18 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
             e.preventDefault()
             navigateToResult(targetItem, router)
           }
-        } else if (dialogueQuery.value.trim().length >= MIN_DIALOGUE_QUERY_LENGTH) {
+          return
+        }
+        if (dialogueQuery.value.trim().length >= MIN_DIALOGUE_QUERY_LENGTH) {
           e.preventDefault()
           void executeDialogueSearch()
         }
-      } else if (e.key === 'Escape') {
+        return
+      }
+      case 'Escape':
         e.preventDefault()
         closeDialogueSearch()
-      }
+        return
     }
   }
 

@@ -58,20 +58,18 @@ function findEnabledIndex(normItems: TabItem<T>[], startIdx: number, step: 1 | -
 
 function onKeydown(event: KeyboardEvent, index: number) {
   if (props.disabled) return
-  const normItems = props.items.map(normalizeItem)
-  let targetIdx = -1
-  if (event.key === 'ArrowRight') {
-    targetIdx = findEnabledIndex(normItems, index + 1, 1)
-  } else if (event.key === 'ArrowLeft') {
-    targetIdx = findEnabledIndex(normItems, index - 1, -1)
-  } else if (event.key === 'Home') {
-    targetIdx = findEnabledIndex(normItems, 0, 1)
-  } else if (event.key === 'End') {
-    targetIdx = findEnabledIndex(normItems, normItems.length - 1, -1)
-  } else {
-    return
+  const navTargets: Record<string, readonly [number, 1 | -1]> = {
+    ArrowRight: [index + 1, 1],
+    ArrowLeft: [index - 1, -1],
+    Home: [0, 1],
+    End: [props.items.length - 1, -1],
   }
+  const nav = Object.hasOwn(navTargets, event.key) ? navTargets[event.key] : undefined
+  if (!nav) return
+
   event.preventDefault()
+  const normItems = props.items.map(normalizeItem)
+  const targetIdx = findEnabledIndex(normItems, nav[0], nav[1])
   const targetItem = targetIdx >= 0 ? normItems[targetIdx] : undefined
   if (targetItem) {
     onSelect(targetItem.key)

@@ -170,28 +170,39 @@ function onTriggerKeydown(event: KeyboardEvent) {
     return
   }
 
-  if (key === 'ArrowDown') {
-    event.preventDefault()
-    moveBy(1)
-  } else if (key === 'ArrowUp') {
-    event.preventDefault()
-    moveBy(-1)
-  } else if (key === 'Home') {
-    event.preventDefault()
-    moveToFirst()
-  } else if (key === 'End') {
-    event.preventDefault()
-    moveToLast()
-  } else if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
-    const target = event.target as HTMLElement | null
-    if (target?.closest?.('.dropdown-item')) {
+  switch (key) {
+    case 'ArrowDown':
+      event.preventDefault()
+      moveBy(1)
+      return
+    case 'ArrowUp':
+      event.preventDefault()
+      moveBy(-1)
+      return
+    case 'Home':
+      event.preventDefault()
+      moveToFirst()
+      return
+    case 'End':
+      event.preventDefault()
+      moveToLast()
+      return
+    case 'Enter':
+    case ' ':
+    case 'Spacebar': {
+      const target = event.target as HTMLElement | null
+      if (target?.closest?.('.dropdown-item')) {
+        return
+      }
+      event.preventDefault()
+      const activeOpt = props.options[activeIndex.value]
+      if (activeOpt) selectOption(activeOpt)
       return
     }
-    event.preventDefault()
-    const activeOpt = props.options[activeIndex.value]
-    if (activeOpt) selectOption(activeOpt)
-  } else if (key === 'Escape' || key === 'Tab') {
-    isOpen.value = false
+    case 'Escape':
+    case 'Tab':
+      isOpen.value = false
+      return
   }
 }
 </script>

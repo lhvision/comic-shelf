@@ -66,95 +66,94 @@ export const useOfflineStorage = createGlobalState(() => {
     if (estimating) return
     estimating = true
     try {
-      if (isSupported.value) {
-        const estimate = await navigator.storage.estimate()
-        usage.value = estimate.usage ?? 0
-        quota.value = estimate.quota ?? 0
+      if (!isSupported.value) return
+      const estimate = await navigator.storage.estimate()
+      usage.value = estimate.usage ?? 0
+      quota.value = estimate.quota ?? 0
 
-        // 细分探测 CacheStorage 中的核心资产预缓存与书库封面缓存
-        if (typeof caches !== 'undefined') {
-          const cacheKeys = await caches.keys()
+      // 细分探测 CacheStorage 中的核心资产预缓存与书库封面缓存
+      if (typeof caches === 'undefined') return
+      const cacheKeys = await caches.keys()
 
-          // 1. 核心资产预缓存 (Workbox Precache) 独立直接度量（App 外壳 · 脚本 · 字体 · 基础图标）
-          const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
-          let precacheBytes = 0
-          for (const name of precacheKeys) {
-            try {
-              const cache = await caches.open(name)
-              const requests = await cache.keys()
-              const sizeTasks = requests.map((req) =>
-                cache
-                  .match(req)
-                  .then((res) => {
-                    if (!res) return 0
-                    const len = res.headers.get('content-length')
-                    return len ? parseInt(len, 10) || 0 : 0
-                  })
-                  .catch(() => 0),
-              )
-              const sizes = await Promise.all(sizeTasks)
-              precacheBytes += sumPrecise(sizes)
-            } catch {
-              // 忽略单个缓存打开异常
-            }
-          }
-
-          // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
-          if (precacheKeys.length > 0 && precacheBytes === 0) {
-            precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
-          }
-          coreAssetBytes.value = precacheBytes
-
-          // 2. 存量旧正文画页缓存 (manga-images-cache) 静默自愈清理（释放数个 GB 孤岛数据）
-          if (cacheKeys.includes('manga-images-cache')) {
-            try {
-              await caches.delete('manga-images-cache')
-            } catch {
-              // 忽略删除异常
-            }
-          }
-
-          // 3. 书库封面与章节封面缓存统计 (manga-images-covers-cache)
-          const coverCacheNames = cacheKeys.filter(
-            (k) => k.includes('cover') && !k.includes('precache'),
+      // 1. 核心资产预缓存 (Workbox Precache) 独立直接度量（App 外壳 · 脚本 · 字体 · 基础图标）
+      const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
+      let precacheBytes = 0
+      for (const name of precacheKeys) {
+        try {
+          const cache = await caches.open(name)
+          const requests = await cache.keys()
+          const sizeTasks = requests.map((req) =>
+            cache
+              .match(req)
+              .then((res) => {
+                if (!res) return 0
+                const len = res.headers.get('content-length')
+                return len ? parseInt(len, 10) || 0 : 0
+              })
+              .catch(() => 0),
           )
-
-          let coverCount = 0
-          for (const name of coverCacheNames) {
-            try {
-              const cache = await caches.open(name)
-              const requests = await cache.keys()
-              coverCount += requests.length
-            } catch {
-              // 忽略单个缓存打开异常
-            }
-          }
-
-          mangaCoverCount.value = coverCount
-
-          // 4. 计算封面物理真实占用
-          if (coverCount === 0) {
-            mangaImageBytes.value = 0
-          } else {
-            const usageDetails = (estimate as unknown as { usageDetails?: { caches?: number } })
-              ?.usageDetails
-            const cachesTotal = usageDetails?.caches
-
-            if (typeof cachesTotal === 'number' && cachesTotal > 0) {
-              mangaImageBytes.value = Math.max(
-                coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-                cachesTotal - coreAssetBytes.value,
-              )
-            } else if (usage.value > coreAssetBytes.value) {
-              mangaImageBytes.value = Math.max(
-                coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-                usage.value - coreAssetBytes.value,
-              )
-            } else {
-              mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
-            }
-          }
+          const sizes = await Promise.all(sizeTasks)
+          precacheBytes += sumPrecise(sizes)
+        } catch {
+          // 忽略单个缓存打开异常
         }
+      }
+
+      // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
+      if (precacheKeys.length > 0 && precacheBytes === 0) {
+        precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
+      }
+      coreAssetBytes.value = precacheBytes
+
+      // 2. 存量旧正文画页缓存 (manga-images-cache) 静默自愈清理（释放数个 GB 孤岛数据）
+      if (cacheKeys.includes('manga-images-cache')) {
+        try {
+          await caches.delete('manga-images-cache')
+        } catch {
+          // 忽略删除异常
+        }
+      }
+
+      // 3. 书库封面与章节封面缓存统计 (manga-images-covers-cache)
+      const coverCacheNames = cacheKeys.filter(
+        (k) => k.includes('cover') && !k.includes('precache'),
+      )
+
+      let coverCount = 0
+      for (const name of coverCacheNames) {
+        try {
+          const cache = await caches.open(name)
+          const requests = await cache.keys()
+          coverCount += requests.length
+        } catch {
+          // 忽略单个缓存打开异常
+        }
+      }
+
+      mangaCoverCount.value = coverCount
+
+      // 4. 计算封面物理真实占用
+      if (coverCount === 0) {
+        mangaImageBytes.value = 0
+        return
+      }
+
+      const usageDetails = (estimate as unknown as { usageDetails?: { caches?: number } })
+        ?.usageDetails
+      const cachesTotal = usageDetails?.caches
+
+      if (typeof cachesTotal === 'number' && cachesTotal > 0) {
+        mangaImageBytes.value = Math.max(
+          coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
+          cachesTotal - coreAssetBytes.value,
+        )
+      } else if (usage.value > coreAssetBytes.value) {
+        mangaImageBytes.value = Math.max(
+          coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
+          usage.value - coreAssetBytes.value,
+        )
+      } else {
+        mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
       }
     } catch {
       // 降级守卫

@@ -79,6 +79,24 @@ export function getSearchText(item: LibrarySummary): string {
 
 export type SearchScope = 'all' | 'title_id' | 'id' | 'author' | 'tag'
 
+const SEARCH_SCOPE_MATCHERS: Record<
+  SearchScope,
+  (item: LibrarySummary, needle: string) => boolean
+> = {
+  id: (item, needle) =>
+    (item.display_id || '').toLowerCase().includes(needle) ||
+    (item.source_id || '').toLowerCase().includes(needle),
+  title_id: (item, needle) =>
+    (item.title || '').toLowerCase().includes(needle) ||
+    (item.display_id || '').toLowerCase().includes(needle) ||
+    (item.source_id || '').toLowerCase().includes(needle),
+  author: (item, needle) =>
+    Array.isArray(item.authors) && item.authors.some((a) => a.toLowerCase().includes(needle)),
+  tag: (item, needle) =>
+    Array.isArray(item.tags) && item.tags.some((t) => t.toLowerCase().includes(needle)),
+  all: (item, needle) => getSearchText(item).includes(needle),
+}
+
 export interface FilterParams {
   activeSource: string
   search: string
@@ -129,6 +147,13 @@ export function filterAndSortLibrary(
   const imageSearchMatches = params.imageSearchMatches
   const searchScope = params.searchScope ?? 'all'
 
+  const searchMatcher =
+    needle.length > 0
+      ? Object.hasOwn(SEARCH_SCOPE_MATCHERS, searchScope)
+        ? SEARCH_SCOPE_MATCHERS[searchScope]
+        : SEARCH_SCOPE_MATCHERS.all
+      : null
+
   let list = Array.isArray(items) ? items.filter(Boolean) : []
   if (activeSource) {
     list = list.filter((item) => item && item.source === activeSource)
@@ -137,27 +162,7 @@ export function filterAndSortLibrary(
   list = list.filter((item) => {
     if (!item) return false
 
-    let matchSearch = true
-    if (needle.length > 0) {
-      if (searchScope === 'id') {
-        const dId = (item.display_id || '').toLowerCase()
-        const sId = (item.source_id || '').toLowerCase()
-        matchSearch = dId.includes(needle) || sId.includes(needle)
-      } else if (searchScope === 'title_id') {
-        const title = (item.title || '').toLowerCase()
-        const dId = (item.display_id || '').toLowerCase()
-        const sId = (item.source_id || '').toLowerCase()
-        matchSearch = title.includes(needle) || dId.includes(needle) || sId.includes(needle)
-      } else if (searchScope === 'author') {
-        matchSearch =
-          Array.isArray(item.authors) && item.authors.some((a) => a.toLowerCase().includes(needle))
-      } else if (searchScope === 'tag') {
-        matchSearch =
-          Array.isArray(item.tags) && item.tags.some((t) => t.toLowerCase().includes(needle))
-      } else {
-        matchSearch = getSearchText(item).includes(needle)
-      }
-    }
+    const matchSearch = searchMatcher === null || searchMatcher(item, needle)
 
     const matchTag = activeTagSet === null || activeTagSet.isSubsetOf(getItemTagSet(item))
     const matchFavorite = !favoritesOnly || item.favorite
@@ -185,80 +190,81 @@ export function filterAndSortLibrary(
       const scoreB = imageSearchMatches[`${b.source}_${b.source_id}`] || 0
       return scoreB - scoreA
     })
+    return list
+  }
+
+  const timeMap = new Map<LibrarySummary, number>()
+  let mostRecentReadingItem: LibrarySummary | null = null
+  let maxReadUpdatedAt = 0
+
+  if (sortBy === 'recent' || (needle.length > 0 && searchScope === 'all')) {
+    for (const item of list) {
+      const itemTime = item.imported_at ? Date.parse(item.imported_at) || 0 : 0
+      timeMap.set(item, itemTime)
+      if (sortBy === 'recent' && isInProgressComic(item)) {
+        const t = item.read_updated_at ?? 0
+        if (
+          t > maxReadUpdatedAt ||
+          (t === maxReadUpdatedAt &&
+            t > 0 &&
+            mostRecentReadingItem &&
+            itemTime > (timeMap.get(mostRecentReadingItem) ?? 0))
+        ) {
+          maxReadUpdatedAt = t
+          mostRecentReadingItem = item
+        }
+      }
+    }
+  }
+
+  const compareBySortKey = (a: LibrarySummary, b: LibrarySummary): number => {
+    switch (sortBy) {
+      case 'title':
+        return zhCollator.compare(a.title, b.title)
+      case 'pages':
+        return b.page_count - a.page_count
+      case 'cached':
+        return (
+          b.cached_pages / Math.max(b.page_count, 1) - a.cached_pages / Math.max(a.page_count, 1)
+        )
+      default: {
+        const aTier = hasNewChapters(a)
+          ? RECENT_SORT_TIER.newChapters
+          : a === mostRecentReadingItem
+            ? RECENT_SORT_TIER.lastRead
+            : isCompletedComic(a)
+              ? RECENT_SORT_TIER.completed
+              : RECENT_SORT_TIER.other
+        const bTier = hasNewChapters(b)
+          ? RECENT_SORT_TIER.newChapters
+          : b === mostRecentReadingItem
+            ? RECENT_SORT_TIER.lastRead
+            : isCompletedComic(b)
+              ? RECENT_SORT_TIER.completed
+              : RECENT_SORT_TIER.other
+        if (aTier !== bTier) {
+          return aTier - bTier
+        }
+        return (timeMap.get(b) ?? 0) - (timeMap.get(a) ?? 0)
+      }
+    }
+  }
+
+  if (needle.length > 0 && searchScope === 'all') {
+    const tierMap = new Map<LibrarySummary, number>()
+    for (const item of list) {
+      tierMap.set(item, getRelevanceTier(item, needle))
+    }
+    list.sort((a, b) => {
+      const tierA = tierMap.get(a) ?? RELEVANCE_TIER.otherMatch
+      const tierB = tierMap.get(b) ?? RELEVANCE_TIER.otherMatch
+      if (tierA !== tierB) {
+        return tierA - tierB
+      }
+      return compareBySortKey(a, b)
+    })
   } else {
-    const timeMap = new Map<LibrarySummary, number>()
-    let mostRecentReadingItem: LibrarySummary | null = null
-    let maxReadUpdatedAt = 0
-
-    if (sortBy === 'recent' || (needle.length > 0 && searchScope === 'all')) {
-      for (const item of list) {
-        const itemTime = item.imported_at ? Date.parse(item.imported_at) || 0 : 0
-        timeMap.set(item, itemTime)
-        if (sortBy === 'recent' && isInProgressComic(item)) {
-          const t = item.read_updated_at ?? 0
-          if (
-            t > maxReadUpdatedAt ||
-            (t === maxReadUpdatedAt &&
-              t > 0 &&
-              mostRecentReadingItem &&
-              itemTime > (timeMap.get(mostRecentReadingItem) ?? 0))
-          ) {
-            maxReadUpdatedAt = t
-            mostRecentReadingItem = item
-          }
-        }
-      }
-    }
-
-    const compareBySortKey = (a: LibrarySummary, b: LibrarySummary): number => {
-      switch (sortBy) {
-        case 'title':
-          return zhCollator.compare(a.title, b.title)
-        case 'pages':
-          return b.page_count - a.page_count
-        case 'cached':
-          return (
-            b.cached_pages / Math.max(b.page_count, 1) - a.cached_pages / Math.max(a.page_count, 1)
-          )
-        default: {
-          const aTier = hasNewChapters(a)
-            ? RECENT_SORT_TIER.newChapters
-            : a === mostRecentReadingItem
-              ? RECENT_SORT_TIER.lastRead
-              : isCompletedComic(a)
-                ? RECENT_SORT_TIER.completed
-                : RECENT_SORT_TIER.other
-          const bTier = hasNewChapters(b)
-            ? RECENT_SORT_TIER.newChapters
-            : b === mostRecentReadingItem
-              ? RECENT_SORT_TIER.lastRead
-              : isCompletedComic(b)
-                ? RECENT_SORT_TIER.completed
-                : RECENT_SORT_TIER.other
-          if (aTier !== bTier) {
-            return aTier - bTier
-          }
-          return (timeMap.get(b) ?? 0) - (timeMap.get(a) ?? 0)
-        }
-      }
-    }
-
-    if (needle.length > 0 && searchScope === 'all') {
-      const tierMap = new Map<LibrarySummary, number>()
-      for (const item of list) {
-        tierMap.set(item, getRelevanceTier(item, needle))
-      }
-      list.sort((a, b) => {
-        const tierA = tierMap.get(a) ?? RELEVANCE_TIER.otherMatch
-        const tierB = tierMap.get(b) ?? RELEVANCE_TIER.otherMatch
-        if (tierA !== tierB) {
-          return tierA - tierB
-        }
-        return compareBySortKey(a, b)
-      })
-    } else {
-      list.sort(compareBySortKey)
-    }
+    list.sort(compareBySortKey)
   }
 
   return list

@@ -71,16 +71,25 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
     },
   ])
 
+  const chapterMoreHandlers = new Map<string | number, () => void>([
+    ['edit', () => openEditModal()],
+    ['remove', () => requestRemoveChapter()],
+    [
+      'replace',
+      () => {
+        replaceOpen.value = true
+      },
+    ],
+    [
+      'append',
+      () => {
+        appendOpen.value = true
+      },
+    ],
+  ])
+
   function onChapterMoreSelect(option: DropdownOption) {
-    if (option.key === 'edit') {
-      openEditModal()
-    } else if (option.key === 'remove') {
-      requestRemoveChapter()
-    } else if (option.key === 'replace') {
-      replaceOpen.value = true
-    } else if (option.key === 'append') {
-      appendOpen.value = true
-    }
+    chapterMoreHandlers.get(option.key)?.()
   }
 
   function openEditModal() {

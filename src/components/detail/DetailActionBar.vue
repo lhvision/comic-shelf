@@ -108,20 +108,17 @@ const moreOptions = computed<DropdownOption[]>(() => {
   return list
 })
 
+const moreActionHandlers = new Map<string | number, () => void>([
+  ['remove', () => requestRemove()],
+  ['share_direct', () => emit('shareDirect')],
+  ['append_pages', () => emit('appendPages')],
+  ['refresh_metadata', () => emit('refreshMetadata')],
+  ['replace_pages', () => emit('replacePages')],
+  ['manage_groups', () => emit('manageGroups')],
+])
+
 function onMoreSelect(option: DropdownOption) {
-  if (option.key === 'remove') {
-    requestRemove()
-  } else if (option.key === 'share_direct') {
-    emit('shareDirect')
-  } else if (option.key === 'append_pages') {
-    emit('appendPages')
-  } else if (option.key === 'refresh_metadata') {
-    emit('refreshMetadata')
-  } else if (option.key === 'replace_pages') {
-    emit('replacePages')
-  } else if (option.key === 'manage_groups') {
-    emit('manageGroups')
-  }
+  moreActionHandlers.get(option.key)?.()
 }
 
 const removeBody = computed(

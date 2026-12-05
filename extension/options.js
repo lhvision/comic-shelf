@@ -84,6 +84,32 @@ export function validateServerUrl(raw) {
 }
 
 /**
+ * 根据域名冲突归属信息生成面向用户的冲突说明文案
+ * @param {string} domain
+ * @param {{ conflictType: string, isBuiltin?: boolean, source: string, name: string, conflictDomain?: string }} owner
+ * @param {string} targetSource
+ * @returns {string | null}
+ */
+function formatDomainCollision(domain, owner, targetSource) {
+  const sameSource = owner.source === targetSource
+  switch (owner.conflictType) {
+    case 'exact':
+      if (owner.isBuiltin) return `${domain}（已在【${owner.name}】官方内置中）`
+      return sameSource
+        ? `${domain}（已在【${owner.name}】自定义分流中）`
+        : `${domain}（已属于【${owner.name}】自定义分流，不可跨图源重复配置）`
+    case 'subdomain':
+      return sameSource
+        ? `${domain}（已属于【${owner.name}】域名 ${owner.conflictDomain} 的子域名，无需重复添加）`
+        : `${domain}（属于【${owner.name}】域名 ${owner.conflictDomain} 的子域名，不可跨图源冲突添加）`
+    case 'parent':
+      return `${domain}（包含了【${owner.name}】已有分流 ${owner.conflictDomain}，不可跨层级重叠添加）`
+    default:
+      return null
+  }
+}
+
+/**
  * 在用户手势同步阶段直接向浏览器请求非本机服务源的可选主机权限
  * （遵循 MV3 Rule #20：严禁在其前执行任何 await；已授权源会直接静默解析为 true）
  * @param {string} serverUrl
@@ -506,31 +532,8 @@ export async function initOptionsPage({ signal } = {}) {
       // 全局唯一性排重：所有域名在全系统仅允许出现一次，且防范父子域名重叠冲突
       const owner = findDomainOwner(domain, customDomainsDraft)
       if (owner) {
-        if (owner.conflictType === 'exact') {
-          if (owner.isBuiltin) {
-            skippedCollisions.push(`${domain}（已在【${owner.name}】官方内置中）`)
-          } else if (owner.source === targetSource) {
-            skippedCollisions.push(`${domain}（已在【${owner.name}】自定义分流中）`)
-          } else {
-            skippedCollisions.push(
-              `${domain}（已属于【${owner.name}】自定义分流，不可跨图源重复配置）`,
-            )
-          }
-        } else if (owner.conflictType === 'subdomain') {
-          if (owner.source === targetSource) {
-            skippedCollisions.push(
-              `${domain}（已属于【${owner.name}】域名 ${owner.conflictDomain} 的子域名，无需重复添加）`,
-            )
-          } else {
-            skippedCollisions.push(
-              `${domain}（属于【${owner.name}】域名 ${owner.conflictDomain} 的子域名，不可跨图源冲突添加）`,
-            )
-          }
-        } else if (owner.conflictType === 'parent') {
-          skippedCollisions.push(
-            `${domain}（包含了【${owner.name}】已有分流 ${owner.conflictDomain}，不可跨层级重叠添加）`,
-          )
-        }
+        const collisionMsg = formatDomainCollision(domain, owner, targetSource)
+        if (collisionMsg) skippedCollisions.push(collisionMsg)
         continue
       }
 

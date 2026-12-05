@@ -15,6 +15,7 @@ import {
   MIN_GUEST_PIN_LENGTH,
 } from '@/api/modules/auth'
 import { useToast } from '@/composables/useToast'
+import type { LoginResult } from '@/types'
 
 const AUTH_PROFILE_STORAGE_KEY = 'comic-shelf:last-auth-profile'
 const GUEST_PIN_REGEX = new RegExp(`^${GUEST_PIN_PATTERN}$`)
@@ -67,6 +68,62 @@ function persistCurrentProfile(): void {
   })
 }
 
+function applyAuthenticatedSession(
+  res: LoginResult,
+  options: {
+    fallbackRole: 'admin' | 'guest'
+    guestFallbackName?: string
+    storeToken?: string
+    clearSessionPending?: boolean
+  },
+): void {
+  if (options.storeToken !== undefined) {
+    setStoredToken(options.storeToken)
+  }
+  authenticated.value = true
+  role.value = res.role || options.fallbackRole
+  const guestName = options.guestFallbackName ?? '访客'
+  username.value = res.username || (res.role === 'admin' ? '馆长' : guestName)
+  userId.value = res.user_id || ''
+  requiresClaim.value = false
+  requiresPin.value = false
+  pendingToken.value = ''
+  if (options.clearSessionPending !== false) {
+    setSessionPendingToken('')
+  }
+  notifyAuthSuccess()
+  persistCurrentProfile()
+}
+
+function applyPendingChallenge(
+  challenge: 'claim' | 'pin',
+  token: string,
+  options: {
+    persistSessionPending?: boolean
+    username?: string
+    markUnauthorized?: boolean
+    clearError?: boolean
+  } = {},
+): void {
+  pendingToken.value = token
+  if (options.persistSessionPending !== false) {
+    setSessionPendingToken(token)
+  }
+  requiresClaim.value = challenge === 'claim'
+  requiresPin.value = challenge === 'pin'
+  if (options.username !== undefined) {
+    username.value = options.username
+  }
+  if (options.markUnauthorized) {
+    authenticated.value = false
+    role.value = 'unauthorized'
+    persistCurrentProfile()
+  }
+  if (options.clearError) {
+    errorMessage.value = ''
+  }
+}
+
 const PENDING_TOKEN_SESSION_KEY = 'comic-shelf:pending-token'
 
 export function getSessionPendingToken(): string {
@@ -117,36 +174,15 @@ onUnauthorized(async () => {
     try {
       const res = await api.login(stored)
       if (res.ok) {
-        authenticated.value = true
-        role.value = res.role || 'admin'
-        username.value = res.username || (res.role === 'admin' ? '馆长' : '访客')
-        userId.value = res.user_id || ''
-        requiresClaim.value = false
-        requiresPin.value = false
-        pendingToken.value = ''
-        setSessionPendingToken('')
-        notifyAuthSuccess()
-        persistCurrentProfile()
+        applyAuthenticatedSession(res, { fallbackRole: 'admin' })
         return
-      } else if (res.requires_pin) {
-        pendingToken.value = stored
-        setSessionPendingToken(stored)
-        requiresPin.value = true
-        requiresClaim.value = false
-        username.value = res.username || ''
-        authenticated.value = false
-        role.value = 'unauthorized'
-        persistCurrentProfile()
-        return
-      } else if (res.requires_claim) {
-        pendingToken.value = stored
-        setSessionPendingToken(stored)
-        requiresClaim.value = true
-        requiresPin.value = false
-        username.value = res.username || ''
-        authenticated.value = false
-        role.value = 'unauthorized'
-        persistCurrentProfile()
+      }
+      const challenge = res.requires_pin ? 'pin' : res.requires_claim ? 'claim' : null
+      if (challenge) {
+        applyPendingChallenge(challenge, stored, {
+          username: res.username || '',
+          markUnauthorized: true,
+        })
         return
       }
     } catch {
@@ -186,28 +222,16 @@ export function useAuth() {
         try {
           const res = await api.login(urlToken)
           if (res.ok) {
-            setStoredToken(urlToken)
-            authenticated.value = true
-            role.value = res.role || 'guest'
-            username.value = res.username || (res.role === 'admin' ? '馆长' : '访客')
-            userId.value = res.user_id || ''
-            requiresClaim.value = false
-            requiresPin.value = false
-            pendingToken.value = ''
-            notifyAuthSuccess()
-            persistCurrentProfile()
-          } else if (res.requires_claim) {
-            pendingToken.value = urlToken
-            setSessionPendingToken(urlToken)
-            requiresClaim.value = true
-            requiresPin.value = false
-            username.value = res.username || ''
-          } else if (res.requires_pin) {
-            pendingToken.value = urlToken
-            setSessionPendingToken(urlToken)
-            requiresPin.value = true
-            requiresClaim.value = false
-            username.value = res.username || ''
+            applyAuthenticatedSession(res, {
+              fallbackRole: 'guest',
+              storeToken: urlToken,
+              clearSessionPending: false,
+            })
+          } else {
+            const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
+            if (challenge) {
+              applyPendingChallenge(challenge, urlToken, { username: res.username || '' })
+            }
           }
 
           // 清理地址栏 token / temp_token 参数，防止二次复制分享泄露口令
@@ -233,27 +257,12 @@ export function useAuth() {
           try {
             const res = await api.login(stored)
             if (res.ok) {
-              authenticated.value = true
-              role.value = res.role || 'admin'
-              username.value = res.username || (res.role === 'admin' ? '馆长' : '')
-              userId.value = res.user_id || ''
-              requiresClaim.value = false
-              requiresPin.value = false
-              pendingToken.value = ''
-              setSessionPendingToken('')
-              notifyAuthSuccess()
-              persistCurrentProfile()
+              applyAuthenticatedSession(res, { fallbackRole: 'admin', guestFallbackName: '' })
               return true
-            } else if (res.requires_claim) {
-              pendingToken.value = stored
-              setSessionPendingToken(stored)
-              requiresClaim.value = true
-              requiresPin.value = false
-            } else if (res.requires_pin) {
-              pendingToken.value = stored
-              setSessionPendingToken(stored)
-              requiresPin.value = true
-              requiresClaim.value = false
+            }
+            const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
+            if (challenge) {
+              applyPendingChallenge(challenge, stored)
             }
           } catch (err: unknown) {
             // Only clear stored token if the server explicitly rejected the credentials with wrong password / disabled
@@ -281,28 +290,15 @@ export function useAuth() {
           try {
             const res = await api.login(sessionPending)
             if (res.ok) {
-              setStoredToken(res.token)
-              authenticated.value = true
-              role.value = res.role || 'guest'
-              username.value = res.username || (res.role === 'admin' ? '馆长' : '访客')
-              userId.value = res.user_id || ''
-              requiresClaim.value = false
-              requiresPin.value = false
-              pendingToken.value = ''
-              setSessionPendingToken('')
-              notifyAuthSuccess()
-              persistCurrentProfile()
+              applyAuthenticatedSession(res, { fallbackRole: 'guest', storeToken: res.token })
               return true
-            } else if (res.requires_claim) {
-              pendingToken.value = sessionPending
-              requiresClaim.value = true
-              requiresPin.value = false
-              username.value = res.username || ''
-            } else if (res.requires_pin) {
-              pendingToken.value = sessionPending
-              requiresPin.value = true
-              requiresClaim.value = false
-              username.value = res.username || ''
+            }
+            const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
+            if (challenge) {
+              applyPendingChallenge(challenge, sessionPending, {
+                persistSessionPending: false,
+                username: res.username || '',
+              })
             } else {
               setSessionPendingToken('')
             }
@@ -328,36 +324,18 @@ export function useAuth() {
     submitting.value = true
     errorMessage.value = ''
     try {
-      const res = await api.login(secret.trim(), pin?.trim())
+      const trimmedSecret = secret.trim()
+      const res = await api.login(trimmedSecret, pin?.trim())
       if (res.ok) {
-        setStoredToken(res.token)
-        authenticated.value = true
-        role.value = res.role || 'admin'
-        username.value = res.username || (res.role === 'admin' ? '馆长' : '访客')
-        userId.value = res.user_id || ''
-        requiresClaim.value = false
-        requiresPin.value = false
-        pendingToken.value = ''
-        setSessionPendingToken('')
-        notifyAuthSuccess()
-        persistCurrentProfile()
+        applyAuthenticatedSession(res, { fallbackRole: 'admin', storeToken: res.token })
         return true
-      } else if (res.requires_claim) {
-        pendingToken.value = secret.trim()
-        setSessionPendingToken(secret.trim())
-        requiresClaim.value = true
-        requiresPin.value = false
-        username.value = res.username || ''
-        errorMessage.value = ''
-        return false
-      } else if (res.requires_pin) {
-        pendingToken.value = secret.trim()
-        setSessionPendingToken(secret.trim())
-        requiresPin.value = true
-        requiresClaim.value = false
-        username.value = res.username || ''
-        errorMessage.value = ''
-        return false
+      }
+      const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
+      if (challenge) {
+        applyPendingChallenge(challenge, trimmedSecret, {
+          username: res.username || '',
+          clearError: true,
+        })
       }
       return false
     } catch (err: unknown) {

@@ -40,41 +40,42 @@ const currentFilter = ref<FilterKey>('all')
 /** 搜索过滤关键字 */
 const searchQuery = ref('')
 
-const pendingCount = computed(
-  () => props.passes.filter((p) => p.activation_status === 'pending').length,
-)
-const activeCount = computed(
-  () => props.passes.filter((p) => p.activation_status === 'active').length,
-)
-const fullCount = computed(() => props.passes.filter((p) => p.activation_status === 'full').length)
-const disabledCount = computed(
-  () =>
-    props.passes.filter(
-      (p) => p.activation_status === 'disabled' || p.activation_status === 'expired',
-    ).length,
-)
+const FILTER_STATUSES: Record<
+  Exclude<FilterKey, 'all'>,
+  readonly GuestPass['activation_status'][]
+> = {
+  pending: ['pending'],
+  active: ['active'],
+  full: ['full'],
+  disabled: ['disabled', 'expired'],
+}
 
-const filterTabs = computed(() => [
-  { key: 'all' as const, label: '全部', count: props.passes.length },
-  { key: 'pending' as const, label: '待激活', count: pendingCount.value },
-  { key: 'active' as const, label: '使用中', count: activeCount.value },
-  { key: 'full' as const, label: '已满额', count: fullCount.value },
-  { key: 'disabled' as const, label: '已失效', count: disabledCount.value },
-])
+const FILTER_TAB_DEFS: readonly { key: FilterKey; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'pending', label: '待激活' },
+  { key: 'active', label: '使用中' },
+  { key: 'full', label: '已满额' },
+  { key: 'disabled', label: '已失效' },
+]
+
+const matchesFilter = (pass: GuestPass, key: Exclude<FilterKey, 'all'>): boolean =>
+  FILTER_STATUSES[key].includes(pass.activation_status)
+
+const filterTabs = computed(() =>
+  FILTER_TAB_DEFS.map(({ key, label }) => ({
+    key,
+    label,
+    count:
+      key === 'all'
+        ? props.passes.length
+        : props.passes.filter((p) => matchesFilter(p, key)).length,
+  })),
+)
 
 const filteredPasses = computed(() => {
-  let list = props.passes
-  if (currentFilter.value === 'pending') {
-    list = list.filter((p) => p.activation_status === 'pending')
-  } else if (currentFilter.value === 'active') {
-    list = list.filter((p) => p.activation_status === 'active')
-  } else if (currentFilter.value === 'full') {
-    list = list.filter((p) => p.activation_status === 'full')
-  } else if (currentFilter.value === 'disabled') {
-    list = list.filter(
-      (p) => p.activation_status === 'disabled' || p.activation_status === 'expired',
-    )
-  }
+  const filterKey = currentFilter.value
+  let list =
+    filterKey === 'all' ? props.passes : props.passes.filter((p) => matchesFilter(p, filterKey))
 
   const query = searchQuery.value.trim().toLowerCase()
   if (query) {

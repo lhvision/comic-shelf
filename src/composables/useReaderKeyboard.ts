@@ -63,6 +63,30 @@ export interface UseReaderKeyboardOptions {
   onKeyRelease?: () => void
 }
 
+const ZOOM_PAN_STEP = 45
+
+const ZOOM_NAV_KEYS = new Set([
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageDown',
+  'PageUp',
+  ' ',
+  'Home',
+  'End',
+  'Tab',
+])
+
+const ZOOM_PAN_DELTAS = new Map<string, readonly [number, number]>([
+  ['ArrowDown', [0, -ZOOM_PAN_STEP]],
+  ['ArrowUp', [0, ZOOM_PAN_STEP]],
+  ['ArrowRight', [-ZOOM_PAN_STEP, 0]],
+  ['ArrowLeft', [ZOOM_PAN_STEP, 0]],
+  ['PageDown', [0, -ZOOM_PAN_STEP * 3]],
+  ['PageUp', [0, ZOOM_PAN_STEP * 3]],
+])
+
 /**
  * 阅读器键盘热键与全屏 Hook
  * @param options 配置依赖
@@ -144,34 +168,16 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
         return
       }
 
-      const zoomNavKeys = [
-        'ArrowDown',
-        'ArrowUp',
-        'ArrowLeft',
-        'ArrowRight',
-        'PageDown',
-        'PageUp',
-        ' ',
-        'Home',
-        'End',
-        'Tab',
-      ]
-      if (zoomNavKeys.includes(event.key)) {
+      if (ZOOM_NAV_KEYS.has(event.key)) {
         event.preventDefault()
-        const step = 45
-        const callPan = (dx: number, dy: number) => {
-          if (event.repeat) onPanZoom?.(dx, dy, true)
-          else onPanZoom?.(dx, dy)
+        const delta =
+          event.key === ' '
+            ? ([0, event.shiftKey ? ZOOM_PAN_STEP * 3 : -ZOOM_PAN_STEP * 3] as const)
+            : ZOOM_PAN_DELTAS.get(event.key)
+        if (delta) {
+          if (event.repeat) onPanZoom?.(delta[0], delta[1], true)
+          else onPanZoom?.(delta[0], delta[1])
         }
-
-        if (event.key === 'ArrowDown') callPan(0, -step)
-        else if (event.key === 'ArrowUp') callPan(0, step)
-        else if (event.key === 'ArrowRight') callPan(-step, 0)
-        else if (event.key === 'ArrowLeft') callPan(step, 0)
-        else if (event.key === 'PageDown' || (!event.shiftKey && event.key === ' '))
-          callPan(0, -step * 3)
-        else if (event.key === 'PageUp' || (event.shiftKey && event.key === ' '))
-          callPan(0, step * 3)
       }
       return
     }
