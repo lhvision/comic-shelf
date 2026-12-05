@@ -6,28 +6,32 @@
     <title>纸间 · 扩展配置</title>
     <style>
       :root {
-        /* 亮色模式：纸张暖灰 + 浓墨 + 朱砂强调（--ink-2 加深至 #595349 满足 WCAG AA 5.3:1 对比度） */
-        --paper-0: #f7f2e9;
-        --paper-1: #efe6d8;
-        --paper-2: #e5d9c6;
-        --ink-0: #211f1c;
-        --ink-1: #4f4941;
-        --ink-2: #595349;
-        --accent: #c74c35;
-        --accent-strong: #a23a27;
-        --accent-soft: rgba(199, 76, 53, 0.12);
-        --accent-contrast: #fff8f2;
-        --line: rgba(33, 31, 28, 0.12);
-        --line-strong: rgba(33, 31, 28, 0.22);
-        --success: #3f6d4e;
-        --success-soft: rgba(63, 109, 78, 0.12);
-        --warning: #9a6b17;
-        --warning-soft: rgba(154, 107, 23, 0.12);
-        --amber: #d97706;
-        --danger: #e5484d;
-        --danger-soft: rgba(229, 72, 77, 0.12);
-        --shadow-1: 0 1px 2px rgba(33, 31, 28, 0.08);
-        --shadow-2: 0 8px 24px rgba(33, 31, 28, 0.12), 0 1px 3px rgba(33, 31, 28, 0.06);
+        color-scheme: light dark;
+
+        /* 亮色模式：纸张暖灰 + 浓墨 + 朱砂强调（对齐 src/styles/tokens.css，--ink-2 保持 WCAG AA 对比度） */
+        --paper-0: oklch(0.965 0.014 88);
+        --paper-1: oklch(0.925 0.018 86);
+        --paper-2: oklch(0.883 0.026 85);
+        --ink-0: oklch(0.225 0.012 70);
+        --ink-1: oklch(0.425 0.016 75);
+        --ink-2: oklch(0.45 0.015 80);
+        --accent: oklch(0.59 0.17 38);
+        --accent-strong: oklch(0.48 0.16 36);
+        --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
+        --accent-contrast: oklch(0.985 0.008 60);
+        --line: color-mix(in oklab, var(--ink-0) 15%, transparent);
+        --line-strong: color-mix(in oklab, var(--ink-0) 28%, transparent);
+        --success: oklch(0.52 0.1 145);
+        --success-soft: color-mix(in oklab, var(--success) 13%, transparent);
+        --warning: oklch(0.55 0.115 76);
+        --warning-soft: color-mix(in oklab, var(--warning) 13%, transparent);
+        --amber: oklch(0.66 0.16 70);
+        --danger: oklch(0.55 0.22 25);
+        --danger-soft: color-mix(in oklab, var(--danger) 13%, transparent);
+        --shadow-1: 0 1px 2px color-mix(in oklab, var(--ink-0) 12%, transparent);
+        --shadow-2:
+          0 8px 24px color-mix(in oklab, var(--ink-0) 14%, transparent),
+          0 1px 3px color-mix(in oklab, var(--ink-0) 8%, transparent);
 
         --font-display:
           'Iowan Old Style', 'Baskerville', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC',
@@ -52,28 +56,28 @@
 
       @media (prefers-color-scheme: dark) {
         :root {
-          /* 暗色模式：纸墨深调 + 柔墨 + 明朱砂 */
-          --paper-0: #191b19;
-          --paper-1: #20231f;
-          --paper-2: #2a2d28;
-          --ink-0: #f2ecdf;
-          --ink-1: #c9c0b0;
-          --ink-2: #9a9387;
-          --accent: #e27452;
-          --accent-strong: #f08a68;
-          --accent-soft: rgba(226, 116, 82, 0.15);
-          --accent-contrast: #fff8f2;
-          --line: rgba(242, 236, 223, 0.14);
-          --line-strong: rgba(242, 236, 223, 0.24);
-          --success: #4e855f;
-          --success-soft: rgba(78, 133, 95, 0.16);
-          --warning: #c99333;
-          --warning-soft: rgba(201, 147, 51, 0.16);
-          --amber: #f59e0b;
-          --danger: #ff6b6b;
-          --danger-soft: rgba(255, 107, 107, 0.16);
-          --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
-          --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.25);
+          /* 暗色模式：纸墨深调 + 柔墨 + 明朱砂（对齐 src/styles/tokens.css） */
+          --paper-0: oklch(0.225 0.012 120);
+          --paper-1: oklch(0.275 0.014 120);
+          --paper-2: oklch(0.335 0.016 120);
+          --ink-0: oklch(0.935 0.016 88);
+          --ink-1: oklch(0.79 0.02 85);
+          --ink-2: oklch(0.66 0.018 82);
+          --accent: oklch(0.67 0.16 38);
+          --accent-strong: oklch(0.74 0.14 40);
+          --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
+          --accent-contrast: oklch(0.985 0.008 60);
+          --line: color-mix(in oklab, var(--ink-0) 13%, transparent);
+          --line-strong: color-mix(in oklab, var(--ink-0) 24%, transparent);
+          --success: oklch(0.67 0.11 145);
+          --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
+          --warning: oklch(0.76 0.13 78);
+          --warning-soft: color-mix(in oklab, var(--warning) 16%, transparent);
+          --amber: oklch(0.75 0.16 72);
+          --danger: oklch(0.65 0.2 25);
+          --danger-soft: color-mix(in oklab, var(--danger) 18%, transparent);
+          --shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
+          --shadow-2: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 25%);
         }
       }
 
@@ -83,6 +87,10 @@
         padding: 0;
       }
 
+      [hidden] {
+        display: none !important;
+      }
+
       body {
         font-family: var(--font-body);
         background: var(--paper-0);
@@ -90,8 +98,8 @@
         display: flex;
         justify-content: center;
         align-items: flex-start;
-        min-width: 480px;
-        min-height: 100vh;
+        min-width: min(480px, 100%);
+        min-height: 100dvh;
         padding: 28px 16px;
         line-height: 1.5;
         -webkit-font-smoothing: antialiased;
@@ -308,7 +316,7 @@
 
       input[type='checkbox'].toggle-checkbox:checked::before {
         transform: translateX(16px);
-        background: #fff;
+        background: var(--accent-contrast);
       }
 
       input[type='checkbox'].toggle-checkbox:focus-visible {
@@ -651,11 +659,27 @@
       }
 
       @media (prefers-reduced-motion: reduce) {
-        details.builtin-drawer::details-content {
+        details.builtin-drawer::details-content,
+        .drawer-chevron,
+        input[type='text'],
+        input[type='password'],
+        input[type='checkbox'].toggle-checkbox,
+        input[type='checkbox'].toggle-checkbox::before,
+        .toggle-row,
+        .provider-select,
+        .provider-card,
+        .btn-add,
+        .domain-chip,
+        .domain-chip .btn-remove,
+        details.builtin-drawer summary,
+        button.btn-base {
           transition: none;
         }
-        .drawer-chevron {
-          transition: none;
+
+        .domain-chip,
+        .status-box,
+        .icon-spin {
+          animation: none;
         }
       }
 
@@ -847,7 +871,7 @@
     </style>
   </head>
   <body>
-    <main class="card" role="main">
+    <main class="card">
       <header class="header">
         <img src="icons/icon-48.png" alt="Paper Room Icon" />
         <div>
@@ -864,6 +888,7 @@
           <label for="serverUrl">纸间服务地址</label>
           <input
             type="text"
+            inputmode="url"
             id="serverUrl"
             class="font-mono"
             placeholder="http://localhost:8000"
@@ -873,7 +898,9 @@
           />
           <div id="serverUrlError" class="field-error-msg" aria-live="polite"></div>
           <p id="serverUrlHint" class="hint">
-            默认本地 http://localhost:8000；若是远程公网部署建议使用 https:// 确保传输加密。
+            默认本地
+            http://localhost:8000；若配置局域网或远程地址，首次测试或保存时浏览器将按需弹窗请求该站点访问权限（公网建议使用
+            https://）。
           </p>
         </div>
 
@@ -899,7 +926,14 @@
                 开启后在右键收录完成时通过系统弹窗提示；关闭则仅通过图标角标静默反馈。
               </span>
             </span>
-            <input type="checkbox" id="enableNotifications" class="toggle-checkbox" checked />
+            <input
+              type="checkbox"
+              switch
+              role="switch"
+              id="enableNotifications"
+              class="toggle-checkbox"
+              checked
+            />
           </label>
         </div>
       </section>
@@ -926,13 +960,19 @@
               type="text"
               id="domainInput"
               class="font-mono"
+              aria-label="分流域名"
               placeholder="输入分流域名，如 comic18j-xxx.xyz (支持逗号批量输入)"
               spellcheck="false"
               autocomplete="off"
               aria-describedby="domainFeedback"
             />
             <button type="button" id="addDomainBtn" class="btn-add">
-              <svg class="icon-svg" style="width: 14px; height: 14px" viewBox="0 0 24 24">
+              <svg
+                class="icon-svg"
+                style="width: 14px; height: 14px"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
               </svg>
@@ -961,10 +1001,21 @@
             class="icon-svg"
             style="width: 15px; height: 15px"
             viewBox="0 0 24 24"
+            aria-hidden="true"
           >
             <polyline points="23 4 23 10 17 10"></polyline>
             <polyline points="1 20 1 14 7 14"></polyline>
             <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <svg
+            id="testBtnSpinner"
+            class="icon-svg icon-spin"
+            style="width: 15px; height: 15px"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            hidden
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
           </svg>
           <span id="testBtnText">测试连接</span>
         </button>
@@ -972,25 +1023,62 @@
           id="resetBtn"
           type="button"
           class="btn-base btn-ghost"
-          style="display: none"
+          hidden
           title="放弃当前未保存的草稿修改"
         >
           <span>重置修改</span>
         </button>
         <button id="saveBtn" type="button" class="btn-base btn-primary">
-          <svg class="icon-svg" style="width: 15px; height: 15px" viewBox="0 0 24 24">
+          <svg
+            class="icon-svg"
+            style="width: 15px; height: 15px"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
             <polyline points="17 21 17 13 7 13 7 21"></polyline>
             <polyline points="7 3 7 8 15 8"></polyline>
           </svg>
           <span id="saveBtnText">保存配置</span>
-          <span id="dirtyIndicator" class="dirty-dot" style="display: none"></span>
+          <span id="dirtyIndicator" class="dirty-dot" hidden aria-hidden="true"></span>
         </button>
       </footer>
 
       <!-- 状态提示横幅 (全矢量图标，严禁 Unicode 伪字符) -->
       <div id="statusBox" class="status-box" role="status" aria-live="polite">
-        <svg id="statusIcon" class="icon-svg" viewBox="0 0 24 24"></svg>
+        <svg
+          class="icon-svg"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          data-status-icon="success"
+          hidden
+        >
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <svg
+          class="icon-svg"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          data-status-icon="warning"
+          hidden
+        >
+          <path
+            d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+          ></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <svg
+          class="icon-svg"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          data-status-icon="error"
+          hidden
+        >
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="15" y1="9" x2="9" y2="15"></line>
+          <line x1="9" y1="9" x2="15" y2="15"></line>
+        </svg>
         <span id="statusText"></span>
       </div>
     </main>

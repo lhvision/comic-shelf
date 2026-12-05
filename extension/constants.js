@@ -249,3 +249,22 @@ export function getAllConfiguredDomains(customMap = {}) {
   }
   return [...new Set(list.map(sanitizeDomain).filter(Boolean))]
 }
+
+/**
+ * 计算纸间服务地址所需的按需主机权限模式；
+ * 已被 manifest 静态 host_permissions 放行的本机 http://localhost 与 http://127.0.0.1 返回 null
+ * @param {string} rawUrl
+ * @returns {string | null}
+ */
+export function getOptionalOriginPattern(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null
+  const parsed = URL.parse(rawUrl)
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return null
+  }
+  return `${parsed.origin}/*`
+}

@@ -28,6 +28,12 @@ export declare function getConfig(): Promise<{
   token: string
   enableNotifications: boolean
 }>
+export declare function setBadge(
+  text: string,
+  color?: string,
+  options?: { autoClearMs?: number },
+): Promise<void>
+export declare function registerContextMenu(): Promise<void>
 export declare function showNotification(
   title: string,
   message: string,

@@ -10,9 +10,64 @@ import {
   guessProviderFromDomain,
   findDomainOwner,
   migrateCustomDomains,
+  getOptionalOriginPattern,
 } from './constants.js'
 
-document.addEventListener('DOMContentLoaded', async () => {
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/**
+ * 构建纯矢量装饰性 SVG 图标（零 innerHTML，兼容 Trusted Types）
+ * @param {Array<[string, Record<string, string | number>]>} elements
+ * @param {{ className?: string, size?: number }} [options]
+ * @returns {SVGSVGElement}
+ */
+function createSvgIcon(elements, { className = 'icon-svg', size } = {}) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', className)
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  if (size) {
+    svg.style.width = `${size}px`
+    svg.style.height = `${size}px`
+  }
+  for (const [tag, attrs] of elements) {
+    const node = document.createElementNS(SVG_NS, tag)
+    for (const [key, value] of Object.entries(attrs)) {
+      node.setAttribute(key, String(value))
+    }
+    svg.appendChild(node)
+  }
+  return svg
+}
+
+/**
+ * 在用户手势同步阶段直接向浏览器请求非本机服务源的可选主机权限
+ * （遵循 MV3 Rule #20：严禁在其前执行任何 await；已授权源会直接静默解析为 true）
+ * @param {string} serverUrl
+ * @returns {Promise<{ granted: boolean, originPattern: string | null, error?: string }>}
+ */
+async function requestServerOriginPermission(serverUrl) {
+  const originPattern = getOptionalOriginPattern(serverUrl)
+  if (!originPattern || typeof chrome === 'undefined' || !chrome?.permissions?.request) {
+    return { granted: true, originPattern }
+  }
+  try {
+    const granted = await chrome.permissions.request({ origins: [originPattern] })
+    return { granted: Boolean(granted), originPattern }
+  } catch (err) {
+    return {
+      granted: false,
+      originPattern,
+      error: err?.message || '权限申请被浏览器拒绝',
+    }
+  }
+}
+
+/**
+ * 初始化扩展选项页交互与本地配置加载
+ * @param {{ signal?: AbortSignal }} [options]
+ */
+export async function initOptionsPage({ signal } = {}) {
   const serverUrlInput = document.getElementById('serverUrl')
   const serverUrlError = document.getElementById('serverUrlError')
   const tokenInput = document.getElementById('token')
@@ -25,14 +80,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   const providerCardsContainer = document.getElementById('providerCardsContainer')
   const testBtn = document.getElementById('testBtn')
   const testBtnIcon = document.getElementById('testBtnIcon')
+  const testBtnSpinner = document.getElementById('testBtnSpinner')
   const testBtnText = document.getElementById('testBtnText')
   const resetBtn = document.getElementById('resetBtn')
   const saveBtn = document.getElementById('saveBtn')
   const saveBtnText = document.getElementById('saveBtnText')
   const dirtyIndicator = document.getElementById('dirtyIndicator')
   const statusBox = document.getElementById('statusBox')
-  const statusIcon = document.getElementById('statusIcon')
+  const statusIcons = statusBox ? Array.from(statusBox.querySelectorAll('[data-status-icon]')) : []
   const statusText = document.getElementById('statusText')
+
+  if (!serverUrlInput) return
 
   /**
    * 深拷贝图源自定义分流字典
@@ -58,7 +116,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     customDomains: createEmptyCustomDomainsMap(),
   }
 
-  // 1. 脏状态与离开防护检测
+  // 1. 脏状态与离开防护检测（仅在存在未保存修改时动态挂载 beforeunload，保持 bfcache 友好）
+  let beforeUnloadAttached = false
+  function handleBeforeUnload(e) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+
+  function detachBeforeUnload() {
+    if (beforeUnloadAttached) {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      beforeUnloadAttached = false
+    }
+  }
+
   function isDirty() {
     const currentUrl = (serverUrlInput.value || '').trim()
     const currentToken = tokenInput.value.trim()
@@ -79,19 +150,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateDirtyState() {
     const dirty = isDirty()
-    if (dirty) {
-      dirtyIndicator.style.display = 'inline-block'
-      resetBtn.style.display = 'inline-flex'
-      saveBtnText.textContent = '保存修改'
-      window.onbeforeunload = (e) => {
-        e.preventDefault()
-        e.returnValue = ''
-      }
-    } else {
-      dirtyIndicator.style.display = 'none'
-      resetBtn.style.display = 'none'
-      saveBtnText.textContent = '保存配置'
-      window.onbeforeunload = null
+    dirtyIndicator.hidden = !dirty
+    resetBtn.hidden = !dirty
+    saveBtnText.textContent = dirty ? '保存修改' : '保存配置'
+    if (dirty && !beforeUnloadAttached) {
+      window.addEventListener('beforeunload', handleBeforeUnload)
+      beforeUnloadAttached = true
+    } else if (!dirty) {
+      detachBeforeUnload()
     }
   }
 
@@ -103,18 +169,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       url = `http://${url}`
     }
     url = url.replace(/\/+$/, '')
-    try {
-      const parsed = new URL(url)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, msg: '服务地址必须使用 http:// 或 https:// 协议' }
-      }
-      if (!parsed.hostname) {
-        return { ok: false, msg: '服务地址缺少有效主机名' }
-      }
-      return { ok: true, url }
-    } catch {
+    const parsed = URL.parse(url)
+    if (!parsed) {
       return { ok: false, msg: '请输入合法的 URL 地址 (如 http://localhost:8000)' }
     }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, msg: '服务地址必须使用 http:// 或 https:// 协议' }
+    }
+    if (!parsed.hostname) {
+      return { ok: false, msg: '服务地址缺少有效主机名' }
+    }
+    return { ok: true, url }
   }
 
   function clearServerUrlError() {
@@ -135,7 +200,7 @@ document.addEventListener('DOMContentLoaded', async () => {
    * @param {number} [focusIndex]
    */
   function renderProviderCards(focusSource = null, focusIndex = -1) {
-    providerCardsContainer.innerHTML = ''
+    providerCardsContainer.replaceChildren()
 
     for (const provider of BUILTIN_PROVIDERS) {
       const card = document.createElement('div')
@@ -151,14 +216,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const title = document.createElement('div')
       title.className = 'provider-card-title'
-      title.innerHTML = `<span>${provider.name}</span><span class="provider-badge">${provider.badge}</span>`
+      const providerNameSpan = document.createElement('span')
+      providerNameSpan.textContent = provider.name
+      const providerBadgeSpan = document.createElement('span')
+      providerBadgeSpan.className = 'provider-badge'
+      providerBadgeSpan.textContent = provider.badge
+      title.append(providerNameSpan, providerBadgeSpan)
 
       const summary = document.createElement('div')
       summary.className = 'provider-count-summary'
       summary.textContent = `${customList.length} 自定义 · ${builtinList.length} 内置`
 
-      header.appendChild(title)
-      header.appendChild(summary)
+      header.append(title, summary)
       card.appendChild(header)
 
       // 自定义分流区块
@@ -167,7 +236,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const customTitle = document.createElement('div')
       customTitle.className = 'card-subgroup-title'
-      customTitle.innerHTML = `<span>自定义分流 (${customList.length})</span>`
+      const customTitleSpan = document.createElement('span')
+      customTitleSpan.textContent = `自定义分流 (${customList.length})`
+      customTitle.appendChild(customTitleSpan)
       customSubgroup.appendChild(customTitle)
 
       const customChipsWrap = document.createElement('div')
@@ -195,12 +266,15 @@ document.addEventListener('DOMContentLoaded', async () => {
           removeBtn.className = 'btn-remove'
           removeBtn.setAttribute('aria-label', `移除【${provider.name}】分流域名 ${domain}`)
           removeBtn.title = `移除 ${domain}`
-          removeBtn.innerHTML = `
-            <svg class="icon-svg" style="width: 12px; height: 12px;" viewBox="0 0 24 24">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          `
+          removeBtn.appendChild(
+            createSvgIcon(
+              [
+                ['line', { x1: 18, y1: 6, x2: 6, y2: 18 }],
+                ['line', { x1: 6, y1: 6, x2: 18, y2: 18 }],
+              ],
+              { size: 12 },
+            ),
+          )
 
           removeBtn.addEventListener('click', (e) => {
             e.stopPropagation()
@@ -215,8 +289,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             updateDirtyState()
           })
 
-          chip.appendChild(text)
-          chip.appendChild(removeBtn)
+          chip.append(text, removeBtn)
           customChipsWrap.appendChild(chip)
         })
       }
@@ -229,19 +302,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       builtinDrawer.className = 'builtin-drawer'
 
       const summaryElem = document.createElement('summary')
-      summaryElem.innerHTML = `
-        <span class="summary-label">
-          <svg class="icon-svg" style="width: 13px; height: 13px" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="2" y1="12" x2="22" y2="12"></line>
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-          </svg>
-          <span>官方内置分流 (${builtinList.length} 个)</span>
-        </span>
-        <svg class="icon-svg drawer-chevron" viewBox="0 0 24 24">
-          <polyline points="6 9 12 15 18 9"></polyline>
-        </svg>
-      `
+      const summaryLabel = document.createElement('span')
+      summaryLabel.className = 'summary-label'
+      summaryLabel.appendChild(
+        createSvgIcon(
+          [
+            ['circle', { cx: 12, cy: 12, r: 10 }],
+            ['line', { x1: 2, y1: 12, x2: 22, y2: 12 }],
+            [
+              'path',
+              {
+                d: 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
+              },
+            ],
+          ],
+          { size: 13 },
+        ),
+      )
+      const summaryText = document.createElement('span')
+      summaryText.textContent = `官方内置分流 (${builtinList.length} 个)`
+      summaryLabel.appendChild(summaryText)
+
+      const chevronIcon = createSvgIcon([['polyline', { points: '6 9 12 15 18 9' }]], {
+        className: 'icon-svg drawer-chevron',
+      })
+      summaryElem.append(summaryLabel, chevronIcon)
       builtinDrawer.appendChild(summaryElem)
 
       const drawerContent = document.createElement('div')
@@ -278,27 +363,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 4. 提示信息展示（全矢量 SVG 图标）
+  // 4. 提示信息展示（通过静态隐藏 SVG 图标切换，零 innerHTML）
   let statusTimer = null
   function showStatus(text, type = 'success', autoDismiss = false) {
     if (statusTimer) clearTimeout(statusTimer)
     statusBox.className = `status-box ${type} show`
     statusText.textContent = text
 
-    if (type === 'success') {
-      statusIcon.innerHTML = `<polyline points="20 6 9 17 4 12"></polyline>`
-    } else if (type === 'warning') {
-      statusIcon.innerHTML = `
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-        <line x1="12" y1="9" x2="12" y2="13"></line>
-        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-      `
-    } else {
-      statusIcon.innerHTML = `
-        <circle cx="12" cy="12" r="10"></circle>
-        <line x1="15" y1="9" x2="9" y2="15"></line>
-        <line x1="9" y1="9" x2="15" y2="15"></line>
-      `
+    const activeIconKey = type === 'success' || type === 'warning' ? type : 'error'
+    for (const icon of statusIcons) {
+      icon.hidden = icon.dataset.statusIcon !== activeIconKey
     }
 
     if (autoDismiss) {
@@ -331,6 +405,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       domainSuggestHint.className = 'domain-suggest-hint'
     }
+  }
+
+  if (signal) {
+    signal.addEventListener(
+      'abort',
+      () => {
+        detachBeforeUnload()
+        if (statusTimer) clearTimeout(statusTimer)
+        if (suggestTimer) clearTimeout(suggestTimer)
+      },
+      { once: true },
+    )
   }
 
   // 5. 域名智能预判切换
@@ -380,14 +466,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       // 0. 防范将纸间服务自身主机名作为图源分流添加
       let serverHost = ''
-      try {
-        const rawServer = serverUrlInput.value.trim()
-        if (rawServer) {
-          const urlStr = rawServer.startsWith('http') ? rawServer : `http://${rawServer}`
-          serverHost = new URL(urlStr).hostname.toLowerCase()
+      const rawServer = serverUrlInput.value.trim()
+      if (rawServer) {
+        const urlStr = rawServer.startsWith('http') ? rawServer : `http://${rawServer}`
+        const parsedServer = URL.parse(urlStr)
+        if (parsedServer) {
+          serverHost = parsedServer.hostname.toLowerCase()
         }
-      } catch {
-        // 忽略解析异常
       }
       if (serverHost && (domain === serverHost || domain.endsWith(`.${serverHost}`))) {
         skippedCollisions.push(`${domain}（为当前纸间服务自身地址，不可作为图源分流）`)
@@ -467,7 +552,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   addDomainBtn.addEventListener('click', handleAddDomain)
   domainInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault()
       handleAddDomain()
     }
@@ -483,9 +568,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   })
   enableNotificationsInput.addEventListener('change', async () => {
     const isEnabled = enableNotificationsInput.checked
-    savedSnapshot.enableNotifications = isEnabled
     try {
       await chrome.storage.local.set({ enableNotifications: isEnabled })
+      savedSnapshot.enableNotifications = isEnabled
       updateDirtyState()
       showStatus(
         isEnabled ? '已开启系统通知提示' : '已关闭系统通知提示（静默模式：仅保留工具栏图标角标）',
@@ -493,7 +578,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         true,
       )
     } catch (err) {
-      showStatus(`保存通知设置失败: ${err.message}`, 'error', true)
+      enableNotificationsInput.checked = savedSnapshot.enableNotifications
+      updateDirtyState()
+      showStatus(`保存通知设置失败: ${err?.message || '未知异常'}`, 'error', true)
     }
   })
 
@@ -528,6 +615,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   enableNotificationsInput.checked = savedSnapshot.enableNotifications
   customDomainsDraft = cloneCustomDomains(migratedCustomMap)
   renderProviderCards()
+  updateDirtyState()
 
   // 8. 重置放弃修改
   resetBtn.addEventListener('click', () => {
@@ -543,8 +631,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     showStatus('已放弃未保存的草稿修改，恢复为已保存配置', 'warning', true)
   })
 
-  // 9. 保存配置
+  // 9. 保存配置（首个 await 前同步请求非本机服务源权限以保留用户手势）
   async function handleSave() {
+    if (saveBtn.disabled) return
     const validated = validateServerUrl(serverUrlInput.value)
     if (!validated.ok) {
       setServerUrlError(validated.msg)
@@ -559,6 +648,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     saveBtn.disabled = true
     try {
+      const perm = await requestServerOriginPermission(validated.url)
+      if (!perm.granted) {
+        const reason = perm.error ? `（${perm.error}）` : ''
+        showStatus(
+          `未获得访问 ${perm.originPattern} 的站点权限，配置未保存${reason}。请再次点击并允许浏览器授权弹窗。`,
+          'error',
+          false,
+        )
+        return
+      }
+
       const persistedDomains = cloneCustomDomains(customDomainsDraft)
       await chrome.storage.local.set({
         serverUrl: validated.url,
@@ -577,7 +677,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       showStatus('配置已保存至本地，各图源分流与右键收录菜单已同步生效', 'success', true)
     } catch (err) {
-      showStatus(`保存配置失败: ${err.message || '未知异常'}`, 'error', true)
+      showStatus(`保存配置失败: ${err?.message || '未知异常'}`, 'error', true)
     } finally {
       saveBtn.disabled = false
     }
@@ -588,15 +688,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   })
 
   // 全局 Ctrl+S / Cmd+S 快捷键保存
-  window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault()
-      void handleSave()
-    }
-  })
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSave()
+      }
+    },
+    signal ? { signal } : undefined,
+  )
 
-  // 10. 测试连接 (带 Loading 旋转动效与防刷机制)
+  // 10. 测试连接 (带 Loading 旋转动效、手势前置按需权限申请与 finally 定时器回收)
   testBtn.addEventListener('click', async () => {
+    if (testBtn.disabled) return
     const validated = validateServerUrl(serverUrlInput.value)
     if (!validated.ok) {
       setServerUrlError(validated.msg)
@@ -607,16 +712,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     serverUrlInput.value = validated.url
     const token = tokenInput.value.trim()
 
-    // 激活加载态
+    // 激活加载态（通过原生 hidden 切换静态图标，零 innerHTML）
     testBtn.disabled = true
     testBtn.setAttribute('aria-busy', 'true')
-    const originalIconHtml = testBtnIcon.innerHTML
-    testBtnIcon.innerHTML = `<path class="icon-spin" d="M21 12a9 9 0 1 1-6.219-8.56"></path>`
+    if (testBtnIcon) testBtnIcon.hidden = true
+    if (testBtnSpinner) testBtnSpinner.hidden = false
     testBtnText.textContent = '正在连接...'
 
-    showStatus('正在连接纸间阅览室服务...', 'warning', false)
-
     try {
+      // 必须在首个 await 之前同步发起 permissions.request 以保留用户手势
+      const perm = await requestServerOriginPermission(validated.url)
+      if (!perm.granted) {
+        const reason = perm.error ? `（${perm.error}）` : ''
+        showStatus(
+          `未获得访问 ${perm.originPattern} 的站点权限，无法测试连接${reason}。请再次点击并允许浏览器授权弹窗。`,
+          'error',
+        )
+        return
+      }
+
+      showStatus('正在连接纸间阅览室服务...', 'warning', false)
+
       const headers = {}
       if (token) {
         headers['X-Auth-Token'] = token
@@ -626,11 +742,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 8000)
 
-      const resp = await fetch(`${validated.url}/api/auth/status`, {
-        headers,
-        signal: controller.signal,
-      })
-      clearTimeout(timeoutId)
+      let resp
+      try {
+        resp = await fetch(`${validated.url}/api/auth/status`, {
+          headers,
+          signal: controller.signal,
+        })
+      } finally {
+        clearTimeout(timeoutId)
+      }
 
       if (!resp.ok) {
         showStatus(`服务器响应异常 (HTTP ${resp.status})，请检查服务状态`, 'error')
@@ -645,16 +765,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         showStatus(`连接成功！具备纸间收录入库写入权限（角色: ${roleLabel}）`, 'success')
       }
     } catch (err) {
-      if (err.name === 'AbortError') {
+      if (err?.name === 'AbortError') {
         showStatus('连接超时 (8s)，请确认服务地址是否正确且在运行', 'error')
       } else {
-        showStatus(`连接失败: ${err.message || '无法访问目标服务器'}`, 'error')
+        showStatus(`连接失败: ${err?.message || '无法访问目标服务器'}`, 'error')
       }
     } finally {
       testBtn.disabled = false
       testBtn.removeAttribute('aria-busy')
-      testBtnIcon.innerHTML = originalIconHtml
+      if (testBtnIcon) testBtnIcon.hidden = false
+      if (testBtnSpinner) testBtnSpinner.hidden = true
       testBtnText.textContent = '测试连接'
     }
   })
-})
+}
+
+if (typeof document !== 'undefined' && document.getElementById('serverUrl')) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      void initOptionsPage()
+    })
+  } else {
+    void initOptionsPage()
+  }
+}

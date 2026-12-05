@@ -8,6 +8,7 @@ import {
   matchDomainToProvider,
   migrateCustomDomains,
   getAllConfiguredDomains,
+  getOptionalOriginPattern,
 } from './constants.js'
 
 const IN_FLIGHT_SET = new Set()
@@ -17,12 +18,8 @@ const IN_FLIGHT_SET = new Set()
  */
 function isSafeUrl(raw) {
   if (!raw || typeof raw !== 'string') return false
-  try {
-    const u = new URL(raw)
-    return u.protocol === 'http:' || u.protocol === 'https:'
-  } catch {
-    return false
-  }
+  const u = URL.parse(raw)
+  return Boolean(u && (u.protocol === 'http:' || u.protocol === 'https:'))
 }
 
 /**
@@ -32,36 +29,34 @@ function isSafeUrl(raw) {
  */
 function resolveComicInfo(rawUrl, sourceHint = null) {
   if (!rawUrl || typeof rawUrl !== 'string') return null
-  try {
-    const u = new URL(rawUrl)
-    const pathname = u.pathname
-    const hash = u.hash || ''
+  const u = URL.parse(rawUrl)
+  if (!u) return null
 
-    // 1. 禁漫天堂：/album/<数字车号>（单话 /photo/ 为分卷 ID，必须解析为相册后方可入库）
-    if (!sourceHint || sourceHint === 'jm') {
-      const jm = pathname.match(/\/album\/(\d{3,10})/) || hash.match(/\/album\/(\d{3,10})/)
-      if (jm) return { source: 'jm', id: jm[1], name: '禁漫天堂' }
-    }
+  const pathname = u.pathname
+  const hash = u.hash || ''
 
-    // 2. 哔咔漫画：/(comic|comics)/<24位Hex>
-    if (!sourceHint || sourceHint === 'picacg') {
-      const pica =
-        pathname.match(/\/(?:comic|comics)\/([0-9a-fA-F]{24})/) ||
-        hash.match(/\/(?:comic|comics)\/([0-9a-fA-F]{24})/)
-      if (pica) return { source: 'picacg', id: pica[1].toLowerCase(), name: '哔咔漫画' }
-    }
-
-    // 3. 拷贝漫画：/comic/<slug>
-    if (!sourceHint || sourceHint === 'copymanga') {
-      const copy =
-        pathname.match(/\/comic\/([a-zA-Z0-9_\-.]+)/) || hash.match(/\/comic\/([a-zA-Z0-9_\-.]+)/)
-      if (copy) return { source: 'copymanga', id: copy[1], name: '拷贝漫画' }
-    }
-
-    return null
-  } catch {
-    return null
+  // 1. 禁漫天堂：/album/<数字车号>（单话 /photo/ 为分卷 ID，必须解析为相册后方可入库）
+  if (!sourceHint || sourceHint === 'jm') {
+    const jm = pathname.match(/\/album\/(\d{3,10})/) || hash.match(/\/album\/(\d{3,10})/)
+    if (jm) return { source: 'jm', id: jm[1], name: '禁漫天堂' }
   }
+
+  // 2. 哔咔漫画：/(comic|comics)/<24位Hex>
+  if (!sourceHint || sourceHint === 'picacg') {
+    const pica =
+      pathname.match(/\/(?:comic|comics)\/([0-9a-fA-F]{24})/) ||
+      hash.match(/\/(?:comic|comics)\/([0-9a-fA-F]{24})/)
+    if (pica) return { source: 'picacg', id: pica[1].toLowerCase(), name: '哔咔漫画' }
+  }
+
+  // 3. 拷贝漫画：/comic/<slug>
+  if (!sourceHint || sourceHint === 'copymanga') {
+    const copy =
+      pathname.match(/\/comic\/([a-zA-Z0-9_\-.]+)/) || hash.match(/\/comic\/([a-zA-Z0-9_\-.]+)/)
+    if (copy) return { source: 'copymanga', id: copy[1], name: '拷贝漫画' }
+  }
+
+  return null
 }
 
 /**
@@ -104,12 +99,8 @@ async function detectComicFromTab(tab, options = {}) {
   const currentUrl = tab?.url || tab?.pendingUrl
   if (!currentUrl || !isSafeUrl(currentUrl)) return null
 
-  let parsedUrl
-  try {
-    parsedUrl = new URL(currentUrl)
-  } catch {
-    return null
-  }
+  const parsedUrl = URL.parse(currentUrl)
+  if (!parsedUrl) return null
 
   // 1. 若当前在纸间服务自身（通过 serverUrl 校验），绝不误判为外部漫画
   let serverUrl = options.serverUrl
@@ -121,11 +112,8 @@ async function detectComicFromTab(tab, options = {}) {
     }
   }
   if (serverUrl && isSafeUrl(serverUrl)) {
-    try {
-      if (parsedUrl.origin === new URL(serverUrl).origin) return null
-    } catch {
-      // 忽略解析异常
-    }
+    const parsedServer = URL.parse(serverUrl)
+    if (parsedServer && parsedUrl.origin === parsedServer.origin) return null
   }
 
   // 2. 域名白名单与图源确定性判定
@@ -184,26 +172,62 @@ async function getConfig() {
   }
 }
 
+/**
+ * 安全打开新标签页（await + 异常兜底）
+ * @param {string} url
+ */
+async function safeCreateTab(url) {
+  if (!isSafeUrl(url)) return
+  try {
+    await chrome.tabs.create({ url })
+  } catch (err) {
+    console.warn('[Paper Room] 打开标签页异常:', err)
+  }
+}
+
+/**
+ * 安全打开扩展选项页（await + 异常兜底）
+ */
+async function safeOpenOptionsPage() {
+  try {
+    await chrome.runtime.openOptionsPage()
+  } catch (err) {
+    console.warn('[Paper Room] 打开选项页异常:', err)
+  }
+}
+
 let badgeTimer = null
 
 /**
  * 设置工具栏图标 Badge 短提示
+ * @param {string} text
+ * @param {string} [color]
+ * @param {{ autoClearMs?: number }} [options]
  */
-function setBadge(text, color) {
+async function setBadge(text, color, { autoClearMs = 4000 } = {}) {
+  if (badgeTimer) {
+    clearTimeout(badgeTimer)
+    badgeTimer = null
+  }
   try {
-    chrome.action.setBadgeText({ text })
+    await chrome.action.setBadgeText({ text })
     if (color) {
-      chrome.action.setBadgeBackgroundColor({ color })
+      await chrome.action.setBadgeBackgroundColor({ color })
     }
-    if (badgeTimer) {
-      clearTimeout(badgeTimer)
-      badgeTimer = null
-    }
-    if (text) {
+    if (text && autoClearMs > 0) {
+      if (badgeTimer) {
+        clearTimeout(badgeTimer)
+      }
       badgeTimer = setTimeout(() => {
-        chrome.action.setBadgeText({ text: '' })
         badgeTimer = null
-      }, 4000)
+        void (async () => {
+          try {
+            await chrome.action.setBadgeText({ text: '' })
+          } catch {
+            // 忽略清空 badge 时的异常
+          }
+        })()
+      }, autoClearMs)
     }
   } catch {
     // 忽略在无法设置 badge 时的异常
@@ -214,18 +238,22 @@ function setBadge(text, color) {
  * 弹出系统通知并在点击时直达对应地址（受用户选项开关控制，并持久化至 storage 抗 SW 休眠）
  */
 async function showNotification(title, message, targetUrl = null) {
-  const { enableNotifications } = await getConfig()
+  let enableNotifications = true
+  try {
+    ;({ enableNotifications } = await getConfig())
+  } catch {
+    // 容错：无法读取配置时默认允许通知
+  }
   if (!enableNotifications) return
 
-  const notifId = `paper-room-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-  if (targetUrl && isSafeUrl(targetUrl)) {
-    await chrome.storage.local.set({
-      [`notif_${notifId}`]: { url: targetUrl, createdAt: Date.now() },
-    })
-  }
-
+  const notifId = `paper-room-${crypto.randomUUID()}`
   try {
-    chrome.notifications.create(notifId, {
+    if (targetUrl && isSafeUrl(targetUrl)) {
+      await chrome.storage.local.set({
+        [`notif_${notifId}`]: { url: targetUrl, createdAt: Date.now() },
+      })
+    }
+    await chrome.notifications.create(notifId, {
       type: 'basic',
       iconUrl: 'icons/icon-128.png',
       title,
@@ -256,9 +284,33 @@ function buildUrlPatterns(domains) {
 }
 
 /**
- * 仅在已配置的漫画图源站点注册右键菜单，非漫画网站绝不显示
+ * 将 chrome.contextMenus.create 回调模式封装为 Promise（严格检查 runtime.lastError）
+ * @param {Record<string, unknown>} props
+ * @returns {Promise<void>}
  */
-async function registerContextMenu() {
+function createContextMenu(props) {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.contextMenus.create(props, () => {
+        const lastError = chrome.runtime?.lastError
+        if (lastError) {
+          reject(new Error(lastError.message || String(lastError)))
+        } else {
+          resolve()
+        }
+      })
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
+let menuRebuildQueue = Promise.resolve()
+
+/**
+ * 执行单次右键菜单重建（仅由 registerContextMenu 串行队列调用）
+ */
+async function rebuildContextMenuOnce() {
   const data = await chrome.storage.local.get({ customDomains: {} })
   const customMap = migrateCustomDomains(data.customDomains)
   const allDomains = getAllConfiguredDomains(customMap)
@@ -267,28 +319,47 @@ async function registerContextMenu() {
     documentUrlPatterns = buildUrlPatterns(DEFAULT_DOMAINS)
   }
 
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create(
-      {
+  await chrome.contextMenus.removeAll()
+  try {
+    await createContextMenu({
+      id: 'paper-room-import-item',
+      title: '收录至纸间',
+      contexts: ['link', 'page'],
+      documentUrlPatterns,
+    })
+  } catch (err) {
+    console.warn('注册右键菜单失败，回退默认规则:', err)
+    const fallbackPatterns = buildUrlPatterns(DEFAULT_DOMAINS)
+    try {
+      await createContextMenu({
         id: 'paper-room-import-item',
         title: '收录至纸间',
         contexts: ['link', 'page'],
-        documentUrlPatterns,
-      },
-      () => {
-        if (chrome.runtime.lastError) {
-          console.warn('注册右键菜单失败，回退默认规则:', chrome.runtime.lastError)
-          const fallbackPatterns = buildUrlPatterns(DEFAULT_DOMAINS)
-          chrome.contextMenus.create({
-            id: 'paper-room-import-item',
-            title: '收录至纸间',
-            contexts: ['link', 'page'],
-            documentUrlPatterns: fallbackPatterns,
-          })
-        }
-      },
-    )
-  })
+        documentUrlPatterns: fallbackPatterns,
+      })
+    } catch (fallbackErr) {
+      console.warn('[Paper Room] 回退注册右键菜单失败:', fallbackErr)
+    }
+  }
+}
+
+/**
+ * 仅在已配置的漫画图源站点注册右键菜单（通过模块级串行队列消除并发重入与重复 ID 竞态）
+ */
+function registerContextMenu() {
+  const previous = menuRebuildQueue
+  const task = (async () => {
+    await previous
+    await rebuildContextMenuOnce()
+  })()
+  menuRebuildQueue = (async () => {
+    try {
+      await task
+    } catch {
+      // 单次失败不阻断后续队列任务
+    }
+  })()
+  return task
 }
 
 /**
@@ -341,7 +412,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
   const inFlightKey = `${comic.source}:${comic.id}`
   if (IN_FLIGHT_SET.has(inFlightKey)) {
     if (!silent) {
-      setBadge('...', '#d97706')
+      await setBadge('...', '#d97706', { autoClearMs: 0 })
       await showNotification(
         '正在收录中',
         `《${comic.name}》车号 ${comic.id} 正在处理中，请勿重复点击。`,
@@ -351,12 +422,45 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
   }
   IN_FLIGHT_SET.add(inFlightKey)
 
-  const { serverUrl, token } = await getConfig()
-  if (!silent) {
-    setBadge('...', '#766e62')
-  }
-
+  let serverUrl = 'http://localhost:8000'
   try {
+    const config = await getConfig()
+    serverUrl = config.serverUrl
+    const { token } = config
+
+    if (!isSafeUrl(serverUrl)) {
+      await setBadge('ERR', '#e5484d')
+      await showNotification(
+        '纸间服务地址无效',
+        '请先在扩展选项页配置有效的 http:// 或 https:// 纸间服务地址。',
+      )
+      await safeOpenOptionsPage()
+      return { ok: false }
+    }
+
+    const originPattern = getOptionalOriginPattern(serverUrl)
+    if (originPattern && typeof chrome !== 'undefined' && chrome?.permissions?.contains) {
+      let hasPermission = false
+      try {
+        hasPermission = Boolean(await chrome.permissions.contains({ origins: [originPattern] }))
+      } catch (err) {
+        console.warn('[Paper Room] 检查主机权限异常:', err)
+      }
+      if (!hasPermission) {
+        await setBadge('PERM', '#e5484d')
+        await showNotification(
+          '缺少远程服务访问权限',
+          `尚未授权访问 ${originPattern}，请在弹出的选项页点击「测试连接」或「保存配置」完成授权。`,
+        )
+        await safeOpenOptionsPage()
+        return { ok: false }
+      }
+    }
+
+    if (!silent) {
+      await setBadge('...', '#766e62', { autoClearMs: 0 })
+    }
+
     const headers = { 'Content-Type': 'application/json' }
     if (token) {
       headers['X-Auth-Token'] = token
@@ -366,27 +470,31 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 60000)
 
-    const response = await fetch(`${serverUrl}/api/library/import`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        id: comic.id,
-        source: comic.source,
-        prefetch_covers: 4,
-        prefetch_all: false,
-        refresh: false,
-      }),
-      signal: controller.signal,
-    })
-    clearTimeout(timeoutId)
+    let response
+    try {
+      response = await fetch(`${serverUrl}/api/library/import`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          id: comic.id,
+          source: comic.source,
+          prefetch_covers: 4,
+          prefetch_all: false,
+          refresh: false,
+        }),
+        signal: controller.signal,
+      })
+    } finally {
+      clearTimeout(timeoutId)
+    }
 
     if (response.status === 401 || response.status === 403) {
-      setBadge('AUTH', '#e5484d')
+      await setBadge('AUTH', '#e5484d')
       await showNotification(
         '纸间访问认证失败',
         '馆长口令未配置或无效。右键点击插件图标选择「选项」配置正确口令。',
       )
-      chrome.runtime.openOptionsPage()
+      await safeOpenOptionsPage()
       return { ok: false }
     }
 
@@ -401,7 +509,7 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
       } catch {
         // 无法解析 JSON 错误，保留默认状态文本
       }
-      setBadge('ERR', '#e5484d')
+      await setBadge('ERR', '#e5484d')
       await showNotification('收录失败', `[${comic.name}] ${detailMsg}`)
       return { ok: false }
     }
@@ -413,14 +521,14 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
 
     if (!silent) {
       if (result.from_cache) {
-        setBadge('已在', '#d97706')
+        await setBadge('已在', '#d97706')
         await showNotification(
           '该漫画已在书库中',
           `《${title}》\n已收藏于纸间，点击立即前往阅读`,
           detailUrl,
         )
       } else {
-        setBadge('✓', '#3f6d4e')
+        await setBadge('✓', '#3f6d4e')
         await showNotification(
           '收录成功',
           `《${title}》\n已纳进书库并在后台就绪，点击立即阅读`,
@@ -429,14 +537,14 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
       }
     }
 
-    if (openTab && isSafeUrl(detailUrl)) {
-      chrome.tabs.create({ url: detailUrl })
+    if (openTab) {
+      await safeCreateTab(detailUrl)
     }
 
     return { ok: true, detailUrl, fromCache: Boolean(result.from_cache) }
   } catch (error) {
-    setBadge('ERR', '#e5484d')
-    const isTimeout = error.name === 'AbortError'
+    await setBadge('ERR', '#e5484d')
+    const isTimeout = error?.name === 'AbortError'
     const msg = isTimeout
       ? '请求超时（60s），请检查网络或纸间服务响应'
       : `无法连接到纸间服务（${serverUrl}），请检查服务是否启动。`
@@ -448,24 +556,24 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
 }
 
 if (typeof chrome !== 'undefined' && chrome?.runtime) {
-  // 扩展安装或更新时注册并自愈旧版存储格式
-  chrome.runtime.onInstalled.addListener(() => {
-    void ensureMigratedStorage()
-    void registerContextMenu()
+  // 扩展安装或更新时注册并自愈旧版存储格式（严格串行：先迁移再建菜单）
+  chrome.runtime.onInstalled.addListener(async () => {
+    await ensureMigratedStorage()
+    await registerContextMenu()
   })
 
   // 浏览器冷启动时防丢容灾并清理陈旧通知与遗留徽标
-  chrome.runtime.onStartup.addListener(() => {
-    setBadge('')
-    void ensureMigratedStorage()
-    void registerContextMenu()
-    void pruneStaleNotifications()
+  chrome.runtime.onStartup.addListener(async () => {
+    await setBadge('')
+    await ensureMigratedStorage()
+    await registerContextMenu()
+    await pruneStaleNotifications()
   })
 
   // 配置中的自定义域名变化时实时动态刷新菜单匹配规则
-  chrome.storage.onChanged.addListener((changes, area) => {
+  chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area === 'local' && changes.customDomains) {
-      void registerContextMenu()
+      await registerContextMenu()
     }
   })
 
@@ -484,14 +592,14 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
 
     const { serverUrl } = await getConfig()
     if (!isSafeUrl(serverUrl)) {
-      chrome.runtime.openOptionsPage()
+      await safeOpenOptionsPage()
       return
     }
 
     // 2. 若当前在支持的外部漫画页面（禁漫、哔咔、拷贝），一键收录并直达纸间详情页
     const detection = await detectComicFromTab(currentTab, { serverUrl })
     if (detection?.error === 'jm_photo_unresolved') {
-      setBadge('!', '#e5484d')
+      await setBadge('!', '#e5484d')
       await showNotification(
         '无法识别相册车号',
         '禁漫单话阅读链接无法直接入库，请在相册主页点击扩展图标。',
@@ -503,46 +611,57 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
       const { comic } = detection
       const detailUrl = `${serverUrl}/comic/${comic.source}/${comic.id}`
       // 立即直达纸间本子详情页（解决系统通知拦截/只有声音无法点击直达的痛点）
-      if (isSafeUrl(detailUrl)) {
-        chrome.tabs.create({ url: detailUrl })
-      }
+      await safeCreateTab(detailUrl)
       // 后台静默预热作品（纯页面跳转交互，绝不显示「已在」或「✓」等入库角标与通知，避免用户误解）
       await importComic(comic, { openTab: false, silent: true })
       return
     }
 
     // 3. 常规网页上下文：直达纸间书架主站
-    chrome.tabs.create({ url: serverUrl })
+    await safeCreateTab(serverUrl)
   })
 
   // 点击系统通知直达对应漫画阅读详情页
   chrome.notifications.onClicked.addListener(async (notificationId) => {
     const key = `notif_${notificationId}`
-    const data = await chrome.storage.local.get(key)
-    const stored = data[key]
-    const targetUrl = typeof stored === 'object' ? stored?.url : stored
-    if (targetUrl && isSafeUrl(targetUrl)) {
-      chrome.tabs.create({ url: targetUrl })
-      await chrome.storage.local.remove(key)
+    try {
+      const data = await chrome.storage.local.get(key)
+      const stored = data[key]
+      const targetUrl = typeof stored === 'object' ? stored?.url : stored
+      if (targetUrl && isSafeUrl(targetUrl)) {
+        await safeCreateTab(targetUrl)
+        await chrome.storage.local.remove(key)
+      }
+    } catch (err) {
+      console.warn('[Paper Room] 处理通知点击异常:', err)
     }
-    chrome.notifications.clear(notificationId)
+    try {
+      await chrome.notifications.clear(notificationId)
+    } catch (err) {
+      console.warn('[Paper Room] 清理通知异常:', err)
+    }
   })
 
   // 关闭或忽略通知时清理本地存储映射
-  chrome.notifications.onClosed.addListener((notificationId) => {
+  chrome.notifications.onClosed.addListener(async (notificationId) => {
     const key = `notif_${notificationId}`
-    void chrome.storage.local.remove(key)
+    try {
+      await chrome.storage.local.remove(key)
+    } catch (err) {
+      console.warn('[Paper Room] 清理通知映射异常:', err)
+    }
   })
 
   // 监听右键菜单点击
   chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     if (info.menuItemId !== 'paper-room-import-item') return
 
-    let targetUrl = info.linkUrl || info.pageUrl || tab?.url
+    const pageUrl = info.pageUrl || tab?.url
+    let targetUrl = info.linkUrl || pageUrl
 
     // 1. 基础安全性与 URL 格式校验（防范 javascript:/file: 等非法协议）
     if (!targetUrl || !isSafeUrl(targetUrl)) {
-      setBadge('!', '#e5484d')
+      await setBadge('!', '#e5484d')
       await showNotification(
         '无法识别漫画来源',
         'URL 格式无效或不安全，请在漫画详情页或卡片链接上右键。',
@@ -550,11 +669,9 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
       return
     }
 
-    let parsed
-    try {
-      parsed = new URL(targetUrl)
-    } catch {
-      setBadge('!', '#e5484d')
+    const parsed = URL.parse(targetUrl)
+    if (!parsed) {
+      await setBadge('!', '#e5484d')
       await showNotification('无法识别漫画来源', 'URL 格式无效，请在漫画详情页或卡片链接上右键。')
       return
     }
@@ -565,7 +682,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
     const matched = matchDomainToProvider(parsed.hostname, customMap)
 
     if (!matched) {
-      setBadge('!', '#e5484d')
+      await setBadge('!', '#e5484d')
       await showNotification(
         '无法识别漫画来源',
         '目标链接不属于已配置的图源分流域名（支持禁漫、哔咔、拷贝），请在漫画卡片上右键。',
@@ -578,10 +695,10 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
       if (
         info.linkUrl &&
         info.linkUrl.includes('/photo/') &&
-        tab?.url &&
-        tab.url.includes('/album/')
+        pageUrl &&
+        pageUrl.includes('/album/')
       ) {
-        targetUrl = tab.url
+        targetUrl = pageUrl
       } else if (!info.linkUrl && targetUrl.includes('/photo/') && tab?.id) {
         const albumUrl = await extractJmAlbumUrl(tab.id)
         if (albumUrl) {
@@ -590,7 +707,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
       }
 
       if (/\/photo\/\d+/.test(targetUrl) && !/\/album\/\d+/.test(targetUrl)) {
-        setBadge('!', '#e5484d')
+        await setBadge('!', '#e5484d')
         await showNotification(
           '无法识别相册车号',
           '禁漫单话阅读链接无法直接入库，请在相册主页空白处或封面链接上右键收录。',
@@ -603,7 +720,7 @@ if (typeof chrome !== 'undefined' && chrome?.runtime) {
     const comic = resolveComicInfo(targetUrl, matched.source)
 
     if (!comic) {
-      setBadge('!', '#e5484d')
+      await setBadge('!', '#e5484d')
       await showNotification(
         '无法识别漫画来源',
         `目标链接未能识别为有效的【${matched.name}】漫画页面，请在漫画详情页或卡片链接上右键。`,
@@ -621,6 +738,8 @@ export {
   isSafeUrl,
   detectComicFromTab,
   getConfig,
+  setBadge,
+  registerContextMenu,
   showNotification,
   importComic,
 }

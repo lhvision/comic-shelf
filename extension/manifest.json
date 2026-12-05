@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "minimum_chrome_version": "139",
   "name": "纸间 · 一键收录",
   "version": "1.0.0",
   "description": "在禁漫天堂、哔咔漫画、拷贝漫画等网页右键一键收录作品至纸间书库。",
@@ -9,7 +10,8 @@
     "128": "icons/icon-128.png"
   },
   "permissions": ["contextMenus", "notifications", "storage", "scripting", "activeTab"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "service-worker.js",
     "type": "module"

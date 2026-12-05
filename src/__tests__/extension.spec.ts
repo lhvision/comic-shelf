@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vite-plus/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   isSafeUrl,
   resolveComicInfo,
   buildUrlPatterns,
   detectComicFromTab,
+  setBadge,
+  registerContextMenu,
+  importComic,
 } from '../../extension/service-worker.js'
 import {
   sanitizeDomain,
@@ -16,7 +22,184 @@ import {
   migrateCustomDomains,
   matchDomainToProvider,
   getAllConfiguredDomains,
+  getOptionalOriginPattern,
 } from '../../extension/constants.js'
+import { initOptionsPage } from '../../extension/options.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const extensionDir = path.resolve(__dirname, '../../extension')
+
+type AsyncVoidFn = () => Promise<void>
+type ListenerFn = (cb: (...args: unknown[]) => unknown) => void
+type FetchFn = typeof globalThis.fetch
+
+interface ChromeMock {
+  runtime: {
+    lastError: { message: string } | null
+    openOptionsPage: ReturnType<typeof vi.fn<AsyncVoidFn>>
+    onInstalled: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+    onStartup: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+  }
+  storage: {
+    local: {
+      get: ReturnType<
+        typeof vi.fn<
+          (keys?: string | Record<string, unknown> | null) => Promise<Record<string, unknown>>
+        >
+      >
+      set: ReturnType<typeof vi.fn<(items: Record<string, unknown>) => Promise<void>>>
+      remove: ReturnType<typeof vi.fn<(keys: string | string[]) => Promise<void>>>
+    }
+    onChanged: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+  }
+  action: {
+    setBadgeText: ReturnType<typeof vi.fn<(details: { text: string }) => Promise<void>>>
+    setBadgeBackgroundColor: ReturnType<typeof vi.fn<(details: { color: string }) => Promise<void>>>
+    onClicked: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+  }
+  notifications: {
+    create: ReturnType<
+      typeof vi.fn<(id: string, options: Record<string, unknown>) => Promise<string>>
+    >
+    clear: ReturnType<typeof vi.fn<(id: string) => Promise<boolean>>>
+    onClicked: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+    onClosed: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+  }
+  contextMenus: {
+    removeAll: ReturnType<typeof vi.fn<AsyncVoidFn>>
+    create: ReturnType<
+      typeof vi.fn<
+        (props: { id: string; documentUrlPatterns?: string[] }, cb?: () => void) => string
+      >
+    >
+    onClicked: { addListener: ReturnType<typeof vi.fn<ListenerFn>> }
+  }
+  tabs: {
+    create: ReturnType<typeof vi.fn<(props: { url: string }) => Promise<{ id: number }>>>
+    get: ReturnType<typeof vi.fn<(id: number) => Promise<{ id: number; url?: string }>>>
+  }
+  permissions: {
+    contains: ReturnType<typeof vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>>
+    request: ReturnType<typeof vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>>
+  }
+}
+
+function createChromeMock(initialStorage: Record<string, unknown> = {}): {
+  chrome: ChromeMock
+  store: Record<string, unknown>
+} {
+  const store: Record<string, unknown> = {
+    serverUrl: 'http://localhost:8000',
+    token: '',
+    enableNotifications: true,
+    customDomains: {},
+    ...initialStorage,
+  }
+
+  const chrome: ChromeMock = {
+    runtime: {
+      lastError: null,
+      openOptionsPage: vi.fn<AsyncVoidFn>().mockResolvedValue(undefined),
+      onInstalled: { addListener: vi.fn<ListenerFn>() },
+      onStartup: { addListener: vi.fn<ListenerFn>() },
+    },
+    storage: {
+      local: {
+        get: vi
+          .fn<
+            (keys?: string | Record<string, unknown> | null) => Promise<Record<string, unknown>>
+          >()
+          .mockImplementation(async (keys?: string | Record<string, unknown> | null) => {
+            if (keys === null || keys === undefined) return { ...store }
+            if (typeof keys === 'string') {
+              return keys in store ? { [keys]: store[keys] } : {}
+            }
+            const result: Record<string, unknown> = {}
+            for (const [k, defVal] of Object.entries(keys)) {
+              result[k] = k in store ? store[k] : defVal
+            }
+            return result
+          }),
+        set: vi
+          .fn<(items: Record<string, unknown>) => Promise<void>>()
+          .mockImplementation(async (items: Record<string, unknown>) => {
+            Object.assign(store, items)
+          }),
+        remove: vi
+          .fn<(keys: string | string[]) => Promise<void>>()
+          .mockImplementation(async (keys: string | string[]) => {
+            const list = Array.isArray(keys) ? keys : [keys]
+            for (const k of list) delete store[k]
+          }),
+      },
+      onChanged: { addListener: vi.fn<ListenerFn>() },
+    },
+    action: {
+      setBadgeText: vi
+        .fn<(details: { text: string }) => Promise<void>>()
+        .mockResolvedValue(undefined),
+      setBadgeBackgroundColor: vi
+        .fn<(details: { color: string }) => Promise<void>>()
+        .mockResolvedValue(undefined),
+      onClicked: { addListener: vi.fn<ListenerFn>() },
+    },
+    notifications: {
+      create: vi
+        .fn<(id: string, options: Record<string, unknown>) => Promise<string>>()
+        .mockResolvedValue('notif-id'),
+      clear: vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true),
+      onClicked: { addListener: vi.fn<ListenerFn>() },
+      onClosed: { addListener: vi.fn<ListenerFn>() },
+    },
+    contextMenus: {
+      removeAll: vi.fn<AsyncVoidFn>().mockResolvedValue(undefined),
+      create: vi
+        .fn<(props: { id: string; documentUrlPatterns?: string[] }, cb?: () => void) => string>()
+        .mockImplementation((_props, cb?: () => void) => {
+          cb?.()
+          return 'paper-room-import-item'
+        }),
+      onClicked: { addListener: vi.fn<ListenerFn>() },
+    },
+    tabs: {
+      create: vi
+        .fn<(props: { url: string }) => Promise<{ id: number }>>()
+        .mockResolvedValue({ id: 99 }),
+      get: vi
+        .fn<(id: number) => Promise<{ id: number; url?: string }>>()
+        .mockResolvedValue({ id: 1, url: 'https://18comic.vip/album/123456' }),
+    },
+    permissions: {
+      contains: vi
+        .fn<(perms: { origins?: string[] }) => Promise<boolean>>()
+        .mockResolvedValue(true),
+      request: vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>().mockResolvedValue(true),
+    },
+  }
+
+  return { chrome, store }
+}
+
+function setGlobalChrome(mock: ChromeMock | undefined) {
+  Object.defineProperty(globalThis, 'chrome', {
+    value: mock,
+    writable: true,
+    configurable: true,
+  })
+}
+
+function loadOptionsBodyHtml(): string {
+  const html = fs.readFileSync(path.join(extensionDir, 'options.html'), 'utf-8')
+  const match = html.match(/<body>([\s\S]*?)<\/body>/i)
+  const rawBody = match?.[1] ?? ''
+  return rawBody.replace(/<script[\s\S]*?<\/script>/gi, '')
+}
+
+async function flushMicrotasks(rounds = 6): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve()
+  }
+}
 
 describe('extension service-worker', () => {
   describe('isSafeUrl', () => {
@@ -387,6 +570,501 @@ describe('extension service-worker', () => {
         expect(await detectComicFromTab(null)).toBeNull()
         expect(await detectComicFromTab({ id: 3, url: 'javascript:alert(1)' })).toBeNull()
       })
+    })
+  })
+
+  describe('manifest.json & Chrome 139+ static hygiene', () => {
+    it('declares minimum_chrome_version 139, localhost-only host_permissions, and optional_host_permissions', () => {
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf-8'),
+      ) as {
+        manifest_version: number
+        minimum_chrome_version: string
+        permissions: string[]
+        host_permissions: string[]
+        optional_host_permissions: string[]
+      }
+
+      expect(manifest.manifest_version).toBe(3)
+      expect(manifest.minimum_chrome_version).toBe('139')
+      expect(manifest.host_permissions).toEqual(['http://localhost/*', 'http://127.0.0.1/*'])
+      expect(manifest.optional_host_permissions).toEqual(['http://*/*', 'https://*/*'])
+      expect(manifest.permissions).not.toContain('tabs')
+    })
+
+    it('computes optional host origin patterns accurately for localhost vs remote origins', () => {
+      expect(getOptionalOriginPattern('http://localhost:8000')).toBeNull()
+      expect(getOptionalOriginPattern('http://127.0.0.1:8000/api')).toBeNull()
+      expect(getOptionalOriginPattern('https://localhost:8443')).toBe('https://localhost:8443/*')
+      expect(getOptionalOriginPattern('http://192.168.1.10:8000/library')).toBe(
+        'http://192.168.1.10:8000/*',
+      )
+      expect(getOptionalOriginPattern('https://paper.example.com')).toBe(
+        'https://paper.example.com/*',
+      )
+      expect(getOptionalOriginPattern('javascript:alert(1)')).toBeNull()
+      expect(getOptionalOriginPattern('')).toBeNull()
+    })
+
+    it('eliminates innerHTML, window.onbeforeunload, new URL, and Math.random in extension runtime code', () => {
+      const optionsJs = fs.readFileSync(path.join(extensionDir, 'options.js'), 'utf-8')
+      const swJs = fs.readFileSync(path.join(extensionDir, 'service-worker.js'), 'utf-8')
+      const optionsHtml = fs.readFileSync(path.join(extensionDir, 'options.html'), 'utf-8')
+
+      expect(optionsJs).not.toMatch(/\.innerHTML\b/)
+      expect(optionsJs).not.toContain('onbeforeunload')
+      expect(optionsJs).not.toContain('new URL(')
+      expect(swJs).not.toContain('new URL(')
+      expect(swJs).not.toContain('Math.random(')
+
+      expect(optionsHtml).toContain('color-scheme: light dark;')
+      expect(optionsHtml).toContain('min-height: 100dvh;')
+      expect(optionsHtml).toContain('min-width: min(480px, 100%);')
+      expect(optionsHtml).toContain('oklch(')
+      expect(optionsHtml).toContain('color-mix(in oklab')
+      expect(optionsHtml).toContain('aria-label="分流域名"')
+      expect(optionsHtml).toContain('role="switch"')
+      expect(optionsHtml).toContain('inputmode="url"')
+      expect(optionsHtml).not.toContain('role="main"')
+      expect(optionsHtml).not.toContain('style="display: none"')
+    })
+  })
+
+  describe('service-worker MV3 lifecycle, timers & permissions hardening', () => {
+    const originalFetch = globalThis.fetch
+
+    afterEach(() => {
+      setGlobalChrome(undefined)
+      globalThis.fetch = originalFetch
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it('serializes concurrent registerContextMenu calls without duplicate ID collisions', async () => {
+      const { chrome } = createChromeMock()
+      setGlobalChrome(chrome)
+
+      const createdIds = new Set<string>()
+      const opOrder: string[] = []
+      let duplicateErrors = 0
+
+      chrome.contextMenus.removeAll.mockImplementation(async () => {
+        opOrder.push('removeAll:start')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        createdIds.clear()
+        opOrder.push('removeAll:end')
+      })
+
+      chrome.contextMenus.create.mockImplementation((props: { id: string }, cb?: () => void) => {
+        opOrder.push('create')
+        if (createdIds.has(props.id)) {
+          duplicateErrors++
+          chrome.runtime.lastError = {
+            message: `Cannot create item with duplicate id ${props.id}`,
+          }
+        } else {
+          createdIds.add(props.id)
+          chrome.runtime.lastError = null
+        }
+        cb?.()
+        chrome.runtime.lastError = null
+        return props.id
+      })
+
+      await Promise.all([registerContextMenu(), registerContextMenu(), registerContextMenu()])
+
+      expect(duplicateErrors).toBe(0)
+      expect(chrome.contextMenus.removeAll).toHaveBeenCalledTimes(3)
+      expect(chrome.contextMenus.create).toHaveBeenCalledTimes(3)
+      expect(opOrder).toEqual([
+        'removeAll:start',
+        'removeAll:end',
+        'create',
+        'removeAll:start',
+        'removeAll:end',
+        'create',
+        'removeAll:start',
+        'removeAll:end',
+        'create',
+      ])
+    })
+
+    it('checks runtime.lastError on both primary and fallback contextMenus.create calls', async () => {
+      const { chrome } = createChromeMock({ customDomains: { jm: ['custom-jm.org'] } })
+      setGlobalChrome(chrome)
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      let attempt = 0
+      chrome.contextMenus.create.mockImplementation(
+        (_props: { id: string; documentUrlPatterns?: string[] }, cb?: () => void) => {
+          attempt++
+          chrome.runtime.lastError = {
+            message: attempt === 1 ? 'Invalid custom pattern' : 'Fallback also failed',
+          }
+          cb?.()
+          chrome.runtime.lastError = null
+          return 'paper-room-import-item'
+        },
+      )
+
+      await expect(registerContextMenu()).resolves.toBeUndefined()
+      expect(chrome.contextMenus.create).toHaveBeenCalledTimes(2)
+      expect(warnSpy).toHaveBeenCalledTimes(2)
+      const fallbackProps = chrome.contextMenus.create.mock.calls[1]?.[0] as {
+        documentUrlPatterns: string[]
+      }
+      expect(fallbackProps.documentUrlPatterns).toEqual(buildUrlPatterns(DEFAULT_DOMAINS))
+    })
+
+    it('keeps in-flight loading badge when autoClearMs is 0 and clears final badge after 4s', async () => {
+      vi.useFakeTimers()
+      const { chrome } = createChromeMock()
+      setGlobalChrome(chrome)
+
+      await setBadge('...', '#766e62', { autoClearMs: 0 })
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: '...' })
+
+      await setBadge('✓', '#3f6d4e')
+      await vi.advanceTimersByTimeAsync(3999)
+      expect(chrome.action.setBadgeText).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' })
+    })
+
+    it('clears fetch timeout in finally on network rejection and detects AbortError timeouts', async () => {
+      const { chrome } = createChromeMock()
+      setGlobalChrome(chrome)
+
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
+      globalThis.fetch = vi.fn<FetchFn>().mockRejectedValue(new TypeError('Failed to fetch'))
+
+      const netRes = await importComic({ source: 'jm', id: '20001', name: '禁漫天堂' })
+      expect(netRes).toEqual({ ok: false })
+      expect(clearTimeoutSpy).toHaveBeenCalled()
+      expect(chrome.notifications.create).toHaveBeenCalledTimes(1)
+      const netNotif = chrome.notifications.create.mock.calls[0]?.[1] as { message: string }
+      expect(netNotif.message).toContain('无法连接到纸间服务')
+
+      clearTimeoutSpy.mockClear()
+      chrome.notifications.create.mockClear()
+      const abortErr = new DOMException('The operation was aborted', 'AbortError')
+      globalThis.fetch = vi.fn<FetchFn>().mockRejectedValue(abortErr)
+
+      const timeoutRes = await importComic({ source: 'jm', id: '20002', name: '禁漫天堂' })
+      expect(timeoutRes).toEqual({ ok: false })
+      expect(clearTimeoutSpy).toHaveBeenCalled()
+      const timeoutNotif = chrome.notifications.create.mock.calls[0]?.[1] as { message: string }
+      expect(timeoutNotif.message).toContain('请求超时（60s）')
+    })
+
+    it('blocks importComic upfront when serverUrl fails isSafeUrl', async () => {
+      const { chrome } = createChromeMock({ serverUrl: 'javascript:alert(1)' })
+      setGlobalChrome(chrome)
+      const fetchMock = vi.fn<FetchFn>()
+      globalThis.fetch = fetchMock
+
+      const res = await importComic({ source: 'jm', id: '30001', name: '禁漫天堂' })
+      expect(res).toEqual({ ok: false })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: 'ERR' })
+      expect(chrome.runtime.openOptionsPage).toHaveBeenCalledTimes(1)
+      expect(chrome.notifications.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('notifies and opens options page when non-localhost optional host permission is missing', async () => {
+      const { chrome } = createChromeMock({ serverUrl: 'https://nas.example.com:8443' })
+      chrome.permissions.contains.mockResolvedValue(false)
+      setGlobalChrome(chrome)
+      const fetchMock = vi.fn<FetchFn>()
+      globalThis.fetch = fetchMock
+
+      const res = await importComic({ source: 'jm', id: '30002', name: '禁漫天堂' })
+      expect(res).toEqual({ ok: false })
+      expect(chrome.permissions.contains).toHaveBeenCalledExactlyOnceWith({
+        origins: ['https://nas.example.com:8443/*'],
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: 'PERM' })
+      expect(chrome.runtime.openOptionsPage).toHaveBeenCalledTimes(1)
+      const notif = chrome.notifications.create.mock.calls[0]?.[1] as { title: string }
+      expect(notif.title).toContain('缺少远程服务访问权限')
+    })
+
+    it('keeps loading badge alive during slow (>4s) imports and sets final badge upon success', async () => {
+      vi.useFakeTimers()
+      const { chrome } = createChromeMock({ serverUrl: 'http://localhost:8000' })
+      setGlobalChrome(chrome)
+
+      let resolveFetch!: (resp: Response) => void
+      globalThis.fetch = vi.fn<FetchFn>().mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve
+          }),
+      )
+
+      const pending = importComic({ source: 'jm', id: '30003', name: '禁漫天堂' })
+      await flushMicrotasks()
+
+      // Loading badge set without auto-clear
+      expect(chrome.action.setBadgeText).toHaveBeenCalledExactlyOnceWith({ text: '...' })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(chrome.action.setBadgeText).toHaveBeenCalledTimes(1)
+
+      resolveFetch(
+        new Response(JSON.stringify({ from_cache: false, meta: { title: '测试漫画' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      const res = await pending
+      expect(res).toEqual({
+        ok: true,
+        detailUrl: 'http://localhost:8000/comic/jm/30003',
+        fromCache: false,
+      })
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '✓' })
+      // Localhost static host permission does not need permissions.contains
+      expect(chrome.permissions.contains).not.toHaveBeenCalled()
+    })
+
+    it('runs ensureMigratedStorage strictly before registerContextMenu inside onInstalled', async () => {
+      const callOrder: string[] = []
+      const { chrome } = createChromeMock({
+        customDomains: ['comic18j-mirror.xyz'],
+      })
+      chrome.storage.local.set.mockImplementation(async () => {
+        callOrder.push('storage.set')
+      })
+      chrome.contextMenus.removeAll.mockImplementation(async () => {
+        callOrder.push('contextMenus.removeAll')
+      })
+      setGlobalChrome(chrome)
+
+      vi.resetModules()
+      await import('../../extension/service-worker.js')
+
+      const onInstalledHandler = chrome.runtime.onInstalled.addListener.mock.calls[0]?.[0] as
+        | (() => Promise<void>)
+        | undefined
+      expect(typeof onInstalledHandler).toBe('function')
+      await onInstalledHandler?.()
+
+      expect(callOrder.indexOf('storage.set')).toBe(0)
+      expect(callOrder.indexOf('contextMenus.removeAll')).toBe(1)
+    })
+  })
+
+  describe('options.js MV3 & modern web behavior', () => {
+    const originalFetch = globalThis.fetch
+    let ac: AbortController
+
+    beforeEach(() => {
+      ac = new AbortController()
+      document.body.innerHTML = loadOptionsBodyHtml()
+    })
+
+    afterEach(() => {
+      ac.abort()
+      document.body.innerHTML = ''
+      setGlobalChrome(undefined)
+      globalThis.fetch = originalFetch
+      vi.restoreAllMocks()
+    })
+
+    it('renders provider cards cleanly without innerHTML and uses native hidden toggles', async () => {
+      const { chrome } = createChromeMock({
+        customDomains: { jm: ['custom-jm.org'], picacg: [], copymanga: [] },
+      })
+      setGlobalChrome(chrome)
+
+      await initOptionsPage({ signal: ac.signal })
+
+      const cards = document.querySelectorAll('.provider-card')
+      expect(cards.length).toBe(3)
+      const resetBtn = document.getElementById('resetBtn') as HTMLButtonElement
+      const dirtyIndicator = document.getElementById('dirtyIndicator') as HTMLElement
+      expect(resetBtn.hidden).toBe(true)
+      expect(dirtyIndicator.hidden).toBe(true)
+
+      const svgs = Array.from(document.querySelectorAll('svg'))
+      expect(svgs.length).toBeGreaterThan(0)
+      expect(svgs.every((svg) => svg.getAttribute('aria-hidden') === 'true')).toBe(true)
+    })
+
+    it('guards domainInput Enter key against IME composition events', async () => {
+      const { chrome } = createChromeMock()
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const domainInput = document.getElementById('domainInput') as HTMLInputElement
+      domainInput.value = 'ime-mirror.xyz'
+
+      // 1. isComposing === true should NOT submit
+      domainInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+      )
+      expect(domainInput.value).toBe('ime-mirror.xyz')
+      expect(document.querySelectorAll('.domain-chip').length).toBe(0)
+
+      // 2. keyCode === 229 (legacy IME marker) should NOT submit
+      const ime229Event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        isComposing: false,
+        bubbles: true,
+      })
+      Object.defineProperty(ime229Event, 'keyCode', { value: 229 })
+      domainInput.dispatchEvent(ime229Event)
+      expect(domainInput.value).toBe('ime-mirror.xyz')
+      expect(document.querySelectorAll('.domain-chip').length).toBe(0)
+
+      // 3. Normal Enter submits domain and reveals native hidden controls
+      domainInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing: false, bubbles: true }),
+      )
+      expect(domainInput.value).toBe('')
+      expect(document.querySelectorAll('.domain-chip').length).toBe(1)
+      expect((document.getElementById('resetBtn') as HTMLButtonElement).hidden).toBe(false)
+      expect((document.getElementById('dirtyIndicator') as HTMLElement).hidden).toBe(false)
+    })
+
+    it('rolls back notification checkbox when chrome.storage.local.set rejects', async () => {
+      const { chrome } = createChromeMock({ enableNotifications: true })
+      chrome.storage.local.set.mockRejectedValueOnce(new Error('Storage quota exceeded'))
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const toggle = document.getElementById('enableNotifications') as HTMLInputElement
+      const statusBox = document.getElementById('statusBox') as HTMLElement
+      expect(toggle.checked).toBe(true)
+
+      toggle.checked = false
+      toggle.dispatchEvent(new Event('change'))
+      await flushMicrotasks()
+
+      expect(toggle.checked).toBe(true)
+      expect(statusBox.classList.contains('error')).toBe(true)
+      expect((document.getElementById('dirtyIndicator') as HTMLElement).hidden).toBe(true)
+    })
+
+    it('requests optional host permission synchronously before any await on save click & Ctrl+S and handles denial gracefully', async () => {
+      const { chrome } = createChromeMock()
+      let resolvePerm!: (granted: boolean) => void
+      chrome.permissions.request.mockImplementation(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolvePerm = resolve
+          }),
+      )
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const serverUrlInput = document.getElementById('serverUrl') as HTMLInputElement
+      const saveBtn = document.getElementById('saveBtn') as HTMLButtonElement
+      const statusBox = document.getElementById('statusBox') as HTMLElement
+      const statusText = document.getElementById('statusText') as HTMLElement
+
+      serverUrlInput.value = 'https://nas.example.com:8443'
+      serverUrlInput.dispatchEvent(new Event('input'))
+
+      // Save click: chrome.permissions.request MUST be called synchronously before any await
+      saveBtn.click()
+      expect(chrome.permissions.request).toHaveBeenCalledExactlyOnceWith({
+        origins: ['https://nas.example.com:8443/*'],
+      })
+
+      resolvePerm(false)
+      await flushMicrotasks()
+
+      expect(chrome.storage.local.set).not.toHaveBeenCalled()
+      expect(statusBox.classList.contains('error')).toBe(true)
+      expect(statusText.textContent).toContain('https://nas.example.com:8443/*')
+      expect((document.getElementById('dirtyIndicator') as HTMLElement).hidden).toBe(false)
+
+      // Ctrl+S shortcut: also invokes permissions.request synchronously before any await
+      chrome.permissions.request.mockClear()
+      chrome.permissions.request.mockResolvedValue(true)
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }),
+      )
+      expect(chrome.permissions.request).toHaveBeenCalledExactlyOnceWith({
+        origins: ['https://nas.example.com:8443/*'],
+      })
+
+      await flushMicrotasks()
+      expect(chrome.storage.local.set).toHaveBeenCalledTimes(1)
+      expect(statusBox.classList.contains('success')).toBe(true)
+      expect((document.getElementById('dirtyIndicator') as HTMLElement).hidden).toBe(true)
+    })
+
+    it('requests optional host permission synchronously in testBtn and cleans up fetch timer in finally', async () => {
+      const { chrome } = createChromeMock()
+      chrome.permissions.request.mockResolvedValueOnce(false)
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const serverUrlInput = document.getElementById('serverUrl') as HTMLInputElement
+      const testBtn = document.getElementById('testBtn') as HTMLButtonElement
+      const testBtnIcon = document.getElementById('testBtnIcon') as HTMLElement
+      const testBtnSpinner = document.getElementById('testBtnSpinner') as HTMLElement
+      const statusBox = document.getElementById('statusBox') as HTMLElement
+
+      const fetchMock = vi.fn<FetchFn>().mockRejectedValue(new TypeError('Network unreachable'))
+      globalThis.fetch = fetchMock
+
+      serverUrlInput.value = 'http://192.168.1.50:8000'
+      testBtn.click()
+
+      // Synchronous gesture check before awaiting anything
+      expect(chrome.permissions.request).toHaveBeenCalledExactlyOnceWith({
+        origins: ['http://192.168.1.50:8000/*'],
+      })
+      await flushMicrotasks()
+
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(testBtnIcon.hidden).toBe(false)
+      expect(testBtnSpinner.hidden).toBe(true)
+      expect(statusBox.classList.contains('error')).toBe(true)
+
+      // Now grant permission and simulate network rejection -> clearTimeout must still run in finally
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
+      chrome.permissions.request.mockResolvedValueOnce(true)
+      testBtn.click()
+      await flushMicrotasks()
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(clearTimeoutSpy).toHaveBeenCalled()
+      expect(testBtnIcon.hidden).toBe(false)
+      expect(testBtnSpinner.hidden).toBe(true)
+    })
+
+    it('attaches beforeunload dynamically only while dirty and removes it on reset', async () => {
+      const { chrome } = createChromeMock()
+      setGlobalChrome(chrome)
+      const addSpy = vi.spyOn(window, 'addEventListener')
+      const removeSpy = vi.spyOn(window, 'removeEventListener')
+
+      await initOptionsPage({ signal: ac.signal })
+
+      const beforeUnloadAdds = () =>
+        addSpy.mock.calls.filter(([eventName]) => eventName === 'beforeunload')
+      const beforeUnloadRemoves = () =>
+        removeSpy.mock.calls.filter(([eventName]) => eventName === 'beforeunload')
+
+      expect(beforeUnloadAdds().length).toBe(0)
+
+      const tokenInput = document.getElementById('token') as HTMLInputElement
+      tokenInput.value = 'secret-token'
+      tokenInput.dispatchEvent(new Event('input'))
+      expect(beforeUnloadAdds().length).toBe(1)
+
+      const resetBtn = document.getElementById('resetBtn') as HTMLButtonElement
+      resetBtn.click()
+      expect(beforeUnloadRemoves().length).toBe(1)
+      expect(beforeUnloadRemoves()[0]?.[1]).toBe(beforeUnloadAdds()[0]?.[1])
     })
   })
 })

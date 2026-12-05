@@ -40,3 +40,4 @@ export declare function matchDomainToProvider(
   customMap?: CustomDomainsMap,
 ): MatchedProvider | null
 export declare function getAllConfiguredDomains(customMap?: CustomDomainsMap): string[]
+export declare function getOptionalOriginPattern(rawUrl?: string | null): string | null
