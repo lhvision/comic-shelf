@@ -100,6 +100,7 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
     )
 
     const newItem: SearchHistoryItem = {
+      // crypto.randomUUID() 仅在安全上下文（HTTPS / localhost）可用，纯内网 HTTP 需保留回退
       id:
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -109,13 +110,9 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
       timestamp: Date.now(),
     }
 
-    const updated = [...cleanHistory]
-    if (existingIndex !== -1) {
-      updated.splice(existingIndex, 1)
-    }
-    updated.unshift(newItem)
-
-    history.value = updated.slice(0, MAX_SEARCH_HISTORY)
+    const withoutExisting =
+      existingIndex !== -1 ? cleanHistory.toSpliced(existingIndex, 1) : cleanHistory
+    history.value = [newItem, ...withoutExisting].slice(0, MAX_SEARCH_HISTORY)
   }
 
   function removeHistory(id: string): void {

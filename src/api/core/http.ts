@@ -12,7 +12,6 @@
  */
 
 import { useMemoize } from '@vueuse/core'
-import { promiseTry } from '@/utils/promise'
 import type { ComicDetail, ProviderInfo } from '@/types'
 
 export const BASE = '/api'
@@ -61,7 +60,7 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
  */
 export function notifyUnauthorized(): void {
   for (const handler of unauthorizedHandlers) {
-    promiseTry(handler).catch(() => {})
+    Promise.try(handler).catch(() => {})
   }
 }
 
@@ -112,14 +111,17 @@ export class ApiError extends Error {
  * 聚合请求超时信号与调用方的主动取消信号。
  *
  * 架构考量（避坑防泄漏）：
- * 1. 超时控制采用 `AbortController` + `clearTimeout(timer)` 可控生命周期；
- * 2. 信号合成采用原生 Baseline 2024 `AbortSignal.any()`，消除手动监听样板代码；
- * 3. 旧版环境自动降级至安全一次性事件监听兜底。
+ * 1. 超时控制采用 `AbortController` + `clearTimeout(timer)` 可控生命周期，避免 `AbortSignal.timeout()` 在短命 RPC 结束后挂满悬空定时器；
+ * 2. 信号合成直接使用原生 `AbortSignal.any()`（Chrome 116+ / Safari 17.4+），由引擎底层调度。
  */
 export function combineSignals(
   timeoutMs: number,
   callerSignal?: AbortSignal | null,
 ): { signal: AbortSignal; cleanup: () => void } {
+  if (callerSignal?.aborted) {
+    return { signal: callerSignal, cleanup: () => {} }
+  }
+
   const controller = new AbortController()
   const timer = setTimeout(() => {
     controller.abort(new DOMException('请求超时，请重试', 'TimeoutError'))
@@ -133,33 +135,9 @@ export function combineSignals(
     return { signal: controller.signal, cleanup }
   }
 
-  if (callerSignal.aborted) {
-    clearTimeout(timer)
-    controller.abort(callerSignal.reason)
-    return { signal: controller.signal, cleanup }
-  }
-
-  // 现代环境：原生复合信号合成，由引擎底层调度
-  if (typeof AbortSignal !== 'undefined' && 'any' in AbortSignal) {
-    return {
-      signal: AbortSignal.any([controller.signal, callerSignal]),
-      cleanup,
-    }
-  }
-
-  // 旧版降级：传统一次性事件监听
-  const onAbort = () => {
-    clearTimeout(timer)
-    controller.abort(callerSignal.reason)
-  }
-  callerSignal.addEventListener('abort', onAbort, { once: true })
-
   return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timer)
-      callerSignal.removeEventListener('abort', onAbort)
-    },
+    signal: AbortSignal.any([controller.signal, callerSignal]),
+    cleanup,
   }
 }
 
@@ -347,6 +325,6 @@ export function clearApiCaches(): void {
 export function notifyAuthSuccess(): void {
   clearApiCaches()
   for (const handler of authSuccessHandlers) {
-    promiseTry(handler).catch(() => {})
+    Promise.try(handler).catch(() => {})
   }
 }

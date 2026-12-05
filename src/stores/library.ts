@@ -548,10 +548,7 @@ export const useLibraryStore = defineStore('library', () => {
     )
     const current = items.value[idx]
     if (idx !== -1 && current) {
-      const updatedItem: LibrarySummary = { ...current, favorite }
-      const newItems = [...items.value]
-      newItems[idx] = updatedItem
-      items.value = newItems
+      items.value = items.value.with(idx, { ...current, favorite })
       const uid = targetUserId ?? userId.value ?? ''
       void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
     }
@@ -572,14 +569,11 @@ export const useLibraryStore = defineStore('library', () => {
     )
     const current = items.value[idx]
     if (idx !== -1 && current) {
-      const updatedItem: LibrarySummary = {
+      items.value = items.value.with(idx, {
         ...current,
         last_page: page,
         read_updated_at: Math.floor(Date.now() / 1000),
-      }
-      const newItems = [...items.value]
-      newItems[idx] = updatedItem
-      items.value = newItems
+      })
       const uid = targetUserId ?? userId.value ?? ''
       void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
     }

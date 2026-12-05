@@ -139,17 +139,16 @@ export const chapterCoverUrl = (
 export const withWidth = (url: string, width: number): string => {
   if (!url) return ''
   if (url.startsWith('data:') || url.startsWith('blob:')) return url
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    parsed.searchParams.set('w', String(width))
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return `${parsed.pathname}${parsed.search}`
-    }
-    return parsed.toString()
-  } catch {
+  const parsed = URL.parse(url, 'http://localhost')
+  if (!parsed) {
     const sep = url.includes('?') ? '&' : '?'
     return `${url}${sep}w=${width}`
   }
+  parsed.searchParams.set('w', String(width))
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    return `${parsed.pathname}${parsed.search}`
+  }
+  return parsed.toString()
 }
 
 /**

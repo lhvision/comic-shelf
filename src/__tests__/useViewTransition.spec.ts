@@ -109,4 +109,34 @@ describe('useViewTransition', () => {
     expect(mockAction).toHaveBeenCalledTimes(1)
     expect(result).toBe('reduced-motion-result')
   })
+
+  it('propagates callback rejection once without double-executing when startViewTransition runs', async () => {
+    window.matchMedia = vi.fn<() => MediaQueryList>().mockReturnValue({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addListener: vi.fn<() => void>(),
+      removeListener: vi.fn<() => void>(),
+      addEventListener: vi.fn<() => void>(),
+      removeEventListener: vi.fn<() => void>(),
+      dispatchEvent: vi.fn<() => boolean>(),
+    } as unknown as MediaQueryList)
+
+    const startViewTransitionSpy = vi.fn<(cb: () => Promise<void>) => { finished: Promise<void> }>(
+      (cb) => {
+        void cb()
+        return { finished: Promise.resolve() }
+      },
+    )
+    ;(document as unknown as { startViewTransition: unknown }).startViewTransition =
+      startViewTransitionSpy
+
+    const { withViewTransition } = useViewTransition()
+    const failingAction = vi.fn<() => never>(() => {
+      throw new Error('boom')
+    })
+
+    await expect(withViewTransition(failingAction)).rejects.toThrow('boom')
+    expect(failingAction).toHaveBeenCalledTimes(1)
+  })
 })

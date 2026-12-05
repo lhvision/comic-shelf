@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue'
-import { tryOnScopeDispose, useDebounceFn, useLocalStorage } from '@vueuse/core'
+import { tryOnScopeDispose, useDebounceFn, useEventListener, useLocalStorage } from '@vueuse/core'
 import type { MaybeRefOrGetter } from 'vue'
 import { toValue } from 'vue'
 import { api } from '@/api/client'
@@ -79,17 +79,20 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     }
   }
 
+  // 采用 bfcache 友好且移动端可靠的 pagehide + visibilitychange(hidden)，避免无条件 beforeunload 阻塞往返缓存
   if (typeof window !== 'undefined') {
-    window.addEventListener('pagehide', flushProgress)
-    window.addEventListener('beforeunload', flushProgress)
+    useEventListener(window, 'pagehide', flushProgress)
+  }
+  if (typeof document !== 'undefined') {
+    useEventListener(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushProgress()
+      }
+    })
   }
 
   tryOnScopeDispose(() => {
     flushProgress()
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('pagehide', flushProgress)
-      window.removeEventListener('beforeunload', flushProgress)
-    }
   })
 
   return storage

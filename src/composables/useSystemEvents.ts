@@ -361,7 +361,7 @@ export const useSystemEvents = createGlobalState(() => {
         if (shouldBeConnected.value && !reconnectTimer && retryAttempts < MAX_SSE_RETRY_ATTEMPTS) {
           const delay = Math.min(
             SSE_RETRY_MAX_DELAY_MS,
-            SSE_RETRY_BASE_DELAY_MS * Math.pow(SSE_RETRY_BACKOFF_MULTIPLIER, retryAttempts) +
+            SSE_RETRY_BASE_DELAY_MS * SSE_RETRY_BACKOFF_MULTIPLIER ** retryAttempts +
               Math.random() * SSE_RETRY_JITTER_MS,
           )
           retryAttempts += 1

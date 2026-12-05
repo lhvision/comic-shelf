@@ -48,6 +48,15 @@ export function isCopymangaComic(source: string | null | undefined): boolean {
 const zhCollator = new Intl.Collator('zh-CN', { numeric: true })
 
 const itemSearchTextCache = new WeakMap<LibrarySummary, string>()
+const itemTagSetCache = new WeakMap<LibrarySummary, Set<string>>()
+
+function getItemTagSet(item: LibrarySummary): Set<string> {
+  let cached = itemTagSetCache.get(item)
+  if (cached !== undefined) return cached
+  cached = new Set(Array.isArray(item.tags) ? item.tags : [])
+  itemTagSetCache.set(item, cached)
+  return cached
+}
 
 export function getSearchText(item: LibrarySummary): string {
   if (!item) return ''
@@ -113,6 +122,7 @@ export function filterAndSortLibrary(
     .map((t) => t.trim())
     .filter(Boolean)
     .slice(0, MAX_LIBRARY_FILTER_TAGS)
+  const activeTagSet = activeTags.length > 0 ? new Set(activeTags) : null
   const favoritesOnly = params.favoritesOnly
   const readingStatus = params.readingStatus
   const sortBy = params.sortBy
@@ -149,7 +159,7 @@ export function filterAndSortLibrary(
       }
     }
 
-    const matchTag = activeTags.every((t) => Array.isArray(item.tags) && item.tags.includes(t))
+    const matchTag = activeTagSet === null || activeTagSet.isSubsetOf(getItemTagSet(item))
     const matchFavorite = !favoritesOnly || item.favorite
     const matchStatus =
       readingStatus === 'all'

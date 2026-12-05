@@ -97,14 +97,6 @@ const MAX_PREDECODE_DESKTOP = 8
 const MAX_PREDECODE_CONSTRAINED = 4
 const MAX_CONCURRENT_DECODES = 2
 
-function supportsNativeScrollTimeline(): boolean {
-  return (
-    typeof CSS !== 'undefined' &&
-    typeof CSS.supports === 'function' &&
-    CSS.supports('animation-timeline', 'scroll()')
-  )
-}
-
 /**
  * 判定连续模式下画页容器是否与当前自适应阅读线相交。
  * 当画页高度充足时保持 40% 视口阅读线；矮画幅/拆帧画卷取画页自身高度中线（50%），杜绝穿透反向跳跃。
@@ -450,12 +442,9 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         : PROGRAMMATIC_SCROLL_SMOOTH_MS,
     )
 
-    // 仅在 smooth 动画时监听 scrollend，instant/auto 会瞬发并提前泄露解除锁，导致注水视窗漂移
-    if (
-      effectiveBehavior === 'smooth' &&
-      typeof window !== 'undefined' &&
-      'onscrollend' in window
-    ) {
+    // 仅在 smooth 动画时监听 scrollend（Chrome 114+ / Safari 26.2+ 原生支持），
+    // instant/auto 会瞬发并提前泄露解除锁，导致注水视窗漂移
+    if (effectiveBehavior === 'smooth') {
       el.addEventListener('scrollend', unlockProgrammaticScroll, { once: true })
     }
 
@@ -679,13 +668,6 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const rtl = horizontal && settings.direction === 'rtl'
     const position = horizontal ? el.scrollLeft : el.scrollTop
     const max = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
-    const nativeTimeline = supportsNativeScrollTimeline()
-
-    // Chromium 139+ & Safari 27.3+ 原生由 CSS scroll-timeline 合成线程驱动进度条，停止每帧 60Hz JS 写入；
-    // 仅在不支持原生 timeline 时逐帧同步，或于翻屏/scrollend 时同步 ARIA 值
-    if (!nativeTimeline) {
-      syncProgressValue(el)
-    }
 
     if (!horizontal) {
       recordScrollEdges(el)
@@ -737,9 +719,9 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     if (Number.isFinite(nearest) && nearest !== currentGroupIndex.value) {
       currentGroupIndex.value = nearest
       currentPage.value = groupFirstPage(nearest)
-      if (nativeTimeline) {
-        syncProgressValue(el)
-      }
+      // 视觉进度条由原生 CSS scroll-timeline（Chrome 115+ / Safari 26+）在合成线程驱动；
+      // JS 仅在切屏与 scrollend 时同步 ARIA progressValue，消除 60Hz 响应式写入
+      syncProgressValue(el)
     }
 
     if (!settings.autoTurn && settings.mode !== 'vertical-continuous') {
@@ -909,7 +891,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const gen = predecodeGeneration
     const image = new Image()
     image.decoding = 'async'
-    ;(image as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low'
+    image.fetchPriority = 'low'
 
     let decodeQueued = false
     const queueDecode = () => {

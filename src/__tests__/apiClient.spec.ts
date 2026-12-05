@@ -7,11 +7,13 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import {
   api,
   buildQueryString,
+  combineSignals,
   coverFileUrl,
   chapterCoverUrl,
   pageFileUrl,
   pageThumbUrl,
   resolvePageCacheVersion,
+  withWidth,
 } from '@/api/client'
 
 function mockJsonResponse(data: unknown): Response {
@@ -340,5 +342,64 @@ describe('api client query assembly', () => {
     expect(getCalledUrl(fetchMock)).toBe('/api/library/import')
     const init2 = fetchMock.mock.calls[0]?.[1]
     expect(init2?.body).toBe(JSON.stringify({ source: 'picacg', id: 'abcdef' }))
+  })
+})
+
+describe('combineSignals and withWidth', () => {
+  it('combines timeout and caller abort signals via native AbortSignal.any and clears timer on cleanup', () => {
+    vi.useFakeTimers()
+    try {
+      // 1. Timeout triggers TimeoutError
+      const { signal: timeoutSig, cleanup: cleanupTimeout } = combineSignals(50)
+      expect(timeoutSig.aborted).toBe(false)
+      vi.advanceTimersByTime(50)
+      expect(timeoutSig.aborted).toBe(true)
+      expect((timeoutSig.reason as DOMException)?.name).toBe('TimeoutError')
+      cleanupTimeout()
+
+      // 2. Cleanup prevents timeout abort
+      const { signal: cleanedSig, cleanup } = combineSignals(50)
+      cleanup()
+      vi.advanceTimersByTime(100)
+      expect(cleanedSig.aborted).toBe(false)
+
+      // 3. Caller abort propagates reason immediately
+      const caller = new AbortController()
+      const { signal: combined, cleanup: cleanupCombined } = combineSignals(5000, caller.signal)
+      expect(combined.aborted).toBe(false)
+      caller.abort('user-cancel')
+      expect(combined.aborted).toBe(true)
+      expect(combined.reason).toBe('user-cancel')
+      cleanupCombined()
+
+      // 4. Already-aborted caller signal short-circuits without waiting for timer
+      const preAborted = new AbortController()
+      preAborted.abort('already-aborted')
+      const { signal: immediateSig, cleanup: cleanupImmediate } = combineSignals(
+        5000,
+        preAborted.signal,
+      )
+      expect(immediateSig.aborted).toBe(true)
+      expect(immediateSig.reason).toBe('already-aborted')
+      cleanupImmediate()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('adds or updates width query param via URL.parse while preserving data/blob schemes', () => {
+    expect(withWidth('', 360)).toBe('')
+    expect(withWidth('data:image/webp;base64,AAA', 360)).toBe('data:image/webp;base64,AAA')
+    expect(withWidth('blob:http://localhost/abc', 360)).toBe('blob:http://localhost/abc')
+    expect(withWidth('/api/library/jm/1/covers/1/file.webp', 360)).toBe(
+      '/api/library/jm/1/covers/1/file.webp?w=360',
+    )
+    expect(withWidth('/api/library/jm/1/covers/1/file.webp?w=720&v=2', 360)).toBe(
+      '/api/library/jm/1/covers/1/file.webp?w=360&v=2',
+    )
+    expect(withWidth('https://cdn.example.com/cover.webp?v=1', 360)).toBe(
+      'https://cdn.example.com/cover.webp?v=1&w=360',
+    )
+    expect(withWidth('http://[invalid', 360)).toBe('http://[invalid?w=360')
   })
 })

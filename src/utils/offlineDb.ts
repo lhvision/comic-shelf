@@ -11,7 +11,6 @@
  */
 
 import type { ComicDetail, LibraryFacetsResponse, LibrarySummary, ProviderInfo } from '@/types'
-import { withResolvers } from '@/utils/promise'
 
 const DB_NAME = 'comic-shelf-meta'
 const DB_VERSION = 1
@@ -63,7 +62,7 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
   if (dbInstance) return dbInstance
   if (dbOpeningPromise) return dbOpeningPromise
 
-  const { promise, resolve } = withResolvers<IDBDatabase | null>()
+  const { promise, resolve } = Promise.withResolvers<IDBDatabase | null>()
   dbOpeningPromise = promise
 
   try {
@@ -147,7 +146,7 @@ export async function saveShelfSnapshot(
     timestamp: Date.now(),
   }
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_SHELF, 'readwrite')
     const store = tx.objectStore(STORE_SHELF)
@@ -173,7 +172,7 @@ export async function getShelfSnapshot(userId?: string): Promise<ShelfSnapshotDa
   const isGuestUser = userKey.startsWith('guest:')
   const snapshotKey = `shelf_${userKey}`
 
-  const { promise, resolve } = withResolvers<ShelfSnapshotData | null>()
+  const { promise, resolve } = Promise.withResolvers<ShelfSnapshotData | null>()
   try {
     const tx = db.transaction(STORE_SHELF, 'readonly')
     const store = tx.objectStore(STORE_SHELF)
@@ -240,7 +239,7 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
     timestamp: Date.now(),
   }
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_DETAILS, 'readwrite')
     const store = tx.objectStore(STORE_DETAILS)
@@ -288,7 +287,7 @@ export async function getComicDetail(
   const isGuestUser = userKey.startsWith('guest:')
   const key = `${userKey}/${source}/${sourceId}`
 
-  const { promise, resolve } = withResolvers<ComicDetail | null>()
+  const { promise, resolve } = Promise.withResolvers<ComicDetail | null>()
   try {
     const tx = db.transaction(STORE_DETAILS, 'readwrite')
     const store = tx.objectStore(STORE_DETAILS)
@@ -347,7 +346,7 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
 
   const userKey = userId && userId.trim() ? userId.trim() : undefined
   const isGuestUser = userKey ? userKey.startsWith('guest:') : false
-  const { promise, resolve } = withResolvers<ComicDetail[]>()
+  const { promise, resolve } = Promise.withResolvers<ComicDetail[]>()
   try {
     const tx = db.transaction(STORE_DETAILS, 'readonly')
     const store = tx.objectStore(STORE_DETAILS)
@@ -381,7 +380,7 @@ export async function deleteCachedComicDetail(source: string, sourceId: string):
   const db = await openOfflineDb()
   if (!db || !source || !sourceId) return
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_DETAILS, 'readwrite')
     const store = tx.objectStore(STORE_DETAILS)
@@ -414,7 +413,7 @@ export async function removeOfflineActionsForComic(
   const db = await openOfflineDb()
   if (!db || !source || !sourceId) return
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_ACTIONS, 'readwrite')
     const store = tx.objectStore(STORE_ACTIONS)
@@ -463,7 +462,7 @@ export async function enqueueOfflineAction(action: {
     timestamp: Date.now(),
   }
 
-  const { promise, resolve } = withResolvers<number | null>()
+  const { promise, resolve } = Promise.withResolvers<number | null>()
   try {
     const tx = db.transaction(STORE_ACTIONS, 'readwrite')
     const store = tx.objectStore(STORE_ACTIONS)
@@ -487,7 +486,7 @@ export async function getOfflineActions(): Promise<Required<OfflineActionRecord>
   const db = await openOfflineDb()
   if (!db) return []
 
-  const { promise, resolve } = withResolvers<Required<OfflineActionRecord>[]>()
+  const { promise, resolve } = Promise.withResolvers<Required<OfflineActionRecord>[]>()
   try {
     const tx = db.transaction(STORE_ACTIONS, 'readonly')
     const store = tx.objectStore(STORE_ACTIONS)
@@ -511,7 +510,7 @@ export async function removeOfflineAction(id: number): Promise<void> {
   const db = await openOfflineDb()
   if (!db || typeof id !== 'number') return
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_ACTIONS, 'readwrite')
     const store = tx.objectStore(STORE_ACTIONS)
@@ -533,7 +532,7 @@ export async function clearOfflineActions(): Promise<void> {
   const db = await openOfflineDb()
   if (!db) return
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const tx = db.transaction(STORE_ACTIONS, 'readwrite')
     const store = tx.objectStore(STORE_ACTIONS)
@@ -560,7 +559,7 @@ export async function clearAllMetadataDb(): Promise<void> {
 
   if (!isIndexedDbSupported()) return
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   try {
     const req = indexedDB.deleteDatabase(DB_NAME)
     req.onsuccess = () => resolve()

@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue'
 import { createGlobalState } from '@vueuse/core'
-import { withResolvers } from '@/utils/promise'
 import { clearAllMetadataDb } from '@/utils/offlineDb'
 import { formatBytes } from '@/utils/format'
 import { clamp, sumPrecise } from '@/utils/math'
@@ -171,7 +170,7 @@ export const useOfflineStorage = createGlobalState(() => {
    */
   async function clearIndexedDbRecords(dbName: string): Promise<void> {
     if (typeof indexedDB === 'undefined') return
-    const { promise, resolve } = withResolvers<void>()
+    const { promise, resolve } = Promise.withResolvers<void>()
 
     // 1.5s 兜底定时器，防止 IDB 锁死阻塞整个重置流程
     const timer = setTimeout(resolve, INDEXED_DB_CLEAR_TIMEOUT_MS)

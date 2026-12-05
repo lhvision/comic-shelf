@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { api } from '@/api/client'
+import { naturalSortFiles } from '@/composables/useFileStaging'
 import type { ComicDetail } from '@/types'
 import { calculateProgressPercent } from '@/utils/progress'
 
@@ -38,9 +39,7 @@ export function useUploadQueue() {
     const source = options.source ?? 'local'
 
     // Ensure files are naturally sorted before batching (e.g. 000.jpg -> 00a.jpg -> 001.jpg)
-    const sortedFiles = files.toSorted((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-    )
+    const sortedFiles = naturalSortFiles(files)
 
     const batchSize = options.batchSize ?? 25
     isUploading.value = true
@@ -155,16 +154,14 @@ export function useUploadQueue() {
           }
         } else {
           targetChap =
-            currentIdx === 0
-              ? chapterId
-              : (latestDetail?.meta.chapters?.slice(-1)[0]?.id ?? chapterId)
+            currentIdx === 0 ? chapterId : (latestDetail?.meta.chapters?.at(-1)?.id ?? chapterId)
           titleParam = currentIdx === 0 ? newChapterTitle : ''
         }
 
         const res = await api.uploadPages(source, sourceId, task.chunk, targetChap, titleParam)
         latestDetail = res
         if (res?.meta?.chapters && res.meta.chapters.length > 0) {
-          activeChapterId = res.meta.chapters[res.meta.chapters.length - 1]?.id ?? activeChapterId
+          activeChapterId = res.meta.chapters.at(-1)?.id ?? activeChapterId
         }
 
         completedCount.value = Math.min(totalCount.value, completedCount.value + task.chunk.length)

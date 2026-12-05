@@ -114,4 +114,51 @@ describe('useLastRead LWW synchronization', () => {
 
     scope.stop()
   })
+
+  it('flushes pending progress on visibilitychange when page becomes hidden', async () => {
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 22,
+      total_pages: 50,
+      updated_at: 4500,
+    })
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 50,
+      updated_at: 0,
+    })
+
+    const source = ref('jm')
+    const sourceId = ref('790')
+
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    await nextTick()
+    if (lastReadRef) {
+      lastReadRef.value = 22
+    }
+    await nextTick()
+
+    const originalState = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', {
+      value: 'hidden',
+      configurable: true,
+    })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(saveSpy).toHaveBeenCalledWith('jm', '790', 22)
+    } finally {
+      if (originalState) {
+        Object.defineProperty(document, 'visibilityState', originalState)
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState
+      }
+      scope.stop()
+    }
+  })
 })

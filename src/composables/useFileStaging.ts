@@ -13,6 +13,8 @@ import { ref, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
 import { useFileDialog, useDropZone } from '@vueuse/core'
 import { useToast } from '@/composables/useToast'
 
+const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 /**
  * 自然文件名排序算法（Natural Alphanumeric Sort）
  * @param files 待排序的 File 数组
@@ -21,9 +23,7 @@ import { useToast } from '@/composables/useToast'
  * naturalSortFiles([File('p10.png'), File('p2.png')]) // => [File('p2.png'), File('p10.png')]
  */
 export function naturalSortFiles(files: File[]): File[] {
-  return files.toSorted((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-  )
+  return files.toSorted((a, b) => naturalFileCollator.compare(a.name, b.name))
 }
 
 export function isPdfFile(file: File): boolean {

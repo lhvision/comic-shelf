@@ -1,7 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { nextTick } from 'vue'
 import { useCoverTransition } from '@/composables/useCoverTransition'
-import { withResolvers } from '@/utils/promise'
 import { prefersReducedMotion } from '@/utils/is'
 
 import { useShelfState } from '@/composables/useShelfState'
@@ -136,7 +135,7 @@ router.beforeResolve(async (to, from) => {
   const toRank = Number(to.meta?.rank ?? 1)
   const direction = toRank >= fromRank ? 'forward' : 'backward'
 
-  const { promise, resolve } = withResolvers<void>()
+  const { promise, resolve } = Promise.withResolvers<void>()
   let resolved = false
   const safeResolve = () => {
     if (!resolved) {
@@ -172,24 +171,10 @@ router.beforeResolve(async (to, from) => {
   }
 
   try {
-    const doc = document as unknown as {
-      startViewTransition: (
-        cbOrOpt: (() => Promise<void>) | { update: () => Promise<void>; types: string[] },
-      ) => {
-        ready?: Promise<void>
-        finished?: Promise<void>
-        updateCallbackDone?: Promise<void>
-      }
-    }
-    let transition
-    try {
-      transition = doc.startViewTransition({
-        update: performUpdate,
-        types: [direction],
-      })
-    } catch {
-      transition = doc.startViewTransition(performUpdate)
-    }
+    const transition = document.startViewTransition({
+      update: performUpdate,
+      types: [direction],
+    })
 
     transition?.ready?.catch(() => {})
     void transition?.updateCallbackDone?.finally(performUpdate).catch(() => {})
