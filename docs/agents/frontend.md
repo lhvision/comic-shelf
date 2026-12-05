@@ -40,9 +40,9 @@
 | `src/composables/useZoomClarityController.ts`      | 单页放大清晰度覆层画布控制器（`ZoomClarityCanvas.vue` 下沉状态机）：单飞渲染循环、Stage 1 RCAS 与 Stage 2 在途保活/0ms 缓存 UV 重投影、`clientWidth` 防入场动画误测、`ResizeObserver` / `IntersectionObserver` 与上下文丢失自愈                                                                             |
 | `src/composables/useTileUpscaler.ts`               | 端侧本机离线 2× 画页高清修复（ADR 0042 Track C 纯 3A）主线程调度器：`shader-f16` 轻探测缓存、自适应整页/视口规划、单飞抢占取消、逐块心跳续期看门狗与释放后 30s 空闲 Worker 自动终止                                                                                                                         |
 | `src/utils/tileSrMath.ts`                          | 端侧 2× Tile 超分纯数学与切片拼接内核：自适应整页/15% 过扫描视口规划、`maxOutDim` 单边硬约束、原生高清 95% 短路、256×256 重叠网格切分、边界复制填充、整区纯黑白判定与单通道累加、$C^1$ 升余弦羽化与非有限值校验                                                                                             |
-| `src/workers/tileSrWorker.ts`                      | 端侧 2× Tile 超分独立 Module Web Worker：同源本地自托管 1.40 MiB MIT `2x_ModernSpanimationV1.onnx` + 校验后 Cache API 持久化与坏缓存驱逐、对象式单 `.wasm` 路径、`storageBufferCacheMode: 'simple'`、逐块进度心跳、2:2 error-scope 与显式张量/中间缓冲释放                                                  |
+| `src/workers/tileSrWorker.ts`                      | 端侧 2× Tile 超分 Module Worker：自托管 1.40 MiB MIT `2x_ModernSpanimationV1.onnx` + 校验后 Cache API 持久化与坏缓存驱逐、单 `.wasm` 路径、`subgroups`/`storageBufferCacheMode: 'simple'`、复用 NCHW 缓冲与 `getData(true)`、心跳与 2:2 error-scope                                                         |
 | `src/utils/rcasShaders.ts`                         | 漫画防振铃清晰度管线纯着色器源码与强度预设（WGSL / GLSL ES 3.00 数学逐项等价：5-tap Catmull-Rom + 漫画自适应 RCAS）                                                                                                                                                                                         |
-| `src/utils/rcasRuntime.ts`                         | 共享 WebGPU / WebGL2 清晰度 GPU 运行时：支持 Stage 1 RCAS、Stage 2 位图直通与 0ms 缓存 UV 重投影、整页 2× 上传后源纹理驱逐、上下文互斥与 `gpuEpoch`/`isDestroyed` 防泄漏守卫                                                                                                                                |
+| `src/utils/rcasRuntime.ts`                         | 共享 WebGPU / WebGL2 运行时：Stage 1 RCAS、Stage 2 位图直通与 0ms 缓存 UV 重投影、Safari WebGPU 传图回退、显式共享 `BindGroupLayout` 与异步管线、WebGL2 `texSubImage2D`/`WEBGL_lose_context`、源纹理驱逐、上下文互斥与防泄漏守卫                                                                            |
 | `src/utils/canvasBackingGuard.ts`                  | 画布物理像素尺寸钳制、共享 `normalizeUvRect`、超大条漫局部上传规划、backing buffer 缩容迟滞（Hysteresis）与 iOS 16.7 MP 静默白屏探测记忆                                                                                                                                                                    |
 | `src/utils/webgpuErrorScope.ts`                    | 主线程 `rcasRuntime` 与 `tileSrWorker` 共用的 WebGPU `'out-of-memory'` + `'validation'` 2:2 error-scope 执行包装器                                                                                                                                                                                          |
 | `src/composables/useReaderPip.ts`                  | 桌面悬浮阅览窗（Document PiP）生命周期：安全上下文探测、样式表迁移（含 `media`）、`openingPromise` 防重入、`isDisposed` 竞态关窗、响应式标题同步与主窗定位还原                                                                                                                                              |
@@ -118,7 +118,7 @@
 | `src/components/detail/PageIndexGrid.vue`          | 画页索引网格：平铺画页卡片流 + 末尾独立 +余 N 纸签折叠卡（单步主按钮），底部 `.page-sentinel` 统一承载展开全部与平滑回滚收整                                                                                                                                                                                |
 | `src/components/detail/PageTile.vue`               | 单页索引独立画页瓦片：缩略图渐进呈现、多选/操作插槽与尾格余量徽印解耦                                                                                                                                                                                                                                       |
 | `src/components/detail/ChapterCard.vue`            | 目录单卡：第一页封面缩略图（失败回落书脊）+ 序数/标题/页数 + 独立离线缓存操作按钮                                                                                                                                                                                                                           |
-| `src/components/detail/ChapterSwitcher.vue`        | 章节切换条（用于 ChapterView 内跳话）：48 话内全量横向 chips，超长连载自动切换为 ±16 邻域滑动窗口 + CSS `scroll-timeline` 边缘渐隐（哨兵 `IntersectionObserver` 回退），含异步切话键盘焦点还原与帧调度清理                                                                                                  |
+| `src/components/detail/ChapterSwitcher.vue`        | 章节切换条（用于 ChapterView 内跳话）：48 话内全量横向 chips，超长连载自动切换为 ±16 邻域滑动窗口 + 纯 CSS `scroll(self inline)` 边缘渐隐（`mask-clip: no-clip` 渐进增强，零哨兵/零 JS），含异步切话键盘焦点还原与帧调度清理                                                                                |
 | `src/components/detail/ChapterJumpPopover.vue`     | 超长连载章节切换条的快速跳话浮层（`> 48` 话挂载）：基于 `AppPopover` 原生 Top Layer，提供话号/标题关键词直达、百话分段、40 条渲染截断与展开                                                                                                                                                                 |
 | `src/components/FavoriteButton.vue`                | 喜欢标记按钮（书架卡片 overlay，深浅色均维持暗室高对比度底衬与 `pointer: coarse` 44px 触控热区）                                                                                                                                                                                                            |
 | `src/components/ComicPageImage.vue`                | 每页图片 loading / error / retry 兜底                                                                                                                                                                                                                                                                       |
@@ -546,6 +546,13 @@ graph TD
 - 视图只解构模板和方法实际用到的 Ref 与函数。多余的声明由两道检查拦住：`.ts` 走 oxlint 的 `no-unused-vars`（`vite.config.ts`）；`.vue` 由 `vpr type-check` 按 `tsconfig.app.json` 的 `noUnusedLocals` / `noUnusedParameters` 检查，oxlint 对 `.vue` 关掉了这条规则，免得误报模板 ref。错题本 #23、#99。
 
 ## 15. 打包分块、长效缓存与异步分流契约（ADR 0022）
+
+### 15.0 构建目标与零冗余产物契约（Vite 8 / Rolldown / LightningCSS）
+
+在 `vite.config.ts` 中，`build` 配置与 `AGENTS.md` 不变量 6 的双引擎基线保持单源对齐：
+
+- **`build.target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3']`**：直接驱动 OXC / Rolldown 的 JS 语法降级与最小化；在 Vite 8 中 `build.cssTarget` 默认继承 `build.target`（无需重复声明 `cssTarget`），同步传给 LightningCSS 自动剔除 `-webkit-backdrop-filter` / `-webkit-mask*` 等过期前缀，同时按 `ios27.3` 目标自动保留 iOS 所需的 `-webkit-user-select`；
+- **`build.modulePreload: { polyfill: false }`**：双引擎基线原生支持 `<link rel="modulepreload">`，关闭 Vite 内联运行时 polyfill，同时保留静态 HTML 中的 `<link rel="modulepreload">` 预加载标签。
 
 ### 15.1 框架长效切片（Vue Core Manual Chunking）
 

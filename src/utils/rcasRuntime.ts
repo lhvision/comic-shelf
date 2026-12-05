@@ -897,15 +897,15 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           }
 
           // 同尺寸翻页或长条漫局部平移：原地复写已有 GPUTexture 与 BindGroup，避免反复销毁/重分配 VRAM
-          const reuseSized =
+          const reusable =
             currentSource !== null &&
             currentSource.width === upload.uploadW &&
             currentSource.height === upload.uploadH
+              ? currentSource
+              : null
           let sourceTexture: GPUTexture
-          let bindGroup: GPUBindGroup
-          if (reuseSized && currentSource) {
-            sourceTexture = currentSource.texture
-            bindGroup = currentSource.bindGroup
+          if (reusable) {
+            sourceTexture = reusable.texture
           } else {
             destroyActiveGpuSourceTexture()
             sourceTexture = state.device.createTexture({
@@ -913,10 +913,13 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
               format: 'rgba8unorm',
               usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
             })
-            bindGroup = createTextureBindGroup(state, state.pipeline, sourceTexture)
           }
 
+          let bindGroup: GPUBindGroup
           try {
+            bindGroup = reusable
+              ? reusable.bindGroup
+              : createTextureBindGroup(state, state.pipeline, sourceTexture)
             if (upload.needsDownscale) {
               copyImageViaScratchCanvas(state.device.queue, sourceTexture, image, upload)
             } else if (preCroppedBitmap) {
@@ -946,7 +949,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
               }
             }
           } catch (err) {
-            if (!reuseSized) {
+            if (!reusable) {
               try {
                 sourceTexture.destroy()
               } catch {

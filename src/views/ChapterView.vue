@@ -595,9 +595,6 @@ onMounted(() => {
   }
 
   .chapter-pager {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
     gap: var(--space-2);
   }
 
@@ -611,13 +608,6 @@ onMounted(() => {
     min-height: 2.75rem; /* 44px 移动端触控底线 */
     padding: 0;
     justify-content: center;
-  }
-
-  .pager-tabs {
-    flex: 1 1 auto;
-    min-width: 0;
-    order: unset;
-    width: auto;
   }
 }
 </style>

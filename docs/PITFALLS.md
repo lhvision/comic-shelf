@@ -873,7 +873,7 @@
 
 - **症状**：PWA/移动端冷启动时持久化的书架排序/筛选偏好被清零，或在读会话被误擦无法恢复，回到书架后刚读过的书未按在读时序置顶。
 - **根因**：挂载补齐 `router.replace({ query: { source } })` 触发 `watch(activeSource)` 误调 `resetAllShelfState()`；身份初态 `""` 异步水合为 `"curator"` 触发 `watch(userId)` 误调 `clearSession()`，且未归一 `default`/`curator`；`tryResumeSession` 曾误限 `isStandaloneViewport()`；乐观更新漏写 `read_updated_at` 且 800ms 防抖未挂 `pagehide` 刷盘。
-- **红线**：路由单向水合须设 `isHydratingSource` 守卫隔离主动切源重置，不手写覆写被 `watch` 的持久化对象；身份侦听严限 `if (oldUid && oldUid !== newUid) clearSession()`，经 `normalizeSessionUid` 双向归一并由 `resumeOnLaunch` 平等驱动移动/PWA；乐观进度更新同步写入秒级 `read_updated_at`，并在 `pagehide`/`beforeunload` 与卸载时强制 `flush()`。
+- **红线**：路由单向水合须设 `isHydratingSource` 守卫隔离主动切源重置，不手写覆写被 `watch` 的持久化对象；身份侦听严限 `if (oldUid && oldUid !== newUid) clearSession()`，经 `normalizeSessionUid` 双向归一并由 `resumeOnLaunch` 平等驱动移动/PWA；乐观进度更新同步写入秒级 `read_updated_at`，并在 `pagehide` / `visibilitychange(hidden)` 与卸载时强制 `flush()`（禁用无条件 `beforeunload` 以保护 bfcache）。
 
 ### 172. 跨本实例复用残留页码踩踏与 Math.max 进度防回退重读死锁
 

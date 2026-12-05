@@ -409,8 +409,8 @@ defineExpose({
   justify-content: center;
   align-items: center;
   touch-action: manipulation;
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 
 /* ---------------- 画页放大动静分相高清栅格化 (ADR 0038) ---------------- */

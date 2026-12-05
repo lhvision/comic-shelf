@@ -198,7 +198,7 @@ function onCancel(event: Event) {
   requestClose()
 }
 
-// 原生 toggle / beforetoggle 事件（双向同步 Vue 状态与外部 commandfor 调用）
+// 原生 toggle 事件（双向同步 Vue 状态与外部 commandfor 调用）
 function onToggle(event: Event) {
   const toggleEvent = event as Event & { newState?: 'open' | 'closed' }
   if (toggleEvent.newState === 'closed' && open.value) {
@@ -291,7 +291,6 @@ useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
         :id="dialogId"
         ref="dialogEl"
         class="modal-root modal-dialog"
-        :class="`is-${variant}`"
         :aria-labelledby="title || $slots.title ? titleId : undefined"
         :aria-label="!(title || $slots.title) ? ariaLabel || '对话框' : undefined"
         :closedby="closedByAttr"
@@ -479,15 +478,13 @@ dialog:not([open]) {
   color: var(--reader-ink);
 }
 
-.modal-panel.is-reader :deep(.btn-ghost),
-.modal-panel.is-reader .btn-ghost {
+.modal-panel.is-reader :deep(.btn-ghost) {
   background: transparent;
   color: var(--reader-ink);
   border: 1px solid var(--reader-line-strong);
 }
 
-.modal-panel.is-reader :deep(.btn-ghost:hover:not(:disabled)),
-.modal-panel.is-reader .btn-ghost:hover:not(:disabled) {
+.modal-panel.is-reader :deep(.btn-ghost:hover:not(:disabled)) {
   background: var(--reader-surface-hover);
   border-color: var(--reader-line);
   color: var(--reader-ink);

@@ -519,13 +519,9 @@ onUnmounted(() => {
   transform-origin: 0 50%;
 }
 
-/* 横向 RTL 日漫模式：从右向左生长 */
+/* 横向 RTL 日漫模式：从右向左生长（其余 animation-* 长属性继承自上方规则） */
 .reader-view[data-mode='horizontal'] :deep(.reader-progress.is-rtl span) {
   animation-name: reader-progress-rtl;
-  animation-duration: auto;
-  animation-timing-function: linear;
-  animation-fill-mode: both;
-  animation-timeline: --reader-scroll;
   transform-origin: 100% 50%;
 }
 

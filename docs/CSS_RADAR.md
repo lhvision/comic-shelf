@@ -106,7 +106,7 @@
 | `CSSStyleSheet` (Constructable)                        |               73+               |               101+               |                 16.4+                 |                   ✅ Baseline 2023                   |                                          ⚠️ 与 Vue SFC scoped CSS 模式冲突                                          |
 | CSS `progress()` 数学函数                              |              138+               |               155+               |                  26+                  |               🔶 Newly Available 2026                |                              ✅ 已落地（`AppProgressBar` 原生直驱，移除 JS 变换回退）                               |
 | CSS 动态鼠标跟随锚点                                   |              144+               |                ⏳                |                  27+                  |                      🧪 Stage 2                      |                                      📋 路线图（未来漫画阅读器局部高倍放大镜）                                      |
-| **`text-fit`**                                         |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                                     📋 路线图（未来阅读器顶栏长标题压缩防折行）                                     |
+| **`text-fit`**                                         |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |         ✅ 渐进增强（`ReaderTopBar` `.text-fit-shrink` / `MetadataPanel` `.meta-id`，Safari 回退 ellipsis）         |
 | **`border-shape` / `shape()`**                         |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                             📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                             |
 | CSS `if()` 行内条件                                    |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                       ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）                        |
 | CSS `@function`                                        |              139+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                 ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）                  |
@@ -632,64 +632,64 @@ overflow: hidden;
 1. **原生 Top Layer 与 0 层叠冲突**：
    - 彻底免除传统模态弹窗因父级容器声明了 `transform`、`perspective`、`filter`、`overflow: hidden` 或 `contain: paint` 导致的位置偏移与像素截断；
    - 浏览器原生将通过 `dialog.showModal()` 唤起的对话框提升至视口最顶层，无需在 CSS 中维系危险膨胀的 `z-index`。
-2. **原生 `::backdrop` 遮罩与滚动穿透阻断**：
+2. **原生 `::backdrop` 透明隔离、`.modal-scrim` 同步淡入淡出与滚动穿透阻断**：
    - 原生提供全屏遮罩伪元素 `dialog::backdrop`，内置阻断下层页面一切鼠标与触控事件，天然防背景点击穿透；
-   - 纸间在 `::backdrop` 上绑定 `background: var(--reader-scrim-strong)` 与 `backdrop-filter: blur(4px)`，并在 `.modal-root` 添加 `overscroll-behavior: contain`、`.modal-root::backdrop` 添加 `overflow: hidden; overscroll-behavior: contain`（Chrome 144+ 原生防滚动链穿透），同时保留 `useScrollLock` / `body:has(dialog[open])` 以兼容 Safari 27.3（WebKit bug 243452）。
+   - 纸间将 `.modal-root::backdrop` 设为 `background: transparent` 并声明 `overflow: hidden; overscroll-behavior: contain`（Chrome 144+ 原生防滚动链穿透），视觉遮罩（`background: var(--reader-scrim-strong)` + `backdrop-filter: blur(4px)`）由内部 `.modal-scrim` 承载，同时配合 `<Teleport to="body">` + `v-if="open"` + Vue `<Transition name="modal">` 实现蒙层与面板 100% 同频淡入淡出（消除关闭闪退与宿主上下文污染）；同步在 `.modal-root` 声明 `overscroll-behavior: contain` 并保留 `useScrollLock` / `body:has(dialog[open])` 兼容 Safari 27.3（WebKit bug 243452）。
 3. **原生焦点捕获（Focus Trapping）与 Esc 监听**：
    - 键盘 Tab 键焦点被浏览器原生锁定在 `<dialog>` 内部循环，无需手写复杂的 Focus Trap 事件循环；
    - 按下 `Escape` 键原生派发 `cancel` 事件，支持被 `event.preventDefault()` 拦截以防未保存表单误关。
-4. **CSS 离散属性过渡（Discrete Transitions & @starting-style）**：
-   - 借助 `overlay` 与 `display` 的 `allow-discrete` 特性，配合 `@starting-style`，原生 `<dialog>` 在调用 `close()` 时平滑等待 `--duration-2` 退场缩放过渡完成才切换为 `display: none`，彻底摆脱 Vue `<Transition>` 对原生 Top Layer 的撕裂影响。
-5. **原生 `closedby="any"` 与蒙层点击兜底**：
-   - 声明 `closedby="any"`（Chrome / Android 134+、Safari / iOS 27.3+ 双引擎均已支持）；
+4. **原生 `closedby` 与蒙层点击兜底**：
+   - 动态绑定 `:closedby="closedByAttr"`（`'any' | 'closerequest' | 'none'`，Chrome / Android 134+、Safari / iOS 27.3+ 双引擎均已支持）；
    - 仍保留 `.modal-scrim` 与 `onDialogClick` 兜底：一方面防范 **Chrome 134–153** 在 `closedby="any"` 下蒙层触控事件向下穿透的内核缺陷（`crbug 425579196`，154 起修复），另一方面承接 `.modal-scrim` 淡出过渡与 jsdom 单测环境。
 
 **纸间生产落地范式（`Modal.vue`）**：
 
 ```html
-<dialog
-  ref="dialogEl"
-  :open="open ? true : undefined"
-  class="modal-root modal-dialog"
-  :class="`is-${variant}`"
-  :aria-labelledby="titleId"
-  closedby="any"
-  @cancel="onCancel"
-  @click="onDialogClick"
-  @toggle="onToggle"
->
-  <div class="modal-scrim" aria-hidden="true" @click="requestClose" />
-  <div ref="panel" class="modal-panel surface" role="document">
-    <!-- 头部、正文、底部 -->
-  </div>
-</dialog>
+<Teleport to="body">
+  <Transition name="modal">
+    <dialog
+      v-if="open"
+      :id="dialogId"
+      ref="dialogEl"
+      class="modal-root modal-dialog"
+      :aria-labelledby="title || $slots.title ? titleId : undefined"
+      :closedby="closedByAttr"
+      @cancel="onCancel"
+      @click="onDialogClick"
+      @toggle="onToggle"
+      @command="onCommand"
+      @submit.prevent
+    >
+      <div class="modal-scrim" aria-hidden="true" @click="handleBackdropAction" />
+      <div
+        ref="panel"
+        class="modal-panel surface"
+        :class="[`is-${variant}`, `size-${size}`]"
+        role="document"
+      >
+        <!-- 头部、正文、底部 -->
+      </div>
+    </dialog>
+  </Transition>
+</Teleport>
 ```
 
 ```css
-.modal-dialog {
-  transition:
-    display var(--duration-2) var(--ease-out) allow-discrete,
-    overlay var(--duration-2) var(--ease-out) allow-discrete;
+.modal-root {
+  overscroll-behavior: contain;
 }
 
-.modal-dialog::backdrop {
+.modal-root::backdrop {
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.modal-scrim {
+  position: absolute;
+  inset: 0;
   background: var(--reader-scrim-strong);
   backdrop-filter: blur(4px);
-  opacity: 0;
-  transition:
-    opacity var(--duration-2) var(--ease-out),
-    overlay var(--duration-2) var(--ease-out) allow-discrete,
-    display var(--duration-2) var(--ease-out) allow-discrete;
-}
-
-.modal-dialog[open]::backdrop {
-  opacity: 1;
-}
-
-@starting-style {
-  .modal-dialog[open]::backdrop {
-    opacity: 0;
-  }
 }
 ```
 
@@ -940,7 +940,8 @@ overflow: hidden;
 4. **Media / Container Query Level 4 范围语法（全站 24 个样式与组件文件）**：
    - **兼容性**：`@media` 范围语法 Chrome / Android 104+、Safari / iOS 16.4+；`@container` 范围语法 Chrome / Android 105+、Safari / iOS 16+（✅ Baseline 2023）；
    - 全仓统一将 `@media (max-width: ...)` / `@media (max-height: ...)` / `@container (max-width: ...)` 迁移为 `width <= ...` / `height <= ...` 现代范围表达。
-5. **移动端前缀保留边界**：`css.properties.user-select` 在 macOS Safari 27.3 虽已无前缀，但 **iOS Safari / WebView iOS 仍须保留 `-webkit-user-select`**，与 `-webkit-line-clamp`、`-webkit-text-size-adjust`、`-webkit-touch-callout` 一并维持保留。
+5. **移动端前缀保留边界**：`css.properties.user-select` 在 macOS Safari 27.3 虽已无前缀，但 **iOS Safari / WebView iOS 仍须保留 `-webkit-user-select`**，与 `-webkit-line-clamp`、`-webkit-text-size-adjust`、`-webkit-touch-callout` 一并维持保留（并严格遵守前缀在前、标准在后的级联顺序，见 `PITFALLS #36`）。
+6. **构建目标与 LightningCSS 对齐（`vite.config.ts`）**：`build.target` 显式锁定 `['chrome139', 'edge139', 'safari27.3', 'ios27.3']`（Vite 8 自动将该值继承给 `build.cssTarget`），生产产物零 `-webkit-backdrop-filter` / `-webkit-mask*` 冗余前缀，同时自动保留 `ios27.3` 所需的 `-webkit-user-select`（详见 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
 
 ---
 
@@ -1555,7 +1556,7 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 **规范阶段**：Stage 1-2（Experimental / Standard Track）  
 **可用**：Chrome 150+ (2026-06-30), Opera 134+ · Firefox ❌ · Safari ❌  
 **参考**：[张鑫旭 卧靠，这是好东西，CSS text-fit属性简介](https://www.zhangxinxu.com/wordpress/2026/08/css-text-fit/)  
-**本项目落地决策**：📋 **实验草案储备；严格界定使用边界（限单体 HUD/工具栏长标题防折行，严禁侵入书架网格阵列）**
+**本项目落地决策**：✅ **渐进增强已落地（`src/styles/main.css` `.text-fit-shrink` 用于 `ReaderTopBar.vue`，`MetadataPanel.vue` `.meta-id.truncate` 直接声明内联 `if(supports(text-fit: shrink): ...)`；严格界定使用边界，严禁侵入书架网格阵列）**
 
 **语法与适配模型**：
 
@@ -1576,20 +1577,27 @@ text-fit: <fit-type> <fit-target>;
 
 1. **强适用场景（阅读器顶栏 HUD & 紧凑工具栏）**：
    - **痛点**：在 `ReaderView` 顶栏或手机端窄屏下，部分长篇漫画书名（如《关于我转生变成史莱姆这档事...》）会换行并撑破沉浸式工具栏，以往必须手写 JS 测量或粗暴截断；
-   - **解法**：在单行顶栏标题声明 `text-fit: shrink per-line`，配合 `white-space: nowrap`，超出容器宽度的长书名由浏览器底层排版引擎无级缩小至容纳，0 JS 开销且绝不折行。
+   - **解法**：在单行顶栏标题使用 `.text-fit-shrink`（`text-fit: if(supports(text-fit: shrink): shrink consistent; else: none)`），详情车号胶囊 `.meta-id.truncate` 声明 `text-fit: if(supports(text-fit: shrink): shrink; else: none)`，配合 `white-space: nowrap; overflow: hidden; text-overflow: ellipsis;` 在 Chrome 150+ 无级缩小、在 Safari 27.3+ 静默回退省略号。
 2. **严苛禁止场景（书架卡片网格流）**：
    - **红线**：**绝对禁止在书架卡片网格的标题中使用 `text-fit: grow`**！
    - **根因**：网格排版依赖严整的视觉节律与统一字阶底线（见 `DESIGN_NOTES.md` §2.2「字阶底线与长文本收缩边界」）。如果短标题（如 4 个字）被放大至 36px，长标题被缩小至 12px，整个书架卡片网格的字号高低错落，视觉美感完全丧失。书架卡片标题坚决坚守 `<AppTextClamp :lines="2">` 截断 + 悬停 Tooltip 浮层。
 
-**未来试验代码模型**：
+**纸间生产落地范式**：
 
 ```css
-/* 阅读器 HUD 紧凑长标题自适应（前瞻草案） */
-.reader-hud__title {
-  font-size: var(--text-md);
+/* src/styles/main.css（@layer utilities，供 ReaderTopBar.vue 标题/车号/章节名复用） */
+.text-fit-shrink {
   white-space: nowrap;
   overflow: hidden;
-  text-fit: shrink per-line; /* 现代 Chrome 150+ 自动压缩防折行 */
+  text-overflow: ellipsis;
+  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
+}
+
+/* src/components/MetadataPanel.vue（详情页紧凑单行车号胶囊，配合 .truncate） */
+.meta-id {
+  min-width: 0;
+  max-width: 100%;
+  text-fit: if(supports(text-fit: shrink): shrink; else: none);
 }
 ```
 

@@ -274,12 +274,7 @@ defineExpose({
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
   >
-    <div
-      ref="triggerEl"
-      class="app-popover-trigger"
-      :data-popover-anchor="anchorName"
-      @click="onTriggerClick"
-    >
+    <div ref="triggerEl" class="app-popover-trigger" @click="onTriggerClick">
       <slot
         :open="open"
         :toggle="toggle"

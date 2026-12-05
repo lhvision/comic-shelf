@@ -250,7 +250,6 @@ defineExpose({
       ref="triggerElement"
       class="tooltip__trigger"
       :aria-describedby="disabled ? undefined : tipId"
-      :data-tip-anchor="anchorName"
       :interestfor="disabled ? undefined : tipId"
     >
       <slot />

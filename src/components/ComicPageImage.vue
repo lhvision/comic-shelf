@@ -296,8 +296,8 @@ watch(isOnline, (online, wasOnline) => {
   max-height: 100%;
   opacity: 0;
   transition: opacity var(--duration-2) var(--ease-out);
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
 }

@@ -483,7 +483,9 @@ function getSearchText(item: LibrarySummary): string {
    - 移除 `CSS.supports('animation-timeline', 'scroll()')` 60Hz 逐帧进度回退、`'onscrollend' in window` 探测及 `fetchPriority` 类型强转（MDN BCD：`scrollend` Chrome/Android 114+ / Safari 26.2+；`fetchPriority` Chrome/Android 102+ / Safari 17.2+）。
 5. **bfcache 安全进度落盘（`src/composables/useLastRead.ts`）**：
    - 以 VueUse `useEventListener` 监听 `window` `pagehide` 与 `document` `visibilitychange`（`hidden`）取代无条件 `window` `beforeunload`，保护浏览器往返缓存（bfcache），并保留 `tryOnScopeDispose(flushProgress)`。
-6. **必须保留的兼容性护栏（不得误删）**：
+6. **生产构建目标对齐（`vite.config.ts`）**：
+   - 锁定 `build.target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3']` 并关闭 `build.modulePreload.polyfill`（双引擎原生支持 `<link rel="modulepreload">`，详查 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
+7. **必须保留的兼容性护栏（不得误删）**：
    - `Math.sumPrecise`（Chrome / Android 147+，基线内 139–146 与 Node 缺席）；
    - `Uint8Array.fromBase64`（Chrome / Android 140+，139 缺席，保留 `fetch`/`atob`）；
    - `requestIdleCallback`（Safari iOS 不支持，保留 `setTimeout` 回退）；
