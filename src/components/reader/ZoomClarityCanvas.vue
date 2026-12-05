@@ -100,8 +100,9 @@ defineExpose({
 .zoom-clarity-layer {
   position: absolute;
   pointer-events: none;
-  user-select: none;
+  /* MDN BCD: safari_ios / webview_ios 仍要求 -webkit-user-select，按红线 #36 保持前缀在前、标准在后 */
   -webkit-user-select: none;
+  user-select: none;
   z-index: 1;
   opacity: 0;
   overflow: hidden;

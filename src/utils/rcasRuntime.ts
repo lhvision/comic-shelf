@@ -44,6 +44,7 @@ const GPU_BUF_MAP_READ = 0x0001
 const GPU_BUF_COPY_DST = 0x0008
 const GPU_BUF_UNIFORM = 0x0040
 const GPU_MAP_READ = 0x0001
+const GPU_STAGE_FRAGMENT = 0x2
 
 /** 单次 RCAS 渲染请求 */
 export interface RcasRenderRequest {
@@ -108,8 +109,11 @@ export interface SharedRcasRuntime {
   clearCachedBitmap: () => void
   /** 获取当前探测到的硬件最大 2D 纹理边长（未初始化时回落 4096） */
   getMaxTextureDimension2D: () => number
-  /** 释放绑定于指定 `<canvas>` 的纹理/缓冲/迟滞定时器并清零画布 */
-  releaseCanvas: (canvas: HTMLCanvasElement | null | undefined) => void
+  /** 释放绑定于指定 `<canvas>` 的纹理/缓冲/迟滞定时器并清零画布（`disposeContext` 为 true 时同步释放 WebGL2 上下文槽位） */
+  releaseCanvas: (
+    canvas: HTMLCanvasElement | null | undefined,
+    options?: { disposeContext?: boolean },
+  ) => void
   /** 处理 WebGL2 `webglcontextlost` 通知，清理失活上下文缓存 */
   handleWebGLContextLost: (canvas: HTMLCanvasElement) => void
   /** 订阅 WebGPU `device.lost` / `uncapturederror` 事件，返回取消订阅函数 */
@@ -122,8 +126,10 @@ interface WebGpuState {
   device: GPUDevice
   pipeline: GPURenderPipeline
   passthroughPipeline: GPURenderPipeline
+  sharedBindGroupLayout: GPUBindGroupLayout | null
   sampler: GPUSampler
   uniformBuffer: GPUBuffer
+  uniformScratch: Float32Array<ArrayBuffer>
   format: GPUTextureFormat
   maxTextureDimension2D: number
   uncapturedErrorHandler: (event: Event) => void
@@ -139,10 +145,12 @@ interface CachedGpuSourceTexture {
   width: number
   height: number
   texture: GPUTexture
+  bindGroup: GPUBindGroup
 }
 
 interface CachedGpuBitmapTexture {
   texture: GPUTexture
+  bindGroup: GPUBindGroup
   width: number
   height: number
   cacheKey: string | null
@@ -153,10 +161,19 @@ interface WebGl2CanvasState {
   program: WebGLProgram
   vao: WebGLVertexArrayObject | null
   texture: WebGLTexture | null
+  sourceWidth: number
+  sourceHeight: number
   bitmapTexture: WebGLTexture | null
   bitmapWidth: number
   bitmapHeight: number
   bitmapCacheKey: string | null
+  boundTexture: WebGLTexture | null
+  lastViewportW: number
+  lastViewportH: number
+  lastStepX: number
+  lastStepY: number
+  lastSharpness: number
+  lastLimit: number
   uniforms: {
     uTex: WebGLUniformLocation | null
     uUvRect: WebGLUniformLocation | null
@@ -187,6 +204,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
   let gpuDisabled = false
   let gpuEpoch = 0
   let isDestroyed = false
+  let directImageCopyUnsupported = false
   let activeGpuSourceTex: CachedGpuSourceTexture | null = null
   let activeGpuBitmapTex: CachedGpuBitmapTexture | null = null
   let cachedMaxTexDim = MAX_CANVAS_DIMENSION
@@ -225,6 +243,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
 
   function destroyWebGl2SourceTexture(glState: WebGl2CanvasState) {
     if (glState.texture) {
+      if (glState.boundTexture === glState.texture) {
+        glState.boundTexture = null
+      }
       const lost = typeof glState.gl.isContextLost === 'function' && glState.gl.isContextLost()
       if (!lost) {
         try {
@@ -235,12 +256,17 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       }
       glState.texture = null
     }
+    glState.sourceWidth = 0
+    glState.sourceHeight = 0
     glState.cachedSrc = ''
     glState.cachedCropKey = ''
   }
 
   function destroyWebGl2BitmapTexture(glState: WebGl2CanvasState) {
     if (glState.bitmapTexture) {
+      if (glState.boundTexture === glState.bitmapTexture) {
+        glState.boundTexture = null
+      }
       const lost = typeof glState.gl.isContextLost === 'function' && glState.gl.isContextLost()
       if (!lost) {
         try {
@@ -282,7 +308,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
   }
 
-  function teardownSharedWebGpu(reason: string, markDisabled: boolean) {
+  function teardownSharedWebGpu(reason: string, markDisabled: boolean, zeroCanvases = false) {
     gpuEpoch += 1
     const prev = gpuState
     gpuState = null
@@ -302,6 +328,10 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         configuredWebGpuCanvases.delete(canvas)
       }
       trackedWebGpuCanvases.delete(canvas)
+      if (zeroCanvases) {
+        canvas.width = 0
+        canvas.height = 0
+      }
     }
     destroyActiveGpuSourceTexture()
     destroyActiveGpuBitmapTexture()
@@ -385,21 +415,69 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
             usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST,
           })
 
-          const pipeline = device.createRenderPipeline({
-            layout: 'auto',
+          // 显式声明共享 BindGroupLayout（minBindingSize: 32）与 PipelineLayout，
+          // 允许双管线共享绑定布局并支持纹理级 GPUBindGroup 长期缓存复用
+          const hasExplicitLayout =
+            typeof device.createBindGroupLayout === 'function' &&
+            typeof device.createPipelineLayout === 'function'
+          const sharedBindGroupLayout = hasExplicitLayout
+            ? device.createBindGroupLayout({
+                entries: [
+                  { binding: 0, visibility: GPU_STAGE_FRAGMENT, sampler: { type: 'filtering' } },
+                  {
+                    binding: 1,
+                    visibility: GPU_STAGE_FRAGMENT,
+                    texture: { sampleType: 'float', viewDimension: '2d', multisampled: false },
+                  },
+                  {
+                    binding: 2,
+                    visibility: GPU_STAGE_FRAGMENT,
+                    buffer: { type: 'uniform', minBindingSize: 32 },
+                  },
+                ],
+              })
+            : null
+          const pipelineLayout: GPUPipelineLayout | 'auto' = sharedBindGroupLayout
+            ? device.createPipelineLayout({ bindGroupLayouts: [sharedBindGroupLayout] })
+            : 'auto'
+
+          // 显式指定 entryPoint（MDN BCD: Safari 不支持 optional_entryPoint）
+          const rcasPipelineDesc: GPURenderPipelineDescriptor = {
+            layout: pipelineLayout,
             vertex: { module: shaderModule, entryPoint: 'vsMain' },
             fragment: { module: shaderModule, entryPoint: 'fsMain', targets: [{ format }] },
             primitive: { topology: 'triangle-list' },
-          })
-
-          const passthroughPipeline = device.createRenderPipeline({
-            layout: 'auto',
+          }
+          const passthroughPipelineDesc: GPURenderPipelineDescriptor = {
+            layout: pipelineLayout,
             vertex: { module: shaderModule, entryPoint: 'vsMain' },
-            fragment: { module: shaderModule, entryPoint: 'fsPassthrough', targets: [{ format }] },
+            fragment: {
+              module: shaderModule,
+              entryPoint: 'fsPassthrough',
+              targets: [{ format }],
+            },
             primitive: { topology: 'triangle-list' },
-          })
+          }
 
-          return { pipeline, passthroughPipeline, sampler, uniformBuffer }
+          // 优先使用 createRenderPipelineAsync 并行编译双管线，避免冷启动阻塞主线程
+          const [pipeline, passthroughPipeline] =
+            typeof device.createRenderPipelineAsync === 'function'
+              ? await Promise.all([
+                  device.createRenderPipelineAsync(rcasPipelineDesc),
+                  device.createRenderPipelineAsync(passthroughPipelineDesc),
+                ])
+              : [
+                  device.createRenderPipeline(rcasPipelineDesc),
+                  device.createRenderPipeline(passthroughPipelineDesc),
+                ]
+
+          return {
+            pipeline,
+            passthroughPipeline,
+            sharedBindGroupLayout,
+            sampler,
+            uniformBuffer,
+          }
         })
 
         if (!setupResult.ok) {
@@ -418,8 +496,10 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           device,
           pipeline: setupResult.value.pipeline,
           passthroughPipeline: setupResult.value.passthroughPipeline,
+          sharedBindGroupLayout: setupResult.value.sharedBindGroupLayout,
           sampler: setupResult.value.sampler,
           uniformBuffer: setupResult.value.uniformBuffer,
+          uniformScratch: new Float32Array(new ArrayBuffer(32)),
           format,
           maxTextureDimension2D,
           uncapturedErrorHandler,
@@ -461,9 +541,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     if (existing) return existing
 
     // 只有走到这里（adapter/device/pipeline 全部就绪且画布已具备非零物理尺寸）才允许首次调用 getContext('webgpu')
-    webgpuBoundCanvases.add(canvas)
     const context = canvas.getContext('webgpu') as GPUCanvasContext | null
-    if (!context || typeof context.configure !== 'function') {
+    if (!context) {
+      return null
+    }
+    webgpuBoundCanvases.add(canvas)
+    if (typeof context.configure !== 'function') {
       return null
     }
 
@@ -491,23 +574,25 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
   }
 
-  async function readWebGpuProbeBuffer(readBuffer: GPUBuffer): Promise<boolean> {
+  async function readWebGpuProbeBuffer(
+    readBuffer: GPUBuffer,
+  ): Promise<'non-blank' | 'blank' | 'skipped'> {
     if (typeof readBuffer.mapAsync !== 'function') {
       try {
         readBuffer.destroy()
       } catch {
         // ignore
       }
-      return true
+      return 'skipped'
     }
     try {
       await readBuffer.mapAsync(GPU_MAP_READ)
       const data = new Uint8Array(readBuffer.getMappedRange(0, 4))
       const alpha = data[3] ?? 0
       readBuffer.unmap()
-      return alpha > 0
+      return alpha > 0 ? 'non-blank' : 'blank'
     } catch {
-      return true
+      return 'skipped'
     } finally {
       try {
         readBuffer.destroy()
@@ -517,9 +602,64 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
   }
 
+  function createTextureBindGroup(
+    state: WebGpuState,
+    pipeline: GPURenderPipeline,
+    texture: GPUTexture,
+  ): GPUBindGroup {
+    return state.device.createBindGroup({
+      layout: state.sharedBindGroupLayout ?? pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: state.sampler },
+        { binding: 1, resource: texture.createView() },
+        { binding: 2, resource: { buffer: state.uniformBuffer } },
+      ],
+    })
+  }
+
+  function copyImageViaScratchCanvas(
+    queue: GPUQueue,
+    texture: GPUTexture,
+    image: HTMLImageElement,
+    upload: SourceUploadRegion,
+  ) {
+    const scratch = document.createElement('canvas')
+    scratch.width = upload.uploadW
+    scratch.height = upload.uploadH
+    try {
+      const ctx2d = scratch.getContext('2d')
+      if (!ctx2d) {
+        throw new Error('2d-scratch-unavailable')
+      }
+      if (upload.needsDownscale) {
+        ctx2d.imageSmoothingEnabled = true
+        ctx2d.imageSmoothingQuality = 'high'
+      }
+      ctx2d.drawImage(
+        image,
+        upload.cropX,
+        upload.cropY,
+        upload.srcCropW,
+        upload.srcCropH,
+        0,
+        0,
+        upload.uploadW,
+        upload.uploadH,
+      )
+      queue.copyExternalImageToTexture(
+        { source: scratch, origin: { x: 0, y: 0 } },
+        { texture },
+        { width: upload.uploadW, height: upload.uploadH },
+      )
+    } finally {
+      scratch.width = 0
+      scratch.height = 0
+    }
+  }
+
   /**
    * 共享 WebGPU 全屏三角形提交管线（供 Stage 1 RCAS 与 Stage 2 位图直通/0ms 重投影共用）。
-   * 在单一双错误边界内完成纹理准备、均匀缓冲写入、RenderPass、可选 1×1 角像素静默白屏探测与提交。
+   * 在单一双错误边界内完成纹理准备、复用 BindGroup、均匀缓冲写入、RenderPass、可选 1×1 角像素探测与提交。
    */
   async function executeWebGpuPass(options: {
     canvas: HTMLCanvasElement
@@ -529,8 +669,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     targetHeight: number
     onBackingShrunk?: () => void
     errorPrefix: string
-    prepareTexture: () => GPUTexture
-    uniformData: Float32Array<ArrayBuffer>
+    prepareBindGroup: () => GPUBindGroup
+    uvRect: NormalizedUvRect
+    stepX: number
+    stepY: number
+    sharpness: number
+    limit: number
   }): Promise<RcasRenderResult> {
     const {
       canvas,
@@ -540,8 +684,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       targetHeight,
       onBackingShrunk,
       errorPrefix,
-      prepareTexture,
-      uniformData,
+      prepareBindGroup,
+      uvRect,
+      stepX,
+      stepY,
+      sharpness,
+      limit,
     } = options
 
     // 必须先将画布物理尺寸置为非零（>= 1×1）再调用 context.configure()，避免 Dawn 报错 Extent3D(0,0,1)
@@ -576,17 +724,17 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     let probeReadBuffer: GPUBuffer | null = null
 
     const renderRes = await runInWebGpuErrorScopes(state.device, () => {
-      const sampledTexture = prepareTexture()
-      state.device.queue.writeBuffer(state.uniformBuffer, 0, uniformData)
-
-      const bindGroup = state.device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: state.sampler },
-          { binding: 1, resource: sampledTexture.createView() },
-          { binding: 2, resource: { buffer: state.uniformBuffer } },
-        ],
-      })
+      const bindGroup = prepareBindGroup()
+      const uniforms = state.uniformScratch
+      uniforms[0] = uvRect.sx
+      uniforms[1] = uvRect.sy
+      uniforms[2] = uvRect.sw
+      uniforms[3] = uvRect.sh
+      uniforms[4] = stepX
+      uniforms[5] = stepY
+      uniforms[6] = sharpness
+      uniforms[7] = limit
+      state.device.queue.writeBuffer(state.uniformBuffer, 0, uniforms)
 
       const targetTexture = configured.context.getCurrentTexture()
       const encoder = state.device.createCommandEncoder()
@@ -639,15 +787,39 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
 
     if (probeReadBuffer) {
-      const nonBlank = await readWebGpuProbeBuffer(probeReadBuffer)
-      if (!nonBlank) {
+      const probeResult = await readWebGpuProbeBuffer(probeReadBuffer)
+      if (isDestroyed || gpuState !== state) {
+        return { ok: false, backend: 'none', reason: 'runtime-destroyed' }
+      }
+      if (probeResult === 'blank') {
         recordCanvasSilentBlank(areaPx)
         return { ok: false, backend: 'none', reason: 'silent-blank-detected' }
       }
-      markVerifiedNonBlankAreaPx(areaPx)
+      if (probeResult === 'non-blank') {
+        markVerifiedNonBlankAreaPx(areaPx)
+      }
     }
 
     return { ok: true, backend: 'webgpu' }
+  }
+
+  function matchesCachedGpuSource(
+    cached: CachedGpuSourceTexture | null,
+    image: HTMLImageElement,
+    imgSrc: string,
+    upload: SourceUploadRegion,
+  ): boolean {
+    return Boolean(
+      cached &&
+      cached.image === image &&
+      cached.src === imgSrc &&
+      cached.cropX === upload.cropX &&
+      cached.cropY === upload.cropY &&
+      cached.srcCropW === upload.srcCropW &&
+      cached.srcCropH === upload.srcCropH &&
+      cached.width === upload.uploadW &&
+      cached.height === upload.uploadH,
+    )
   }
 
   async function renderWithWebGpu(
@@ -672,102 +844,142 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
     const imgSrc = image.currentSrc || image.src
 
-    const uniformData = new Float32Array([
-      upload.localUvRect.sx,
-      upload.localUvRect.sy,
-      upload.localUvRect.sw,
-      upload.localUvRect.sh,
-      1 / upload.uploadW,
-      1 / upload.uploadH,
-      sharpness,
-      FSR_RCAS_LIMIT,
-    ])
-
-    return executeWebGpuPass({
-      canvas,
-      state,
-      pipeline: state.pipeline,
-      targetWidth: request.targetWidth,
-      targetHeight: request.targetHeight,
-      onBackingShrunk,
-      errorPrefix: 'webgpu-render-error',
-      uniformData,
-      prepareTexture: () => {
-        // 回到 Stage 1 RCAS 时立即销毁未被引用的 Stage 2 SR 纹理，避免残留占用 VRAM
-        destroyActiveGpuBitmapTexture()
-        const canReuseTex =
-          activeGpuSourceTex &&
-          activeGpuSourceTex.image === image &&
-          activeGpuSourceTex.src === imgSrc &&
-          activeGpuSourceTex.cropX === upload.cropX &&
-          activeGpuSourceTex.cropY === upload.cropY &&
-          activeGpuSourceTex.srcCropW === upload.srcCropW &&
-          activeGpuSourceTex.srcCropH === upload.srcCropH &&
-          activeGpuSourceTex.width === upload.uploadW &&
-          activeGpuSourceTex.height === upload.uploadH
-
-        if (canReuseTex && activeGpuSourceTex) {
-          return activeGpuSourceTex.texture
-        }
-
-        destroyActiveGpuSourceTexture()
-        const sourceTexture = state.device.createTexture({
-          size: { width: upload.uploadW, height: upload.uploadH },
-          format: 'rgba8unorm',
-          usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
-        })
-        if (upload.needsDownscale) {
-          // 超大可见裁剪区：经临时 2D 画布等比下采样至安全纹理尺寸后上传，并在 finally 即刻归零
-          const scratch = document.createElement('canvas')
-          scratch.width = upload.uploadW
-          scratch.height = upload.uploadH
-          try {
-            const ctx2d = scratch.getContext('2d')
-            if (!ctx2d) {
-              sourceTexture.destroy()
-              throw new Error('2d-scratch-unavailable')
-            }
-            ctx2d.drawImage(
-              image,
-              upload.cropX,
-              upload.cropY,
-              upload.srcCropW,
-              upload.srcCropH,
-              0,
-              0,
-              upload.uploadW,
-              upload.uploadH,
-            )
-            state.device.queue.copyExternalImageToTexture(
-              { source: scratch, origin: { x: 0, y: 0 } },
-              { texture: sourceTexture },
-              { width: upload.uploadW, height: upload.uploadH },
-            )
-          } finally {
-            scratch.width = 0
-            scratch.height = 0
-          }
-        } else {
-          state.device.queue.copyExternalImageToTexture(
-            { source: image, origin: { x: upload.cropX, y: upload.cropY } },
-            { texture: sourceTexture },
-            { width: upload.uploadW, height: upload.uploadH },
-          )
-        }
-        activeGpuSourceTex = {
+    // 若已探测到当前引擎（Safari / iOS WebGPU）不支持 copyExternalImageToTexture 直接传入 HTMLImageElement，
+    // 优先经硬件加速的 createImageBitmap 裁切后上传（出错自动回退至同步 2D 离屏画布）
+    let preCroppedBitmap: ImageBitmap | null = null
+    if (
+      directImageCopyUnsupported &&
+      !upload.needsDownscale &&
+      !matchesCachedGpuSource(activeGpuSourceTex, image, imgSrc, upload) &&
+      typeof createImageBitmap === 'function'
+    ) {
+      try {
+        preCroppedBitmap = await createImageBitmap(
           image,
-          src: imgSrc,
-          cropX: upload.cropX,
-          cropY: upload.cropY,
-          srcCropW: upload.srcCropW,
-          srcCropH: upload.srcCropH,
-          width: upload.uploadW,
-          height: upload.uploadH,
-          texture: sourceTexture,
+          upload.cropX,
+          upload.cropY,
+          upload.uploadW,
+          upload.uploadH,
+        )
+      } catch {
+        preCroppedBitmap = null
+      }
+      if (isDestroyed || gpuState !== state) {
+        try {
+          preCroppedBitmap?.close()
+        } catch {
+          // ignore
         }
-        return sourceTexture
-      },
-    })
+        return { ok: false, backend: 'none', reason: 'runtime-destroyed' }
+      }
+    }
+
+    try {
+      return await executeWebGpuPass({
+        canvas,
+        state,
+        pipeline: state.pipeline,
+        targetWidth: request.targetWidth,
+        targetHeight: request.targetHeight,
+        onBackingShrunk,
+        errorPrefix: 'webgpu-render-error',
+        uvRect: upload.localUvRect,
+        stepX: 1 / upload.uploadW,
+        stepY: 1 / upload.uploadH,
+        sharpness,
+        limit: FSR_RCAS_LIMIT,
+        prepareBindGroup: () => {
+          // 回到 Stage 1 RCAS 时立即销毁未被引用的 Stage 2 SR 纹理，避免残留占用 VRAM
+          destroyActiveGpuBitmapTexture()
+          const currentSource = activeGpuSourceTex
+          if (currentSource && matchesCachedGpuSource(currentSource, image, imgSrc, upload)) {
+            return currentSource.bindGroup
+          }
+
+          // 同尺寸翻页或长条漫局部平移：原地复写已有 GPUTexture 与 BindGroup，避免反复销毁/重分配 VRAM
+          const reuseSized =
+            currentSource !== null &&
+            currentSource.width === upload.uploadW &&
+            currentSource.height === upload.uploadH
+          let sourceTexture: GPUTexture
+          let bindGroup: GPUBindGroup
+          if (reuseSized && currentSource) {
+            sourceTexture = currentSource.texture
+            bindGroup = currentSource.bindGroup
+          } else {
+            destroyActiveGpuSourceTexture()
+            sourceTexture = state.device.createTexture({
+              size: { width: upload.uploadW, height: upload.uploadH },
+              format: 'rgba8unorm',
+              usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
+            })
+            bindGroup = createTextureBindGroup(state, state.pipeline, sourceTexture)
+          }
+
+          try {
+            if (upload.needsDownscale) {
+              copyImageViaScratchCanvas(state.device.queue, sourceTexture, image, upload)
+            } else if (preCroppedBitmap) {
+              state.device.queue.copyExternalImageToTexture(
+                { source: preCroppedBitmap, origin: { x: 0, y: 0 } },
+                { texture: sourceTexture },
+                { width: upload.uploadW, height: upload.uploadH },
+              )
+            } else if (directImageCopyUnsupported) {
+              copyImageViaScratchCanvas(state.device.queue, sourceTexture, image, upload)
+            } else {
+              try {
+                state.device.queue.copyExternalImageToTexture(
+                  { source: image, origin: { x: upload.cropX, y: upload.cropY } },
+                  { texture: sourceTexture },
+                  { width: upload.uploadW, height: upload.uploadH },
+                )
+              } catch (err) {
+                // Safari / iOS / iPadOS WebGPU 的 copyExternalImageToTexture 不支持直接传 HTMLImageElement
+                // （MDN BCD htmlimageelement_imagedata_source: false），捕获 TypeError 并回退至 2D 画布保活 WebGPU
+                if (err instanceof TypeError) {
+                  directImageCopyUnsupported = true
+                  copyImageViaScratchCanvas(state.device.queue, sourceTexture, image, upload)
+                } else {
+                  throw err
+                }
+              }
+            }
+          } catch (err) {
+            if (!reuseSized) {
+              try {
+                sourceTexture.destroy()
+              } catch {
+                // ignore
+              }
+            }
+            throw err
+          }
+
+          activeGpuSourceTex = {
+            image,
+            src: imgSrc,
+            cropX: upload.cropX,
+            cropY: upload.cropY,
+            srcCropW: upload.srcCropW,
+            srcCropH: upload.srcCropH,
+            width: upload.uploadW,
+            height: upload.uploadH,
+            texture: sourceTexture,
+            bindGroup,
+          }
+          return bindGroup
+        },
+      })
+    } finally {
+      if (preCroppedBitmap) {
+        try {
+          preCroppedBitmap.close()
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   async function renderBitmapWithWebGpu(
@@ -777,13 +989,13 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     const { canvas, bitmap, cacheKey, evictSourceTexture, onBackingShrunk } = request
     let bmpW = 0
     let bmpH = 0
-    let reuseCachedTex: GPUTexture | null = null
+    let reuseCachedBindGroup: GPUBindGroup | null = null
 
     if (bitmap === null) {
       if (!cacheKey || !activeGpuBitmapTex || activeGpuBitmapTex.cacheKey !== cacheKey) {
         return { ok: false, backend: 'none', reason: 'bitmap-cache-miss' }
       }
-      reuseCachedTex = activeGpuBitmapTex.texture
+      reuseCachedBindGroup = activeGpuBitmapTex.bindGroup
       bmpW = activeGpuBitmapTex.width
       bmpH = activeGpuBitmapTex.height
     } else {
@@ -798,16 +1010,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
 
     const uvRect = normalizeUvRect(request.uvRect)
-    const uniformData = new Float32Array([
-      uvRect.sx,
-      uvRect.sy,
-      uvRect.sw,
-      uvRect.sh,
-      1 / bmpW,
-      1 / bmpH,
-      0,
-      0,
-    ])
 
     return executeWebGpuPass({
       canvas,
@@ -817,20 +1019,36 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       targetHeight: request.targetHeight,
       onBackingShrunk,
       errorPrefix: 'webgpu-bitmap-error',
-      uniformData,
-      prepareTexture: () => {
-        if (reuseCachedTex) {
-          return reuseCachedTex
+      uvRect,
+      stepX: 1 / bmpW,
+      stepY: 1 / bmpH,
+      sharpness: 0,
+      limit: 0,
+      prepareBindGroup: () => {
+        if (reuseCachedBindGroup) {
+          return reuseCachedBindGroup
         }
         if (evictSourceTexture) {
           destroyActiveGpuSourceTexture()
         }
-        destroyActiveGpuBitmapTexture()
-        const srTexture = state.device.createTexture({
-          size: { width: bmpW, height: bmpH },
-          format: 'rgba8unorm',
-          usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
-        })
+        const reuseSized =
+          activeGpuBitmapTex !== null &&
+          activeGpuBitmapTex.width === bmpW &&
+          activeGpuBitmapTex.height === bmpH
+        let srTexture: GPUTexture
+        let bindGroup: GPUBindGroup
+        if (reuseSized && activeGpuBitmapTex) {
+          srTexture = activeGpuBitmapTex.texture
+          bindGroup = activeGpuBitmapTex.bindGroup
+        } else {
+          destroyActiveGpuBitmapTexture()
+          srTexture = state.device.createTexture({
+            size: { width: bmpW, height: bmpH },
+            format: 'rgba8unorm',
+            usage: GPU_TEX_BINDING | GPU_TEX_COPY_DST | GPU_TEX_RENDER_ATTACHMENT,
+          })
+          bindGroup = createTextureBindGroup(state, state.passthroughPipeline, srTexture)
+        }
         state.device.queue.copyExternalImageToTexture(
           { source: bitmap!, origin: { x: 0, y: 0 } },
           { texture: srTexture },
@@ -838,11 +1056,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         )
         activeGpuBitmapTex = {
           texture: srTexture,
+          bindGroup,
           width: bmpW,
           height: bmpH,
           cacheKey: cacheKey ?? null,
         }
-        return srTexture
+        return bindGroup
       },
     })
   }
@@ -920,22 +1139,42 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     const maxTextureDimension2D = rawMax > 0 ? rawMax : MAX_CANVAS_DIMENSION
     cachedMaxTexDim = maxTextureDimension2D
 
+    const uniforms = {
+      uTex: gl.getUniformLocation(program, 'uTex'),
+      uUvRect: gl.getUniformLocation(program, 'uUvRect'),
+      uTexelStep: gl.getUniformLocation(program, 'uTexelStep'),
+      uSharpness: gl.getUniformLocation(program, 'uSharpness'),
+      uLimit: gl.getUniformLocation(program, 'uLimit'),
+    }
+
+    // 本上下文独占单程序与单采样单元 TEXTURE0，静态管线状态仅初始化绑定一次，消除逐帧冗余调用
+    gl.useProgram(program)
+    if (vao && typeof gl.bindVertexArray === 'function') {
+      gl.bindVertexArray(vao)
+    }
+    gl.activeTexture(gl.TEXTURE0)
+    gl.uniform1i(uniforms.uTex, 0)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+
     const glState: WebGl2CanvasState = {
       gl,
       program,
       vao,
       texture: null,
+      sourceWidth: 0,
+      sourceHeight: 0,
       bitmapTexture: null,
       bitmapWidth: 0,
       bitmapHeight: 0,
       bitmapCacheKey: null,
-      uniforms: {
-        uTex: gl.getUniformLocation(program, 'uTex'),
-        uUvRect: gl.getUniformLocation(program, 'uUvRect'),
-        uTexelStep: gl.getUniformLocation(program, 'uTexelStep'),
-        uSharpness: gl.getUniformLocation(program, 'uSharpness'),
-        uLimit: gl.getUniformLocation(program, 'uLimit'),
-      },
+      boundTexture: null,
+      lastViewportW: -1,
+      lastViewportH: -1,
+      lastStepX: -1,
+      lastStepY: -1,
+      lastSharpness: -1,
+      lastLimit: -1,
+      uniforms,
       maxTextureDimension2D,
       cachedSrc: '',
       cachedCropKey: '',
@@ -946,14 +1185,42 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     return glState
   }
 
-  function configureLinearTexture2D(gl: WebGL2RenderingContext, texture: WebGLTexture) {
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
+  function bindGlTexture2D(glState: WebGl2CanvasState, texture: WebGLTexture | null) {
+    if (glState.boundTexture !== texture) {
+      glState.gl.bindTexture(glState.gl.TEXTURE_2D, texture)
+      glState.boundTexture = texture
+    }
+  }
+
+  function createLinearGlTexture2D(glState: WebGl2CanvasState): WebGLTexture | null {
+    const { gl } = glState
+    const texture = gl.createTexture()
+    if (!texture) return null
+    bindGlTexture2D(glState, texture)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+    return texture
+  }
+
+  function uploadGlTextureImage(
+    glState: WebGl2CanvasState,
+    texture: WebGLTexture,
+    prevW: number,
+    prevH: number,
+    nextW: number,
+    nextH: number,
+    source: TexImageSource,
+  ) {
+    const { gl } = glState
+    bindGlTexture2D(glState, texture)
+    // 同尺寸更新走 texSubImage2D 原地覆写，避免 WebGL2 驱动反复重分配纹理显存
+    if (prevW === nextW && prevH === nextH && typeof gl.texSubImage2D === 'function') {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source)
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source)
+    }
   }
 
   function uploadWebGl2SourceTexture(
@@ -961,20 +1228,22 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     image: HTMLImageElement,
     upload: SourceUploadRegion,
   ): boolean {
-    const { gl } = glState
     const imgSrc = image.currentSrc || image.src
     const cropKey = `${upload.cropX}:${upload.cropY}:${upload.srcCropW}:${upload.srcCropH}:${upload.uploadW}:${upload.uploadH}`
     if (glState.texture && glState.cachedSrc === imgSrc && glState.cachedCropKey === cropKey) {
       return true
     }
 
-    const texture = glState.texture ?? gl.createTexture()
+    const isNewTexture = glState.texture === null
+    const texture = glState.texture ?? createLinearGlTexture2D(glState)
     if (!texture) return false
     glState.texture = texture
-    configureLinearTexture2D(gl, texture)
+
+    const prevW = isNewTexture ? 0 : glState.sourceWidth
+    const prevH = isNewTexture ? 0 : glState.sourceHeight
 
     if (upload.isFullImage) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      uploadGlTextureImage(glState, texture, prevW, prevH, upload.uploadW, upload.uploadH, image)
     } else {
       const scratch = document.createElement('canvas')
       scratch.width = upload.uploadW
@@ -982,6 +1251,10 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       try {
         const ctx2d = scratch.getContext('2d')
         if (!ctx2d) return false
+        if (upload.needsDownscale) {
+          ctx2d.imageSmoothingEnabled = true
+          ctx2d.imageSmoothingQuality = 'high'
+        }
         ctx2d.drawImage(
           image,
           upload.cropX,
@@ -993,20 +1266,30 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           upload.uploadW,
           upload.uploadH,
         )
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scratch)
+        uploadGlTextureImage(
+          glState,
+          texture,
+          prevW,
+          prevH,
+          upload.uploadW,
+          upload.uploadH,
+          scratch,
+        )
       } finally {
         scratch.width = 0
         scratch.height = 0
       }
     }
 
+    glState.sourceWidth = upload.uploadW
+    glState.sourceHeight = upload.uploadH
     glState.cachedSrc = imgSrc
     glState.cachedCropKey = cropKey
     return true
   }
 
   /**
-   * 共享 WebGL2 全屏三角形绘制与角像素白屏探测通道。
+   * 共享 WebGL2 全屏三角形绘制与角像素白屏探测通道（缓存 viewport、纹理绑定与静态 uniform 减少冗余状态切换）。
    */
   function drawWebGl2Quad(
     glState: WebGl2CanvasState,
@@ -1020,18 +1303,26 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     limit: number,
   ): RcasRenderResult {
     const { gl } = glState
-    gl.viewport(0, 0, backingW, backingH)
-    gl.useProgram(glState.program)
-    if (glState.vao && typeof gl.bindVertexArray === 'function') {
-      gl.bindVertexArray(glState.vao)
+    if (glState.lastViewportW !== backingW || glState.lastViewportH !== backingH) {
+      gl.viewport(0, 0, backingW, backingH)
+      glState.lastViewportW = backingW
+      glState.lastViewportH = backingH
     }
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.uniform1i(glState.uniforms.uTex, 0)
+    bindGlTexture2D(glState, texture)
     gl.uniform4f(glState.uniforms.uUvRect, uvRect.sx, uvRect.sy, uvRect.sw, uvRect.sh)
-    gl.uniform2f(glState.uniforms.uTexelStep, stepX, stepY)
-    gl.uniform1f(glState.uniforms.uSharpness, sharpness)
-    gl.uniform1f(glState.uniforms.uLimit, limit)
+    if (glState.lastStepX !== stepX || glState.lastStepY !== stepY) {
+      gl.uniform2f(glState.uniforms.uTexelStep, stepX, stepY)
+      glState.lastStepX = stepX
+      glState.lastStepY = stepY
+    }
+    if (glState.lastSharpness !== sharpness) {
+      gl.uniform1f(glState.uniforms.uSharpness, sharpness)
+      glState.lastSharpness = sharpness
+    }
+    if (glState.lastLimit !== limit) {
+      gl.uniform1f(glState.uniforms.uLimit, limit)
+      glState.lastLimit = limit
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
     const areaPx = backingW * backingH
@@ -1076,6 +1367,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       glState.maxTextureDimension2D,
       onBackingShrunk,
     )
+    if (backingW <= 0 || backingH <= 0) {
+      return { ok: false, backend: 'none', reason: 'canvas-empty' }
+    }
 
     const uvRect = normalizeUvRect(request.uvRect)
     const upload = computeSourceUploadRegion(
@@ -1084,6 +1378,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       uvRect,
       glState.maxTextureDimension2D,
     )
+    if (upload.uploadW <= 0 || upload.uploadH <= 0) {
+      return { ok: false, backend: 'none', reason: 'image-empty' }
+    }
 
     try {
       // 回到 Stage 1 RCAS 时立即销毁未被引用的 Stage 2 SR 纹理，避免残留占用 VRAM
@@ -1154,7 +1451,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       }
     }
 
-    const { gl } = glState
     const { width: backingW, height: backingH } = backingHysteresis.apply(
       canvas,
       request.targetWidth,
@@ -1162,6 +1458,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       glState.maxTextureDimension2D,
       onBackingShrunk,
     )
+    if (backingW <= 0 || backingH <= 0) {
+      return { ok: false, backend: 'none', reason: 'canvas-empty' }
+    }
     const uvRect = normalizeUvRect(request.uvRect)
 
     try {
@@ -1169,13 +1468,21 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         if (evictSourceTexture) {
           destroyWebGl2SourceTexture(glState)
         }
-        const texture = glState.bitmapTexture ?? gl.createTexture()
+        const isNewTexture = glState.bitmapTexture === null
+        const texture = glState.bitmapTexture ?? createLinearGlTexture2D(glState)
         if (!texture) {
           return { ok: false, backend: 'none', reason: 'webgl2-texture-upload-failed' }
         }
         glState.bitmapTexture = texture
-        configureLinearTexture2D(gl, texture)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
+        uploadGlTextureImage(
+          glState,
+          texture,
+          isNewTexture ? 0 : glState.bitmapWidth,
+          isNewTexture ? 0 : glState.bitmapHeight,
+          bmpW,
+          bmpH,
+          bitmap,
+        )
         glState.bitmapWidth = bmpW
         glState.bitmapHeight = bmpH
         glState.bitmapCacheKey = cacheKey ?? null
@@ -1198,7 +1505,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     }
   }
 
-  function releaseWebGl2Canvas(canvas: HTMLCanvasElement) {
+  function releaseWebGl2Canvas(canvas: HTMLCanvasElement, disposeContext = false) {
     const glState = webgl2CanvasStates.get(canvas)
     if (!glState) return
     webgl2CanvasStates.delete(canvas)
@@ -1213,6 +1520,10 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           gl.deleteVertexArray(glState.vao)
         }
         gl.deleteProgram(glState.program)
+        if (disposeContext && typeof gl.getExtension === 'function') {
+          // 仅在 <canvas> 永久卸载或替换时主动触发 WEBGL_lose_context，立即归还浏览器上下文槽位（Chrome 16 槽位 / Safari VRAM）
+          gl.getExtension('WEBGL_lose_context')?.loseContext()
+        }
       } catch {
         // ignore
       }
@@ -1324,7 +1635,10 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       return cachedMaxTexDim
     },
 
-    releaseCanvas(canvas: HTMLCanvasElement | null | undefined) {
+    releaseCanvas(
+      canvas: HTMLCanvasElement | null | undefined,
+      options?: { disposeContext?: boolean },
+    ) {
       if (!canvas) return
       backingHysteresis.clear(canvas)
       destroyActiveGpuSourceTexture()
@@ -1339,7 +1653,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         configuredWebGpuCanvases.delete(canvas)
       }
       trackedWebGpuCanvases.delete(canvas)
-      releaseWebGl2Canvas(canvas)
+      releaseWebGl2Canvas(canvas, Boolean(options?.disposeContext))
       canvas.width = 0
       canvas.height = 0
     },
@@ -1359,16 +1673,17 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
 
     destroy() {
       isDestroyed = true
-      teardownSharedWebGpu('', false)
+      teardownSharedWebGpu('', false, true)
       for (const canvas of Array.from(trackedWebGlCanvases)) {
         backingHysteresis.clear(canvas)
-        releaseWebGl2Canvas(canvas)
+        releaseWebGl2Canvas(canvas, true)
         canvas.width = 0
         canvas.height = 0
       }
       trackedWebGlCanvases.clear()
       deviceLostListeners.clear()
       gpuDisabled = false
+      directImageCopyUnsupported = false
       cachedMaxTexDim = MAX_CANVAS_DIMENSION
     },
   }

@@ -557,15 +557,15 @@ export function isCropGrayscale(rgba: Uint8ClampedArray, width: number, height: 
   const pixelCount = Math.min(Math.floor(rgba.length / 4), Math.max(0, width * height))
   if (pixelCount <= 0) return false
 
+  const end = pixelCount * 4
   let sumRG = 0
   let sumRB = 0
   let sumGB = 0
 
-  for (let i = 0; i < pixelCount; i++) {
-    const idx = i * 4
-    const r = rgba[idx] ?? 0
-    const g = rgba[idx + 1] ?? 0
-    const b = rgba[idx + 2] ?? 0
+  for (let idx = 0; idx < end; idx += 4) {
+    const r = rgba[idx]!
+    const g = rgba[idx + 1]!
+    const b = rgba[idx + 2]!
 
     const maxC = r >= g ? (r >= b ? r : b) : g >= b ? g : b
     const minC = r <= g ? (r <= b ? r : b) : g <= b ? g : b
@@ -582,9 +582,13 @@ export function isCropGrayscale(rgba: Uint8ClampedArray, width: number, height: 
   return maxAbsMeanBias <= GRAYSCALE_MEAN_BIAS_TOLERANCE
 }
 
+/** 可写类数组视图（兼容原生 `Float16Array`、`Float32Array` 与 `Uint16Array`） */
+export type WritableNumericArray = ArrayLike<number> & { [index: number]: number }
+
 /**
  * 从 RGBA 图像缓冲区提取单块静态 `[1, 3, tileSize, tileSize]` NCHW 归一化 `[0, 1]` 瓦片。
  * 对窄于 `tileSize` 的局部严格使用边界复制填充（Edge-Replicate），避免白色漫画纸面边缘产生黑晕。
+ * 可选传入 `reusableBuffer` 跨瓦片复用单一类型化数组，避免多块推理产生几十 MB 瞬时 GC 分配。
  */
 export function extractTileToNchw(
   rgba: Uint8ClampedArray,
@@ -593,8 +597,10 @@ export function extractTileToNchw(
   tile: SrTileSpec,
   dtype: SrTensorDtype,
   tileSize = SR_TILE_SIZE,
-): Float32Array | Uint16Array | ArrayLike<number> {
+  reusableBuffer?: Float32Array | Uint16Array | WritableNumericArray,
+): Float32Array | Uint16Array | WritableNumericArray {
   const planeSize = tileSize * tileSize
+  const planeSize2 = planeSize * 2
   const totalLen = planeSize * 3
   const maxX = Math.max(0, imgW - 1)
   const maxY = Math.max(0, imgH - 1)
@@ -605,42 +611,82 @@ export function extractTileToNchw(
   const useFloat32 = dtype === 'float32'
   const useNativeF16 = dtype === 'float16' && nativeF16 !== null
 
-  const outF32 = useFloat32 ? new Float32Array(totalLen) : null
-  const outF16 = useNativeF16 ? new nativeF16!(totalLen) : null
-  const outU16 = !useFloat32 && !useNativeF16 ? new Uint16Array(totalLen) : null
-
   const inv255 = 1 / 255
+  const noPad =
+    tile.validW >= tileSize &&
+    tile.validH >= tileSize &&
+    tile.x >= 0 &&
+    tile.y >= 0 &&
+    tile.x + tileSize <= imgW &&
+    tile.y + tileSize <= imgH &&
+    ((tile.y + tileSize - 1) * imgW + tile.x + tileSize) * 4 <= rgba.length
 
-  for (let ty = 0; ty < tileSize; ty++) {
-    const sy = clamp(tile.y + ty, 0, validMaxY)
-    const srcRowOffset = sy * imgW
-    const dstRowOffset = ty * tileSize
+  if (useFloat32 || useNativeF16) {
+    let outFloat: Float32Array | WritableNumericArray
+    if (useFloat32) {
+      outFloat =
+        reusableBuffer instanceof Float32Array && reusableBuffer.length >= totalLen
+          ? reusableBuffer
+          : new Float32Array(totalLen)
+    } else {
+      outFloat =
+        reusableBuffer instanceof nativeF16! && reusableBuffer.length >= totalLen
+          ? reusableBuffer
+          : new nativeF16!(totalLen)
+    }
 
-    for (let tx = 0; tx < tileSize; tx++) {
-      const sx = clamp(tile.x + tx, 0, validMaxX)
-      const rgbaIdx = (srcRowOffset + sx) * 4
-      const r = (rgba[rgbaIdx] ?? 0) * inv255
-      const g = (rgba[rgbaIdx + 1] ?? 0) * inv255
-      const b = (rgba[rgbaIdx + 2] ?? 0) * inv255
-      const dstIdx = dstRowOffset + tx
-
-      if (outF32) {
-        outF32[dstIdx] = r
-        outF32[planeSize + dstIdx] = g
-        outF32[planeSize * 2 + dstIdx] = b
-      } else if (outF16) {
-        outF16[dstIdx] = r
-        outF16[planeSize + dstIdx] = g
-        outF16[planeSize * 2 + dstIdx] = b
-      } else if (outU16) {
-        outU16[dstIdx] = float32ToFloat16Bits(r)
-        outU16[planeSize + dstIdx] = float32ToFloat16Bits(g)
-        outU16[planeSize * 2 + dstIdx] = float32ToFloat16Bits(b)
+    if (noPad) {
+      for (let ty = 0; ty < tileSize; ty++) {
+        let rgbaIdx = ((tile.y + ty) * imgW + tile.x) * 4
+        let dstIdx = ty * tileSize
+        const rowEnd = dstIdx + tileSize
+        for (; dstIdx < rowEnd; dstIdx++, rgbaIdx += 4) {
+          outFloat[dstIdx] = rgba[rgbaIdx]! * inv255
+          outFloat[planeSize + dstIdx] = rgba[rgbaIdx + 1]! * inv255
+          outFloat[planeSize2 + dstIdx] = rgba[rgbaIdx + 2]! * inv255
+        }
+      }
+    } else {
+      for (let ty = 0; ty < tileSize; ty++) {
+        const rawY = tile.y + ty
+        const sy = rawY < 0 ? 0 : rawY > validMaxY ? validMaxY : rawY
+        const srcRowOffset = sy * imgW
+        const dstRowOffset = ty * tileSize
+        for (let tx = 0; tx < tileSize; tx++) {
+          const rawX = tile.x + tx
+          const sx = rawX < 0 ? 0 : rawX > validMaxX ? validMaxX : rawX
+          const rgbaIdx = (srcRowOffset + sx) * 4
+          const dstIdx = dstRowOffset + tx
+          outFloat[dstIdx] = (rgba[rgbaIdx] ?? 0) * inv255
+          outFloat[planeSize + dstIdx] = (rgba[rgbaIdx + 1] ?? 0) * inv255
+          outFloat[planeSize2 + dstIdx] = (rgba[rgbaIdx + 2] ?? 0) * inv255
+        }
       }
     }
+    return outFloat
   }
 
-  return outF32 ?? outF16 ?? outU16!
+  const outU16 =
+    reusableBuffer instanceof Uint16Array && reusableBuffer.length >= totalLen
+      ? reusableBuffer
+      : new Uint16Array(totalLen)
+
+  for (let ty = 0; ty < tileSize; ty++) {
+    const rawY = tile.y + ty
+    const sy = rawY < 0 ? 0 : rawY > validMaxY ? validMaxY : rawY
+    const srcRowOffset = sy * imgW
+    const dstRowOffset = ty * tileSize
+    for (let tx = 0; tx < tileSize; tx++) {
+      const rawX = tile.x + tx
+      const sx = rawX < 0 ? 0 : rawX > validMaxX ? validMaxX : rawX
+      const rgbaIdx = (srcRowOffset + sx) * 4
+      const dstIdx = dstRowOffset + tx
+      outU16[dstIdx] = float32ToFloat16Bits((rgba[rgbaIdx] ?? 0) * inv255)
+      outU16[planeSize + dstIdx] = float32ToFloat16Bits((rgba[rgbaIdx + 1] ?? 0) * inv255)
+      outU16[planeSize2 + dstIdx] = float32ToFloat16Bits((rgba[rgbaIdx + 2] ?? 0) * inv255)
+    }
+  }
+  return outU16
 }
 
 /**
@@ -676,6 +722,9 @@ export interface AccumulateTileOptions {
   forceGrayscale?: boolean
 }
 
+// 模块级可复用 X 轴升余弦羽化表，避免 70 块整页推理逐瓦片分配 Float32Array
+let scratchWxTable = new Float32Array(SR_OUTPUT_TILE_SIZE)
+
 /**
  * 将单块 2× 模型输出 `[1, 3, 512, 512]` 经升余弦羽化累加到整幅输出缓冲区。
  * 若检出任意 `NaN` / `Inf` 返回 `false`，由 Worker 立即中止并回退至 Stage 1 RCAS。
@@ -696,6 +745,7 @@ export function accumulateTileOutput(
   const forceGray = Boolean(options.forceGrayscale)
 
   const planeSize = outTileSize * outTileSize
+  const planeSize2 = planeSize * 2
   const validOutW = Math.min(outTileSize, tile.validW * scale, outW - tile.x * scale)
   const validOutH = Math.min(outTileSize, tile.validH * scale, outH - tile.y * scale)
   if (validOutW <= 0 || validOutH <= 0) return true
@@ -707,8 +757,11 @@ export function accumulateTileOutput(
   const dstBaseX = tile.x * scale
   const dstBaseY = tile.y * scale
 
-  // 预计算一维 X/Y 升余弦权重向量，避免内层循环重复调用 Math.cos
-  const wxTable = new Float32Array(validOutW)
+  // 预计算一维 X 升余弦权重向量（复用模块级缓冲），避免内层循环重复调用 Math.cos
+  if (scratchWxTable.length < validOutW) {
+    scratchWxTable = new Float32Array(validOutW)
+  }
+  const wxTable = scratchWxTable
   for (let ox = 0; ox < validOutW; ox++) {
     wxTable[ox] = computeFeatherWeight1D(
       ox,
@@ -719,6 +772,76 @@ export function accumulateTileOutput(
     )
   }
 
+  // 主热路径（Chromium 139+ / Safari 27.3+ 原生 Float16Array 或 Float32Array）：
+  // 生产路径中纯黑白页走 isMonoAcc 单通道累加、彩色页走 !forceGray 三通道累加，消除 1800 万像素级内层循环分支
+  const hasFullOutput = outputData.length >= planeSize * 3
+  if (!isRawU16 && hasFullOutput && (isMonoAcc || !forceGray)) {
+    if (isMonoAcc) {
+      for (let oy = 0; oy < validOutH; oy++) {
+        const wy = computeFeatherWeight1D(
+          oy,
+          validOutH,
+          fadePx,
+          tile.hasTopNeighbor,
+          tile.hasBottomNeighbor,
+        )
+        const srcRow = oy * outTileSize
+        const dstRow = (dstBaseY + oy) * outW + dstBaseX
+        for (let ox = 0; ox < validOutW; ox++) {
+          const srcIdx = srcRow + ox
+          let r = outputData[srcIdx]!
+          let g = outputData[planeSize + srcIdx]!
+          let b = outputData[planeSize2 + srcIdx]!
+          if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+            return false
+          }
+          r = r < 0 ? 0 : r > 1 ? 1 : r
+          g = g < 0 ? 0 : g > 1 ? 1 : g
+          b = b < 0 ? 0 : b > 1 ? 1 : b
+          const y = 0.299 * r + 0.587 * g + 0.114 * b
+          const w = wxTable[ox]! * wy
+          const dstPix = dstRow + ox
+          accRgb[dstPix] = accRgb[dstPix]! + y * w
+          accWeight[dstPix] = accWeight[dstPix]! + w
+        }
+      }
+      return true
+    }
+
+    for (let oy = 0; oy < validOutH; oy++) {
+      const wy = computeFeatherWeight1D(
+        oy,
+        validOutH,
+        fadePx,
+        tile.hasTopNeighbor,
+        tile.hasBottomNeighbor,
+      )
+      const srcRow = oy * outTileSize
+      const dstRow = (dstBaseY + oy) * outW + dstBaseX
+      for (let ox = 0; ox < validOutW; ox++) {
+        const srcIdx = srcRow + ox
+        let r = outputData[srcIdx]!
+        let g = outputData[planeSize + srcIdx]!
+        let b = outputData[planeSize2 + srcIdx]!
+        if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+          return false
+        }
+        r = r < 0 ? 0 : r > 1 ? 1 : r
+        g = g < 0 ? 0 : g > 1 ? 1 : g
+        b = b < 0 ? 0 : b > 1 ? 1 : b
+        const w = wxTable[ox]! * wy
+        const dstPix = dstRow + ox
+        const rgbIdx = dstPix * 3
+        accRgb[rgbIdx] = accRgb[rgbIdx]! + r * w
+        accRgb[rgbIdx + 1] = accRgb[rgbIdx + 1]! + g * w
+        accRgb[rgbIdx + 2] = accRgb[rgbIdx + 2]! + b * w
+        accWeight[dstPix] = accWeight[dstPix]! + w
+      }
+    }
+    return true
+  }
+
+  // 回退路径：无原生 Float16Array（raw Uint16 IEEE-754 位模式）或截断测试张量
   for (let oy = 0; oy < validOutH; oy++) {
     const wy = computeFeatherWeight1D(
       oy,
@@ -728,13 +851,13 @@ export function accumulateTileOutput(
       tile.hasBottomNeighbor,
     )
     const srcRow = oy * outTileSize
-    const dstRow = (dstBaseY + oy) * outW
+    const dstRow = (dstBaseY + oy) * outW + dstBaseX
 
     for (let ox = 0; ox < validOutW; ox++) {
       const srcIdx = srcRow + ox
       const rawR = outputData[srcIdx] ?? 0
       const rawG = outputData[planeSize + srcIdx] ?? 0
-      const rawB = outputData[planeSize * 2 + srcIdx] ?? 0
+      const rawB = outputData[planeSize2 + srcIdx] ?? 0
 
       let r = isRawU16 ? float16BitsToFloat32(rawR) : rawR
       let g = isRawU16 ? float16BitsToFloat32(rawG) : rawG
@@ -744,9 +867,9 @@ export function accumulateTileOutput(
         return false
       }
 
-      r = clamp(r, 0, 1)
-      g = clamp(g, 0, 1)
-      b = clamp(b, 0, 1)
+      r = r < 0 ? 0 : r > 1 ? 1 : r
+      g = g < 0 ? 0 : g > 1 ? 1 : g
+      b = b < 0 ? 0 : b > 1 ? 1 : b
 
       if (forceGray) {
         const y = 0.299 * r + 0.587 * g + 0.114 * b
@@ -756,7 +879,7 @@ export function accumulateTileOutput(
       }
 
       const w = wxTable[ox]! * wy
-      const dstPix = dstRow + dstBaseX + ox
+      const dstPix = dstRow + ox
       if (isMonoAcc) {
         accRgb[dstPix] = accRgb[dstPix]! + r * w
       } else {
@@ -785,22 +908,28 @@ export function finalizeStitchedRgba(
   const isMonoAcc = accRgb.length === pixelCount
   const rgba = new Uint8ClampedArray(new ArrayBuffer(pixelCount * 4))
 
-  for (let i = 0; i < pixelCount; i++) {
-    const w = accWeight[i] ?? 0
-    const invW = w > 1e-6 ? 255 / w : 0
-    const outIdx = i * 4
-    if (isMonoAcc) {
-      const gray = Math.round(clamp(accRgb[i]! * invW, 0, 255))
+  if (isMonoAcc) {
+    for (let i = 0, outIdx = 0; i < pixelCount; i++, outIdx += 4) {
+      const w = accWeight[i] ?? 0
+      const v = w > 1e-6 ? (accRgb[i]! * 255) / w : 0
+      const gray = v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0
       rgba[outIdx] = gray
       rgba[outIdx + 1] = gray
       rgba[outIdx + 2] = gray
-    } else {
-      const rgbIdx = i * 3
-      rgba[outIdx] = Math.round(clamp(accRgb[rgbIdx]! * invW, 0, 255))
-      rgba[outIdx + 1] = Math.round(clamp(accRgb[rgbIdx + 1]! * invW, 0, 255))
-      rgba[outIdx + 2] = Math.round(clamp(accRgb[rgbIdx + 2]! * invW, 0, 255))
+      rgba[outIdx + 3] = 255
     }
-    rgba[outIdx + 3] = 255
+  } else {
+    for (let i = 0, rgbIdx = 0, outIdx = 0; i < pixelCount; i++, rgbIdx += 3, outIdx += 4) {
+      const w = accWeight[i] ?? 0
+      const invW = w > 1e-6 ? 255 / w : 0
+      const r = accRgb[rgbIdx]! * invW
+      const g = accRgb[rgbIdx + 1]! * invW
+      const b = accRgb[rgbIdx + 2]! * invW
+      rgba[outIdx] = r <= 0 ? 0 : r >= 255 ? 255 : (r + 0.5) | 0
+      rgba[outIdx + 1] = g <= 0 ? 0 : g >= 255 ? 255 : (g + 0.5) | 0
+      rgba[outIdx + 2] = b <= 0 ? 0 : b >= 255 ? 255 : (b + 0.5) | 0
+      rgba[outIdx + 3] = 255
+    }
   }
 
   return rgba

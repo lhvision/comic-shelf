@@ -1848,4 +1848,152 @@ describe('tileSrWorker session release serialization & WebGPU error-scope hygien
       ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
     }
   })
+
+  it('reuses NCHW tile buffer across interior/padded tiles in extractTileToNchw and passes releaseData=true to output.getData in tileSrWorker', async () => {
+    // 1. Interior no-pad fast path + reusableBuffer identity check
+    const imgW = 300
+    const imgH = 300
+    const rgba = new Uint8ClampedArray(imgW * imgH * 4)
+    for (let y = 0; y < imgH; y++) {
+      for (let x = 0; x < imgW; x++) {
+        const idx = (y * imgW + x) * 4
+        rgba[idx] = x % 256
+        rgba[idx + 1] = y % 256
+        rgba[idx + 2] = 128
+        rgba[idx + 3] = 255
+      }
+    }
+    const plan = planTileGrid(imgW, imgH, { tileSize: 256, overlap: 24 })
+    expect(plan.tiles.length).toBeGreaterThan(1)
+
+    const buf1 = extractTileToNchw(rgba, imgW, imgH, plan.tiles[0]!, 'float32', 256)
+    const buf2 = extractTileToNchw(rgba, imgW, imgH, plan.tiles[1]!, 'float32', 256, buf1)
+    expect(buf2).toBe(buf1)
+    const tile1 = plan.tiles[1]!
+    const plane = 256 * 256
+    // Verify top-left pixel of tile 1 matches source (tile1.x, tile1.y)
+    expect(buf2[0]).toBeCloseTo((tile1.x % 256) / 255, 5)
+    expect(buf2[plane]).toBeCloseTo((tile1.y % 256) / 255, 5)
+    expect(buf2[plane * 2]).toBeCloseTo(128 / 255, 5)
+
+    // 2. tileSrWorker passes releaseData=true to primaryOut.getData and reuses single input buffer across tiles
+    vi.resetModules()
+    const origImageData = (globalThis as { ImageData?: unknown }).ImageData
+    ;(globalThis as { ImageData?: unknown }).ImageData = class {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    }
+
+    try {
+      const posted: TileSrWorkerResponse[] = []
+      self.postMessage = vi.fn<(msg: TileSrWorkerResponse) => void>((msg) => {
+        posted.push(msg)
+      }) as unknown as typeof self.postMessage
+
+      Object.defineProperty(navigator, 'gpu', {
+        value: {
+          requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+            features: new Set(['shader-f16']),
+          })),
+        },
+        configurable: true,
+      })
+
+      globalThis.fetch = vi.fn<() => Promise<Response>>(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            clone: () => ({ arrayBuffer: async () => new ArrayBuffer(16) }),
+            arrayBuffer: async () => new ArrayBuffer(16),
+          }) as unknown as Response,
+      ) as unknown as typeof fetch
+
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {
+        width: number
+        height: number
+        constructor(w: number, h: number) {
+          this.width = w
+          this.height = h
+        }
+        getContext() {
+          return {
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: () => {},
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(w * h * 4).fill(200),
+            }),
+            putImageData: () => {},
+          }
+        }
+        transferToImageBitmap() {
+          return makeFakeBitmap(this.width, this.height)
+        }
+      }
+
+      const tensorDataRefs: unknown[] = []
+      const getDataArgs: unknown[][] = []
+      const mockSession = {
+        inputNames: ['input'],
+        outputNames: ['output'],
+        inputMetadata: [{ isTensor: true, type: 'float32' }],
+        outputMetadata: [{ isTensor: true, type: 'float32' }],
+        run: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          output: {
+            type: 'float32',
+            getData: vi.fn<(...args: unknown[]) => Promise<Float32Array>>(async (...args) => {
+              getDataArgs.push(args)
+              return new Float32Array(SR_OUTPUT_TILE_SIZE * SR_OUTPUT_TILE_SIZE * 3)
+            }),
+            dispose: vi.fn<() => void>(),
+          },
+        })),
+        release: vi.fn<() => Promise<void>>(async () => {}),
+      }
+
+      vi.doMock('onnxruntime-web/webgpu', () => ({
+        env: {
+          wasm: { numThreads: 1, proxy: false, wasmPaths: {} },
+          webgpu: { adapter: null, device: Promise.resolve(null) },
+        },
+        Tensor: class {
+          dispose = vi.fn<() => void>()
+          constructor(_type: string, data: unknown) {
+            tensorDataRefs.push(data)
+          }
+        },
+        InferenceSession: {
+          create: vi.fn<() => Promise<typeof mockSession>>(async () => mockSession),
+        },
+      }))
+
+      await import('@/workers/tileSrWorker')
+      const handler = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+      // 300x300 triggers 2x2 = 4 tiles
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(300, 300) },
+        }),
+      )
+
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result')).toBe(true)
+      })
+      expect(tensorDataRefs).toHaveLength(4)
+      expect(tensorDataRefs[1]).toBe(tensorDataRefs[0])
+      expect(tensorDataRefs[2]).toBe(tensorDataRefs[0])
+      expect(tensorDataRefs[3]).toBe(tensorDataRefs[0])
+      expect(getDataArgs).toHaveLength(4)
+      expect(getDataArgs.every((args) => args[0] === true)).toBe(true)
+    } finally {
+      ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
+    }
+  })
 })

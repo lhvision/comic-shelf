@@ -237,6 +237,8 @@ export function clampCanvasBackingSize(options: CanvasClampOptions): ClampedBack
   return { width: finalW, height: finalH, clamped }
 }
 
+const webgl2ProbePixel = new Uint8Array(4)
+
 /**
  * 探测 WebGL2 帧缓冲角像素是否非静默全透明（RCAS 输出恒定 alpha = 255）。
  * 仅在像素面积突破历史已验证水位时读取 1×1 像素，零高频停顿。
@@ -244,9 +246,9 @@ export function clampCanvasBackingSize(options: CanvasClampOptions): ClampedBack
 export function probeWebGL2CornerNonBlank(gl: WebGL2RenderingContext): boolean {
   if (typeof gl.readPixels !== 'function') return true
   try {
-    const pixel = new Uint8Array(4)
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-    return (pixel[3] ?? 0) > 0
+    webgl2ProbePixel.fill(0)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, webgl2ProbePixel)
+    return (webgl2ProbePixel[3] ?? 0) > 0
   } catch {
     return true
   }

@@ -81,21 +81,24 @@ const statusText = computed(() => {
   }
 })
 
-async function supportsWebGpuF16(): Promise<boolean> {
-  if (typeof navigator === 'undefined') return false
+async function probeWebGpuAdapter(): Promise<{ hasAdapter: boolean; hasF16: boolean } | null> {
+  if (typeof navigator === 'undefined') return null
   const gpu = (
     navigator as Navigator & {
       gpu?: {
-        requestAdapter: () => Promise<{ features?: { has: (name: string) => boolean } } | null>
+        requestAdapter?: () => Promise<{ features?: { has: (name: string) => boolean } } | null>
       }
     }
   ).gpu
-  if (!gpu?.requestAdapter) return false
+  if (!gpu?.requestAdapter) return null
   try {
     const adapter = await gpu.requestAdapter()
-    return Boolean(adapter?.features?.has('shader-f16'))
+    return {
+      hasAdapter: Boolean(adapter),
+      hasF16: Boolean(adapter?.features?.has('shader-f16')),
+    }
   } catch {
-    return false
+    return { hasAdapter: false, hasF16: false }
   }
 }
 
@@ -111,19 +114,26 @@ async function ensureParallaxReady(): Promise<boolean> {
         import('img-auto-parallax'),
         import('img-auto-parallax/define'),
       ])
-      const supported = await hasWebGpu()
-      if (supported) {
-        // 默认 depth-anything 本地包依赖 shader-f16；不支持 f16 的 GPU 直接切换至本地打包的 fastdepth，
-        // 避免底层回退请求外部 HuggingFace CDN，保持 0 外部网络依赖。
-        const hasF16 = await supportsWebGpuF16()
-        selectedModel.value = hasF16 ? 'depth-anything' : 'fastdepth'
-        elementDefined.value = true
+      const apiAvailable = await hasWebGpu()
+      if (!apiAvailable) return false
+
+      // img-auto-parallax 的 hasWebGpu() 仅做同步特性存在性检测；若浏览器暴露 navigator.gpu 但
+      // requestAdapter() 返回 null（如 Chrome 139-143 / 受限 Android GPU / 无硬件加速 VM），
+      // 在此提前识别并平滑回落静态封面，同时复用同一次 adapter 探测 shader-f16 决定本地模型
+      const probe = await probeWebGpuAdapter()
+      if (probe && !probe.hasAdapter) {
+        return false
       }
-      return supported
+      // 默认 depth-anything 本地包依赖 shader-f16；不支持 f16 的 GPU 直接切换至本地打包的 fastdepth，
+      // 避免底层回退请求外部 HuggingFace CDN，保持 0 外部网络依赖。
+      selectedModel.value = probe?.hasF16 ? 'depth-anything' : 'fastdepth'
+      elementDefined.value = true
+      return true
     })()
   }
   try {
     const supported = await initPromise
+    if (!open.value) return false
     if (!supported) {
       status.value = 'unsupported'
       return false
@@ -131,7 +141,9 @@ async function ensureParallaxReady(): Promise<boolean> {
     return true
   } catch {
     initPromise = null
-    status.value = 'error'
+    if (open.value) {
+      status.value = 'error'
+    }
     return false
   }
 }
@@ -139,7 +151,10 @@ async function ensureParallaxReady(): Promise<boolean> {
 watch(
   open,
   (isOpen) => {
-    if (!isOpen) return
+    if (!isOpen) {
+      status.value = 'idle'
+      return
+    }
     currentIndex.value = clamp(props.initialIndex, 0, Math.max(0, props.covers.length - 1))
     viewMode.value = 'image'
     void ensureParallaxReady()
@@ -172,8 +187,12 @@ function retryParallax() {
   void ensureParallaxReady()
 }
 
-useEventListener(window, 'keydown', (event: KeyboardEvent) => {
-  if (!open.value || props.covers.length <= 1) return
+// 休眠期 0 全局监听（红线 #115），且放行含修饰键的浏览器导航快捷键（红线 #99 / #110）
+const keydownTarget = computed(() =>
+  open.value && props.covers.length > 1 && typeof window !== 'undefined' ? window : null,
+)
+useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   if (event.target instanceof Element && event.target.closest('[role="tablist"]')) return
   if (event.key === 'ArrowLeft') {
     event.preventDefault()
@@ -200,7 +219,7 @@ function onParallaxError(event: Event) {
       <div class="parallax-frame" :aria-busy="status === 'loading'">
         <img-auto-parallax
           v-if="canUseParallax && currentCover"
-          :key="`${currentCover}-${retrySeed}`"
+          :key="`${currentIndex}-${currentCover}-${retrySeed}`"
           class="parallax-media"
           :src="currentCover"
           :alt="`${title} 第 ${currentIndex + 1} 张封面`"

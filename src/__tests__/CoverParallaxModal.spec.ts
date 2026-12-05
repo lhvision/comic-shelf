@@ -137,6 +137,49 @@ describe('CoverParallaxModal', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
     await flushPromises()
     expect(wrapper.find('.parallax-counter').text()).toContain('02 /')
+
+    // Modified shortcuts (Cmd/Ctrl/Alt + Arrow) must NOT hijack browser navigation
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))
+    await flushPromises()
+    expect(wrapper.find('.parallax-counter').text()).toContain('02 /')
+
     wrapper.unmount()
+  })
+
+  it('falls back gracefully to static cover when navigator.gpu exists but requestAdapter resolves to null', async () => {
+    const origGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<null>>(async () => null),
+      },
+    })
+
+    try {
+      const wrapper = mount(CoverParallaxModal, {
+        props: {
+          open: true,
+          covers,
+          title: '测试漫画',
+        },
+        global: {
+          stubs: { Modal: ModalStub },
+        },
+      })
+
+      await flushPromises()
+
+      expect(wrapper.find('img.parallax-media').exists()).toBe(true)
+      expect(wrapper.find('img-auto-parallax').exists()).toBe(false)
+      expect(wrapper.find('.parallax-status').text()).toContain('暂不支持立体视差')
+      wrapper.unmount()
+    } finally {
+      if (origGpu) {
+        Object.defineProperty(navigator, 'gpu', origGpu)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+    }
   })
 })

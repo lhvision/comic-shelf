@@ -145,7 +145,7 @@ export const useZoomClarity = createGlobalState(() => {
       return transientLevel.value
     }
     const map = readSafeClarityMap()
-    return Object.prototype.hasOwnProperty.call(map, key) ? normalizeClarityLevel(map[key]) : 'off'
+    return Object.hasOwn(map, key) ? normalizeClarityLevel(map[key]) : 'off'
   })
 
   const effectiveClarityLevel = computed<ClarityLevel>(() =>
@@ -214,7 +214,7 @@ export const useZoomClarity = createGlobalState(() => {
       return
     }
     const map = readSafeClarityMap()
-    if (Object.prototype.hasOwnProperty.call(map, targetKey)) {
+    if (Object.hasOwn(map, targetKey)) {
       const next = { ...map }
       delete next[targetKey]
       clarityMap.value = next

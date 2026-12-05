@@ -33,20 +33,29 @@ export async function runInWebGpuErrorScopes<T>(
   let workValue: T | undefined
   let workError = ''
   try {
-    workValue = await work()
+    const raw = work()
+    if (
+      raw !== null &&
+      (typeof raw === 'object' || typeof raw === 'function') &&
+      typeof (raw as PromiseLike<T>).then === 'function'
+    ) {
+      workValue = await raw
+    } else {
+      workValue = raw as T
+    }
     workOk = true
   } catch (err) {
     workError = err instanceof Error ? err.message : String(err)
   }
 
-  // 严格保证 2 次 push 与恰好 2 次 pop 一一配对（LIFO：先 validation 后 out-of-memory）
+  // 严格保证 2 次 push 与恰好 2 次 pop 一一配对（LIFO：先 validation 后 out-of-memory）；
+  // 对同步 work() 在同一微任务同步 popErrorScope() 立即闭合作用域，杜绝跨微任务泄漏到相邻提交
   let validationErr: GPUError | null = null
   let oomErr: GPUError | null = null
   if (hasScopes) {
-    const [valRes, oomRes] = await Promise.allSettled([
-      device.popErrorScope(),
-      device.popErrorScope(),
-    ])
+    const valPop = device.popErrorScope()
+    const oomPop = device.popErrorScope()
+    const [valRes, oomRes] = await Promise.allSettled([valPop, oomPop])
     if (valRes.status === 'fulfilled') validationErr = valRes.value
     if (oomRes.status === 'fulfilled') oomErr = oomRes.value
   }

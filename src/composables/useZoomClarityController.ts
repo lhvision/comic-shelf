@@ -380,7 +380,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     }
   }
 
-  function teardownResources() {
+  function teardownResources(disposeContext = false) {
     renderGeneration += 1
     pendingRender = false
     abortPendingSr()
@@ -393,7 +393,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     updateStage('none')
     const canvas = canvasEl.value
     if (canvas) {
-      runtime.releaseCanvas(canvas)
+      runtime.releaseCanvas(canvas, disposeContext ? { disposeContext: true } : undefined)
       canvas.width = 0
       canvas.height = 0
     }
@@ -660,8 +660,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     if (item.srGen !== srJobGeneration || !shouldRender.value || !isAiMode.value) {
       if (!shouldRender.value) {
-        runtime.releaseCanvas(canvas)
-        teardownResources()
+        runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+        teardownResources(isDisposed.value)
       } else {
         clearCachedSr(true)
       }
@@ -715,7 +715,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       frameCommitted.value = false
       activeBackend.value = 'none'
       updateStage('none')
-      runtime.releaseCanvas(canvas)
+      runtime.releaseCanvas(canvas, { disposeContext: true })
       canvasKey.value += 1
       await nextTick()
       if (item.srGen === srJobGeneration && shouldRender.value && isAiMode.value) {
@@ -806,8 +806,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
       if (gen !== renderGeneration || !shouldRender.value) {
         if (!shouldRender.value) {
-          runtime.releaseCanvas(canvas)
-          teardownResources()
+          runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+          teardownResources(isDisposed.value)
         }
         return
       }
@@ -834,7 +834,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         lastRenderedTarget = null
         frameCommitted.value = false
         updateStage('none')
-        runtime.releaseCanvas(canvas)
+        runtime.releaseCanvas(canvas, { disposeContext: true })
         canvasKey.value += 1
         await nextTick()
         if (gen === renderGeneration && shouldRender.value) {
@@ -861,8 +861,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     if (gen !== renderGeneration || !shouldRender.value) {
       if (!shouldRender.value) {
-        runtime.releaseCanvas(canvas)
-        teardownResources()
+        runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+        teardownResources(isDisposed.value)
       }
       return
     }
@@ -886,7 +886,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     updateStage('none')
 
     if (result.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
-      runtime.releaseCanvas(canvas)
+      runtime.releaseCanvas(canvas, { disposeContext: true })
       canvasKey.value += 1
       await nextTick()
       if (gen === renderGeneration && shouldRender.value) {
@@ -922,7 +922,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     const prevCanvas = canvasEl.value
     if (prevCanvas) {
-      runtime.releaseCanvas(prevCanvas)
+      runtime.releaseCanvas(prevCanvas, { disposeContext: true })
       prevCanvas.width = 0
       prevCanvas.height = 0
     }
@@ -947,8 +947,13 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     (canvas, _prev, onCleanup) => {
       if (!canvas) return
       const onContextLost = (event: Event) => {
+        if (isDisposed.value) return
         event.preventDefault()
+        renderGeneration += 1
+        abortPendingSr()
         clearCachedSr(false)
+        lastRenderedTarget = null
+        lastScheduledTarget = null
         frameCommitted.value = false
         activeBackend.value = 'none'
         updateStage('none')
@@ -956,6 +961,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         onFallback('webglcontextlost')
       }
       const onContextRestored = () => {
+        if (isDisposed.value) return
         if (shouldRender.value) {
           lastRenderedTarget = null
           requestRender()
@@ -1159,7 +1165,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       intersectionObserver.disconnect()
       intersectionObserver = null
     }
-    teardownResources()
+    teardownResources(true)
     setAiUpscaleStatus('idle')
     upscaler.releaseSession()
   }

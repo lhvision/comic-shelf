@@ -13,6 +13,7 @@ import {
 } from '@/utils/canvasBackingGuard'
 import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasRuntime'
 import { FSR_RCAS_LIMIT, RCAS_GLSL_FRAG_SHADER, RCAS_WGSL_SHADER } from '@/utils/rcasShaders'
+import { runInWebGpuErrorScopes } from '@/utils/webgpuErrorScope'
 import { evaluateRcasPixel, type RgbSample } from './rcasReference'
 import {
   destroySharedTileUpscaler,
@@ -2597,6 +2598,257 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
       ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = origOffscreenCanvas
       ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreateImageBitmap
       resetWebGpuF16SupportCache()
+    }
+  })
+
+  it('compiles WebGPU pipelines asynchronously with shared layout, reuses GPUTexture/GPUBindGroup on pan and same-size page switch, and keeps Safari WebGPU alive when HTMLImageElement copy throws TypeError', async () => {
+    expect(RCAS_WGSL_SHADER).toContain('textureSampleLevel(')
+    expect(RCAS_WGSL_SHADER).toContain('textureDimensions(')
+    expect(RCAS_WGSL_SHADER).toContain('if (cubicWeight > 0.0)')
+    expect(RCAS_GLSL_FRAG_SHADER).toContain('textureLod(')
+    expect(RCAS_GLSL_FRAG_SHADER).toContain('textureSize(')
+    expect(RCAS_GLSL_FRAG_SHADER).toContain('if (cubicWeight > 0.0)')
+
+    const gpuMock = createMockWebGpuDevice()
+    const createBindGroupLayout = mockObj()
+    const createPipelineLayout = mockObj()
+    const createRenderPipelineAsync = vi.fn<
+      (
+        desc: GPURenderPipelineDescriptor,
+      ) => Promise<{ getBindGroupLayout: () => Record<string, unknown> }>
+    >(async () => ({
+      getBindGroupLayout: mockObj(),
+    }))
+    const fullDevice = {
+      ...gpuMock.device,
+      createBindGroupLayout,
+      createPipelineLayout,
+      createRenderPipelineAsync,
+    }
+
+    // Verify synchronous work closes error scopes in the same turn (zero microtask gap)
+    let popsBeforeAwait = 0
+    const syncScopeDevice = {
+      pushErrorScope: vi.fn<(f: string) => void>(),
+      popErrorScope: vi.fn<() => Promise<null>>(() => {
+        popsBeforeAwait += 1
+        return Promise.resolve(null)
+      }),
+    } as unknown as GPUDevice
+    const scopePromise = runInWebGpuErrorScopes(syncScopeDevice, () => 42)
+    expect(popsBeforeAwait).toBe(2)
+    expect(await scopePromise).toEqual({ ok: true, value: 42 })
+
+    // Simulate Safari / iOS 27.3 WebGPU rejecting HTMLImageElement directly in copyExternalImageToTexture
+    const copySources: unknown[] = []
+    fullDevice.queue.copyExternalImageToTexture.mockImplementation((rawSrc: unknown) => {
+      const src = rawSrc as { source: unknown }
+      copySources.push(src.source)
+      if (src.source instanceof HTMLImageElement) {
+        throw new TypeError('HTMLImageElement is not supported by copyExternalImageToTexture')
+      }
+    })
+
+    const origCreateElement = document.createElement.bind(document)
+    const drawImageSpy = mockVoid()
+    const createElSpy = vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string,
+      options?: ElementCreationOptions,
+    ) => {
+      const el = origCreateElement(tag, options)
+      if (tag === 'canvas') {
+        const canvasEl = el as HTMLCanvasElement
+        const origGetCtx = canvasEl.getContext.bind(canvasEl)
+        vi.spyOn(canvasEl, 'getContext').mockImplementation(((id: string) => {
+          if (id === '2d') {
+            return {
+              imageSmoothingEnabled: true,
+              imageSmoothingQuality: 'low',
+              drawImage: drawImageSpy,
+            } as unknown as CanvasRenderingContext2D
+          }
+          return origGetCtx(id as '2d')
+        }) as unknown as HTMLCanvasElement['getContext'])
+      }
+      return el
+    }) as typeof document.createElement)
+
+    const bitmapCloseSpy = mockVoid()
+    const fakeCropBitmap = {
+      width: 800,
+      height: 1200,
+      close: bitmapCloseSpy,
+    } as unknown as ImageBitmap
+    globalThis.createImageBitmap = vi.fn<() => Promise<ImageBitmap>>(
+      async () => fakeCropBitmap,
+    ) as unknown as typeof createImageBitmap
+
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof fullDevice>>(async () => fullDevice),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    const canvas = origCreateElement('canvas')
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) =>
+      id === 'webgpu'
+        ? ({
+            configure: mockVoid(),
+            unconfigure: mockVoid(),
+            getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+              createView: mockObj(),
+            })),
+          } as unknown as GPUCanvasContext)
+        : null,
+    )
+
+    try {
+      const runtime = getSharedRcasRuntime()
+      const img1 = createReadyImage(800, 1200, '/api/library/jm/1/pages/1/file')
+
+      // Frame 1: Safari TypeError on HTMLImageElement transparently falls back to 2D scratch canvas and STAYS on WebGPU
+      const res1 = await runtime.render({
+        canvas,
+        image: img1,
+        level: 'soft',
+        uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+        targetWidth: 600,
+        targetHeight: 800,
+      })
+      expect(res1).toEqual({ ok: true, backend: 'webgpu' })
+      expect(createBindGroupLayout).toHaveBeenCalledTimes(1)
+      expect(createPipelineLayout).toHaveBeenCalledTimes(1)
+      expect(createRenderPipelineAsync).toHaveBeenCalledTimes(2)
+      expect(drawImageSpy).toHaveBeenCalledTimes(1)
+      expect(fullDevice.createTexture).toHaveBeenCalledTimes(1)
+      expect(fullDevice.createBindGroup).toHaveBeenCalledTimes(1)
+
+      // Frame 2: Pan on same image -> 0 extra texture, 0 extra bindGroup, 0 extra copy!
+      const copyCountAfterFrame1 = copySources.length
+      const res2 = await runtime.render({
+        canvas,
+        image: img1,
+        level: 'soft',
+        uvRect: { sx: 0.25, sy: 0.25, sw: 0.5, sh: 0.5 },
+        targetWidth: 600,
+        targetHeight: 800,
+      })
+      expect(res2).toEqual({ ok: true, backend: 'webgpu' })
+      expect(fullDevice.createTexture).toHaveBeenCalledTimes(1)
+      expect(fullDevice.createBindGroup).toHaveBeenCalledTimes(1)
+      expect(copySources.length).toBe(copyCountAfterFrame1)
+
+      // Frame 3: Same-size page 2 (800x1200) -> reuses GPUTexture & GPUBindGroup in-place, uploads via createImageBitmap & closes it!
+      const img2 = createReadyImage(800, 1200, '/api/library/jm/1/pages/2/file')
+      const res3 = await runtime.render({
+        canvas,
+        image: img2,
+        level: 'sharp',
+        uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+        targetWidth: 600,
+        targetHeight: 800,
+      })
+      expect(res3).toEqual({ ok: true, backend: 'webgpu' })
+      expect(fullDevice.createTexture).toHaveBeenCalledTimes(1)
+      expect(fullDevice.createBindGroup).toHaveBeenCalledTimes(1)
+      expect(copySources.at(-1)).toBe(fakeCropBitmap)
+      expect(bitmapCloseSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      createElSpy.mockRestore()
+    }
+  })
+
+  it('reuses WebGL2 texture via texSubImage2D, skips redundant GL state on pan, and invokes WEBGL_lose_context only on permanent unmount', async () => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true })
+    const loseContextSpy = mockVoid()
+    const texSubImage2DSpy = mockVoid()
+    const mockGl = {
+      ...createMockWebGL2(),
+      texSubImage2D: texSubImage2DSpy,
+      getExtension: vi.fn<(name: string) => { loseContext: typeof loseContextSpy } | null>((name) =>
+        name === 'WEBGL_lose_context' ? { loseContext: loseContextSpy } : null,
+      ),
+    }
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      return id === 'webgl2' ? (mockGl as unknown as WebGL2RenderingContext) : null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const origIo = globalThis.IntersectionObserver
+    let ioCallback: IntersectionObserverCallback | null = null
+    class TrackingIO {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb
+      }
+      observe = mockVoid()
+      disconnect = mockVoid()
+      unobserve = mockVoid()
+    }
+    ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = TrackingIO
+
+    try {
+      const img1 = createReadyImage(800, 1200, '/api/library/jm/1/pages/1/file')
+      const img2 = createReadyImage(800, 1200, '/api/library/jm/1/pages/2/file')
+      const wrapper = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'soft',
+          active: true,
+          pageIndex: 1,
+          settledViewport: makeViewport({ srcRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.5 } }),
+          sourceImage: img1,
+        },
+      })
+
+      await flushAsync()
+      expect(mockGl.useProgram).toHaveBeenCalledTimes(1)
+      expect(mockGl.uniform1i).toHaveBeenCalledTimes(1)
+      expect(mockGl.texImage2D).toHaveBeenCalledTimes(1)
+      expect(texSubImage2DSpy).toHaveBeenCalledTimes(0)
+
+      // Pan on same image -> 0 extra useProgram / viewport / texImage2D / texSubImage2D
+      await wrapper.setProps({
+        settledViewport: makeViewport({ srcRect: { sx: 0.2, sy: 0.2, sw: 0.5, sh: 0.5 } }),
+      } as Record<string, unknown>)
+      await flushAsync()
+      expect(mockGl.useProgram).toHaveBeenCalledTimes(1)
+      expect(mockGl.viewport).toHaveBeenCalledTimes(1)
+      expect(mockGl.texImage2D).toHaveBeenCalledTimes(1)
+      expect(texSubImage2DSpy).toHaveBeenCalledTimes(0)
+
+      // Same-size page switch -> in-place texSubImage2D (no texImage2D reallocation)
+      await wrapper.setProps({ sourceImage: img2 } as Record<string, unknown>)
+      await flushAsync()
+      expect(mockGl.texImage2D).toHaveBeenCalledTimes(1)
+      expect(texSubImage2DSpy).toHaveBeenCalledTimes(1)
+
+      // Temporary off-screen eviction MUST NOT call loseContext so same <canvas> can resume
+      ioCallback!(
+        [{ isIntersecting: false } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      )
+      await nextTick()
+      expect(loseContextSpy).not.toHaveBeenCalled()
+
+      // Resume on screen, then permanent unmount MUST invoke loseContext to free browser WebGL context slot
+      ioCallback!(
+        [{ isIntersecting: true } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      )
+      await flushAsync()
+      expect(loseContextSpy).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+      expect(loseContextSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIo
     }
   })
 })

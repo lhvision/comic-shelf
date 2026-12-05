@@ -56,7 +56,7 @@ fn vsMain(@builtin(vertex_index) idx: u32) -> VsOut {
 }
 
 fn sampleCatmullRom5(uv: vec2f, texel: vec2f) -> vec3f {
-  let texSize = vec2f(1.0) / texel;
+  let texSize = vec2f(textureDimensions(uTex));
   let pos = uv * texSize - vec2f(0.5);
   let tc1 = floor(pos);
   let f = pos - tc1;
@@ -80,11 +80,11 @@ fn sampleCatmullRom5(uv: vec2f, texel: vec2f) -> vec3f {
   let wt4 = w12.x * w3.y;
 
   let color =
-    textureSample(uTex, uSampler, vec2f(tc12.x, tc0.y)).rgb * wt0 +
-    textureSample(uTex, uSampler, vec2f(tc0.x, tc12.y)).rgb * wt1 +
-    textureSample(uTex, uSampler, vec2f(tc12.x, tc12.y)).rgb * wt2 +
-    textureSample(uTex, uSampler, vec2f(tc3.x, tc12.y)).rgb * wt3 +
-    textureSample(uTex, uSampler, vec2f(tc12.x, tc3.y)).rgb * wt4;
+    textureSampleLevel(uTex, uSampler, vec2f(tc12.x, tc0.y), 0.0).rgb * wt0 +
+    textureSampleLevel(uTex, uSampler, vec2f(tc0.x, tc12.y), 0.0).rgb * wt1 +
+    textureSampleLevel(uTex, uSampler, vec2f(tc12.x, tc12.y), 0.0).rgb * wt2 +
+    textureSampleLevel(uTex, uSampler, vec2f(tc3.x, tc12.y), 0.0).rgb * wt3 +
+    textureSampleLevel(uTex, uSampler, vec2f(tc12.x, tc3.y), 0.0).rgb * wt4;
 
   return color / max(wt0 + wt1 + wt2 + wt3 + wt4, 1e-5);
 }
@@ -96,19 +96,23 @@ fn fsMain(in: VsOut) -> @location(0) vec4f {
   let uvGrad = fwidth(uv);
   let rcasStep = max(texel, uvGrad);
 
-  let e = textureSample(uTex, uSampler, uv).rgb;
-  let b = textureSample(uTex, uSampler, uv + vec2f(0.0, -rcasStep.y)).rgb;
-  let h = textureSample(uTex, uSampler, uv + vec2f(0.0, rcasStep.y)).rgb;
-  let d = textureSample(uTex, uSampler, uv + vec2f(-rcasStep.x, 0.0)).rgb;
-  let f = textureSample(uTex, uSampler, uv + vec2f(rcasStep.x, 0.0)).rgb;
+  let e = textureSampleLevel(uTex, uSampler, uv, 0.0).rgb;
+  let b = textureSampleLevel(uTex, uSampler, uv + vec2f(0.0, -rcasStep.y), 0.0).rgb;
+  let h = textureSampleLevel(uTex, uSampler, uv + vec2f(0.0, rcasStep.y), 0.0).rgb;
+  let d = textureSampleLevel(uTex, uSampler, uv + vec2f(-rcasStep.x, 0.0), 0.0).rgb;
+  let f = textureSampleLevel(uTex, uSampler, uv + vec2f(rcasStep.x, 0.0), 0.0).rgb;
 
   let mn5 = min(min(min(b, d), min(f, h)), e);
   let mx5 = max(max(max(b, d), max(f, h)), e);
 
   let axisScale = min(texel.x / max(uvGrad.x, 1e-6), texel.y / max(uvGrad.y, 1e-6));
   let magWeight = smoothstep(0.65, 1.0, axisScale);
-  let cubic = clamp(sampleCatmullRom5(uv, texel), mn5, mx5);
-  let base = mix(e, cubic, clamp(u.sharpness * 1.15, 0.0, 1.0) * magWeight);
+  let cubicWeight = clamp(u.sharpness * 1.15, 0.0, 1.0) * magWeight;
+  var base = e;
+  if (cubicWeight > 0.0) {
+    let cubic = clamp(sampleCatmullRom5(uv, texel), mn5, mx5);
+    base = mix(e, cubic, cubicWeight);
+  }
 
   let lumaW = vec3f(0.25, 0.5, 0.25);
   let bL = dot(b, lumaW);
@@ -143,7 +147,7 @@ fn fsMain(in: VsOut) -> @location(0) vec4f {
 @fragment
 fn fsPassthrough(in: VsOut) -> @location(0) vec4f {
   let uv = u.uvRect.xy + in.uv * u.uvRect.zw;
-  return vec4f(clamp(textureSample(uTex, uSampler, uv).rgb, vec3f(0.0), vec3f(1.0)), 1.0);
+  return vec4f(clamp(textureSampleLevel(uTex, uSampler, uv, 0.0).rgb, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 `.trim()
 
@@ -174,7 +178,7 @@ in vec2 vUv;
 out vec4 fragColor;
 
 vec3 sampleCatmullRom5(vec2 uv, vec2 texel) {
-  vec2 texSize = vec2(1.0) / texel;
+  vec2 texSize = vec2(textureSize(uTex, 0));
   vec2 pos = uv * texSize - 0.5;
   vec2 tc1 = floor(pos);
   vec2 f = pos - tc1;
@@ -198,11 +202,11 @@ vec3 sampleCatmullRom5(vec2 uv, vec2 texel) {
   float wt4 = w12.x * w3.y;
 
   vec3 color =
-    texture(uTex, vec2(tc12.x, tc0.y)).rgb * wt0 +
-    texture(uTex, vec2(tc0.x, tc12.y)).rgb * wt1 +
-    texture(uTex, vec2(tc12.x, tc12.y)).rgb * wt2 +
-    texture(uTex, vec2(tc3.x, tc12.y)).rgb * wt3 +
-    texture(uTex, vec2(tc12.x, tc3.y)).rgb * wt4;
+    textureLod(uTex, vec2(tc12.x, tc0.y), 0.0).rgb * wt0 +
+    textureLod(uTex, vec2(tc0.x, tc12.y), 0.0).rgb * wt1 +
+    textureLod(uTex, vec2(tc12.x, tc12.y), 0.0).rgb * wt2 +
+    textureLod(uTex, vec2(tc3.x, tc12.y), 0.0).rgb * wt3 +
+    textureLod(uTex, vec2(tc12.x, tc3.y), 0.0).rgb * wt4;
 
   return color / max(wt0 + wt1 + wt2 + wt3 + wt4, 1e-5);
 }
@@ -210,26 +214,30 @@ vec3 sampleCatmullRom5(vec2 uv, vec2 texel) {
 void main() {
   vec2 uv = uUvRect.xy + vUv * uUvRect.zw;
   if (uSharpness <= 0.0) {
-    fragColor = vec4(clamp(texture(uTex, uv).rgb, vec3(0.0), vec3(1.0)), 1.0);
+    fragColor = vec4(clamp(textureLod(uTex, uv, 0.0).rgb, vec3(0.0), vec3(1.0)), 1.0);
     return;
   }
   vec2 texel = uTexelStep;
   vec2 uvGrad = fwidth(uv);
   vec2 rcasStep = max(texel, uvGrad);
 
-  vec3 e = texture(uTex, uv).rgb;
-  vec3 b = texture(uTex, uv + vec2(0.0, -rcasStep.y)).rgb;
-  vec3 h = texture(uTex, uv + vec2(0.0, rcasStep.y)).rgb;
-  vec3 d = texture(uTex, uv + vec2(-rcasStep.x, 0.0)).rgb;
-  vec3 f = texture(uTex, uv + vec2(rcasStep.x, 0.0)).rgb;
+  vec3 e = textureLod(uTex, uv, 0.0).rgb;
+  vec3 b = textureLod(uTex, uv + vec2(0.0, -rcasStep.y), 0.0).rgb;
+  vec3 h = textureLod(uTex, uv + vec2(0.0, rcasStep.y), 0.0).rgb;
+  vec3 d = textureLod(uTex, uv + vec2(-rcasStep.x, 0.0), 0.0).rgb;
+  vec3 f = textureLod(uTex, uv + vec2(rcasStep.x, 0.0), 0.0).rgb;
 
   vec3 mn5 = min(min(min(b, d), min(f, h)), e);
   vec3 mx5 = max(max(max(b, d), max(f, h)), e);
 
   float axisScale = min(texel.x / max(uvGrad.x, 1e-6), texel.y / max(uvGrad.y, 1e-6));
   float magWeight = smoothstep(0.65, 1.0, axisScale);
-  vec3 cubic = clamp(sampleCatmullRom5(uv, texel), mn5, mx5);
-  vec3 base = mix(e, cubic, clamp(uSharpness * 1.15, 0.0, 1.0) * magWeight);
+  float cubicWeight = clamp(uSharpness * 1.15, 0.0, 1.0) * magWeight;
+  vec3 base = e;
+  if (cubicWeight > 0.0) {
+    vec3 cubic = clamp(sampleCatmullRom5(uv, texel), mn5, mx5);
+    base = mix(e, cubic, cubicWeight);
+  }
 
   const vec3 lumaW = vec3(0.25, 0.5, 0.25);
   float bL = dot(b, lumaW);

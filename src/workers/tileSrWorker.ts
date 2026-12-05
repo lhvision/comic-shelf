@@ -332,6 +332,11 @@ async function acquireWebGpuDevice(adapter: GPUAdapter): Promise<GPUDevice | nul
   // 获取到设备瞬间即绑定一次性 device.lost 监听，杜绝初始化中止或 create 失败后缓存失效句柄
   trackDeviceLost(device)
   if (deviceLostSignaled) {
+    try {
+      device.destroy?.()
+    } catch {
+      // ignore
+    }
     return null
   }
   cachedDevice = device
@@ -468,17 +473,19 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
 
 function readBitmapRgba(bitmap: ImageBitmap, targetW: number, targetH: number): Uint8ClampedArray {
   const scratch = new OffscreenCanvas(targetW, targetH)
-  const ctx = scratch.getContext('2d', { willReadFrequently: true })
-  if (!ctx) {
-    throw new Error('offscreen-2d-unavailable')
+  try {
+    const ctx = scratch.getContext('2d', { willReadFrequently: true })
+    if (!ctx) {
+      throw new Error('offscreen-2d-unavailable')
+    }
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH)
+    return ctx.getImageData(0, 0, targetW, targetH).data
+  } finally {
+    scratch.width = 0
+    scratch.height = 0
   }
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(bitmap, 0, 0, targetW, targetH)
-  const data = ctx.getImageData(0, 0, targetW, targetH).data
-  scratch.width = 0
-  scratch.height = 0
-  return data
 }
 
 async function executeUpscaleJob(job: {
@@ -531,6 +538,8 @@ async function executeUpscaleJob(job: {
     let accWeight: Float32Array | null = new Float32Array(plan.outW * plan.outH)
     const nativeF16Ctor = getNativeFloat16ArrayCtor()
     const dims = [1, 3, SR_TILE_SIZE, SR_TILE_SIZE] as const
+    // 跨瓦片复用单一 NCHW 输入缓冲（ORT CPU Tensor.dispose 仅清引用不 detach 底层 ArrayBuffer）
+    let tileInputBuf: ReturnType<typeof extractTileToNchw> | undefined
 
     for (let tileIdx = 0; tileIdx < totalTiles; tileIdx++) {
       const tile = plan.tiles[tileIdx]!
@@ -539,19 +548,20 @@ async function executeUpscaleJob(job: {
         return
       }
 
-      const tileData = extractTileToNchw(
+      tileInputBuf = extractTileToNchw(
         srcRgba,
         plan.procW,
         plan.procH,
         tile,
         bundle.inputDtype,
         SR_TILE_SIZE,
+        tileInputBuf,
       )
 
       const inputTensor: OrtTensor =
         bundle.inputDtype === 'float16'
-          ? new bundle.ort.Tensor('float16', tileData as Uint16Array, dims)
-          : new bundle.ort.Tensor('float32', tileData as Float32Array, dims)
+          ? new bundle.ort.Tensor('float16', tileInputBuf as Uint16Array, dims)
+          : new bundle.ort.Tensor('float32', tileInputBuf as Float32Array, dims)
 
       const captured: { output: OrtTensor | null } = { output: null }
       try {
@@ -598,7 +608,8 @@ async function executeUpscaleJob(job: {
           return
         }
 
-        const rawOutput = (await primaryOut.getData()) as ArrayLike<number>
+        // 传 releaseData=true 在回读至 CPU 后立即释放 ORT 底层 GPU 输出缓冲，缩短 VRAM 驻留窗口
+        const rawOutput = (await primaryOut.getData(true)) as ArrayLike<number>
         // 运行时关键分支：Chromium 139+ / Safari 27.3+ 原生支持 Float16Array 时 ORT 返回 Float16Array
         // 浮点值，严禁对其误做 Uint16 位模式解码；仅当无原生 Float16Array 返回 Uint16Array 时才位解码
         const isRawUint16Float16 =
@@ -641,8 +652,9 @@ async function executeUpscaleJob(job: {
       }
     }
 
-    // 瓦片循环结束后立即解除源像素引用，降低拼接前瞬时内存峰值
+    // 瓦片循环结束后立即解除源像素与瓦片输入缓冲引用，降低拼接前瞬时内存峰值
     srcRgba = null
+    tileInputBuf = undefined
 
     if (isJobCancelled(jobId)) {
       postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
@@ -660,15 +672,19 @@ async function executeUpscaleJob(job: {
     accWeight = null
 
     const outCanvas = new OffscreenCanvas(plan.outW, plan.outH)
-    const outCtx = outCanvas.getContext('2d')
-    if (!outCtx) {
-      throw new Error('offscreen-output-2d-unavailable')
+    let resultBitmap: ImageBitmap
+    try {
+      const outCtx = outCanvas.getContext('2d')
+      if (!outCtx) {
+        throw new Error('offscreen-output-2d-unavailable')
+      }
+      outCtx.putImageData(new ImageData(stitchedRgba, plan.outW, plan.outH), 0, 0)
+      stitchedRgba = null
+      resultBitmap = outCanvas.transferToImageBitmap()
+    } finally {
+      outCanvas.width = 0
+      outCanvas.height = 0
     }
-    outCtx.putImageData(new ImageData(stitchedRgba, plan.outW, plan.outH), 0, 0)
-    stitchedRgba = null
-    const resultBitmap = outCanvas.transferToImageBitmap()
-    outCanvas.width = 0
-    outCanvas.height = 0
 
     if (isJobCancelled(jobId)) {
       resultBitmap.close()
