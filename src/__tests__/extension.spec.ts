@@ -23,8 +23,9 @@ import {
   matchDomainToProvider,
   getAllConfiguredDomains,
   getOptionalOriginPattern,
+  validateServerUrl,
 } from '../../extension/constants.js'
-import { initOptionsPage, validateServerUrl } from '../../extension/options.js'
+import { initOptionsPage } from '../../extension/options.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const extensionDir = path.resolve(__dirname, '../../extension')
@@ -81,6 +82,7 @@ interface ChromeMock {
   permissions: {
     contains: ReturnType<typeof vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>>
     request: ReturnType<typeof vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>>
+    remove: ReturnType<typeof vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>>
   }
 }
 
@@ -174,6 +176,7 @@ function createChromeMock(initialStorage: Record<string, unknown> = {}): {
         .fn<(perms: { origins?: string[] }) => Promise<boolean>>()
         .mockResolvedValue(true),
       request: vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>().mockResolvedValue(true),
+      remove: vi.fn<(perms: { origins?: string[] }) => Promise<boolean>>().mockResolvedValue(true),
     },
   }
 
@@ -656,6 +659,8 @@ describe('extension service-worker', () => {
       expect(optionsHtml).not.toContain('--duration-3')
       expect(optionsHtml).not.toContain('role="main"')
       expect(optionsHtml).not.toContain('style="display: none"')
+      expect(optionsHtml).not.toContain('visibility: hidden')
+      expect(optionsHtml).not.toContain('outline: none')
     })
   })
 
@@ -1277,6 +1282,177 @@ describe('extension service-worker', () => {
 
       expect(repeatEvent.defaultPrevented).toBe(true)
       expect(chrome.storage.local.set).not.toHaveBeenCalled()
+    })
+
+    it('restores focus to domainInput when removing the last custom domain chip and blocks parent domain of serverUrl', async () => {
+      const { chrome } = createChromeMock({
+        serverUrl: 'https://paper.homelab.lan:8443',
+        customDomains: { jm: ['only-one.xyz'], picacg: [], copymanga: [] },
+      })
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const domainInput = document.getElementById('domainInput') as HTMLInputElement
+      const addDomainBtn = document.getElementById('addDomainBtn') as HTMLButtonElement
+      const domainFeedback = document.getElementById('domainFeedback') as HTMLElement
+
+      // Parent domain of serverUrl must be blocked
+      domainInput.value = 'homelab.lan'
+      addDomainBtn.click()
+      expect(domainFeedback.textContent).toContain('为当前纸间服务自身地址')
+
+      // Removing the last chip must restore focus to domainInput and drop role="list"
+      const removeBtn = document.querySelector('.btn-remove') as HTMLButtonElement
+      expect(removeBtn).not.toBeNull()
+      removeBtn.click()
+      expect(document.activeElement).toBe(domainInput)
+      const jmWrap = document.querySelector('[data-source="jm"] .custom-chips-wrap')
+      expect(jmWrap?.getAttribute('role')).toBeNull()
+    })
+
+    it('sends Authorization Bearer only with redirect:error on authenticated requests and rejects non-Paper-Room JSON', async () => {
+      const { chrome } = createChromeMock({
+        serverUrl: 'http://localhost:8000',
+        token: 'curator-secret',
+      })
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const fetchMock = vi.fn<FetchFn>().mockResolvedValueOnce(
+        new Response(JSON.stringify({ unrelated: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      globalThis.fetch = fetchMock
+
+      const testBtn = document.getElementById('testBtn') as HTMLButtonElement
+      const statusBox = document.getElementById('statusBox') as HTMLElement
+      testBtn.click()
+      await flushMicrotasks()
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+      const headers = init.headers as Record<string, string>
+      expect(headers.Authorization).toBe('Bearer curator-secret')
+      expect(headers['X-Auth-Token']).toBeUndefined()
+      expect(init.redirect).toBe('error')
+      expect(statusBox.classList.contains('error')).toBe(true)
+    })
+
+    it('rejects leading-zero IPv4 in isValidDomain, rejects overlong IDs, blocks credentialed serverUrl in importComic, and guards setBadge races', async () => {
+      expect(isValidDomain('010.0.0.1')).toBe(false)
+      expect(isValidDomain('127.0.0.01')).toBe(false)
+      expect(isValidDomain('127.0.0.1')).toBe(true)
+
+      expect(resolveComicInfo('https://18comic.vip/album/12345678901', 'jm')).toBeNull()
+      expect(
+        resolveComicInfo('https://manhuapica.com/comic/0123456789abcdef012345678', 'picacg'),
+      ).toBeNull()
+
+      const { chrome } = createChromeMock({ serverUrl: 'http://user:pass@localhost:8000' })
+      setGlobalChrome(chrome)
+      const fetchMock = vi.fn<FetchFn>()
+      globalThis.fetch = fetchMock
+
+      const badRes = await importComic({ source: 'jm', id: '40001', name: '禁漫天堂' })
+      expect(badRes).toEqual({ ok: false })
+      expect(fetchMock).not.toHaveBeenCalled()
+      const notifMsg = (chrome.notifications.create.mock.calls[0]?.[1] as { message: string })
+        ?.message
+      expect(notifMsg).not.toContain('pass')
+
+      // setBadge concurrency race: older call resuming must not overwrite newer call color or clear newer loading badge
+      vi.useFakeTimers()
+      const { chrome: badgeChrome } = createChromeMock()
+      let resolveFirstText!: () => void
+      let callIdx = 0
+      badgeChrome.action.setBadgeText.mockImplementation(() => {
+        callIdx += 1
+        if (callIdx === 1) {
+          return new Promise<void>((resolve) => {
+            resolveFirstText = resolve
+          })
+        }
+        return Promise.resolve()
+      })
+      setGlobalChrome(badgeChrome)
+
+      const first = setBadge('✓', '#3f6d4e', { autoClearMs: 4000 })
+      await setBadge('...', '#766e62', { autoClearMs: 0 })
+      resolveFirstText()
+      await first
+
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(badgeChrome.action.setBadgeBackgroundColor).toHaveBeenCalledExactlyOnceWith({
+        color: '#766e62',
+      })
+      expect(badgeChrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: '...' })
+      vi.useRealTimers()
+    })
+
+    it('clears live-region text on auto-dismiss, revokes stale remote origin permission on serverUrl change, and enforces same-origin notification clicks', async () => {
+      vi.useFakeTimers()
+      const { chrome } = createChromeMock({ serverUrl: 'https://old-nas.example.com:8443' })
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const serverUrlInput = document.getElementById('serverUrl') as HTMLInputElement
+      const saveBtn = document.getElementById('saveBtn') as HTMLButtonElement
+      const statusText = document.getElementById('statusText') as HTMLElement
+
+      serverUrlInput.value = 'http://localhost:8000'
+      serverUrlInput.dispatchEvent(new Event('input'))
+      saveBtn.click()
+      await flushMicrotasks()
+
+      expect(chrome.permissions.remove).toHaveBeenCalledExactlyOnceWith({
+        origins: ['https://old-nas.example.com:8443/*'],
+      })
+      expect(statusText.textContent).toContain('配置已保存')
+
+      // After 4s auto-dismiss, live-region text must be cleared so no stale content remains in a11y tree
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(statusText.textContent).toBe('')
+      vi.useRealTimers()
+
+      // Notification clicks must only open URLs matching current serverUrl origin, while always cleaning storage
+      const { chrome: swChrome, store } = createChromeMock({
+        serverUrl: 'http://localhost:8000',
+        notif_evil: { url: 'https://evil.example.com/phish', createdAt: Date.now() },
+        notif_ok: { url: 'http://localhost:8000/comic/jm/12345', createdAt: Date.now() },
+      })
+      setGlobalChrome(swChrome)
+      vi.resetModules()
+      const freshSw = await import('../../extension/service-worker.js')
+
+      const onNotifClick = swChrome.notifications.onClicked.addListener.mock.calls[0]?.[0] as
+        | ((id: string) => Promise<void>)
+        | undefined
+      expect(typeof onNotifClick).toBe('function')
+
+      await onNotifClick?.('evil')
+      expect(swChrome.tabs.create).not.toHaveBeenCalled()
+      expect('notif_evil' in store).toBe(false)
+
+      await onNotifClick?.('ok')
+      expect(swChrome.tabs.create).toHaveBeenCalledExactlyOnceWith({
+        url: 'http://localhost:8000/comic/jm/12345',
+      })
+      expect('notif_ok' in store).toBe(false)
+
+      // Path-traversal source_id ('..') in import response must fall back to comic.id
+      globalThis.fetch = vi.fn<FetchFn>().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ from_cache: false, meta: { title: 'Test', source_id: '..' } }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      )
+      const importRes = await freshSw.importComic({ source: 'jm', id: '40009', name: '禁漫天堂' })
+      expect(importRes.detailUrl).toBe('http://localhost:8000/comic/jm/40009')
     })
   })
 })

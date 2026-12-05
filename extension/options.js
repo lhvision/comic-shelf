@@ -11,6 +11,7 @@ import {
   findDomainOwner,
   migrateCustomDomains,
   getOptionalOriginPattern,
+  validateServerUrl,
 } from './constants.js'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -38,52 +39,6 @@ function createSvgIcon(elements, { className = 'icon-svg', size } = {}) {
     svg.appendChild(node)
   }
   return svg
-}
-
-const INVALID_URL_MSG = '请输入合法的 URL 地址 (如 http://localhost:8000)'
-const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
-const SCHEMELESS_HOST_PORT_RE = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i
-const LEADING_SLASH_RE = /^[/\\]/
-const HTTP_PREFIX_RE = /^https?:/i
-const HTTP_ORIGIN_RE = /^https?:\/\/[^/\\]/i
-
-/**
- * 校验并规范化纸间服务 URL（RFC 规范防御性校验）：
- * - 先大小写不敏感检测已有协议头（区分 hostname:port 与显式 scheme），杜绝 HTTPS:// 降级或 ftp/file/javascript 穿透；
- * - 拒绝前导斜杠/反斜杠及 `http://\` 等畸形起源，杜绝 WHATWG URL 解析器归一化为主机名；
- * - 拒绝凭据段（user:pass@）及查询参数/锚点（?/#），确保后续 API 路径拼接安全。
- * @param {string} raw
- * @returns {{ ok: true, url: string } | { ok: false, msg: string }}
- */
-export function validateServerUrl(raw) {
-  const input = typeof raw === 'string' ? raw.trim() : ''
-  if (!input) return { ok: false, msg: '服务地址不能为空' }
-
-  if (LEADING_SLASH_RE.test(input) || (HTTP_PREFIX_RE.test(input) && !HTTP_ORIGIN_RE.test(input))) {
-    return { ok: false, msg: INVALID_URL_MSG }
-  }
-
-  const normalized =
-    !SCHEME_RE.test(input) || SCHEMELESS_HOST_PORT_RE.test(input) ? `http://${input}` : input
-  const parsed = URL.parse(normalized)
-  if (!parsed) return { ok: false, msg: INVALID_URL_MSG }
-
-  const checks = [
-    [
-      parsed.protocol !== 'http:' && parsed.protocol !== 'https:',
-      '服务地址必须使用 http:// 或 https:// 协议',
-    ],
-    [!parsed.hostname, '服务地址缺少有效主机名'],
-    [Boolean(parsed.username || parsed.password), '服务地址不能包含用户名或密码凭据'],
-    [
-      Boolean(parsed.search || parsed.hash || normalized.includes('?') || normalized.includes('#')),
-      '服务地址不能包含查询参数或锚点',
-    ],
-  ]
-  const failed = checks.find(([invalid]) => invalid)
-  if (failed) return { ok: false, msg: failed[1] }
-
-  return { ok: true, url: parsed.href.replace(/\/+$/, '') }
 }
 
 /**
@@ -295,7 +250,6 @@ export async function initOptionsPage({ signal } = {}) {
 
       const customChipsWrap = document.createElement('div')
       customChipsWrap.className = 'custom-chips-wrap'
-      customChipsWrap.setAttribute('role', 'list')
 
       if (customList.length === 0) {
         const emptyTip = document.createElement('div')
@@ -303,6 +257,7 @@ export async function initOptionsPage({ signal } = {}) {
         emptyTip.textContent = '暂无自定义分流域名（若该源有新镜像，可在上方输入添加）'
         customChipsWrap.appendChild(emptyTip)
       } else {
+        customChipsWrap.setAttribute('role', 'list')
         customList.forEach((domain, idx) => {
           const chip = document.createElement('div')
           chip.className = 'domain-chip'
@@ -399,12 +354,12 @@ export async function initOptionsPage({ signal } = {}) {
       providerCardsContainer.appendChild(card)
     }
 
-    // 执行焦点复位
-    if (typeof focusSource === 'string' && focusIndex >= 0) {
+    // 执行焦点复位（删除最后一项时 focusIndex = -1，回退聚焦至域名输入框）
+    if (typeof focusSource === 'string') {
       const card = providerCardsContainer.querySelector(`[data-source="${focusSource}"]`)
       if (card) {
         const chips = card.querySelectorAll('.btn-remove')
-        if (chips[focusIndex]) {
+        if (focusIndex >= 0 && chips[focusIndex]) {
           chips[focusIndex].focus()
         } else if (chips.length > 0) {
           chips[chips.length - 1].focus()
@@ -430,6 +385,10 @@ export async function initOptionsPage({ signal } = {}) {
     if (autoDismiss) {
       statusTimer = setTimeout(() => {
         statusBox.className = 'status-box'
+        statusText.textContent = ''
+        for (const icon of statusIcons) {
+          icon.hidden = true
+        }
       }, 4000)
     }
   }
@@ -453,6 +412,7 @@ export async function initOptionsPage({ signal } = {}) {
       domainSuggestHint.className = 'domain-suggest-hint show'
       suggestTimer = setTimeout(() => {
         domainSuggestHint.className = 'domain-suggest-hint'
+        domainSuggestHint.textContent = ''
       }, 3500)
     } else {
       domainSuggestHint.className = 'domain-suggest-hint'
@@ -471,24 +431,66 @@ export async function initOptionsPage({ signal } = {}) {
     )
   }
 
-  // 5. 域名智能预判切换
-  domainInput.addEventListener('input', () => {
-    setDomainFeedback('')
-    const val = domainInput.value.trim()
-    if (!val) {
-      setSuggestHint('')
-      return
-    }
-
-    const guessed = guessProviderFromDomain(val)
-    if (guessed && guessed !== providerSelect.value) {
-      providerSelect.value = guessed
-      const p = BUILTIN_PROVIDERS.find((item) => item.source === guessed)
-      setSuggestHint(`已根据域名特征自动切换目标为【${p?.name || guessed}】，可按需手动调整`)
-    }
+  // 5. 先水合本地持久化配置（含存量老数据自愈迁移），完成前不挂载交互监听以避免早期输入被覆盖
+  const stored = await chrome.storage.local.get({
+    serverUrl: 'http://localhost:8000',
+    token: '',
+    enableNotifications: true,
+    customDomains: {},
   })
+  if (signal?.aborted) return
 
-  // 6. 域名追加（带全局唯一性排重校验，支持单项与多项批量粘贴）
+  const migratedCustomMap = migrateCustomDomains(stored.customDomains)
+
+  // 若从老格式迁移成功，异步保存以自愈存储
+  if (Array.isArray(stored.customDomains)) {
+    try {
+      await chrome.storage.local.set({ customDomains: migratedCustomMap })
+    } catch (err) {
+      console.warn('[Paper Room] 迁移存储写回异常:', err)
+    }
+    if (signal?.aborted) return
+  }
+
+  savedSnapshot = {
+    serverUrl: stored.serverUrl || 'http://localhost:8000',
+    token: stored.token || '',
+    enableNotifications:
+      stored.enableNotifications !== false && stored.enableNotifications !== 'false',
+    customDomains: cloneCustomDomains(migratedCustomMap),
+  }
+
+  serverUrlInput.value = savedSnapshot.serverUrl
+  tokenInput.value = savedSnapshot.token
+  enableNotificationsInput.checked = savedSnapshot.enableNotifications
+  customDomainsDraft = cloneCustomDomains(migratedCustomMap)
+  renderProviderCards()
+  updateDirtyState()
+
+  const listenerOpts = signal ? { signal } : undefined
+
+  // 6. 域名智能预判切换
+  domainInput.addEventListener(
+    'input',
+    () => {
+      setDomainFeedback('')
+      const val = domainInput.value.trim()
+      if (!val) {
+        setSuggestHint('')
+        return
+      }
+
+      const guessed = guessProviderFromDomain(val)
+      if (guessed && guessed !== providerSelect.value) {
+        providerSelect.value = guessed
+        const p = BUILTIN_PROVIDERS.find((item) => item.source === guessed)
+        setSuggestHint(`已根据域名特征自动切换目标为【${p?.name || guessed}】，可按需手动调整`)
+      }
+    },
+    listenerOpts,
+  )
+
+  // 7. 域名追加（带全局唯一性排重校验，支持单项与多项批量粘贴）
   function handleAddDomain() {
     const raw = domainInput.value.trim()
     if (!raw) {
@@ -509,7 +511,7 @@ export async function initOptionsPage({ signal } = {}) {
     const skippedInvalid = []
     const skippedCollisions = []
 
-    // 0. 预解析纸间服务自身主机名，防范将自身服务作为图源分流添加
+    // 0. 预解析纸间服务自身主机名，防范将自身服务（或其父域/子域）作为图源分流添加
     let serverHost = ''
     const rawServer = serverUrlInput.value.trim()
     if (rawServer) {
@@ -527,8 +529,13 @@ export async function initOptionsPage({ signal } = {}) {
         continue
       }
 
-      if (serverHost && (domain === serverHost || domain.endsWith(`.${serverHost}`))) {
-        skippedCollisions.push(`${domain}（为当前纸间服务自身地址，不可作为图源分流）`)
+      if (
+        serverHost &&
+        (domain === serverHost ||
+          domain.endsWith(`.${serverHost}`) ||
+          serverHost.endsWith(`.${domain}`))
+      ) {
+        skippedCollisions.push(`${domain}（为当前纸间服务自身地址或其父域，不可作为图源分流）`)
         continue
       }
 
@@ -580,89 +587,80 @@ export async function initOptionsPage({ signal } = {}) {
     domainInput.focus()
   }
 
-  addDomainBtn.addEventListener('click', handleAddDomain)
-  domainInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-      e.preventDefault()
-      handleAddDomain()
-    }
-  })
+  addDomainBtn.addEventListener('click', handleAddDomain, listenerOpts)
+  domainInput.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault()
+        handleAddDomain()
+      }
+    },
+    listenerOpts,
+  )
 
   // 监听输入框变更触发脏状态感知
-  serverUrlInput.addEventListener('input', () => {
-    clearServerUrlError()
-    updateDirtyState()
-  })
-  tokenInput.addEventListener('input', () => {
-    updateDirtyState()
-  })
-  enableNotificationsInput.addEventListener('change', async () => {
-    const isEnabled = enableNotificationsInput.checked
-    try {
-      await chrome.storage.local.set({ enableNotifications: isEnabled })
-      savedSnapshot.enableNotifications = isEnabled
+  serverUrlInput.addEventListener(
+    'input',
+    () => {
+      clearServerUrlError()
       updateDirtyState()
-      showStatus(
-        isEnabled ? '已开启系统通知提示' : '已关闭系统通知提示（静默模式：仅保留工具栏图标角标）',
-        'success',
-        true,
-      )
-    } catch (err) {
-      enableNotificationsInput.checked = savedSnapshot.enableNotifications
+    },
+    listenerOpts,
+  )
+  tokenInput.addEventListener(
+    'input',
+    () => {
       updateDirtyState()
-      showStatus(`保存通知设置失败: ${err?.message || '未知异常'}`, 'error', true)
-    }
-  })
-
-  // 7. 加载已有配置并快照（含存量老数据自愈迁移）
-  const stored = await chrome.storage.local.get({
-    serverUrl: 'http://localhost:8000',
-    token: '',
-    enableNotifications: true,
-    customDomains: {},
-  })
-
-  const migratedCustomMap = migrateCustomDomains(stored.customDomains)
-
-  // 若从老格式迁移成功，异步保存以自愈存储
-  if (Array.isArray(stored.customDomains)) {
-    try {
-      await chrome.storage.local.set({ customDomains: migratedCustomMap })
-    } catch (err) {
-      console.warn('[Paper Room] 迁移存储写回异常:', err)
-    }
-  }
-
-  savedSnapshot = {
-    serverUrl: stored.serverUrl || 'http://localhost:8000',
-    token: stored.token || '',
-    enableNotifications:
-      stored.enableNotifications !== false && stored.enableNotifications !== 'false',
-    customDomains: cloneCustomDomains(migratedCustomMap),
-  }
-
-  serverUrlInput.value = savedSnapshot.serverUrl
-  tokenInput.value = savedSnapshot.token
-  enableNotificationsInput.checked = savedSnapshot.enableNotifications
-  customDomainsDraft = cloneCustomDomains(migratedCustomMap)
-  renderProviderCards()
-  updateDirtyState()
+    },
+    listenerOpts,
+  )
+  enableNotificationsInput.addEventListener(
+    'change',
+    async () => {
+      if (enableNotificationsInput.disabled) return
+      const isEnabled = enableNotificationsInput.checked
+      enableNotificationsInput.disabled = true
+      try {
+        await chrome.storage.local.set({ enableNotifications: isEnabled })
+        savedSnapshot.enableNotifications = isEnabled
+        updateDirtyState()
+        showStatus(
+          isEnabled ? '已开启系统通知提示' : '已关闭系统通知提示（静默模式：仅保留工具栏图标角标）',
+          'success',
+          true,
+        )
+      } catch (err) {
+        enableNotificationsInput.checked = savedSnapshot.enableNotifications
+        updateDirtyState()
+        showStatus(`保存通知设置失败: ${err?.message || '未知异常'}`, 'error', true)
+      } finally {
+        enableNotificationsInput.disabled = false
+      }
+    },
+    listenerOpts,
+  )
 
   // 8. 重置放弃修改
-  resetBtn.addEventListener('click', () => {
-    serverUrlInput.value = savedSnapshot.serverUrl
-    tokenInput.value = savedSnapshot.token
-    enableNotificationsInput.checked = savedSnapshot.enableNotifications
-    customDomainsDraft = cloneCustomDomains(savedSnapshot.customDomains)
-    clearServerUrlError()
-    setDomainFeedback('')
-    setSuggestHint('')
-    renderProviderCards()
-    updateDirtyState()
-    showStatus('已放弃未保存的草稿修改，恢复为已保存配置', 'warning', true)
-  })
+  resetBtn.addEventListener(
+    'click',
+    () => {
+      if (resetBtn.disabled) return
+      serverUrlInput.value = savedSnapshot.serverUrl
+      tokenInput.value = savedSnapshot.token
+      enableNotificationsInput.checked = savedSnapshot.enableNotifications
+      customDomainsDraft = cloneCustomDomains(savedSnapshot.customDomains)
+      clearServerUrlError()
+      setDomainFeedback('')
+      setSuggestHint('')
+      renderProviderCards()
+      updateDirtyState()
+      showStatus('已放弃未保存的草稿修改，恢复为已保存配置', 'warning', true)
+    },
+    listenerOpts,
+  )
 
-  // 9. 保存配置（首个 await 前同步请求非本机服务源权限以保留用户手势）
+  // 9. 保存配置（首个 await 前快照草稿并同步请求非本机服务源权限以保留用户手势）
   async function handleSave() {
     if (saveBtn.disabled) return
     const validated = validateServerUrl(serverUrlInput.value)
@@ -673,11 +671,14 @@ export async function initOptionsPage({ signal } = {}) {
     }
     clearServerUrlError()
     serverUrlInput.value = validated.url
+    updateDirtyState()
 
     const token = tokenInput.value.trim()
     const enableNotifications = enableNotificationsInput.checked
+    const persistedDomains = cloneCustomDomains(customDomainsDraft)
 
     saveBtn.disabled = true
+    resetBtn.disabled = true
     try {
       const perm = await requestServerOriginPermission(validated.url)
       if (!perm.granted) {
@@ -690,7 +691,7 @@ export async function initOptionsPage({ signal } = {}) {
         return
       }
 
-      const persistedDomains = cloneCustomDomains(customDomainsDraft)
+      const prevOriginPattern = getOptionalOriginPattern(savedSnapshot.serverUrl)
       await chrome.storage.local.set({
         serverUrl: validated.url,
         token,
@@ -706,17 +707,35 @@ export async function initOptionsPage({ signal } = {}) {
       }
       updateDirtyState()
 
+      if (
+        prevOriginPattern &&
+        prevOriginPattern !== perm.originPattern &&
+        typeof chrome !== 'undefined' &&
+        chrome?.permissions?.remove
+      ) {
+        try {
+          await chrome.permissions.remove({ origins: [prevOriginPattern] })
+        } catch {
+          // 忽略撤销旧源权限时的异常，不影响已保存的新配置
+        }
+      }
+
       showStatus('配置已保存至本地，各图源分流与右键收录菜单已同步生效', 'success', true)
     } catch (err) {
       showStatus(`保存配置失败: ${err?.message || '未知异常'}`, 'error', true)
     } finally {
       saveBtn.disabled = false
+      resetBtn.disabled = false
     }
   }
 
-  saveBtn.addEventListener('click', () => {
-    void handleSave()
-  })
+  saveBtn.addEventListener(
+    'click',
+    () => {
+      void handleSave()
+    },
+    listenerOpts,
+  )
 
   // 全局 Ctrl+S / Cmd+S 快捷键保存
   window.addEventListener(
@@ -728,88 +747,97 @@ export async function initOptionsPage({ signal } = {}) {
         void handleSave()
       }
     },
-    signal ? { signal } : undefined,
+    listenerOpts,
   )
 
   // 10. 测试连接 (带 Loading 旋转动效、手势前置按需权限申请与 finally 定时器回收)
-  testBtn.addEventListener('click', async () => {
-    if (testBtn.disabled) return
-    const validated = validateServerUrl(serverUrlInput.value)
-    if (!validated.ok) {
-      setServerUrlError(validated.msg)
-      serverUrlInput.focus()
-      return
-    }
-    clearServerUrlError()
-    serverUrlInput.value = validated.url
-    const token = tokenInput.value.trim()
-
-    // 激活加载态（通过原生 hidden 切换静态图标，零 innerHTML）
-    testBtn.disabled = true
-    testBtn.setAttribute('aria-busy', 'true')
-    if (testBtnIcon) testBtnIcon.hidden = true
-    if (testBtnSpinner) testBtnSpinner.hidden = false
-    testBtnText.textContent = '正在连接...'
-
-    try {
-      // 必须在首个 await 之前同步发起 permissions.request 以保留用户手势
-      const perm = await requestServerOriginPermission(validated.url)
-      if (!perm.granted) {
-        const reason = perm.error ? `（${perm.error}）` : ''
-        showStatus(
-          `未获得访问 ${perm.originPattern} 的站点权限，无法测试连接${reason}。请再次点击并允许浏览器授权弹窗。`,
-          'error',
-        )
+  testBtn.addEventListener(
+    'click',
+    async () => {
+      if (testBtn.disabled) return
+      const validated = validateServerUrl(serverUrlInput.value)
+      if (!validated.ok) {
+        setServerUrlError(validated.msg)
+        serverUrlInput.focus()
         return
       }
+      clearServerUrlError()
+      serverUrlInput.value = validated.url
+      updateDirtyState()
+      const token = tokenInput.value.trim()
 
-      showStatus('正在连接纸间阅览室服务...', 'warning', false)
+      // 激活加载态（通过原生 hidden 切换静态图标，零 innerHTML）
+      testBtn.disabled = true
+      testBtn.setAttribute('aria-busy', 'true')
+      if (testBtnIcon) testBtnIcon.hidden = true
+      if (testBtnSpinner) testBtnSpinner.hidden = false
+      testBtnText.textContent = '正在连接...'
 
-      const headers = {}
-      if (token) {
-        headers['X-Auth-Token'] = token
-        headers['Authorization'] = `Bearer ${token}`
-      }
-
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 8000)
-
-      let resp
       try {
-        resp = await fetch(`${validated.url}/api/auth/status`, {
-          headers,
-          signal: controller.signal,
-        })
+        // 必须在首个 await 之前同步发起 permissions.request 以保留用户手势
+        const perm = await requestServerOriginPermission(validated.url)
+        if (!perm.granted) {
+          const reason = perm.error ? `（${perm.error}）` : ''
+          showStatus(
+            `未获得访问 ${perm.originPattern} 的站点权限，无法测试连接${reason}。请再次点击并允许浏览器授权弹窗。`,
+            'error',
+          )
+          return
+        }
+
+        showStatus('正在连接纸间阅览室服务...', 'warning', false)
+
+        const headers = {}
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`
+        }
+
+        const controller = new AbortController()
+        const timeoutId = setTimeout(() => controller.abort(), 8000)
+
+        let resp
+        try {
+          resp = await fetch(`${validated.url}/api/auth/status`, {
+            headers,
+            ...(token ? { redirect: 'error' } : {}),
+            signal: controller.signal,
+          })
+        } finally {
+          clearTimeout(timeoutId)
+        }
+
+        if (!resp.ok) {
+          showStatus(`服务器响应异常 (HTTP ${resp.status})，请检查服务状态`, 'error')
+          return
+        }
+
+        const data = await resp.json()
+        if (!data || typeof data !== 'object' || typeof data.can_write !== 'boolean') {
+          showStatus('目标地址返回的不是有效的纸间服务响应，请确认服务地址与端口', 'error')
+          return
+        }
+        if (data.auth_required && !data.can_write) {
+          showStatus('服务已成功连接，但当前口令缺少馆长写入权限', 'warning')
+        } else {
+          const roleLabel = data.role === 'admin' ? '馆长 (admin)' : data.role || '馆长'
+          showStatus(`连接成功！具备纸间收录入库写入权限（角色: ${roleLabel}）`, 'success')
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          showStatus('连接超时 (8s)，请确认服务地址是否正确且在运行', 'error')
+        } else {
+          showStatus(`连接失败: ${err?.message || '无法访问目标服务器'}`, 'error')
+        }
       } finally {
-        clearTimeout(timeoutId)
+        testBtn.disabled = false
+        testBtn.removeAttribute('aria-busy')
+        if (testBtnIcon) testBtnIcon.hidden = false
+        if (testBtnSpinner) testBtnSpinner.hidden = true
+        testBtnText.textContent = '测试连接'
       }
-
-      if (!resp.ok) {
-        showStatus(`服务器响应异常 (HTTP ${resp.status})，请检查服务状态`, 'error')
-        return
-      }
-
-      const data = await resp.json()
-      if (data.auth_required && !data.can_write) {
-        showStatus('服务已成功连接，但当前口令缺少馆长写入权限', 'warning')
-      } else {
-        const roleLabel = data.role === 'admin' ? '馆长 (admin)' : data.role || '馆长'
-        showStatus(`连接成功！具备纸间收录入库写入权限（角色: ${roleLabel}）`, 'success')
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError') {
-        showStatus('连接超时 (8s)，请确认服务地址是否正确且在运行', 'error')
-      } else {
-        showStatus(`连接失败: ${err?.message || '无法访问目标服务器'}`, 'error')
-      }
-    } finally {
-      testBtn.disabled = false
-      testBtn.removeAttribute('aria-busy')
-      if (testBtnIcon) testBtnIcon.hidden = false
-      if (testBtnSpinner) testBtnSpinner.hidden = true
-      testBtnText.textContent = '测试连接'
-    }
-  })
+    },
+    listenerOpts,
+  )
 }
 
 if (typeof document !== 'undefined' && document.getElementById('serverUrl')) {

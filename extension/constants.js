@@ -71,8 +71,8 @@ export function isValidDomain(raw) {
   if (clean === 'localhost') return true
   const isIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(clean)
   if (isIpv4) {
-    const parts = clean.split('.').map(Number)
-    return parts.every((p) => p >= 0 && p <= 255)
+    const octets = clean.split('.')
+    return octets.every((seg) => !/^0\d/.test(seg) && Number(seg) <= 255)
   }
   const labels = clean.split('.')
   if (labels.length < 2) return false
@@ -273,4 +273,50 @@ export function getOptionalOriginPattern(rawUrl) {
     return null
   }
   return `${parsed.origin}/*`
+}
+
+const INVALID_SERVER_URL_MSG = '请输入合法的 URL 地址 (如 http://localhost:8000)'
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
+const SCHEMELESS_HOST_PORT_RE = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i
+const LEADING_SLASH_RE = /^[/\\]/
+const HTTP_PREFIX_RE = /^https?:/i
+const HTTP_ORIGIN_RE = /^https?:\/\/[^/\\]/i
+
+/**
+ * 校验并规范化纸间服务 URL（options 页与 service-worker 共用单一校验源）：
+ * - 先大小写不敏感检测已有协议头（区分 hostname:port 与显式 scheme），杜绝 HTTPS:// 降级或 ftp/file/javascript 穿透；
+ * - 拒绝前导斜杠/反斜杠及 `http://\` 等畸形起源；
+ * - 拒绝凭据段（user:pass@）及查询参数/锚点（?/#），确保 API 路径拼接与通知展示安全。
+ * @param {string} raw
+ * @returns {{ ok: true, url: string } | { ok: false, msg: string }}
+ */
+export function validateServerUrl(raw) {
+  const input = typeof raw === 'string' ? raw.trim() : ''
+  if (!input) return { ok: false, msg: '服务地址不能为空' }
+
+  if (LEADING_SLASH_RE.test(input) || (HTTP_PREFIX_RE.test(input) && !HTTP_ORIGIN_RE.test(input))) {
+    return { ok: false, msg: INVALID_SERVER_URL_MSG }
+  }
+
+  const normalized =
+    !SCHEME_RE.test(input) || SCHEMELESS_HOST_PORT_RE.test(input) ? `http://${input}` : input
+  const parsed = URL.parse(normalized)
+  if (!parsed) return { ok: false, msg: INVALID_SERVER_URL_MSG }
+
+  const checks = [
+    [
+      parsed.protocol !== 'http:' && parsed.protocol !== 'https:',
+      '服务地址必须使用 http:// 或 https:// 协议',
+    ],
+    [!parsed.hostname, '服务地址缺少有效主机名'],
+    [Boolean(parsed.username || parsed.password), '服务地址不能包含用户名或密码凭据'],
+    [
+      Boolean(parsed.search || parsed.hash || normalized.includes('?') || normalized.includes('#')),
+      '服务地址不能包含查询参数或锚点',
+    ],
+  ]
+  const failed = checks.find(([invalid]) => invalid)
+  if (failed) return { ok: false, msg: failed[1] }
+
+  return { ok: true, url: parsed.href.replace(/\/+$/, '') }
 }

@@ -41,3 +41,6 @@ export declare function matchDomainToProvider(
 ): MatchedProvider | null
 export declare function getAllConfiguredDomains(customMap?: CustomDomainsMap): string[]
 export declare function getOptionalOriginPattern(rawUrl?: string | null): string | null
+export declare function validateServerUrl(
+  raw?: string | null,
+): { ok: true; url: string } | { ok: false; msg: string }
