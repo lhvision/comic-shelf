@@ -2,6 +2,8 @@
 
 > **用途**：纸间（Paper Room）项目的 JavaScript / Web API 现代特性追踪文档。记录已落地用法、降级方案与尚在草案中的特性，供下一次迭代直接查阅，无需重复阅读 MDN、Can I Use 或频繁翻阅技术博客与 TC39 规范草案。
 >
+> **目标浏览器基线**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；桌面端专属、安全上下文与 Android 12+ Vulkan WebGPU 等受限能力统一保留特性探测与优雅降级）。
+>
 > **维护约定**：每次引入新 JS 特性或发现规范升级时，更新对应条目的 **状态** 与 **用法片段**。坚守零外部侵入性 Polyfill、零实验性 Babel 宏插件的工程底线。
 
 ---
@@ -25,11 +27,11 @@
    - [3.1 Iterator Helpers — 生成器流式管道与惰性求值（Baseline 2025）](#31-iterator-helpers--生成器流式管道与惰性求值baseline-2025)
    - [3.2 Explicit Resource Management（`using` / `Symbol.dispose`）— 声明式 RAII 作用域资源清理](#32-explicit-resource-managementusing--symboldispose--声明式-raii-作用域资源清理)
    - [3.3 `Temporal API` — 新一代不可变高精度时间与时区系统（Stage 3-4）](#33-temporal-api--新一代不可变高精度时间与时区系统stage-3-4)
-   - [3.4 Import Attributes（`with { type: 'json' }`）— 声明式静态模块导入属性（Baseline 2024 / ES2025）](#34-import-attributeswith--type-json--声明式静态模块导入属性baseline-2024--es2025)
+   - [3.4 Import Attributes（`with { type: 'json' }`）— 声明式静态模块导入属性（Baseline 2025 / ES2025）](#34-import-attributeswith--type-json--声明式静态模块导入属性baseline-2025--es2025)
    - [3.5 OPFS（Origin Private File System）— 源私有文件系统与流式高性能本地落盘（Baseline 2023）](#35-opfsorigin-private-file-system--源私有文件系统与流式高性能本地落盘baseline-2023)
-   - [3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome/Edge 157+）](#36-html-in-canvascanvas-contentdrawable--dom-子树-canvas-栅格化chromeedge-157)
+   - [3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome / Android / Edge 157+）](#36-html-in-canvascanvas-contentdrawable--dom-子树-canvas-栅格化chrome--android--edge-157)
    - [3.7 Vue 3.6 Vapor Mode — 去虚拟 DOM 响应式直接编译（Newly Available 2026）](#37-vue-36-vapor-mode--去虚拟-dom-响应式直接编译newly-available-2026)
-   - [3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2025-2026）](#38-mathsumprecise--浮点无损精确求和与多维数值规约tc39-stage-4--baseline-2025-2026)
+   - [3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2026）](#38-mathsumprecise--浮点无损精确求和与多维数值规约tc39-stage-4--baseline-2026)
    - [3.9 WebMCP (`document.modelContext`) — 浏览器原生模型上下文协议与 Agent 意图直达（Origin Trial 2026）](#39-webmcpdocumentmodelcontextregistertool--浏览器原生模型上下文协议与-agent-意图直达origin-trial-2026)
    - [3.10 `Document Picture-in-Picture API` — 桌面悬浮阅览窗（Desktop Progressive Enhancement）](#310-document-picture-in-picture-api--桌面悬浮阅览窗desktop-progressive-enhancement)
 4. [实验草案特性（Experimental / Stage 1-2 Proposals）](#4-实验草案特性experimental--stage-1-2-proposals)
@@ -45,40 +47,41 @@
 
 ## 1. 兼容性快查表
 
-> 数据来源：MDN BCD (Browser Compatibility Data) + Can I Use，更新于 2026-09。
+> 数据来源：MDN BCD (Browser Compatibility Data) + Can I Use，更新于 2026-12。本项目目标基线：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）& Safari / iOS / iPadOS 27.3+**（不考虑 Firefox）。表中 `Chrome / Android` 列版本号默认同时对应桌面端与 Chrome for Android / Android System WebView；存在桌面独占或移动端硬件门槛差异的条目均显式标注。
 
-| 特性 / API                                  | Chrome | Firefox | Safari |   规范状态 / Baseline   |                                    本项目落地状态                                    |
-| :------------------------------------------ | :----: | :-----: | :----: | :---------------------: | :----------------------------------------------------------------------------------: |
-| **`Promise.withResolvers()`**               |  119+  |  121+   | 17.4+  |    ✅ Baseline 2024     |            ✅ 已落地（`useViewTransition` / `router` / IDB 清理 / 单测）             |
-| **`Promise.try()`**                         |  128+  |  134+   | 18.2+  |    ✅ Baseline 2025     |                   ✅ 已落地（`useViewTransition.ts` 安全执行门面）                   |
-| **`AbortSignal.any()`**                     |  116+  |  124+   | 17.4+  |    ✅ Baseline 2024     |                      ✅ 已落地（`api/client.ts` 复合超时取消）                       |
-| **`AbortSignal.timeout()`**                 |  124+  |  100+   |  16+   |    ✅ Baseline 2024     |      ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）       |
-| **`Set` 集合运算 (`intersection` 等)**      |  122+  |  127+   |  17+   |    ✅ Baseline 2024     |                   ✅ 已落地（`TagFilterBar` / `useLibraryFilter`）                   |
-| **`Map.groupBy` / `Object.groupBy`**        |  117+  |  119+   | 17.4+  |    ✅ Baseline 2024     |                     ✅ 已落地（漫画多章节切片与 Provider 分组）                      |
-| **`Array.prototype.toSorted()`**            |  110+  |  115+   |  16+   |    ✅ Baseline 2023     |        ✅ 已落地（`useUploadQueue.ts` / `useFileStaging.ts` 不可变自然排序）         |
-| **`crypto.randomUUID()`**                   |  92+   |   95+   | 15.4+  |    ✅ Baseline 2021     |               ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）                |
-| **`HTMLImageElement.decode()`**             |  65+   |   68+   |  11+   |    ✅ Baseline 2020     | ✅ 已落地（`ComicPageImage` 解码门控揭示 + `useReaderNavigation` 有界 LRU 预解码池） |
-| **`Element.setPointerCapture()`**           |  55+   |   59+   |  13+   |    ✅ Baseline 2020     |    ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`）    |
-| **`Document Picture-in-Picture API`**       | 116+💻 | 151+💻  |   ❌   |  🔶 Limited (仅桌面端)  |        ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）        |
-| **`Intl.Collator`**                         |  24+   |   29+   |  10+   |    ✅ Baseline 2020     |               ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）                |
-| **`WeakMap` 弱引用缓存模式**                |  36+   |   6+    |   8+   |       ✅ Baseline       |           ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）            |
-| **Module Web Workers (`type: 'module'`)**   |  80+   |  114+   |  15+   |    ✅ Baseline 2023     |     ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）      |
-| **`Math.sumPrecise()` 高精求和**            |  135+  | Nightly | 18.2TP | 🔶 Newly Available 2025 |                 ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计）                 |
-| **WebMCP (`document.modelContext`)**        | 140+OT |   ❌    |   ❌   |  🔶 Origin Trial 2026   |    ✅ 已落地（`useReaderWebMCP` / `useShelfWebMCP`，VueUse 15 生命周期安全降级）     |
-| **Import Attributes (`with { type }`)**     |  125+  |  137+   | 17.2+  |    ✅ Baseline 2024     |                     📋 路线图（模块化 JSON 元数据与多语言字典）                      |
-| **OPFS (`getDirectory()`)**                 |  86+   |  111+   | 15.2+  |    ✅ Baseline 2023     |      📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）      |
-| **Iterator Helpers (`.map()/.take()`)**     |  122+  |  131+   | 18.4+  |    ✅ Baseline 2025     |                     📋 路线图（IndexedDB 游标与分批上传流水线）                      |
-| **`using` (Explicit Resource Mgmt)**        |  134+  |  141+   |   TP   | 🔶 Newly Available 2025 |                    📋 路线图（Canvas Context / ObjectURL 作用域）                    |
-| **`Temporal API`**                          |  144+  |  139+   |   TP   | 🔶 Newly Available 2026 |                    ⚠️ 审慎评估（待 iOS 稳定版就绪前暂不全量采用）                    |
-| **Vue 3.6 Vapor Mode (`<template vapor>`)** | 全支持 | 全支持  | 全支持 |      🔶 Vue 3.6 RC      |                         ✅ 局部探针已落地（`PageTile.vue`）                          |
-| **Vue `useTemplateRef()` 模板引用**         | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.5+ GA      |        ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）         |
-| **Vue `defineModel()` 声明式双向绑定**      | 全支持 | 全支持  | 全支持 |     ✅ Vue 3.4+ GA      |       ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）        |
-| **HTML-in-Canvas (`content="drawable"`)**   |  157+  |   ❌    |   ❌   |  🔶 Limited (2026-11)   |       ⚠️ 前瞻雷达（Safari 27.3+ 不支持；严禁用于长列表；仅作导出/着色器储备）        |
-| **模式匹配 (`match / when`)**               |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                           🚫 严禁引入转译插件，纯草案观测                            |
-| **管道运算符 (`\|>`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
-| **`Record & Tuple` (`#{} / #[]`)**          |   ❌   |   ❌    |   ❌   |       🧪 Stage 2        |                           🚫 严禁引入转译插件，纯草案观测                            |
-| **`Decimal` (`0.1m`)**                      |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                          🚫 纸间无浮点货币场景，纯草案观测                           |
-| **安全赋值 (`?=`) / Try 表达式**            |   ❌   |   ❌    |   ❌   |       🧪 Stage 1        |                              🚫 语法尚未定稿，暂不采用                               |
+| 特性 / API                                  |                             Chrome / Android                              |             Firefox              | Safari |        规范状态 / Baseline        |                                              本项目落地状态                                              |
+| :------------------------------------------ | :-----------------------------------------------------------------------: | :------------------------------: | :----: | :-------------------------------: | :------------------------------------------------------------------------------------------------------: |
+| **`Promise.withResolvers()`**               |                                   119+                                    |               121+               | 17.4+  |         ✅ Baseline 2024          |                      ✅ 已落地（`useViewTransition` / `router` / IDB 清理 / 单测）                       |
+| **`Promise.try()`**                         |                                   128+                                    |               134+               | 18.2+  |         ✅ Baseline 2025          |                             ✅ 已落地（`useViewTransition.ts` 安全执行门面）                             |
+| **`AbortSignal.any()`**                     |                                   116+                                    |               124+               | 17.4+  |         ✅ Baseline 2024          |                                ✅ 已落地（`api/client.ts` 复合超时取消）                                 |
+| **`AbortSignal.timeout()`**                 |                                   124+                                    |               100+               |  16+   |         ✅ Baseline 2024          |                ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）                 |
+| **`Set` 集合运算 (`intersection` 等)**      |                                   122+                                    |               127+               |  17+   |         ✅ Baseline 2024          |                             ✅ 已落地（`TagFilterBar` / `useLibraryFilter`）                             |
+| **`Map.groupBy` / `Object.groupBy`**        |                                   117+                                    |               119+               | 17.4+  |         ✅ Baseline 2024          |                               ✅ 已落地（漫画多章节切片与 Provider 分组）                                |
+| **`Array.prototype.toSorted()`**            |                                   110+                                    |               115+               |  16+   |         ✅ Baseline 2023          |                  ✅ 已落地（`useUploadQueue.ts` / `useFileStaging.ts` 不可变自然排序）                   |
+| **`crypto.randomUUID()`**                   |                                    92+                                    |               95+                | 15.4+  |         ✅ Baseline 2021          |                         ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）                          |
+| **`HTMLImageElement.decode()`**             |                                    65+                                    |               68+                |  11+   |         ✅ Baseline 2020          |           ✅ 已落地（`ComicPageImage` 解码门控揭示 + `useReaderNavigation` 有界 LRU 预解码池）           |
+| **`Element.setPointerCapture()`**           |                                    55+                                    |               59+                |  13+   |         ✅ Baseline 2020          |              ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`）              |
+| **`Document Picture-in-Picture API`**       |                         116+💻<br>_(Android ❌)_                          |     151+💻<br>_(Android ❌)_     |   ❌   |       🔶 Limited (仅桌面端)       |                  ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）                  |
+| **WebGPU API (`navigator.gpu`)**            | 144+💻 _(113+ Win/macOS)_<br>121+📱 _(Android 12+ Vulkan；146+ 兼容模式)_ | 141+💻 _(Win/macOS; Android ❌)_ |  26+   | 🔶 Limited (需 HTTPS / GPU 驱动)  |   ✅ 已落地（`CoverParallaxModal` / `rcasRuntime` WebGL2 兜底 / `useTileUpscaler` 另需 `shader-f16`）    |
+| **`Intl.Collator`**                         |                                    24+                                    |               29+                |  10+   |         ✅ Baseline 2020          |                         ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）                          |
+| **`WeakMap` 弱引用缓存模式**                |                                    36+                                    |                6+                |   8+   |            ✅ Baseline            |                     ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）                      |
+| **Module Web Workers (`type: 'module'`)**   |                                    80+                                    |               114+               |  15+   |         ✅ Baseline 2023          |               ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）                |
+| **`Math.sumPrecise()` 高精求和**            |                                   147+                                    |               137+               | 26.2+  |         ✅ Baseline 2026          |       ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计；因 Chrome/Android 139–146 缺席保留兜底）       |
+| **WebMCP (`document.modelContext`)**        |                        149+OT💻<br>_(Android ⏳)_                         |                ❌                |   ❌   |    🔶 Origin Trial 2026 (桌面)    |              ✅ 已落地（`useReaderWebMCP` / `useShelfWebMCP`，VueUse 15 生命周期安全降级）               |
+| **Import Attributes (`with { type }`)**     |                                   123+                                    |               138+               | 17.2+  |         ✅ Baseline 2025          |                               📋 路线图（模块化 JSON 元数据与多语言字典）                                |
+| **OPFS (`getDirectory()`)**                 |                                    86+                                    |               111+               | 15.2+  |         ✅ Baseline 2023          |                📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）                |
+| **Iterator Helpers (`.map()/.take()`)**     |                                   122+                                    |               131+               | 18.4+  |         ✅ Baseline 2025          |                               📋 路线图（IndexedDB 游标与分批上传流水线）                                |
+| **`using` (Explicit Resource Mgmt)**        |                                   134+                                    |               141+               | 27.3+  | ✅ Baseline 2026 _(Safari 27.3+)_ |                              📋 路线图（Canvas Context / ObjectURL 作用域）                              |
+| **`Temporal API`**                          |                                   144+                                    |               139+               | 27.3+  | ✅ Baseline 2026 _(Safari 27.3+)_ |                 ⚠️ 审慎评估（Chrome / Android 139–143 尚不支持，暂不引入重型 polyfill）                  |
+| **Vue 3.6 Vapor Mode (`<template vapor>`)** |                                  全支持                                   |              全支持              | 全支持 |           🔶 Vue 3.6 RC           |                                   ✅ 局部探针已落地（`PageTile.vue`）                                    |
+| **Vue `useTemplateRef()` 模板引用**         |                                  全支持                                   |              全支持              | 全支持 |          ✅ Vue 3.5+ GA           |                  ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）                   |
+| **Vue `defineModel()` 声明式双向绑定**      |                                  全支持                                   |              全支持              | 全支持 |          ✅ Vue 3.4+ GA           |                 ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）                  |
+| **HTML-in-Canvas (`content="drawable"`)**   |                    157+<br>_(含 Android；139–156 ❌)_                     |                ❌                |   ❌   |      🔶 Limited (2026-10/11)      | ⚠️ 前瞻雷达（基线内 139–156 及 Safari 27.3+ 不支持；严禁用于长列表；仅作 157+ 零 polyfill 按需导出储备） |
+| **模式匹配 (`match / when`)**               |                                    ❌                                     |                ❌                |   ❌   |            🧪 Stage 1             |                                     🚫 严禁引入转译插件，纯草案观测                                      |
+| **管道运算符 (`\|>`)**                      |                                    ❌                                     |                ❌                |   ❌   |            🧪 Stage 2             |                                     🚫 严禁引入转译插件，纯草案观测                                      |
+| **`Record & Tuple` (`#{} / #[]`)**          |                                    ❌                                     |                ❌                |   ❌   |            🧪 Stage 2             |                                     🚫 严禁引入转译插件，纯草案观测                                      |
+| **`Decimal` (`0.1m`)**                      |                                    ❌                                     |                ❌                |   ❌   |            🧪 Stage 1             |                                    🚫 纸间无浮点货币场景，纯草案观测                                     |
+| **安全赋值 (`?=`) / Try 表达式**            |                                    ❌                                     |                ❌                |   ❌   |            🧪 Stage 1             |                                        🚫 语法尚未定稿，暂不采用                                         |
 
 **图例**：✅ 已落地 · 🔶 部分/最新可用 · 🧪 实验草案 · ❌ 未原生支持 · 🚫 本项目不采用
 
@@ -516,7 +519,7 @@ const batch = fileGenerator(allFiles).drop(completedOffset).take(batchSize).toAr
 ### 3.2 Explicit Resource Management（`using` / `Symbol.dispose`）— 声明式 RAII 作用域资源清理
 
 **MDN**：[using statement](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using)  
-**支持**：Chrome 134+ · Firefox 141+ · Safari TP · Node.js 24+ · TypeScript 5.2+
+**支持**：Chrome / Chrome Android 134+ · Firefox 141+ · Safari / iOS 27.3+ · Node.js 24+ · TypeScript 5.2+
 
 #### 解决的痛点
 
@@ -544,7 +547,7 @@ class TempBlobUrl implements Disposable {
 ### 3.3 `Temporal API` — 新一代不可变高精度时间与时区系统（Stage 3-4）
 
 **MDN**：[Temporal](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal)  
-**支持**：Firefox 139+ · Chrome 144+ · Safari Preview · Node.js 26+
+**支持**：Firefox 139+ · Chrome / Chrome Android 144+ · Safari / iOS 27.3+ · Node.js 26+
 
 #### 为什么是现代基建的未来
 
@@ -562,14 +565,14 @@ const elapsed = lastReadTime.since(comic.updatedAt)
 console.log(elapsed.total({ unit: 'hours' })) // 精确计算时差
 ```
 
-**纸间落地决策**：由于移动端 iOS Safari 稳定版尚未全量实装，现阶段保持关注，避免在包体积中捆绑庞大的 polyfill。
+**纸间落地决策**：Safari 27.3+ 已补齐原生支持，但项目目标基线涵盖 **Chrome / Android 139–143**（未内置 `Temporal`），现阶段继续保持观望，避免在包体积中捆绑庞大的 polyfill。
 
 ---
 
-### 3.4 Import Attributes（`with { type: 'json' }`）— 声明式静态模块导入属性（Baseline 2024 / ES2025）
+### 3.4 Import Attributes（`with { type: 'json' }`）— 声明式静态模块导入属性（Baseline 2025 / ES2025）
 
 **MDN**：[import with](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with)  
-**Baseline**：2024 · Chrome 125+ · Safari 17.2+ · Firefox 137+ · Node.js 22.0+
+**Baseline**：2025 · Chrome / Chrome Android 123+ · Safari / iOS 17.2+ · Firefox 138+ · Node.js 22.0+
 
 #### 核心价值与安全防御
 
@@ -637,35 +640,35 @@ const file = await handle.getFile()
 
 ---
 
-### 3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome/Edge 157+）
+### 3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome / Android / Edge 157+）
 
 **规范**：[WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas)  
-**支持状态**：🔶 Limited Availability · **Chrome 157+ / Edge 157+**（2026-11 正式发布，已取代早期 Chromium 155 `#canvas-draw-element` 实验旗与 `<canvas layoutsubtree>` 草案）· **Safari / iOS（含 27.3+）❌ · Firefox ❌**  
+**支持状态**：🔶 Limited Availability · **Chrome 157+（含 Chrome for Android 157+ / Android WebView 157+，2026-10-26 发布并于 11 月推至稳定通道）/ Edge 157+（2026-11 同步）**（此前 M147–156 为 `#canvas-draw-element` 实验旗、M148–160 为 Origin Trial，并已取代 `<canvas layoutsubtree>` 早期草案）；**基线内 Chromium 139–156（桌面/Android）默认不可用** · **Safari / iOS（含 27.3+）❌**（`WebKit/standards-positions#630` 评估中）· **Firefox ❌**（`mozilla/standards-positions#1076` 未定稿）  
 **参考**：`modern-web-guidance`（`expose-canvas-content-to-browser-features` / `export-html-media-from-canvas` / `apply-webgl-shaders` / `interactive-content-in-3d-scenes`）  
-**本项目落地状态**：因 Safari / iOS 27.3+ 不支持且 ADR 0042 已显式否决该方案，仓内已移除无生产调用的 `src/utils/canvasProbe.ts` 探测模块；若未来确需为 Chrome/Edge 157+ 做渐进式单画布海报导出，再按需直接以 `'content' in HTMLCanvasElement.prototype` 等原生表达式内联探测。
+**本项目落地状态**：因基线内 Chromium 139–156 与 Safari / iOS 27.3+ 均不支持且 ADR 0042 已显式否决该方案，仓内已移除无生产调用的 `src/utils/canvasProbe.ts` 探测模块；绝不引入 `html2canvas` / `three-html-render` 等 Polyfill，仅可在未来按需作为 Chrome / Android / Edge 157+ 零负担渐进增强（探测通过时显露，其余环境零痕迹降级）。
 
 #### 核心机制与正式 API 原语
 
 HTML-in-Canvas 允许 Web 开发者将真实 HTML DOM 子树直接作为可绘制源渲染进 `<canvas>` 的 2D、WebGL2 或 WebGPU 上下文，同时保留底层 DOM 树与浏览器原生能力：
 
-1. **`<canvas content="drawable">` 与特性探测**：在 `<canvas>` 上声明 `content="drawable"` 以启用子 DOM 布局与绘制管线（取代旧草案 `layoutsubtree`）；运行时通过 `'content' in HTMLCanvasElement.prototype` 探测支持性；
-2. **`drawable` 子元素标记与安全边界**：为每个需要绘制的元素（包含 canvas 的直接子节点）声明 `drawable` 属性，自动捕获其子树但排除嵌套的其他 `drawable` 后代；**严禁嵌入跨域内容**（规范不支持）；
+1. **`<canvas content="drawable">` 与分上下文特性探测**：在 `<canvas>` 上声明 `content="drawable"` 以启用子 DOM 布局与绘制管线（取代旧草案 `layoutsubtree`）；运行时除 `'content' in HTMLCanvasElement.prototype` 外，须按渲染上下文联合校验 `'requestPaint' in HTMLCanvasElement.prototype` 与对应绘制原语（2D：`'drawElementImage' in CanvasRenderingContext2D.prototype`；WebGL2：`'texElementSubImage2D' in WebGL2RenderingContext.prototype`；WebGPU：`typeof device.queue.drawElementImageToTexture === 'function'`）；
+2. **`drawable` 子元素标记与安全隐私边界**：为每个需要绘制的元素（包含 canvas 的直接子节点）声明 `drawable` 属性，自动捕获其子树但排除嵌套的其他 `drawable` 后代；**严禁嵌入跨域内容**（规范不支持）；`:visited` 样式、浏览器自动填充 UI 与跨域 `<iframe>` 不可经像素导出外泄，同源资源可安全调用 `toBlob()` / `toDataURL()`；
 3. **HiDPI 像素对齐与 `onpaint` 生命周期**：使用 `ResizeObserver`（优先 `{ box: 'device-pixel-content-box' }` 读取 `devicePixelContentBoxSize`，不支持时回退 `Math.round(contentRect.* * devicePixelRatio)`；严禁在 `onpaint` 回调内初始化 `ResizeObserver`）同步画布物理像素；所有绘制与纹理上传在 `canvas.onpaint` 中执行并由 `canvas.requestPaint()` 驱动，且须检查 `event.changedElements?.length > 0` 避免未变更时重复上传；
-4. **三渲染上下文绘制原语**：
-   - **2D**：`ctx.drawElementImage(element, x, y)` 执行绘制并自动同步命中测试与无障碍几何（如需手动管理或多次绘制同一元素，可传 `{ preserveElementGeometry: true }` 配合 `updateElementGeometry()`）；
-   - **WebGL2**：先以 `canvas.captureElementImage(element)` 获取物理画布像素尺寸（`Math.ceil` 后立即 `.close()`；尚无首绘记录抛错时调 `requestPaint()` 待下次 `paint` 重试），再用**可变存储** `gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)` 预分配（不可使用不可变 `texStorage2D`）并设 `TEXTURE_MIN_FILTER = LINEAR`，最后调用 `gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height })` 上传；
-   - **WebGPU**：同样按 `captureElementImage(element)` 尺寸创建具备 `TEXTURE_BINDING | COPY_DST | RENDER_ATTACHMENT` 用途的 `GPUTexture`（尺寸变动时销毁重建纹理与 BindGroup），通过 `device.queue.drawElementImageToTexture({ source: element }, { texture, size })` 拷贝（注：WebGPU 基础能力基线为 Chrome/Edge 144+ 与 Safari 26+，且 `shader-f16` 为可选适配器特性；而 `drawElementImageToTexture` 属 HTML-in-Canvas 扩展，仍仅限 Chrome/Edge 157+）；
+4. **三渲染上下文绘制原语与 Worker 传递**：
+   - **2D**：`ctx.drawElementImage(element, x, y)` 执行绘制（返回 `void`）并自动同步命中测试与无障碍几何（如需手动管理或多次绘制同一元素，可传 `{ preserveElementGeometry: true }` 配合 `updateElementGeometry()`）；
+   - **WebGL2**：先以 `canvas.captureElementImage(element)` 获取物理画布像素尺寸（返回 `ElementImage`，可转移至 Worker `OffscreenCanvas`；测得尺寸 `Math.ceil` 后立即 `.close()`；尚无首绘记录抛错时调 `requestPaint()` 待下次 `paint` 重试），再用**可变存储** `gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)` 预分配（不可使用不可变 `texStorage2D`）并设 `TEXTURE_MIN_FILTER = LINEAR`，最后调用 `gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height })` 上传；
+   - **WebGPU**：同样按 `captureElementImage(element)` 尺寸创建具备 `TEXTURE_BINDING | COPY_DST | RENDER_ATTACHMENT` 用途的 `GPUTexture`（尺寸变动时销毁重建纹理与 BindGroup），通过 `device.queue.drawElementImageToTexture({ source: element }, { texture, size })` 拷贝（注：WebGPU 基础能力基线为 Chrome/Edge 144+、Chrome Android / WebView 121+ 与 Safari 26+，且 `shader-f16` 为可选适配器特性；而 `drawElementImageToTexture` 属 HTML-in-Canvas 扩展，仍仅限 Chrome / Android / Edge 157+）；
 5. **原生交互与无障碍几何同步**：元素始终留在活跃 DOM 与辅助功能树（Accessibility Tree）中，支持原生点击、文本选择、表单输入、键盘 Tab 聚焦、读屏器焦点环、页内查找、浏览器翻译与打印；2D 上下文自动同步，WebGL2 / WebGPU 需计算 `DOMMatrix`（`Viewport * MVP * Normalization`）并调用 `canvas.updateElementGeometry(element, { canvasTransform, preserveHitTestOrder, canvasClip })` 对齐，隐藏元素时调用 `canvas.clearElementGeometry(element)` 移除命中测试。
 
 #### 纸间架构约束与避坑红线
 
 - **🚫 严禁用于文档流长列表 / 卡片网格（PITFALLS §78）**：
-  即便正式版 `content="drawable"` + `updateElementGeometry()` 已补齐真实 DOM 与无障碍支持，长列表/多卡片画布化仍维持彻底否决：① **Safari / iOS 27.3+ 不支持**，违背纸间双引擎基线，强行引入必须全量双轨维护 DOM 回退；② **HiDPI 显存与 Context Loss 风险未消**，50+ 独立 Canvas Backing Store 在 2×–3× Retina 屏下仍吞噬 70–120MB+ 显存；③ `<canvas>` 作为可替换元素在 CSS Grid 弹性轨道中回写 `canvas.height` 仍存在 `ResizeObserver` 自激震荡风险。
+  即便正式版 `content="drawable"` + `updateElementGeometry()` 已补齐真实 DOM 与无障碍支持，长列表/多卡片画布化仍维持彻底否决：① **基线内 Chromium 139–156 与 Safari / iOS 27.3+ 均不支持**，违背纸间双引擎基线，强行引入必须全量双轨维护 DOM 回退；② **HiDPI 显存与 Context Loss 风险未消**，50+ 独立 Canvas Backing Store 在 2×–3× Retina 屏下仍吞噬 70–120MB+ 显存；③ `<canvas>` 作为可替换元素在 CSS Grid 弹性轨道中回写 `canvas.height` 仍存在 `ResizeObserver` 自激震荡风险。
 - **🚫 不用于阅读器清晰度增强与对白点读（ADR 0042）**：
-  放大态画页清晰度增强与端侧 AI 超分直接消费已解码 `<img>` 纹理上传 WebGPU/WebGL2（双引擎原生直通，无需经 HTML-in-Canvas）；对白点读浮层坚守原生 DOM（`ReaderBubbleOverlay` + `AppPopover`），避免 Chrome 单引擎栅格化劣化矢量字形。
-- **✅ 适用场景前瞻储备（Chrome/Edge 157+ 渐进增强，须配 CSS DOM 覆盖层或常规导出回退）**：
-  1. **海报 / 长图本地流式导出（`export-html-media-from-canvas`）**：包含排版印章、元数据框或对白标注的单体离线画卷导出；
-  2. **对 HTML 覆层施加 WebGL / WebGPU 着色器特效（`apply-webgl-shaders`）**：如未来 2D 互动 AVG 富排版气泡或翻页扭曲特效与 Canvas 画面动态合成；
+  放大态画页清晰度增强与端侧 AI 超分直接消费已解码 `<img>` 纹理上传 WebGPU/WebGL2（双引擎原生直通，无需经 HTML-in-Canvas）；对白点读浮层坚守原生 DOM（`ReaderBubbleOverlay` + `AppPopover`），避免单引擎栅格化劣化矢量字形。
+- **✅ 适用场景前瞻储备（Chrome / Android / Edge 157+ 零 Polyfill 渐进增强，不满足时零痕迹降级）**：
+  1. **借阅笺 / 访客凭据卡按需 PNG 导出（`export-html-media-from-canvas`）**：如 `DirectPassModal`（`.bookplate-card`）、`GuestSuccessVoucher`（`.issued-voucher-card`）等单体排印卡片的 2D `drawElementImage()` + `toBlob('image/png')` 本地导出（导出结束立即归零 `canvas.width = canvas.height = 0` 释放显存，且**不得在导出图片中默认泄露明文口令/通行令牌**）；
+  2. **对 HTML 覆层施加 WebGL / WebGPU 着色器特效（`apply-webgl-shaders`）**：如远期为封面立体鉴赏覆层或 2D 互动富排版气泡施加着色器扭曲合成（需保留 CSS DOM 覆盖层回退）；
   3. **注意**：对于纯 SVG 矢量路径回放（如 VTracer 矢量图层），仍优先采用 Canvas 2D 原生 `new Path2D(d)` 硬件加速流式绘制，跳过 DOM 树以获得 120 FPS 极限性能。
 
 ---
@@ -690,10 +693,10 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 
 ---
 
-### 3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2025-2026）
+### 3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2026）
 
 **TC39 规范**：[proposal-math-sum](https://github.com/tc39/proposal-math-sum)  
-**Baseline / 支持**：Chrome 135+ · Firefox Nightly · Safari 18.2 TP · Node.js 24+  
+**Baseline / 支持**：Baseline 2026（2026-04）· Chrome / Chrome Android / WebView 147+ · Firefox 137+ · Safari / iOS 26.2+（Node.js 尚无原生支持；且 Chrome / Android 139–146 缺席，须保留运行时兜底）  
 **参考**：[张鑫旭《还在reduce求和吗？该使用Math.sumPrecise()方法啦》(2026-08)](https://www.zhangxinxu.com/wordpress/2026/08/js-math-sumprecise/)  
 **本项目落地位置**：
 
@@ -726,7 +729,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 
 ### 3.9 WebMCP（`document.modelContext.registerTool()`）— 浏览器原生模型上下文协议与 Agent 意图直达（Origin Trial 2026）
 
-- **规范出处**：W3C / Google Chrome AI Architecture & Origin Trial (`chrome://flags/#enable-webmcp-testing`)
+- **规范出处**：W3C Web Machine Learning CG / Google Chrome AI Architecture（Chrome 146 开发者预览，Chrome 149+ 桌面端公测 Origin Trial，`chrome://flags/#enable-webmcp-testing`；已从早期 `navigator.modelContext` 迁至 `document.modelContext`，需安全上下文，移动端 Chrome Android 常规版暂未开放）
 - **纸间落地模块**：
   - `src/composables/useShelfWebMCP.ts`（书架视口：淘书多维筛选、分镜台词检索、以图搜图、直达画页高亮、本子收录、详情直达与随机翻阅）
   - `src/composables/useComicDetailWebMCP.ts`（详情与章节视口：智能开篇、整本/单话离线缓存、章节子路由专注页、元数据获取与红心收藏）
@@ -752,7 +755,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 ### 3.10 `Document Picture-in-Picture API` — 桌面悬浮阅览窗（Desktop Progressive Enhancement）
 
 **MDN**：[Document Picture-in-Picture API](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API) · [Using the Document Picture-in-Picture API](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API/Using)  
-**兼容性（MDN BCD）**：Limited availability（非 Baseline，强制 **Secure Context HTTPS / localhost**）· Chrome 116+ · Edge 116+ · Firefox 151+（2026-05）· **Safari ❌ · iOS / Android 移动端全不支持 ❌**  
+**兼容性（MDN BCD）**：Limited availability（非 Baseline，强制 **Secure Context HTTPS / localhost**）· Chrome 116+ · Edge 116+ · Firefox 151+（2026-05）· **Safari ❌ · iOS / Android（Chrome Android / Android WebView / Samsung Internet）移动端全不支持 ❌**  
 **参考**：[张鑫旭 Document Picture-in-Picture API与任意元素画中画实现 (2026-10)](https://www.zhangxinxu.com/wordpress/2026/10/document-picture-in-picture-api/)  
 **本项目落地位置**：
 
@@ -827,7 +830,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
   - 将目录树和书架分组重构为 `Map.groupBy`。
 - [ ] **Phase 5: 流式管道与资源作用域（2027 展望）**
   - 在大批量漫画离线下载与 IndexedDB 分页查询中引入 `Iterator Helpers`；
-  - 待 Safari 稳定版正式支持 `using` 后，在图片 Blob 与 Canvas 渲染中采用 RAII 资源守卫。
+  - 随着 Chrome / Android 134+ 与 Safari 27.3+ 双引擎均已支持 `using`，后续可按需在图片 Blob 与 Canvas 渲染中采用 RAII 资源守卫。
 
 ---
 

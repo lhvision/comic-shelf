@@ -20,7 +20,7 @@
 3. 多章节页码按全书拍平为 1..`page_count`，每页带 `chapter`；阅读器、封面、API 都用全局页号。
 4. `views/*.vue` 只做布局与顶层编排（状态与业务逻辑下沉到 `src/composables/`；`<script setup>` 常规建议 ≤150 行、重编排视图硬上限 ≤250 行，禁止用 `// prettier-ignore` 压行凑数）；Composable 返回的 Ref 在 `<script setup>` 顶层解构，只解构实际用到的项；新增模块必须编写完整 JSDoc。
 5. 样式：颜色、间距、动效走 `src/styles/tokens.css`；禁止紫色渐变、玻璃拟态堆叠、第三方轮播。
-6. **浏览器支持策略（Browser Support）**：目标基线为 **Chromium 139+ 与 Safari / iOS 27.3+（显式不考虑 Firefox 兼容）**。双引擎已就绪的现代 CSS 特性（`if()`、`@function`、`progress()`、`@container style()` 等）可直接使用，无需编写 Firefox 专属回退；对 Safari 27.3 仍未支持的 Chrome 特性（如 `text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`popover="hint"`、`@container anchored`）仍需保留渐进增强回退。
+6. **浏览器支持策略（Browser Support）**：目标基线为 **Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox 兼容）**。双引擎已就绪的现代 CSS 特性（`if()`、`@function`、`progress()`、`@container style()` 等）可直接使用，无需编写 Firefox 专属回退；对 Safari 27.3 仍未支持的 Chrome 特性（如 `text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`@container anchored`）、基线内低版本仅部分支持的特性（如 `popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）及桌面端/安全上下文/高版本硬件限定能力（Document PiP、WebMCP、Android 12+ Vulkan WebGPU 与 `shader-f16`）仍须保留特性探测与渐进增强回退。
 7. 图标只用 `src/components/icons/`（`IconXxx` / `<AppIcon>`），新增图标基于 `BaseIcon.vue`，不写 Unicode 伪图标或内联 `<svg>`。
 8. View Transitions 只用于跨页面跳转，阅读器内翻页、切话不用；`ready` / `finished` / `updateCallbackDone` 必须 catch；弹窗用 `<Transition>`。
 9. 仓库内不写宿主机绝对路径（跨文件引用走相对路径，落盘剥离 `file://` 协议）。

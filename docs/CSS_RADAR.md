@@ -2,7 +2,7 @@
 
 > **用途**：纸间（Paper Room）项目的 CSS 现代特性追踪文档。记录已落地用法、降级方案与尚在草案中的特性，供下一次迭代直接查阅，无需重复读 MDN 或频繁回查张鑫旭老师专栏。
 >
-> **目标浏览器基线**：**Chromium 139+ 与 Safari / iOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；对 Safari 27.3 仍未跟进的 Chrome 前沿特性继续保留渐进增强回退）。
+> **目标浏览器基线**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；对 Safari 27.3 仍未跟进的 Chrome 前沿特性继续保留渐进增强回退）。
 >
 > **维护约定**：每次引入新 CSS 特性或发现规范升级时，更新对应条目的 **状态** 与 **用法片段**。
 
@@ -60,9 +60,9 @@
 
 ## 1. 兼容性快查表
 
-> 数据来源：MDN BCD + Can I Use，更新于 2026-11。本项目目标基线：**Chromium 139+ & Safari / iOS 27.3+**（不考虑 Firefox）。
+> 数据来源：MDN BCD + Can I Use，更新于 2026-12。本项目目标基线：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）& Safari / iOS / iPadOS 27.3+**（不考虑 Firefox）。表中 `Chrome / Android` 列版本号同时适用于桌面 Chrome / Edge、Chrome for Android 与 Android System WebView（139+ 起要求 Android 10+；Samsung Internet 30+ 基于 Chromium 143 满足核心基线，29 及以下基于 Chromium 136 缺少 `if()`、`progress()` 与 `@function`）。
 
-| 特性 / API                                             |             Chrome              |             Firefox              |                Safari                 |                 规范状态 / Baseline                  |                                                   本项目落地状态                                                    |
+| 特性 / API                                             |        Chrome / Android         |             Firefox              |                Safari                 |                 规范状态 / Baseline                  |                                                   本项目落地状态                                                    |
 | :----------------------------------------------------- | :-----------------------------: | :------------------------------: | :-----------------------------------: | :--------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------: |
 | `light-dark()`                                         |              123+               |               120+               |                 17.5+                 |                   ✅ Baseline 2024                   |                                 ⚠️ 审慎评估（保留 hex+oklch 双层回退，防色彩丢失）                                  |
 | `color-mix(in oklab, ...)`                             |              111+               |               113+               |                 16.2+                 |                   ✅ Baseline 2023                   |                                      ✅ 已落地（tokens.css / 柔和半透明色阶）                                       |
@@ -76,7 +76,7 @@
 | CSS Subgrid (`subgrid`)                                |              117+               |               71+                |                  16+                  |                   ✅ Baseline 2023                   |                                  ⏳ 候选/评估中（卡片网格跨卡片行高刚性对齐候选）                                   |
 | **Standard Scrollbars (`scrollbar-width/color`)**      |              121+               |               64+                |                 17.2+                 |                   ✅ Baseline 2024                   |                                  ✅ 已落地（`main.css` / 跨端标准墨色纸本滚动条）                                   |
 | **HTML Popover (`auto`/`manual`)**                     |              114+               |               125+               |                  17+                  |                   ✅ Baseline 2024                   |                            ✅ 已落地（`AppPopover` / `AppDropdown` / `StoragePopover`）                             |
-| **HTML Popover (`hint`)**                              |              151+               |               153+               |                  ⏳                   |               🔶 Newly Available 2026                |                                    ✅ 渐进增强（`AppTooltip.vue` 轻量气泡提示）                                     |
+| **HTML Popover (`hint`)**                              |   151+<br>_(133–150 partial)_   |               153+               |                 27.3+                 |                   ✅ Baseline 2026                   |                    ✅ 渐进增强（`AppTooltip.vue`；因 Chrome/Android 139–150 仅部分支持保留兜底）                    |
 | **CSS Carousel (`::scroll-marker/button`)**            |              135+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2025                |               ✅ 渐进增强（`CoverCarousel.vue` 零 JS 标记与切换，构建时 LightningCSS 提示非致命告警）               |
 | **CSS Gap Decorations (`row-rule` / `column-rule`)**   |              149+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2026                |                                  ✅ 渐进增强（`MetadataPanel.vue` 双列网格装饰线）                                  |
 | **`flex-wrap: balance`**                               |              150+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                       ✅ 渐进增强（`main.css` `.cluster` / `TagFilterBar.vue` 标签平衡换行）                        |
@@ -84,9 +84,9 @@
 | **`<dialog closedby="any">`**                          |              134+               |               141+               |                  ⏳                   |               🔶 Newly Available 2025                |                                 ✅ 渐进增强（`Modal.vue` 原生属性 + 蒙层点击兜底）                                  |
 | **Invoker Commands (`commandfor`)**                    |              135+               |               144+               |                 26.2+                 |                ✅ Baseline 2025/2026                 |                                ✅ 渐进增强（支持原生调用，由 ToggleEvent 联动同步）                                 |
 | **`ToggleEvent` (`beforetoggle/toggle`)**              | 114+ (popover)<br>132+ (dialog) | 125+ (popover)<br>133+ (dialog)  |     17+ (popover)<br>26+ (dialog)     |                ✅ Baseline 2025/2026                 |                                 ✅ 已落地（`Modal.vue` / `AppPopover.vue` 状态机）                                  |
-| **Interest Invokers (`interestfor`)**                  |             130+🚩              |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                             ✅ 渐进增强（`AppTooltip.vue` 声明式属性 + JS 定时器兜底）                              |
+| **Interest Invokers (`interestfor`)**                  |              142+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                             ✅ 渐进增强（`AppTooltip.vue` 声明式属性 + JS 定时器兜底）                              |
 | **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                            ✅ 已落地（`AppPopover` / `AppTooltip` 原生关键字自适应翻转）                            |
-| **`@container anchored(fallback)`**                    |              135+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                             ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                             |
+| **`@container anchored(fallback)`**                    |              143+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                             ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                             |
 | **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                ✅ 已落地（`useViewTransition.ts` / 跨页面路由推进）                                 |
 | **`-webkit-line-clamp` / `line-clamp`**                | 6+ (前缀)<br>_(Preview 无前缀)_ | 68+ (前缀)<br>_(Preview 无前缀)_ | 5+ (前缀)<br>_(18.2-18.3 误开已回退)_ | ✅ W3C 兼容事实标准（前缀）<br>⏳ 规范草案（无前缀） |                                 ✅ 已落地（`AppTextClamp.vue` / `main.css` 实用类）                                 |
 | **`font-size-adjust`**                                 |              127+               |     3+<br>_(92+ two-values)_     |      16.4+<br>_(17+ two-values)_      |                   ✅ Baseline 2024                   |                                ✅ 渐进增强（微标 `--text-caption` 与多语言字形排版）                                |
@@ -104,7 +104,7 @@
 | `@container style(...)`                                |              111+               |               151+               |                  18+                  |                     🔶 有限支持                      |                                            — 暂未采用（等范围语法成熟）                                             |
 | `CSSStyleSheet` (Constructable)                        |               73+               |               101+               |                 16.4+                 |                   ✅ Baseline 2023                   |                                          ⚠️ 与 Vue SFC scoped CSS 模式冲突                                          |
 | CSS `progress()` 数学函数                              |              138+               |               155+               |                  26+                  |               🔶 Newly Available 2026                |                              ✅ 已落地（`AppProgressBar` 原生直驱，移除 JS 变换回退）                               |
-| CSS 动态鼠标跟随锚点                                   |              144+               |                ⏳                |                  ⏳                   |                      🧪 Stage 2                      |                                      📋 路线图（未来漫画阅读器局部高倍放大镜）                                      |
+| CSS 动态鼠标跟随锚点                                   |              144+               |                ⏳                |                  27+                  |                      🧪 Stage 2                      |                                      📋 路线图（未来漫画阅读器局部高倍放大镜）                                      |
 | **`text-fit`**                                         |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                                     📋 路线图（未来阅读器顶栏长标题压缩防折行）                                     |
 | **`border-shape` / `shape()`**                         |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                             📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                             |
 | CSS `if()` 行内条件                                    |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                       ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）                        |
@@ -449,7 +449,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 }
 ```
 
-> 注：在 Chromium 139+ & Safari/iOS 27.3+ 双引擎基线下，CSS Anchor Positioning 已全量原生支持，生产代码中已移除 `@supports not (anchor-name: ...)` 绝对定位回退；仅保留 Chrome 独有的 `@container anchored(fallback)` 小三角翻转渐进增强（已在 `main.css` 收敛为 `.anchored-arrow`）。
+> 注：在 Chromium 139+（桌面端及 Android）& Safari / iOS / iPadOS 27.3+ 双引擎基线下，CSS Anchor Positioning 已全量原生支持（Chrome Android / WebView 125+、`position-area` 129+，Samsung Internet 27+），生产代码中已移除 `@supports not (anchor-name: ...)` 绝对定位回退；仅保留 Chrome 独有的 `@container anchored(fallback)`（Chrome / Chrome Android 143+）小三角翻转渐进增强（已在 `main.css` 收敛为 `.anchored-arrow`）。
 
 **纸间生产落地范式 B（`SegmentedTabs.vue` 纯 CSS 滑动胶囊指示器）**：
 
@@ -830,7 +830,7 @@ overflow: hidden;
 
 **MDN**：[if()](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/if) · `css.types.if`  
 **规范状态**：CSS Values and Units Module Level 5（Standard Track，`experimental: false`）  
-**可用性（MDN BCD 2026-11）**：Chrome / Edge **137+**（2025-05 起免 Flag）、Safari / iOS **27.3+** · Firefox ❌（[bugzil.la/1981485](https://bugzil.la/1981485)）；`style()` 范围语法为 Chrome 142+ / Safari 27.3+  
+**可用性（MDN BCD 2026-12）**：Chrome / Edge / Chrome Android / WebView **137+**（2025-05 起免 Flag；Samsung Internet **30+**）、Safari / iOS **27.3+** · Firefox ❌（[bugzil.la/1981485](https://bugzil.la/1981485)）；`style()` 范围语法为 Chrome / Chrome Android 142+ / Safari 27.3+  
 **构建工具链实测**：`LightningCSS 1.33.0` minify **0 警告、0 错误**直接透传  
 **参考**：[张鑫旭 CSS if 函数](https://www.zhangxinxu.com/wordpress/2025/07/css-if-function/)  
 **本项目落地状态**：✅ **已落地（基于 Chromium 139+ & Safari 27.3+ 双引擎基线，收敛单属性 `@media` / `@supports` 分支）**
@@ -880,7 +880,7 @@ overflow: hidden;
 
 **MDN**：[@function](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@function) · `css.at-rules.function`  
 **规范状态**：CSS Functions and Mixins Module Level 1（Standard Track，`experimental: false`）  
-**可用性（MDN BCD 2026-11）**：Chrome / Edge **139+**（2025-08 起免 Flag）、Safari / iOS **27.3+** · Firefox ❌  
+**可用性（MDN BCD 2026-12）**：Chrome / Edge / Chrome Android / WebView **139+**（2025-08 起免 Flag；Android 端自 139 起要求 Android 10+；Samsung Internet **30+**）、Safari / iOS **27.3+** · Firefox ❌  
 **构建工具链实测**：`LightningCSS 1.33.0` minify 完整保留规则与调用，仅输出非致命告警 `Unknown at rule: @function`（与 `CoverCarousel` `::scroll-marker`、`AppTooltip` `:interest-target` 同属可接受提示）  
 **参考**：[张鑫旭 CSS @function at-rules](https://www.zhangxinxu.com/wordpress/2025/09/css-function-at-rules/) · `modern-web-guidance` (`reduce-style-repetition`)  
 **本项目落地状态**：✅ **已落地（全局 `--mix()` 统一 OKLab 混色 + 局部 `--reader-bubble-glow()` 收敛多帧光晕）**
@@ -995,7 +995,7 @@ overflow: hidden;
 ### 3.2 `::details-content` — 原生展开内容伪元素
 
 **MDN**：[::details-content](https://developer.mozilla.org/en-US/docs/Web/CSS/::details-content)  
-**可用**：Chrome 131+, Firefox 143+, Safari 18.4+  
+**可用**：Chrome / Chrome Android / WebView 131+（Samsung Internet 29+）, Firefox 143+, Safari / iOS 18.4+（双引擎原生就绪）  
 **参考**：[张鑫旭 details target-content-open](https://www.zhangxinxu.com/wordpress/2025/11/css-details-target-content-open/)
 
 ```css
@@ -1031,7 +1031,7 @@ details[open]::details-content {
 ### 3.4 `scroll-timeline` 与 `view-timeline` — 滚动驱动动画（Dual-Track 渐进增强架构）
 
 **MDN**：[CSS Scroll-driven Animations](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_scroll-driven_animations)  
-**可用**：Chrome 115+, Safari 26+（本项目目标基线 Chromium 139+ & Safari/iOS 27.3+ 双引擎原生就绪） · Firefox 需开 Flag  
+**可用**：Chrome / Chrome Android / WebView 115+（Samsung Internet 23+）, Safari / iOS 26+（本项目目标基线 Chromium 139+ 含 Android & Safari / iOS / iPadOS 27.3+ 双引擎原生就绪） · Firefox 需开 Flag  
 **参考**：[张鑫旭 不能落后，好好缕缕CSS滚动动画](https://www.zhangxinxu.com/wordpress/2024/08/css-scroll-timeline/)
 
 **落地场景（`ReaderView.vue` / `ReaderViewport.vue` / `ChapterSwitcher.vue`）**：
@@ -1072,7 +1072,7 @@ details[open]::details-content {
 ### 3.5 `popover="hint"` — 非互斥轻量浮层与多层叠加
 
 **MDN**：[popover="hint"](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/popover#hint)  
-**可用**：Chrome 151+ (133+ partial), Firefox 153+ (149+ partial), Safari TP  
+**可用**：Chrome / Chrome Android / WebView 151+（133–150 partial，crbug 499019927）, Firefox 153+, Safari / iOS 27.3+（因基线内 Chrome/Android 139–150 仅部分支持，仍须保留兜底）  
 **参考**：[张鑫旭 HTML popover=hint 提示类型](https://www.zhangxinxu.com/wordpress/2025/07/html-popover-hint/)  
 **本项目落地状态**：✅ 已在 `src/components/AppTooltip.vue` 落地
 
@@ -1091,7 +1091,7 @@ details[open]::details-content {
 ### 3.6 `@container anchored(fallback)` — 锚点容器查询与小三角自适应翻转
 
 **规范阶段**：CSS Anchor Positioning Level 2 · Experimental  
-**可用**：Chrome 135+  
+**可用**：Chrome / Chrome Android / WebView 143+ · Firefox / Safari ❌  
 **参考**：[张鑫旭 CSS Anchor + Container Query 容器查询](https://www.zhangxinxu.com/wordpress/2025/12/css-anchor-container-query/)  
 **本项目落地状态**：✅ 已在 `src/components/AppPopover.vue` 与 `src/components/AppTooltip.vue` 落地
 
@@ -1222,7 +1222,7 @@ await withViewTransition(
 
 **MDN**：[Using interest invokers](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using_interest_invokers)  
 **规范阶段**：HTML / OpenUI Standard Track · Stage 2  
-**可用**：Chrome 130+🚩 (Origin Trial) · Firefox / Safari 规划中  
+**可用**：Chrome / Chrome Android / WebView 142+（2025-10 免 Flag 发布） · Firefox / Safari 规划中  
 **参考**：[张鑫旭 CSS interestfor 与 Invoker Target/Source 机制](https://www.zhangxinxu.com/wordpress/2026/03/css-interestfor-invoker-target-source/) · [张鑫旭 新时代下的tooltip提示效果的最佳实现](https://www.zhangxinxu.com/wordpress/2026/09/best-tooltip-effect/)  
 **本项目落地状态**：✅ 渐进增强声明（`AppTooltip.vue` 中声明 `interestfor` + `interest-delay` + `:interest-target`，旧环境由 Vue 事件定时器无缝兜底）
 
@@ -1269,7 +1269,7 @@ await withViewTransition(
 
 - Popover 元素的 `beforetoggle` / `toggle`：✅ **Baseline 2024**（Chrome 114+, Firefox 125+, Safari 17+）
 - `<dialog>` 元素的 `beforetoggle` / `toggle`：✅ **Baseline 2025/2026**（Chrome 132+, Firefox 133+, Safari 26+）
-- `ToggleEvent.source`：Chrome 140+, Firefox 141+, Safari 16.5+  
+- `ToggleEvent.source`：Chrome / Chrome Android 140+, Firefox 145+, Safari / iOS 26.5+  
   **本项目落地状态**：✅ 已在 `src/components/Modal.vue` 与 `src/components/AppPopover.vue` 落地双向状态对齐
 
 **核心价值与纸间落地守则**：
@@ -1512,7 +1512,7 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 ### 4.5 CSS 动态鼠标跟随锚点（Mouse-Follow Anchor）
 
 **规范阶段**：CSS Anchor Positioning Level 2 · Stage 2  
-**Chrome**：144+（支持 `position_after_layout` / 动态 point 锚点）  
+**可用**：Chrome / Chrome Android / WebView 144+（支持 `position_after_layout` / 动态 point 锚点）, Safari / iOS 27+  
 **参考**：[张鑫旭 CSS 锚点定位实现鼠标跟随效果](https://www.zhangxinxu.com/wordpress/2025/11/css-anchor-position-mouse-follow/)
 
 **原理与场景**：

@@ -14,19 +14,21 @@
 
 纸间面向现代浏览器前沿标准构建，原生采用了 CSS `@function`、`if()`、`progress()`、`color-mix(in oklab)`、HTML Popover API、CSS Anchor Positioning、View Transitions 与 Scroll-Driven Animations 等特性（详见 [CSS 技术雷达](docs/CSS_RADAR.md) 与 [JS 技术雷达](docs/JS_RADAR.md)）。
 
-| 浏览器 / 平台                     | 最低要求     | 说明                                                                                |
-| :-------------------------------- | :----------- | :---------------------------------------------------------------------------------- |
-| **Chrome / Edge / Chromium 内核** | **139+**     | 完整体验（含 `::scroll-marker`、Document PiP、WebMCP 与 WebGPU 封面立体鉴赏）       |
-| **Safari / iOS / iPadOS**         | **27.3+**    | 完整支持双引擎核心 CSS 与阅读器排版；部分 Chrome 专属特性自动优雅降级               |
-| **Firefox**                       | **暂不支持** | 显式不考虑 Firefox 兼容，核心 `@function` / `if()` 等特性未就绪会导致配色与布局异常 |
+| 浏览器 / 平台                             | 最低要求                                            | 说明                                                                                                                                                    |
+| :---------------------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Chrome / Edge（桌面端 Chromium 内核）** | **139+**                                            | 完整体验（含 `::scroll-marker`、Document PiP 桌面悬浮窗、WebMCP 实验特性与 WebGPU 立体鉴赏 / 清晰度增强）                                               |
+| **Android（Chrome / Edge / WebView）**    | **Android 10+**<br>**Chrome / Edge / WebView 139+** | 完整支持核心 CSS、阅读器与 PWA；亦兼容 **Samsung Internet 30+**（Chromium 143，29 及以下不可用）；WebGPU 另需 **Android 12+**（Vulkan GPU）；无桌面 PiP |
+| **Safari / iOS / iPadOS**                 | **27.3+**                                           | 完整支持双引擎核心 CSS、阅读器排版与 WebGPU；部分 Chrome 专属特性自动优雅降级                                                                           |
+| **Firefox（桌面端 / Android）**           | **暂不支持**                                        | 显式不考虑 Firefox 兼容，核心 `@function` / `if()` 等特性未就绪会导致配色与布局异常                                                                     |
 
-> **🔒 安全上下文（HTTPS / `localhost`）增强说明**
+> **🔒 安全上下文（HTTPS / `localhost`）与端侧能力说明**
 >
-> 常规浏览、收录与阅读在纯内网 HTTP 下即可正常工作；以下浏览器安全上下文专属能力需要通过 **HTTPS**（如反向代理配证书或本地 `vpr dev:all` 自签证书）或 `localhost` 访问，普通 HTTP 下会自动静默降级：
+> 常规浏览、收录与阅读在纯内网 HTTP 下即可正常工作；以下浏览器能力需要通过 **HTTPS**（如反向代理配证书或本地 `vpr dev:all` 自签证书）或 `localhost` 访问，普通 HTTP 或不支持的设备上会自动静默降级：
 >
-> - **PWA 独立窗口安装与端侧离线缓存**（Service Worker）
-> - **详情页按需「封面立体鉴赏」**（基于 WebGPU 端侧估深与移动端陀螺仪，0 外部网络依赖；不支持时自动展示高清静态封面）
-> - **桌面悬浮阅览窗**（Document Picture-in-Picture）
+> - **PWA 独立窗口安装与端侧离线缓存**（Service Worker，支持桌面端、Android Chrome / Edge 与 iOS Safari）
+> - **端侧 WebGPU 图形与 AI 增强**（详情页按需「封面立体鉴赏」+ 移动端陀螺仪、阅读器「画页清晰度增强」WebGPU 路径与 2×「画页高清修复」，0 外部网络依赖）：Android 端另需 **Android 12+** 与支持 Vulkan 的 GPU 驱动（Qualcomm Adreno / ARM Mali 等；2× 高清修复与 `depth-anything` 立体模型另需 `shader-f16` 扩展）。不支持时分别自动回退至高清静态封面、**WebGL2 → 原生 `<img>`** 或 RCAS 柔和锐化
+> - **桌面悬浮阅览窗**（Document Picture-in-Picture，仅桌面端 Chrome / Edge 116+；Android / iOS / Safari 静默隐藏）
+> - **前端原生 WebMCP**（`document.modelContext`，仅桌面端 Chrome / Edge 149+ Origin Trial / 实验旗；移动端与 Safari 自动空跑）
 
 ---
 
