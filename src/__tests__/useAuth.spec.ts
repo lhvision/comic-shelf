@@ -388,4 +388,31 @@ describe('useAuth', () => {
     expect(pendingToken.value).toBe('session-token-333')
     expect(username.value).toBe('SessionUser')
   })
+
+  it('clears stale sessionStorage pendingToken when ?token= URL auto-login succeeds', async () => {
+    setSessionPendingToken('stale-pending-token')
+    window.history.replaceState({}, '', '/?token=fresh-valid-token')
+
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'fresh-valid-token',
+      role: 'guest',
+      username: 'GuestReader',
+      user_id: 'u-guest',
+    })
+
+    const { checkStatus, authenticated, username } = useAuth()
+    const ok = await checkStatus()
+
+    expect(ok).toBe(true)
+    expect(authenticated.value).toBe(true)
+    expect(username.value).toBe('GuestReader')
+    expect(window.sessionStorage.getItem('comic-shelf:pending-token')).toBeNull()
+  })
 })

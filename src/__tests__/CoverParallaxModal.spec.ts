@@ -225,4 +225,48 @@ describe('CoverParallaxModal', () => {
       }
     }
   })
+
+  it('ignores late parallax ready/error events after modal closes or reduced-motion activates', async () => {
+    const origGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+    Object.defineProperty(navigator, 'gpu', {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+          features: new Set<string>(),
+        })),
+      },
+    })
+
+    try {
+      const wrapper = mount(CoverParallaxModal, {
+        props: {
+          open: true,
+          covers,
+          title: '测试漫画',
+        },
+        global: {
+          stubs: { Modal: ModalStub },
+        },
+      })
+
+      await flushPromises()
+      const parallaxEl = wrapper.find('img-auto-parallax')
+      expect(parallaxEl.exists()).toBe(true)
+
+      await wrapper.setProps({ open: false } as Record<string, unknown>)
+      parallaxEl.element.dispatchEvent(new CustomEvent('error', { detail: { state: 'error' } }))
+      await nextTick()
+
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await flushPromises()
+      expect(wrapper.find('.parallax-status').text()).not.toContain('加载失败')
+      wrapper.unmount()
+    } finally {
+      if (origGpu) {
+        Object.defineProperty(navigator, 'gpu', origGpu)
+      } else {
+        delete (navigator as { gpu?: unknown }).gpu
+      }
+    }
+  })
 })

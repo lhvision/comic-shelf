@@ -68,7 +68,6 @@
 | `src/composables/useIdlePrefetch.ts`               | 闲时意图预热状态机：利用 requestIdleCallback 在主线程空闲时静默预拉取目标路由 chunk                                                                                                                                                                                                                         |
 | `src/composables/useIllustrationPool.ts`           | 全站看板角色与加载插画发现池：虚拟模块挂载、按需加载、缓存感知与随机防抖轮换                                                                                                                                                                                                                                |
 | `src/composables/useTouchDevice.ts`                | 全局共享的触屏能力探测（`(hover: none), (pointer: coarse)`）：`createSharedComposable` 收敛为单一 `matchMedia` 监听，供书架卡片等高频实例共用                                                                                                                                                               |
-| `src/composables/useViewTransition.ts`             | 全局与局域视图过渡门面封装：`Promise.withResolvers` + `Promise.try`、异常自动捕获兜底与抢占自愈                                                                                                                                                                                                             |
 | `src/composables/useCoverTransition.ts`            | 书架卡片与详情 Hero 共享封面形变（`comic-cover-active`）动态类名与过渡时机调度                                                                                                                                                                                                                              |
 | `src/composables/useBrandIcon.ts`                  | 品牌与动态多态矢量图标映射与解析器                                                                                                                                                                                                                                                                          |
 | `src/composables/useShelfWebMCP.ts`                | 书架首页 WebMCP 工具注册：淘书检索、台词全文匹配、以图搜图、直达画页高亮、单本与批量收录（5s安全间隔串行/单例互斥防并发/单本隔离容错）、详情直达与随机翻阅（双轨鉴权防护）                                                                                                                                  |
@@ -554,9 +553,9 @@ graph TD
 - **`build.target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3']`**：直接驱动 OXC / Rolldown 的 JS 语法降级与最小化；在 Vite 8 中 `build.cssTarget` 默认继承 `build.target`（无需重复声明 `cssTarget`），同步传给 LightningCSS 自动剔除 `-webkit-backdrop-filter` / `-webkit-mask*` 等过期前缀，同时按 `ios27.3` 目标自动保留 iOS 所需的 `-webkit-user-select`；
 - **`build.modulePreload: { polyfill: false }`**：双引擎基线原生支持 `<link rel="modulepreload">`，关闭 Vite 内联运行时 polyfill，同时保留静态 HTML 中的 `<link rel="modulepreload">` 预加载标签。
 
-### 15.1 框架长效切片（Vue Core Manual Chunking）
+### 15.1 框架长效切片（Vue Core Code Splitting）
 
-在 `vite.config.ts` 中，构建配置必须使用 `manualChunks` 严格将全站四大底层核心运行时固化为 `vue-core.js`：
+在 `vite.config.ts` 中，构建配置必须使用 Vite 8 / Rolldown 原生 `build.rolldownOptions.output.codeSplitting.groups`（及 Worker 侧 `worker.rolldownOptions.output.codeSplitting.groups`）严格将全站四大底层核心运行时固化为 `vue-core.js`：
 
 - 范围：`@vue/`, `vue`, `pinia`, `vue-router`, `@vueuse/core`；
 - 目标：将业务主入口 `index.js` 压缩至 ~23 kB (gzip)，使业务代码日常迭代时不破坏框架依赖的浏览器持久缓存（`Cache-Control: public, max-age=31536000, immutable`）；

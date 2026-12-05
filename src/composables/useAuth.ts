@@ -74,7 +74,6 @@ function applyAuthenticatedSession(
     fallbackRole: 'admin' | 'guest'
     guestFallbackName?: string
     storeToken?: string
-    clearSessionPending?: boolean
   },
 ): void {
   if (options.storeToken !== undefined) {
@@ -83,14 +82,12 @@ function applyAuthenticatedSession(
   authenticated.value = true
   role.value = res.role || options.fallbackRole
   const guestName = options.guestFallbackName ?? '访客'
-  username.value = res.username || (res.role === 'admin' ? '馆长' : guestName)
+  username.value = res.username || (role.value === 'admin' ? '馆长' : guestName)
   userId.value = res.user_id || ''
   requiresClaim.value = false
   requiresPin.value = false
   pendingToken.value = ''
-  if (options.clearSessionPending !== false) {
-    setSessionPendingToken('')
-  }
+  setSessionPendingToken('')
   notifyAuthSuccess()
   persistCurrentProfile()
 }
@@ -225,7 +222,6 @@ export function useAuth() {
             applyAuthenticatedSession(res, {
               fallbackRole: 'guest',
               storeToken: urlToken,
-              clearSessionPending: false,
             })
           } else {
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null

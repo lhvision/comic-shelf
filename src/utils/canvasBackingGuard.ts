@@ -267,7 +267,7 @@ export function computeSourceUploadRegion(
   maxTexDim: number,
 ): SourceUploadRegion {
   const safeMax = Math.max(64, Math.floor(toFiniteNumber(maxTexDim, MAX_CANVAS_DIMENSION)))
-  const fitsFull = imgW <= safeMax && imgH <= safeMax && imgW * imgH <= IOS_SAFE_MAX_CANVAS_PIXELS
+  const fitsFull = imgW <= safeMax && imgH <= safeMax && imgW * imgH <= SAFE_MAX_CANVAS_AREA_PX
   if (fitsFull) {
     return {
       cropX: 0,

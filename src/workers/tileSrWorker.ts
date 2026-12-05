@@ -692,7 +692,14 @@ async function executeUpscaleJob(job: {
       return
     }
 
-    postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: totalTiles }, [resultBitmap])
+    try {
+      postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: totalTiles }, [
+        resultBitmap,
+      ])
+    } catch (err) {
+      resultBitmap.close()
+      throw err
+    }
   } catch (err) {
     postMsg({
       type: 'error',

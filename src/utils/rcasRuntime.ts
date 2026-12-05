@@ -360,6 +360,8 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         gpuDisabled = true
         return null
       }
+      let acquiredDevice: GPUDevice | null = null
+      let attachedUncapturedHandler: ((event: Event) => void) | undefined
       try {
         const adapter = await navigator.gpu.requestAdapter()
         if (isStale()) return null
@@ -373,7 +375,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           if (!isStale()) gpuDisabled = true
           return null
         }
+        acquiredDevice = device
         if (isStale()) {
+          acquiredDevice = null
           destroyDeviceSafely(device)
           return null
         }
@@ -392,6 +396,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           }
         }
         device.addEventListener?.('uncapturederror', uncapturedErrorHandler)
+        attachedUncapturedHandler = uncapturedErrorHandler
 
         const setupResult = await runInWebGpuErrorScopes(device, async () => {
           const shaderModule = device.createShaderModule({ code: RCAS_WGSL_SHADER })
@@ -481,12 +486,14 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         })
 
         if (!setupResult.ok) {
+          acquiredDevice = null
           destroyDeviceSafely(device, uncapturedErrorHandler)
           if (!isStale()) gpuDisabled = true
           return null
         }
 
         if (isStale()) {
+          acquiredDevice = null
           destroyDeviceSafely(device, uncapturedErrorHandler, setupResult.value.uniformBuffer)
           return null
         }
@@ -506,6 +513,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         }
 
         gpuState = state
+        acquiredDevice = null
 
         // 监听 device.lost：立即可见地通知调用方隐藏画布并切至全新 <canvas> 走 WebGL2 回退
         void device.lost?.then((info) => {
@@ -516,6 +524,9 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
 
         return state
       } catch {
+        if (acquiredDevice) {
+          destroyDeviceSafely(acquiredDevice, attachedUncapturedHandler)
+        }
         if (!isStale()) gpuDisabled = true
         return null
       }
@@ -617,20 +628,17 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     })
   }
 
-  function copyImageViaScratchCanvas(
-    queue: GPUQueue,
-    texture: GPUTexture,
+  function withCroppedScratchCanvas<T>(
     image: HTMLImageElement,
     upload: SourceUploadRegion,
-  ) {
+    onReady: (scratch: HTMLCanvasElement) => T,
+  ): T | null {
     const scratch = document.createElement('canvas')
     scratch.width = upload.uploadW
     scratch.height = upload.uploadH
     try {
       const ctx2d = scratch.getContext('2d')
-      if (!ctx2d) {
-        throw new Error('2d-scratch-unavailable')
-      }
+      if (!ctx2d) return null
       if (upload.needsDownscale) {
         ctx2d.imageSmoothingEnabled = true
         ctx2d.imageSmoothingQuality = 'high'
@@ -646,14 +654,29 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         upload.uploadW,
         upload.uploadH,
       )
+      return onReady(scratch)
+    } finally {
+      scratch.width = 0
+      scratch.height = 0
+    }
+  }
+
+  function copyImageViaScratchCanvas(
+    queue: GPUQueue,
+    texture: GPUTexture,
+    image: HTMLImageElement,
+    upload: SourceUploadRegion,
+  ) {
+    const copied = withCroppedScratchCanvas(image, upload, (scratch) => {
       queue.copyExternalImageToTexture(
         { source: scratch, origin: { x: 0, y: 0 } },
         { texture },
         { width: upload.uploadW, height: upload.uploadH },
       )
-    } finally {
-      scratch.width = 0
-      scratch.height = 0
+      return true
+    })
+    if (!copied) {
+      throw new Error('2d-scratch-unavailable')
     }
   }
 
@@ -700,9 +723,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       state.maxTextureDimension2D,
       onBackingShrunk,
     )
-    if (backingW <= 0 || backingH <= 0) {
-      return { ok: false, backend: 'none', reason: 'canvas-empty' }
-    }
 
     const configured = configureWebGpuCanvas(canvas, state)
     if (!configured) {
@@ -769,6 +789,22 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       state.device.queue.submit([encoder.finish()])
     })
 
+    if (isDestroyed || gpuState !== state) {
+      if (probeReadBuffer) {
+        try {
+          ;(probeReadBuffer as GPUBuffer).destroy()
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        ok: false,
+        backend: 'none',
+        needsCanvasReplacement: !isDestroyed && webgpuBoundCanvases.has(canvas),
+        reason: isDestroyed ? 'runtime-destroyed' : `${errorPrefix}:device-lost`,
+      }
+    }
+
     if (!renderRes.ok) {
       if (probeReadBuffer) {
         try {
@@ -789,7 +825,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
     if (probeReadBuffer) {
       const probeResult = await readWebGpuProbeBuffer(probeReadBuffer)
       if (isDestroyed || gpuState !== state) {
-        return { ok: false, backend: 'none', reason: 'runtime-destroyed' }
+        return {
+          ok: false,
+          backend: 'none',
+          needsCanvasReplacement: !isDestroyed && webgpuBoundCanvases.has(canvas),
+          reason: isDestroyed ? 'runtime-destroyed' : `${errorPrefix}:device-lost`,
+        }
       }
       if (probeResult === 'blank') {
         recordCanvasSilentBlank(areaPx)
@@ -839,9 +880,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       uvRect,
       state.maxTextureDimension2D,
     )
-    if (upload.uploadW <= 0 || upload.uploadH <= 0) {
-      return { ok: false, backend: 'none', reason: 'image-empty' }
-    }
     const imgSrc = image.currentSrc || image.src
 
     // 若已探测到当前引擎（Safari / iOS WebGPU）不支持 copyExternalImageToTexture 直接传入 HTMLImageElement，
@@ -928,6 +966,12 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
                 { texture: sourceTexture },
                 { width: upload.uploadW, height: upload.uploadH },
               )
+              try {
+                preCroppedBitmap.close()
+              } catch {
+                // ignore
+              }
+              preCroppedBitmap = null
             } else if (directImageCopyUnsupported) {
               copyImageViaScratchCanvas(state.device.queue, sourceTexture, image, upload)
             } else {
@@ -1250,52 +1294,27 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       return true
     }
 
-    const isNewTexture = glState.texture === null
-    const texture = glState.texture ?? createLinearGlTexture2D(glState)
-    if (!texture) return false
-    glState.texture = texture
-
-    const prevW = isNewTexture ? 0 : glState.sourceWidth
-    const prevH = isNewTexture ? 0 : glState.sourceHeight
-
-    if (upload.isFullImage) {
-      uploadGlTextureImage(glState, texture, prevW, prevH, upload.uploadW, upload.uploadH, image)
-    } else {
-      const scratch = document.createElement('canvas')
-      scratch.width = upload.uploadW
-      scratch.height = upload.uploadH
-      try {
-        const ctx2d = scratch.getContext('2d')
-        if (!ctx2d) return false
-        if (upload.needsDownscale) {
-          ctx2d.imageSmoothingEnabled = true
-          ctx2d.imageSmoothingQuality = 'high'
-        }
-        ctx2d.drawImage(
-          image,
-          upload.cropX,
-          upload.cropY,
-          upload.srcCropW,
-          upload.srcCropH,
-          0,
-          0,
-          upload.uploadW,
-          upload.uploadH,
-        )
-        uploadGlTextureImage(
-          glState,
-          texture,
-          prevW,
-          prevH,
-          upload.uploadW,
-          upload.uploadH,
-          scratch,
-        )
-      } finally {
-        scratch.width = 0
-        scratch.height = 0
-      }
+    const uploadFromSource = (source: TexImageSource): boolean => {
+      const isNewTexture = glState.texture === null
+      const texture = glState.texture ?? createLinearGlTexture2D(glState)
+      if (!texture) return false
+      glState.texture = texture
+      uploadGlTextureImage(
+        glState,
+        texture,
+        isNewTexture ? 0 : glState.sourceWidth,
+        isNewTexture ? 0 : glState.sourceHeight,
+        upload.uploadW,
+        upload.uploadH,
+        source,
+      )
+      return true
     }
+
+    const uploaded = upload.isFullImage
+      ? uploadFromSource(image)
+      : Boolean(withCroppedScratchCanvas(image, upload, uploadFromSource))
+    if (!uploaded) return false
 
     glState.sourceWidth = upload.uploadW
     glState.sourceHeight = upload.uploadH
@@ -1383,9 +1402,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       glState.maxTextureDimension2D,
       onBackingShrunk,
     )
-    if (backingW <= 0 || backingH <= 0) {
-      return { ok: false, backend: 'none', reason: 'canvas-empty' }
-    }
 
     const uvRect = normalizeUvRect(request.uvRect)
     const upload = computeSourceUploadRegion(
@@ -1394,9 +1410,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       uvRect,
       glState.maxTextureDimension2D,
     )
-    if (upload.uploadW <= 0 || upload.uploadH <= 0) {
-      return { ok: false, backend: 'none', reason: 'image-empty' }
-    }
 
     try {
       // 回到 Stage 1 RCAS 时立即销毁未被引用的 Stage 2 SR 纹理，避免残留占用 VRAM
@@ -1417,6 +1430,7 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
         FSR_RCAS_LIMIT,
       )
     } catch {
+      destroyWebGl2SourceTexture(glState)
       return { ok: false, backend: 'none', reason: 'webgl2-render-error' }
     }
   }
@@ -1474,9 +1488,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       glState.maxTextureDimension2D,
       onBackingShrunk,
     )
-    if (backingW <= 0 || backingH <= 0) {
-      return { ok: false, backend: 'none', reason: 'canvas-empty' }
-    }
     const uvRect = normalizeUvRect(request.uvRect)
 
     try {
@@ -1566,7 +1577,8 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
           if (
             gpuRes.ok ||
             gpuRes.needsCanvasReplacement ||
-            gpuRes.reason === 'silent-blank-detected'
+            gpuRes.reason === 'silent-blank-detected' ||
+            !gpuDisabled
           ) {
             return gpuRes
           }
@@ -1604,7 +1616,8 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
             if (
               gpuRes.ok ||
               gpuRes.needsCanvasReplacement ||
-              gpuRes.reason === 'silent-blank-detected'
+              gpuRes.reason === 'silent-blank-detected' ||
+              !gpuDisabled
             ) {
               return gpuRes
             }
@@ -1698,8 +1711,6 @@ function createSharedRcasRuntime(): SharedRcasRuntime {
       }
       trackedWebGlCanvases.clear()
       deviceLostListeners.clear()
-      gpuDisabled = false
-      directImageCopyUnsupported = false
       cachedMaxTexDim = MAX_CANVAS_DIMENSION
     },
   }

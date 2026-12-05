@@ -88,7 +88,7 @@
 | **Interest Invokers (`interestfor`)**                  |              142+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                             ✅ 渐进增强（`AppTooltip.vue` 声明式属性 + JS 定时器兜底）                              |
 | **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                            ✅ 已落地（`AppPopover` / `AppTooltip` 原生关键字自适应翻转）                            |
 | **`@container anchored(fallback)`**                    |              143+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                             ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                             |
-| **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                ✅ 已落地（`useViewTransition.ts` / 跨页面路由推进）                                 |
+| **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                  ✅ 已落地（`src/router/index.ts` 跨页面路由推进）                                  |
 | **`-webkit-line-clamp` / `line-clamp`**                | 6+ (前缀)<br>_(Preview 无前缀)_ | 68+ (前缀)<br>_(Preview 无前缀)_ | 5+ (前缀)<br>_(18.2-18.3 误开已回退)_ | ✅ W3C 兼容事实标准（前缀）<br>⏳ 规范草案（无前缀） |                                 ✅ 已落地（`AppTextClamp.vue` / `main.css` 实用类）                                 |
 | **`font-size-adjust`**                                 |              127+               |     3+<br>_(92+ two-values)_     |      16.4+<br>_(17+ two-values)_      |                   ✅ Baseline 2024                   |                                ✅ 渐进增强（微标 `--text-caption` 与多语言字形排版）                                |
 | **`CSS Counters` (`counter-reset`)**                   |              全通               |               全通               |                 全通                  |             ✅ Baseline Widely Available             |                                     ✅ 已落地（页面网格与折叠指示双轨混合架构）                                     |
@@ -96,7 +96,7 @@
 | **`scroll-margin-top` / `scroll-padding`**             |              全通               |               全通               |                 全通                  |             ✅ Baseline Widely Available             |                                      ✅ 已落地（画卷折叠平滑回顶吸顶锚点补偿）                                      |
 | **`srcset` / `sizes` (`w` 描述符)**                    |      38+<br>_(34+ srcset)_      |               38+                |         9.1+<br>_(8+ srcset)_         |                   ✅ Baseline 2016                   |                           ✅ 已落地（全站统一 `sizes="(max-width: 680px) 120px, 240px"`）                           |
 | **`sizes="auto"` (懒加载原生联动)**                    |              126+               |               150+               |            27+ _(partial)_            |                   ✅ Baseline 2026                   |                             ⚠️ 实测避坑（双档架构因 DPR 放大拉大图，维持人工低估规范）                              |
-| **局部 Element-Scoped VT**                             |              147+               |                ⏳                |                  ⏳                   |                      🧪 Stage 2                      |                                ✅ 渐进增强（`useViewTransition.ts` 元素级门面封装）                                 |
+| **局部 Element-Scoped VT**                             |              147+               |                ⏳                |                  ⏳                   |                      🧪 Stage 2                      |                        📋 前瞻储备（Safari 未支持；原零调用 `useViewTransition.ts` 已退役）                         |
 | `interpolate-size: allow-keywords`                     |              129+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                            ✅ 已落地（TagFilterBar / MetadataPanel / ImportPanel 展开）                             |
 | `::details-content`                                    |              131+               |               143+               |                 18.4+                 |               🔶 Limited Availability                |                                      ✅ 渐进增强（main.css 全局 details 动画）                                      |
 | **`content-visibility: auto` / `contain-intrinsic-*`** |              108+               |               130+               |                  26+                  |                   ✅ Baseline 2025                   | ✅ 已落地（仅 `ReaderViewport` 翻页模式 `vertical-paged`/`horizontal`；竖向连续全模式仅用 `contain: layout style`） |
@@ -478,7 +478,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 **MDN**：[View Transition API](https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API)  
 **Baseline**：2024/2025 · Chrome 111+ (125+ types), Firefox 144+ (147+ types), Safari 18+ (18.2+ types)  
 **参考**：[张鑫旭 View Transitions API 基础与 SPA 实践](https://www.zhangxinxu.com/wordpress/2024/08/view-transitions-api/)  
-**本项目落地状态**：✅ 已在 `src/composables/useViewTransition.ts` / `src/router/index.ts` 落地
+**本项目落地状态**：✅ 已在 `src/router/index.ts` 落地（跨页面路由推进）
 
 **核心原理与安全不变量**：
 
@@ -931,7 +931,7 @@ overflow: hidden;
 
 1. **`field-sizing: content` 自动撑高文本域（`src/styles/main.css`）**：
    - **兼容性**：Chrome / Chrome Android / WebView 123+（Samsung Internet 27+）、Safari / iOS 26.2+、Firefox 152+（✅ Baseline 2026）；
-   - `.field-textarea` 声明 `field-sizing: content; min-block-size: 4.5lh; max-block-size: 14lh;`，免 JS 随文本行数自然伸缩且封顶防撑爆弹窗。
+   - `.field-textarea` 声明 `field-sizing: content; min-block-size: 4.5lh; max-block-size: 14lh; resize: vertical;`，免 JS 随文本行数自然伸缩且封顶防撑爆弹窗，同时锁定仅允许纵向手调防止横向撑破容器。
 2. **现代无障碍隐藏 `clip-path: inset(50%)`（`src/styles/main.css`）**：
    - `.visually-hidden` 以 `clip-path: inset(50%) !important` + `:where(:not(:focus-within, :active))` 取代已废弃的 `clip: rect(0 0 0 0) !important`，保留屏幕阅读器可读性与键盘聚焦可见。
 3. **原生 `<search>` 与原生 `<form>` / IME 安全提交**：
@@ -1207,30 +1207,13 @@ details[open]::details-content {
 **规范阶段**：CSS View Transitions Level 2 · Stage 2  
 **可用**：Chrome 147+ (2026-04), Opera 131+ · Firefox / Safari 规划中  
 **参考**：[张鑫旭 Element.prototype.startViewTransition 与 DOM 局部更新](https://www.zhangxinxu.com/wordpress/2026/07/sethtml-element-startviewtransition/)  
-**本项目落地状态**：✅ 已在 `src/composables/useViewTransition.ts` 落地统一门面
+**本项目落地状态**：📋 前瞻储备（Safari 27.3+ 尚不支持；原独立封装的 `useViewTransition.ts` 因项目内零业务调用已于 2026-12 退役，遵循 `AGENTS.md` 不变量 8 仅将 View Transitions 聚焦于跨页面路由跳转）
 
 **核心原理与适用边界**：
 
 - `document.startViewTransition` 捕获整屏快照，在并发多个组件状态变更时容易冲突抢占；
 - `element.startViewTransition(callback)` 仅在指定 DOM 子树容器（`transitionRoot`）建立过渡根，使局部容器内部的复杂形态重组（如阅读器浮层形态切换、长文折叠排版变形）在局域内平滑过渡且不阻塞外部视图；
-- **微交互反模式警示**：对于单一按钮图标变化（如红心点赞、复选标记、计数器增减），**严禁滥用局域 View Transitions**！捕获快照纹理会引入额外的图层提升与光栅化开销，导致快速点击时出现卡顿甚至抢占。微交互必须优先使用原生 CSS `transform: scale(...)` 物理微弹或 Vue 原生 `<Transition>`。
-
-**纸间使用门面（`useViewTransition.ts`）**：
-
-```ts
-import { useViewTransition } from '@/composables/useViewTransition'
-
-const { withViewTransition } = useViewTransition()
-
-// 针对具有复杂内部结构变形的局域容器启用
-await withViewTransition(
-  async () => {
-    isExpandedPanel.value = !isExpandedPanel.value
-    await nextTick()
-  },
-  { element: panelContainerRef.value },
-)
-```
+- **微交互反模式警示**：对于单一按钮图标变化（如红心点赞、复选标记、计数器增减），**严禁滥用局域 View Transitions**！捕获快照纹理会引入额外的图层提升与光栅化开销，导致快速点击时出现卡顿甚至抢占。微交互必须优先使用原生 CSS `transform: scale(...)` 物理微弹或 Vue 原生 `<Transition>`；未来若引入真实局部过渡需求，应直接特性探测 `'startViewTransition' in Element.prototype`，不支持时直跑回调（切勿回退至 `document.startViewTransition`）。
 
 ---
 
@@ -1717,7 +1700,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **CSS Anchor Positioning 九宫格与动态滑动指示器**：在 `AppPopover`、`AppTooltip` 与 `SegmentedTabs` 落地纯 CSS 锚定与胶囊滑动动效；
 - [x] **`@container anchored(fallback)` 箭头自适应反转**：`AppPopover` 与 `AppTooltip` 补齐容器查询翻转规则，视口越界时小三角纯 CSS 倒转；
 - [x] **`popover="hint"` 与 Interest Invokers 渐进增强**：`AppTooltip.vue` 落地非互斥浮层规范与 `interest-delay` 延迟声明；
-- [x] **全局与局域双轨 View Transitions (`useViewTransition.ts`)**：封装 `document` 与 `Element.prototype.startViewTransition` 门面，完善 Promise 异常拦截与 Rule 8 边界防护；
+- [x] **跨页 View Transitions (`src/router/index.ts`)**：落地 `document.startViewTransition({ update, types })`，完善 `ready` / `updateCallbackDone` / `finished` Promise 异常拦截、350ms 零死锁超时守卫与 Rule 8 边界防护（早期零调用的 `useViewTransition.ts` 已于 2026-12 清理）；
 - [x] **CSS Grid 复合轨道无级折叠动效**：已在 `TagFilterBar.vue` 与 `ImportPanel.vue` 落地；
 - [x] **`oklch()` 色彩基线演进**：早期采用 `#hex` + `oklch()` 双层回退，2026-12 双引擎基线对齐后已清理 `tokens.css` 30 行冗余 `#hex`（仅保留 `--accent-contrast: #fff8f2`）；
 - [x] **`AppProgressBar.vue` 统一 CSS 进度条架构**：全站进度条收敛为 CSS 变量 `--progress` + GPU 合成层驱动；

@@ -26,6 +26,7 @@
   },
   "oxc.disableNestedConfig": true,
   "oxc.fmt.disableNestedConfig": true,
+  "js/ts.tsdk.path": "./node_modules/typescript/lib",
   "editor.formatOnSaveMode": "file",
   "css.lint.vendorPrefix": "ignore",
   "less.lint.vendorPrefix": "ignore",

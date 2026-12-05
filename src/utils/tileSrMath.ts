@@ -625,12 +625,12 @@ export function extractTileToNchw(
     let outFloat: Float32Array | WritableNumericArray
     if (useFloat32) {
       outFloat =
-        reusableBuffer instanceof Float32Array && reusableBuffer.length >= totalLen
+        reusableBuffer instanceof Float32Array && reusableBuffer.length === totalLen
           ? reusableBuffer
           : new Float32Array(totalLen)
     } else {
       outFloat =
-        reusableBuffer instanceof nativeF16! && reusableBuffer.length >= totalLen
+        reusableBuffer instanceof nativeF16! && reusableBuffer.length === totalLen
           ? reusableBuffer
           : new nativeF16!(totalLen)
     }
@@ -667,7 +667,7 @@ export function extractTileToNchw(
   }
 
   const outU16 =
-    reusableBuffer instanceof Uint16Array && reusableBuffer.length >= totalLen
+    reusableBuffer instanceof Uint16Array && reusableBuffer.length === totalLen
       ? reusableBuffer
       : new Uint16Array(totalLen)
 

@@ -64,16 +64,20 @@ async function stopServer(child: ChildProcess): Promise<void> {
 export default async function setup(): Promise<(() => Promise<void>) | void> {
   const baseURL = process.env.E2E_BASE_URL?.trim() || DEFAULT_BASE_URL
   const targetUrl = new URL(baseURL)
+  if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+    throw new Error(`E2E_BASE_URL 仅支持 http:// 或 https:// 协议：${baseURL}`)
+  }
 
   if (await probeServer(targetUrl)) return
   if (!LOCAL_HOSTS.has(targetUrl.hostname)) {
     throw new Error(`E2E 目标地址不可达，请先确认服务已启动：${baseURL}`)
   }
 
-  const args = targetUrl.port ? ['dev', '--port', targetUrl.port, '--strictPort'] : ['dev']
+  const effectivePort = targetUrl.port || (targetUrl.protocol === 'https:' ? '443' : '80')
+  const args = ['dev', '--port', effectivePort, '--strictPort']
   const child = spawn('vp', args, {
     detached: process.platform !== 'win32',
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
 
   let spawnError: Error | null = null
@@ -81,17 +85,19 @@ export default async function setup(): Promise<(() => Promise<void>) | void> {
     spawnError = err
   })
 
-  let stderrTail = ''
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stderrTail = (stderrTail + chunk.toString()).slice(-1000)
-  })
+  let outputTail = ''
+  const appendOutput = (chunk: Buffer) => {
+    outputTail = (outputTail + chunk.toString()).slice(-1500)
+  }
+  child.stdout?.on('data', appendOutput)
+  child.stderr?.on('data', appendOutput)
 
   const deadline = Date.now() + READY_TIMEOUT_MS
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(
-        `E2E 开发服务器启动失败（code=${child.exitCode}, signal=${child.signalCode}）\n${stderrTail}`,
+        `E2E 开发服务器启动失败（code=${child.exitCode}, signal=${child.signalCode}）\n${outputTail}`,
       )
     }
     if (await probeServer(targetUrl)) {
@@ -101,5 +107,5 @@ export default async function setup(): Promise<(() => Promise<void>) | void> {
   }
 
   await stopServer(child)
-  throw new Error(`等待 E2E 开发服务器就绪超时（${READY_TIMEOUT_MS}ms）：${baseURL}\n${stderrTail}`)
+  throw new Error(`等待 E2E 开发服务器就绪超时（${READY_TIMEOUT_MS}ms）：${baseURL}\n${outputTail}`)
 }

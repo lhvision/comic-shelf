@@ -52,18 +52,25 @@ export async function runInWebGpuErrorScopes<T>(
   // 对同步 work() 在同一微任务同步 popErrorScope() 立即闭合作用域，杜绝跨微任务泄漏到相邻提交
   let validationErr: GPUError | null = null
   let oomErr: GPUError | null = null
+  let popRejectErr = ''
   if (hasScopes) {
     const valPop = device.popErrorScope()
     const oomPop = device.popErrorScope()
     const [valRes, oomRes] = await Promise.allSettled([valPop, oomPop])
     if (valRes.status === 'fulfilled') validationErr = valRes.value
+    else
+      popRejectErr = valRes.reason instanceof Error ? valRes.reason.message : String(valRes.reason)
     if (oomRes.status === 'fulfilled') oomErr = oomRes.value
+    else if (!popRejectErr) {
+      popRejectErr = oomRes.reason instanceof Error ? oomRes.reason.message : String(oomRes.reason)
+    }
   }
 
   if (!workOk) {
     return {
       ok: false,
-      error: oomErr?.message || workError || validationErr?.message || 'webgpu-error',
+      error:
+        oomErr?.message || workError || validationErr?.message || popRejectErr || 'webgpu-error',
       isOom: Boolean(oomErr) || /out[- ]of[- ]memory|oom/i.test(workError),
     }
   }
@@ -72,6 +79,9 @@ export async function runInWebGpuErrorScopes<T>(
   }
   if (validationErr) {
     return { ok: false, error: validationErr.message || 'webgpu-validation', isOom: false }
+  }
+  if (popRejectErr) {
+    return { ok: false, error: popRejectErr, isOom: false }
   }
   return { ok: true, value: workValue as T }
 }

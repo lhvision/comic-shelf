@@ -87,6 +87,28 @@ const ZOOM_PAN_DELTAS = new Map<string, readonly [number, number]>([
   ['PageUp', [0, ZOOM_PAN_STEP * 3]],
 ])
 
+const NAV_KEYS = new Set([
+  'ArrowRight',
+  'ArrowLeft',
+  'ArrowDown',
+  'ArrowUp',
+  'PageDown',
+  'PageUp',
+  'Home',
+  'End',
+  ' ',
+])
+
+const RELEASE_KEYS = new Set([
+  'ArrowRight',
+  'ArrowLeft',
+  'ArrowDown',
+  'ArrowUp',
+  'PageDown',
+  'PageUp',
+  ' ',
+])
+
 /**
  * 阅读器键盘热键与全屏 Hook
  * @param options 配置依赖
@@ -182,17 +204,7 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
       return
     }
 
-    const isNavKey = [
-      'ArrowRight',
-      'ArrowLeft',
-      'ArrowDown',
-      'ArrowUp',
-      'PageDown',
-      'PageUp',
-      'Home',
-      'End',
-      ' ',
-    ].includes(event.key)
+    const isNavKey = NAV_KEYS.has(event.key)
 
     const isChapterKey =
       event.key === 'n' || event.key === 'N' || event.key === 'p' || event.key === 'P'
@@ -282,11 +294,7 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
   }
 
   function onKeyup(event: KeyboardEvent) {
-    if (
-      ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' '].includes(
-        event.key,
-      )
-    ) {
+    if (RELEASE_KEYS.has(event.key)) {
       onKeyRelease?.()
     }
   }

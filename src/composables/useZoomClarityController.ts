@@ -394,8 +394,6 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     const canvas = canvasEl.value
     if (canvas) {
       runtime.releaseCanvas(canvas, disposeContext ? { disposeContext: true } : undefined)
-      canvas.width = 0
-      canvas.height = 0
     }
   }
 
@@ -923,8 +921,6 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     const prevCanvas = canvasEl.value
     if (prevCanvas) {
       runtime.releaseCanvas(prevCanvas, { disposeContext: true })
-      prevCanvas.width = 0
-      prevCanvas.height = 0
     }
 
     if (shouldRender.value) {

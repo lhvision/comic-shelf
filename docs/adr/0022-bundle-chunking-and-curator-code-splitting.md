@@ -112,6 +112,13 @@ function handleOpenGuestModal() {
 
 ## 避坑与防退化红线
 
-1. **严禁在 `manualChunks` 中引入业务目录路径**：`vue-core` 必须仅限稳定公共底层库，严禁将 `src/stores/` 或 `src/composables/` 强制放入 vendor，防范循环引用与模块死锁；
+1. **严禁在 `codeSplitting.groups`（原 `manualChunks`）中引入业务目录路径**：`vue-core` 必须仅限稳定公共底层库，严禁将 `src/stores/` 或 `src/composables/` 强制放入 vendor，防范循环引用与模块死锁；
 2. **严禁将核心阅读链路组件过度异步化**：阅读器视口（`ReaderViewport`）、翻页胶囊（`ReaderChapterBanners`）等必须坚守同步加载，杜绝翻页阅读心流中产生网络分片延迟；
 3. **坚守 PWA 全量预缓存底线**：新增通用视图或组件时，必须确保其包含在 Service Worker 预缓存模式中，杜绝因脱网导致异步组件 Chunk 加载失败。
+
+## 演进补充（2026-12）
+
+升级至 Vite 8 / Rolldown 1.3 后，将已废弃的 `build.rollupOptions.output.manualChunks` 与 `worker.rollupOptions.output.manualChunks` 全面迁移至 Rolldown 原生声明式 **`rolldownOptions.output.codeSplitting.groups`**（兼容 Windows/POSIX 路径分隔符 `[\\/]`）：
+
+- 主包拆出 `vue-core`（`priority: 20`，覆盖 `vue` / `@vue` / `vue-router` / `pinia` / `@vueuse`）与 `parallax-runtime`（`priority: 10`，覆盖 `img-auto-parallax` / `onnxruntime-web`）；
+- Worker 侧拆出 `ort-webgpu-worker`（`onnxruntime-web`），保持零废弃告警与跨平台稳定分包。

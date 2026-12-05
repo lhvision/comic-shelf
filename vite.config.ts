@@ -236,12 +236,16 @@ export default defineConfig({
   ]),
   worker: {
     format: 'es',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (/\/node_modules\/onnxruntime-web\//.test(id) && !/\.wasm(?:$|\?)/.test(id)) {
-            return 'ort-webgpu-worker'
-          }
+        codeSplitting: {
+          groups: [
+            {
+              name: 'ort-webgpu-worker',
+              test: (id: string) =>
+                /[\\/]node_modules[\\/]onnxruntime-web[\\/]/.test(id) && !/\.wasm(?:$|\?)/.test(id),
+            },
+          ],
         },
       },
     },
@@ -252,17 +256,21 @@ export default defineConfig({
     modulePreload: {
       polyfill: false,
     },
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (/\/node_modules\/(?:@vue\/|vue\/|vue-router\/|pinia\/|@vueuse\/)/.test(id)) {
-            return 'vue-core'
-          }
-          if (
-            /\/node_modules\/(?:img-auto-parallax|vgpu|@vgpu\/[^/]+|onnxruntime-web)\//.test(id)
-          ) {
-            return 'parallax-runtime'
-          }
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vue-core',
+              priority: 20,
+              test: /[\\/]node_modules[\\/](?:@vue[\\/]|vue[\\/]|vue-router[\\/]|pinia[\\/]|@vueuse[\\/])/,
+            },
+            {
+              name: 'parallax-runtime',
+              priority: 10,
+              test: /[\\/]node_modules[\\/](?:img-auto-parallax|vgpu|@vgpu[\\/][^\\/]+|onnxruntime-web)[\\/]/,
+            },
+          ],
         },
       },
     },

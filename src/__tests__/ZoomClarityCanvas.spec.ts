@@ -2851,4 +2851,104 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
       ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIo
     }
   })
+
+  it('rejects 4096x4096 exact WebKit limit from full-image upload and surfaces popErrorScope rejections', async () => {
+    const region = computeSourceUploadRegion(
+      4096,
+      4096,
+      { sx: 0, sy: 0, sw: 1, sh: 1 },
+      MAX_CANVAS_DIMENSION,
+    )
+    expect(region.isFullImage).toBe(false)
+    expect(region.uploadW * region.uploadH).toBeLessThan(IOS_SAFE_MAX_CANVAS_PIXELS)
+
+    const fakeDevice = {
+      pushErrorScope: mockVoid(),
+      popErrorScope: vi
+        .fn<() => Promise<GPUError | null>>()
+        .mockRejectedValue(new Error('scope-imbalance')),
+    } as unknown as GPUDevice
+    const scopeRes = await runInWebGpuErrorScopes(fakeDevice, () => 'ok')
+    expect(scopeRes).toEqual({ ok: false, error: 'scope-imbalance', isOom: false })
+  })
+
+  it('returns failure on destroy during popErrorScope and prevents WebGPU non-fatal bitmap rejection from binding WebGL2', async () => {
+    let popDeferred: PromiseWithResolvers<GPUError | null> | null = null
+    let popCalls = 0
+    const gpuMock = createMockWebGpuDevice({
+      popErrorScope: () => {
+        popCalls += 1
+        // 1 & 2: pipeline setup; 3: first render validation pop
+        if (popCalls === 3) {
+          popDeferred = Promise.withResolvers<GPUError | null>()
+          return popDeferred.promise
+        }
+        return Promise.resolve(null)
+      },
+    })
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+
+    const requestedContexts: string[] = []
+    const canvas = document.createElement('canvas')
+    vi.spyOn(canvas, 'getContext').mockImplementation((id: string) => {
+      requestedContexts.push(id)
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    })
+
+    // 1. Oversized bitmap while WebGPU is healthy must NOT fall through to WebGL2
+    const runtime = getSharedRcasRuntime()
+    const oversizedBitmap = {
+      width: 9000,
+      height: 9000,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+    const bmpRes = await runtime.renderBitmap({
+      canvas,
+      bitmap: oversizedBitmap,
+      cacheKey: 'too-big',
+      uvRect: { sx: 0, sy: 0, sw: 1, sh: 1 },
+      targetWidth: 400,
+      targetHeight: 400,
+    })
+    expect(bmpRes).toEqual({
+      ok: false,
+      backend: 'none',
+      reason: 'bitmap-exceeds-max-texture',
+    })
+    expect(requestedContexts).not.toContain('webgl2')
+
+    // 2. Runtime destroyed while awaiting popErrorScope must return ok: false
+    const renderPromise = runtime.render({
+      canvas,
+      image: createReadyImage(800, 1200),
+      level: 'soft',
+      uvRect: { sx: 0, sy: 0, sw: 0.5, sh: 0.5 },
+      targetWidth: 400,
+      targetHeight: 600,
+    })
+    await flushAsync()
+    destroySharedRcasRuntime()
+    popDeferred!.resolve(null)
+    const renderRes = await renderPromise
+    expect(renderRes.ok).toBe(false)
+    expect(renderRes.reason).toBe('runtime-destroyed')
+  })
 })

@@ -204,10 +204,12 @@ useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
 })
 
 function onParallaxReady() {
+  if (!open.value || reducedMotion.value) return
   status.value = 'ready'
 }
 
 function onParallaxError(event: Event) {
+  if (!open.value || reducedMotion.value) return
   const detail = (event as CustomEvent<{ state?: 'unsupported' | 'error' }>).detail
   status.value = detail?.state === 'unsupported' ? 'unsupported' : 'error'
 }
