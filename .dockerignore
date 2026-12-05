@@ -10,7 +10,6 @@ backend/__pycache__/
 .impeccable/
 e2e/
 test-results/
-midscene_run/
 docs/
 *.md
 **/*.py[cod]
@@ -30,7 +29,6 @@ skills/
 .pnpm-store/
 .pnpm-cache/
 coverage/
-playwright-report/
 __screenshots__/
 .vitest/
 *.log

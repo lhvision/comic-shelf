@@ -2,8 +2,7 @@
 # ---- Stage 1: Build Vue 3 Frontend (Official Vite+ Toolchain) ----
 # 使用 VoidZero 官方 Vite+ 工具链镜像（预置 vp CLI，自动按 devEngines 调度 pnpm 12 与 Node.js）
 FROM ghcr.io/voidzero-dev/vite-plus:latest AS frontend-builder
-ENV PUPPETEER_SKIP_DOWNLOAD=true \
-    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     VP_NODE_DIST_MIRROR=https://npmmirror.com/mirrors/node \
     npm_config_registry=https://registry.npmmirror.com \
     pnpm_config_registry=https://registry.npmmirror.com

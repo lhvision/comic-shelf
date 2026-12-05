@@ -22,12 +22,9 @@ catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
 allowBuilds:
-  '@ffmpeg-installer/linux-x64': true
   '@vgpu/adapter-node': false
   esbuild: true
   protobufjs: false
-  puppeteer: false
-  sharp: true
   webgpu: false
 minimumReleaseAgeExclude:
   - '@oxc-project/runtime@0.159.0'

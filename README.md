@@ -205,7 +205,8 @@ vp dev        # 前端 Vite+（端口 5173，已自动反代 /api 到 8000）
 
 ```bash
 vp check --deny-warnings               # 格式化 + Lint + 类型检查（0 Warning 门禁）
-vp test src/__tests__/<Target>.spec.ts # 精准单测验证（严禁日常全量）
+vp test src/__tests__/<Target>.spec.ts # 精准单测验证（全量单测用 vpr test:unit，日常不跑全量）
+vp test e2e/tests/<file>.spec.ts -t "<用例>" # 精准 E2E 回归（全量走 vpr e2e）
 vpr reindex:image                     # 增量追加以图搜图索引（秒级完成，自动适配本地/Docker环境）
 vp build                               # 生产编译（Rolldown 原生直调）
 vpr build                              # 完整生产打包流水线（含类型校验）

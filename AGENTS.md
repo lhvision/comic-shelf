@@ -37,10 +37,10 @@
 ## 交付门禁
 
 - `vp check --deny-warnings` 0 错误；改了 `.vue` 再跑 `vpr type-check`。
-- 只跑相关单测：`vp test src/__tests__/<Target>.spec.ts`，日常不跑全量。
+- 只跑相关单测：`vp test src/__tests__/<Target>.spec.ts`（全量单测走 `vpr test:unit`，日常不跑全量；直接裸跑 `vp test` 会同时触发 `e2e` 项目）。
 - 改了 Python：`vpr check:py`（ruff 检查 + 格式校验 + ty 类型检查，0 诊断）+ `vpr test:py`（后端测试只经它运行，它负责把数据目录与 `TMPDIR` 隔离到一次性目录；直接跑测试文件会改动正在使用的书库）；增删依赖用 `uv add <pkg>` / `uv remove --no-sync <pkg>`，随后 `vpr setup:py` 同步，不手改 `uv.lock`；不要裸跑 `uv sync`（精确同步会卸掉 `.venv` 里手动追加的可选推理依赖 onnxruntime / tokenizers）。
 - 结构性 UI 变更：按 `docs/agents/ui.md` 请独立子代理评审，并用 `vpr critique write` 落盘快照。
-- E2E 只在新增路由、跨页流程重构或用户要求时，最后跑单条：`vpr ai-e2e:test e2e/tests/<file>.spec.ts -g "<用例>"`。
+- E2E 只在新增路由、跨页流程重构或用户要求时，最后跑单条：`vp test e2e/tests/<file>.spec.ts -t "<用例>"`（全量走 `vpr e2e`）。
 
 ## 常用命令
 

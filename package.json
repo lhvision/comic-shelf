@@ -16,7 +16,7 @@
     "setup:py": "uv venv --seed --allow-existing && uv sync --inexact",
     "preview": "vp preview",
     "api": "bash scripts/api.sh",
-    "test:unit": "vp test",
+    "test:unit": "vp test --project unit",
     "test:py": "bash scripts/test_py.sh",
     "check:py": "uv run ruff check && uv run ruff format --check && uv run ty check",
     "critique": "vpx scripts/critique.mjs",
@@ -29,11 +29,8 @@
     "lint:oxlint": "vp lint . --fix",
     "format": "vp fmt src/",
     "prepare": "vp config",
-    "ai-e2e:test": "ai-e2e run",
-    "ai-e2e:doctor": "ai-e2e doctor",
-    "ai-e2e:chrome": "ai-e2e chrome",
-    "ai-e2e:platform": "ai-e2e platform",
-    "ai-e2e:yaml": "ai-e2e yaml"
+    "e2e": "vp test --project e2e",
+    "e2e:ui": "vp test --project e2e --ui"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",
@@ -44,8 +41,6 @@
     "vue-router": "^5.6.1"
   },
   "devDependencies": {
-    "@lhvision/ai-e2e-base": "^0.1.5",
-    "@playwright/test": "^1.65.2",
     "@tsconfig/node26": "^26.0.2",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^26.6.11",
@@ -54,10 +49,10 @@
     "@vitejs/plugin-vue-jsx": "^5.1.7",
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
-    "dotenv": "^16.6.1",
     "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
     "npm-run-all2": "^9.1.0",
+    "playwright": "^1.65.2",
     "typescript": "~6.0.3",
     "vite": "catalog:",
     "vite-plugin-pwa": "^1.3.0",

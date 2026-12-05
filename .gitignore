@@ -65,20 +65,14 @@ backend/data/**
 .npm-cache/
 _backups/
 
-# midscene
-midscene_run
+# E2E test outputs
 test-results
-playwright-report
-platform/data/
 
 # runtime persisted settings
 backend/data/settings.json
 
 # ONNX Runtime telemetry session state
 /:memory:.ses
-
-# AI E2E
-runs.json
 
 # Media raw assets & local frame dumps
 public/*.mp4
