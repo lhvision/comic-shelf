@@ -873,6 +873,60 @@ class TestReplacePages(unittest.TestCase):
         oversized.close.assert_awaited_once()
         trailing.close.assert_awaited_once()
 
+    def test_append_pages_server_path_semantics_and_pdf_dir_cleanup(self):
+        import os
+
+        from app.config import TMP_DIR
+
+        self._setup_sample_comic("local", "append_srv_cases")
+
+        # 1. Empty server_path and no files -> 400 未提供有效文件
+        with self.assertRaises(HTTPException) as ctx:
+            self.store.append_pages("append_srv_cases", source="local")
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn("未提供有效的图片或 PDF 画卷文件", str(ctx.exception.detail))
+
+        # 2. Whitespace-only server_path -> hits _resolve_and_verify_server_path -> 400 指定路径不存在
+        with self.assertRaises(HTTPException) as ctx:
+            self.store.append_pages("append_srv_cases", source="local", server_path="   ")
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn("指定路径不存在", str(ctx.exception.detail))
+
+        os.environ["COMIC_SHELF_ALLOWED_DIRS"] = str(self.tmp_dir)
+        try:
+            # 3. Single non-PDF file -> 400 指定路径不是有效的图片/PDF文件或目录
+            single_img = self.tmp_dir / "solo.webp"
+            single_img.write_bytes(self._create_sample_img("red"))
+            with self.assertRaises(HTTPException) as ctx:
+                self.store.append_pages("append_srv_cases", source="local", server_path=str(single_img))
+            self.assertEqual(ctx.exception.status_code, 400)
+            self.assertIn("指定路径不是有效的图片/PDF文件或目录", str(ctx.exception.detail))
+
+            # 4. Directory of images -> appends cleanly in natural order
+            img_dir = self.tmp_dir / "append_imgs"
+            img_dir.mkdir(parents=True, exist_ok=True)
+            (img_dir / "2.webp").write_bytes(self._create_sample_img("green", size=(80, 100)))
+            (img_dir / "1.webp").write_bytes(self._create_sample_img("blue", size=(60, 100)))
+            meta = self.store.append_pages("append_srv_cases", source="local", server_path=str(img_dir))
+            self.assertEqual(meta.page_count, 6)
+            self.assertEqual((meta.pages[4].w, meta.pages[5].w), (60, 80))
+
+            # 5. Directory of PDFs -> unpacks in natural order and cleans up .append_pdf_* temp dirs
+            pdf_dir = self.tmp_dir / "append_pdfs"
+            pdf_dir.mkdir(parents=True, exist_ok=True)
+            self._create_synthetic_pdf(pdf_dir / "vol1.pdf", num_pages=2)
+            self._create_synthetic_pdf(pdf_dir / "vol2.pdf", num_pages=1)
+            before_tmp = {p.name for p in TMP_DIR.glob(".append_pdf_*")}
+            meta = self.store.append_pages(
+                "append_srv_cases", source="local", server_path=str(pdf_dir), new_chapter_title="追加合集"
+            )
+            after_tmp = {p.name for p in TMP_DIR.glob(".append_pdf_*")}
+            self.assertEqual(meta.page_count, 9)
+            self.assertEqual(len(meta.chapters), 2)
+            self.assertEqual(after_tmp, before_tmp)
+        finally:
+            os.environ.pop("COMIC_SHELF_ALLOWED_DIRS", None)
+
 
 if __name__ == "__main__":
     unittest.main()

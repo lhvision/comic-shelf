@@ -812,7 +812,7 @@ def query_library_index(
     if favorite:
         conditions.append("uf.user_id IS NOT NULL")
 
-    if status_clause := _STATUS_FILTER_CLAUSES.get(status):
+    if isinstance(status, str) and (status_clause := _STATUS_FILTER_CLAUSES.get(status)):
         conditions.append(status_clause)
 
     # Multi-Tag Compound Filter: Collect all tags for AND-intersection filtering
@@ -845,7 +845,11 @@ def query_library_index(
         # 汉化组元数据简繁混用、无法规范，书架检索只能在查询侧展开简繁变体（ADR 0017 2026-09-23 修订）
         from ..zh_conv import expand_search_variants
 
-        scope_columns = _SEARCH_SCOPE_COLUMNS.get(scope, _DEFAULT_SEARCH_COLUMNS)
+        scope_columns = (
+            _SEARCH_SCOPE_COLUMNS.get(scope, _DEFAULT_SEARCH_COLUMNS)
+            if isinstance(scope, str)
+            else _DEFAULT_SEARCH_COLUMNS
+        )
         groups = []
         for i, v in enumerate(v for v in expand_search_variants(raw_q) if v):
             p_key = f"needle_{i}"
@@ -878,7 +882,7 @@ def query_library_index(
             ELSE 3
         END ASC"""
         )
-    if primary_order := _SORT_PRIMARY_CLAUSES.get(sort):
+    if isinstance(sort, str) and (primary_order := _SORT_PRIMARY_CLAUSES.get(sort)):
         order_parts.append(primary_order)
     order_parts.append("ci.imported_at DESC, ci.source ASC, ci.source_id ASC")
     order_sql = "ORDER BY " + ", ".join(order_parts)

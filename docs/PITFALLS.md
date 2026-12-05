@@ -981,6 +981,12 @@
 - **根因**：Vue 3.6 `@vue/shared` 的 `HTML_TAGS` 尚未包含 HTML Living Standard 的 `<search>` 语义元素（`isHTMLTag('search') === false`），SFC 编译器将其误判为 Vue 组件；恰逢 `LibraryView.vue` `<script setup>` 解构了同名响应式字符串 `search`（初始值 `""`），编译器直接生成 `_createVNode(_unref(search), ...)`，运行时以空字符串创建 VNode 触发警告并退化为注释节点。
 - **红线**：使用 `@vue/shared` `HTML_TAGS` 尚未收录的新标准原生 HTML 元素（如 `<search>`）前，必须在 `vite.config.ts` 的 `vue({ template: { compilerOptions: { isCustomElement } } })` 显式透传，避免 `<script setup>` 绑定同名变量，并在单测中通过 `warnHandler` 校验 0 运行时 Vue 警告。
 
+### 190. 非受信任 JSON 入参直查 Python `dict.get()` 触发 `TypeError: unhashable type`
+
+- **症状**：将 `if x == "a" elif x == "b"` 链重构为常量字典查表后，MCP 等外部 JSON-RPC 通道传入数组/对象类型参数（如 `status: ["reading"]`、`scope: []`、`sort: {}`）直接抛 `TypeError: unhashable type: 'list'/'dict'`，由原静默回退退化为工具报错或 500。
+- **根因**：Python 中 `==` 与任何类型比较均安全返回 `False`，而 `dict.get(key)` 必须先对 `key` 求哈希，遇到 `list` / `dict` 等不可哈希 JSON 值立即抛 `TypeError`。
+- **红线**：对来自 JSON-RPC / MCP / 原始请求体等未做强类型校验的入参做字典查表前，必须先用 `isinstance(val, str)`（或等价可哈希类型守卫）收敛，再调用 `TABLE.get(val)`，并在单测中覆盖 `list`/`dict` 畸形入参。
+
 ---
 
 ## 🚦 交付门禁

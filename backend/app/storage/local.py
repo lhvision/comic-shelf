@@ -43,12 +43,54 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 
+def _natural_key(s: str) -> list[int | str]:
+    return [int(text) if text.isdigit() else text.lower() for text in _NATURAL_SPLIT.split(s)]
+
+
+def _list_dir_images(directory: Path) -> list[Path]:
+    imgs = [
+        f
+        for f in directory.iterdir()
+        if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
+    ]
+    imgs.sort(key=lambda f: _natural_key(f.name))
+    return imgs
+
+
+def _list_dir_pdfs(directory: Path) -> list[Path]:
+    pdfs = [f for f in directory.iterdir() if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())]
+    pdfs.sort(key=lambda f: _natural_key(f.name))
+    return pdfs
+
+
+def _unpack_server_pdf(
+    pdf_path: Path,
+    pdf_temp_dirs: list[Path],
+    prefix: str,
+) -> tuple[list[tuple[int, Path, str]], dict[str, Any]]:
+    pdf_staging = TMP_DIR / f"{prefix}_{uuid.uuid4().hex[:12]}"
+    pdf_temp_dirs.append(pdf_staging)
+    return unpack_pdf(pdf_path, pdf_staging)
+
+
+def _unpack_uploaded_pdf(
+    content: bytes,
+    pdf_temp_dirs: list[Path],
+    prefix: str,
+) -> tuple[Path, list[tuple[int, Path, str]], dict[str, Any]]:
+    pdf_staging = TMP_DIR / f"{prefix}_{uuid.uuid4().hex[:12]}"
+    pdf_staging.mkdir(parents=True, exist_ok=True)
+    pdf_temp_dirs.append(pdf_staging)
+    tmp_pdf = pdf_staging / "upload.pdf"
+    tmp_pdf.write_bytes(content)
+    extracted_pages, pdf_meta = unpack_pdf(tmp_pdf, pdf_staging / "pages")
+    return tmp_pdf, extracted_pages, pdf_meta
+
+
 class ComicStoreLocalMixin:
     """Provides local comic creation, folder/archive scanning, page appending, and page replacements."""
 
-    @staticmethod
-    def _natural_key(s: str) -> list[int | str]:
-        return [int(text) if text.isdigit() else text.lower() for text in _NATURAL_SPLIT.split(s)]
+    _natural_key = staticmethod(_natural_key)
 
     @staticmethod
     def _cached_page_record(index: int, file: str, ext: str, chapter: str, path: Path) -> PageRecord:
@@ -116,6 +158,13 @@ class ComicStoreLocalMixin:
             os.link(src, dest)
         except OSError:
             shutil.copy2(src, dest)
+
+    @classmethod
+    def _write_page_item(cls, data_or_path: bytes | Path, dest_path: Path) -> None:
+        if isinstance(data_or_path, Path):
+            cls._link_or_copy_file(data_or_path, dest_path)
+        else:
+            dest_path.write_bytes(data_or_path)
 
     @staticmethod
     def _resolve_and_verify_server_path(server_path: str, must_be_dir: bool = False) -> Path:
@@ -800,7 +849,6 @@ class ComicStoreLocalMixin:
         fetched: FetchedComic,
         extracted_pages: list[tuple[int, Path, str]],
         ch_data: list[dict[str, Any]],
-        new_chapter_title: str = "",
     ) -> ComicMeta:
         meta = fetched.meta
         self._promote_flat_to_first_chapter(fetched)
@@ -809,8 +857,7 @@ class ComicStoreLocalMixin:
         target_pages_dir.mkdir(parents=True, exist_ok=True)
         provider = LocalProvider()
 
-        all_page_files = [item for item in extracted_pages]
-        all_page_files.sort(key=lambda x: x[0])
+        all_page_files = sorted(extracted_pages, key=lambda x: x[0])
 
         for c_order, ch_spec in enumerate(ch_data):
             new_chap_idx = len(meta.chapters) + 1
@@ -859,6 +906,173 @@ class ComicStoreLocalMixin:
         self.save_fetched(fetched, refresh=False)
         return meta
 
+    def _collect_append_upload_files(
+        self: Any,
+        files: list[tuple[str, bytes]],
+        target_chapter: str,
+        new_chapter_title: str,
+        pdf_temp_dirs: list[Path],
+    ) -> tuple[
+        list[tuple[str, str, bytes | Path]],
+        tuple[list[tuple[int, Path, str]], list[dict[str, Any]]] | None,
+    ]:
+        items: list[tuple[str, str, bytes | Path]] = []
+        for filename, content in sorted(files, key=lambda f: self._natural_key(f[0])):
+            ext = Path(filename).suffix.lower() or ".webp"
+            if ext != ".pdf" or not content:
+                if ext in IMAGE_EXTS:
+                    items.append((filename, ext, content))
+                continue
+
+            tmp_pdf, extracted_pages, pdf_meta = _unpack_uploaded_pdf(content, pdf_temp_dirs, ".append_pdf")
+            if not target_chapter:
+                doc_title = new_chapter_title or pdf_meta.get("title") or Path(filename).stem
+                detected_chaps, _ = detect_pdf_chapters(tmp_pdf, len(extracted_pages), doc_title)
+                if len(detected_chaps) > 1:
+                    return [], (extracted_pages, detected_chaps)
+
+            tmp_pdf.unlink(missing_ok=True)
+            items.extend((f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages)
+        return items, None
+
+    def _collect_append_server_path(
+        self: Any,
+        server_path: str,
+        target_chapter: str,
+        new_chapter_title: str,
+        pdf_temp_dirs: list[Path],
+    ) -> tuple[
+        list[tuple[str, str, bytes | Path]],
+        tuple[list[tuple[int, Path, str]], list[dict[str, Any]]] | None,
+    ]:
+        raw_path = self._resolve_and_verify_server_path(server_path, must_be_dir=False)
+        if raw_path.is_file() and raw_path.suffix.lower() == ".pdf":
+            extracted_pages, pdf_meta = _unpack_server_pdf(raw_path, pdf_temp_dirs, ".append_pdf")
+            if not target_chapter:
+                doc_title = new_chapter_title or pdf_meta.get("title") or raw_path.stem
+                detected_chaps, _ = detect_pdf_chapters(raw_path, len(extracted_pages), doc_title)
+                if len(detected_chaps) > 1:
+                    return [], (extracted_pages, detected_chaps)
+            return [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages], None
+
+        if not raw_path.is_dir():
+            raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
+
+        if pdf_files := _list_dir_pdfs(raw_path):
+            items: list[tuple[str, str, bytes | Path]] = []
+            for pf in pdf_files:
+                extracted_pages, _ = _unpack_server_pdf(pf, pdf_temp_dirs, ".append_pdf")
+                items.extend((f_path.name, p_ext, f_path) for _pno, f_path, p_ext in extracted_pages)
+            return items, None
+
+        return [(f.name, f.suffix.lower(), f) for f in _list_dir_images(raw_path)], None
+
+    def _append_single_new_chapter(
+        self: Any,
+        fetched: FetchedComic,
+        target_pages_dir: Path,
+        new_chap_id: str,
+        chap_title: str,
+        chap_items: list[tuple[str, str, bytes | Path]],
+    ) -> None:
+        meta = fetched.meta
+        new_chap_idx = len(meta.chapters) + 1
+        chap_dir = target_pages_dir / self._safe(new_chap_id)
+        chap_dir.mkdir(parents=True, exist_ok=True)
+
+        start_idx = meta.page_count + 1
+        for local_i, (_fname, ext, data_or_path) in enumerate(chap_items, start=1):
+            dest_name = f"{local_i:05d}{ext}"
+            dest_path = chap_dir / dest_name
+            self._write_page_item(data_or_path, dest_path)
+
+            cur_idx = meta.page_count + local_i
+            meta.pages.append(self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path))
+            fetched.remote_pages.append(RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id))
+
+        meta.page_count += len(chap_items)
+        new_chap = Chapter(
+            id=new_chap_id,
+            index=new_chap_idx,
+            title=chap_title,
+            page_count=len(chap_items),
+            start=start_idx,
+        )
+        meta.chapters.append(new_chap)
+        try:
+            self.ensure_webp_chapter_cover(meta, fetched, new_chap)
+            self.ensure_webp_chapter_cover(meta, fetched, new_chap, COVER_THUMB_WIDTH)
+        except Exception as e:
+            logger.warning("Failed to generate cover for new chapter %s: %s", new_chap_id, e)
+
+    def _append_as_new_chapters(
+        self: Any,
+        fetched: FetchedComic,
+        target_pages_dir: Path,
+        new_chapter_title: str,
+        items: list[tuple[str, str, bytes | Path]],
+    ) -> None:
+        meta = fetched.meta
+        self._promote_flat_to_first_chapter(fetched)
+
+        composite_groups = self._group_by_composite_chapter_pattern(items)
+        if not composite_groups:
+            new_chap_idx = len(meta.chapters) + 1
+            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}"
+            chap_title = new_chapter_title.strip() or f"第 {new_chap_idx} 话"
+            self._append_single_new_chapter(fetched, target_pages_dir, new_chap_id, chap_title, items)
+            return
+
+        for c_order, chap_num in enumerate(sorted(composite_groups.keys())):
+            new_chap_idx = len(meta.chapters) + 1
+            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}_{c_order}"
+            chap_title = f"第 {new_chap_idx} 话"
+            if c_order == 0 and new_chapter_title.strip() and f"第 {new_chap_idx}" not in new_chapter_title:
+                chap_title = new_chapter_title.strip()
+            self._append_single_new_chapter(
+                fetched, target_pages_dir, new_chap_id, chap_title, composite_groups[chap_num]
+            )
+
+    def _append_to_existing_chapter(
+        self: Any,
+        fetched: FetchedComic,
+        target_pages_dir: Path,
+        target_chapter: str,
+        items: list[tuple[str, str, bytes | Path]],
+    ) -> list[PageRecord]:
+        meta = fetched.meta
+        chap_id = target_chapter or (meta.chapters[0].id if meta.chapters else "")
+        chap_dir = (target_pages_dir / self._safe(chap_id)) if chap_id else target_pages_dir
+        chap_dir.mkdir(parents=True, exist_ok=True)
+
+        offset = sum(1 for p in meta.pages if p.chapter == chap_id)
+        new_chap_pages: list[tuple[str, str, int | None, int | None]] = []
+        for local_i, (_fname, ext, data_or_path) in enumerate(items, start=1):
+            dest_name = f"{offset + local_i:05d}{ext}"
+            dest_path = chap_dir / dest_name
+            self._write_page_item(data_or_path, dest_path)
+            w, h = read_image_size(dest_path)
+            new_chap_pages.append((dest_name, ext, w, h))
+
+        if not meta.chapters:
+            for local_i, (dest_name, ext, w, h) in enumerate(new_chap_pages, start=1):
+                cur_idx = offset + local_i
+                meta.pages.append(PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h))
+                fetched.remote_pages.append(RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=""))
+            meta.page_count = len(meta.pages)
+            return []
+
+        old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
+        chap_page_map: dict[str, list[PageRecord]] = {
+            ch.id: [p for p in meta.pages if p.chapter == ch.id] for ch in meta.chapters
+        }
+        chap_page_map.setdefault(chap_id, []).extend(
+            PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id, w=w, h=h)
+            for dest_name, ext, w, h in new_chap_pages
+        )
+        self._renumber_by_chapter(fetched, chap_page_map)
+        return old_pages_for_thumbs
+
     def append_pages(
         self: Any,
         source_id: str,
@@ -874,229 +1088,38 @@ class ComicStoreLocalMixin:
                 raise HTTPException(status_code=404, detail="漫画不存在")
 
             meta = fetched.meta
-            items: list[tuple[str, str, bytes | Path]] = []
             pdf_temp_dirs: list[Path] = []
             try:
                 if files:
-                    sorted_files = sorted(files, key=lambda f: self._natural_key(f[0]))
-                    for filename, content in sorted_files:
-                        ext = Path(filename).suffix.lower() or ".webp"
-                        if ext == ".pdf" and content:
-                            pdf_staging = TMP_DIR / f".append_pdf_{uuid.uuid4().hex[:12]}"
-                            pdf_staging.mkdir(parents=True, exist_ok=True)
-                            tmp_pdf = pdf_staging / "upload.pdf"
-                            tmp_pdf.write_bytes(content)
-                            extracted_pages, pdf_meta = unpack_pdf(tmp_pdf, pdf_staging / "pages")
-                            pdf_temp_dirs.append(pdf_staging)
-
-                            if not target_chapter:
-                                total_pages = len(extracted_pages)
-                                detected_chaps, _ = detect_pdf_chapters(
-                                    tmp_pdf,
-                                    total_pages,
-                                    new_chapter_title or pdf_meta.get("title") or Path(filename).stem,
-                                )
-                                if len(detected_chaps) > 1:
-                                    return self._append_multi_chapter_pdf(
-                                        source, source_id, fetched, extracted_pages, detected_chaps, new_chapter_title
-                                    )
-
-                            tmp_pdf.unlink(missing_ok=True)
-
-                            for _pno, f_path, p_ext in extracted_pages:
-                                items.append((f_path.name, p_ext, f_path))
-                        elif ext in IMAGE_EXTS:
-                            items.append((filename, ext, content))
+                    items, multi_chap_pdf = self._collect_append_upload_files(
+                        files, target_chapter, new_chapter_title, pdf_temp_dirs
+                    )
                 elif server_path:
-                    raw_path = self._resolve_and_verify_server_path(server_path, must_be_dir=False)
-                    if raw_path.is_file() and raw_path.suffix.lower() == ".pdf":
-                        pdf_staging = TMP_DIR / f".append_pdf_{uuid.uuid4().hex[:12]}"
-                        extracted_pages, pdf_meta = unpack_pdf(raw_path, pdf_staging)
-                        pdf_temp_dirs.append(pdf_staging)
-
-                        if not target_chapter:
-                            total_pages = len(extracted_pages)
-                            detected_chaps, _ = detect_pdf_chapters(
-                                raw_path,
-                                total_pages,
-                                new_chapter_title or pdf_meta.get("title") or raw_path.stem,
-                            )
-                            if len(detected_chaps) > 1:
-                                return self._append_multi_chapter_pdf(
-                                    source, source_id, fetched, extracted_pages, detected_chaps, new_chapter_title
-                                )
-
-                        for _pno, f_path, p_ext in extracted_pages:
-                            items.append((f_path.name, p_ext, f_path))
-                    elif raw_path.is_dir():
-                        pdf_files = [
-                            f
-                            for f in raw_path.iterdir()
-                            if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())
-                        ]
-                        if pdf_files:
-                            pdf_files.sort(key=lambda f: self._natural_key(f.name))
-                            for pf in pdf_files:
-                                pdf_staging = TMP_DIR / f".append_pdf_{uuid.uuid4().hex[:12]}"
-                                extracted_pages, _ = unpack_pdf(pf, pdf_staging)
-                                pdf_temp_dirs.append(pdf_staging)
-                                for _pno, f_path, p_ext in extracted_pages:
-                                    items.append((f_path.name, p_ext, f_path))
-                        else:
-                            img_files = [
-                                f
-                                for f in raw_path.iterdir()
-                                if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-                            ]
-                            img_files.sort(key=lambda f: self._natural_key(f.name))
-                            for f in img_files:
-                                items.append((f.name, f.suffix.lower(), f))
-                    else:
-                        raise HTTPException(
-                            status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}"
-                        )
+                    items, multi_chap_pdf = self._collect_append_server_path(
+                        server_path, target_chapter, new_chapter_title, pdf_temp_dirs
+                    )
+                else:
+                    items, multi_chap_pdf = [], None
+                if multi_chap_pdf is not None:
+                    extracted_pages, detected_chaps = multi_chap_pdf
+                    return self._append_multi_chapter_pdf(source, source_id, fetched, extracted_pages, detected_chaps)
 
                 if not items:
                     raise HTTPException(status_code=400, detail="未提供有效的图片或 PDF 画卷文件")
 
-                for _idx, (filename, _ext, data_or_path) in enumerate(items, start=1):
+                for filename, _ext, data_or_path in items:
                     self._verify_image_item(data_or_path, filename)
 
                 target_pages_dir = self.pages_dir(source, source_id)
                 target_pages_dir.mkdir(parents=True, exist_ok=True)
 
                 old_pages_for_thumbs: list[PageRecord] = []
-                is_new_chapter = bool(new_chapter_title)
-                if is_new_chapter:
-                    self._promote_flat_to_first_chapter(fetched)
-
-                    composite_groups = self._group_by_composite_chapter_pattern(items)
-                    if composite_groups:
-                        sorted_chap_nums = sorted(composite_groups.keys())
-                        for c_order, chap_num in enumerate(sorted_chap_nums):
-                            group_items = composite_groups[chap_num]
-                            new_chap_idx = len(meta.chapters) + 1
-                            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}_{c_order}"
-                            chap_dir = target_pages_dir / self._safe(new_chap_id)
-                            chap_dir.mkdir(parents=True, exist_ok=True)
-
-                            start_idx = meta.page_count + 1
-                            for local_i, (fname, ext, data_to_write) in enumerate(group_items, start=1):
-                                dest_name = f"{local_i:05d}{ext}"
-                                dest_path = chap_dir / dest_name
-                                if isinstance(data_to_write, Path):
-                                    self._link_or_copy_file(data_to_write, dest_path)
-                                else:
-                                    dest_path.write_bytes(data_to_write)
-
-                                cur_idx = meta.page_count + local_i
-                                meta.pages.append(
-                                    self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path)
-                                )
-                                fetched.remote_pages.append(
-                                    RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id)
-                                )
-
-                            meta.page_count += len(group_items)
-                            chap_title = f"第 {new_chap_idx} 话"
-                            if (
-                                c_order == 0
-                                and new_chapter_title.strip()
-                                and f"第 {new_chap_idx}" not in new_chapter_title
-                            ):
-                                chap_title = new_chapter_title.strip()
-                            new_chap = Chapter(
-                                id=new_chap_id,
-                                index=new_chap_idx,
-                                title=chap_title,
-                                page_count=len(group_items),
-                                start=start_idx,
-                            )
-                            meta.chapters.append(new_chap)
-                            try:
-                                self.ensure_webp_chapter_cover(meta, fetched, new_chap)
-                                self.ensure_webp_chapter_cover(meta, fetched, new_chap, COVER_THUMB_WIDTH)
-                            except Exception as e:
-                                logger.warning("Failed to generate cover for new chapter %s: %s", new_chap_id, e)
-                    else:
-                        new_chap_idx = len(meta.chapters) + 1
-                        new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}"
-                        chap_dir = target_pages_dir / self._safe(new_chap_id)
-                        chap_dir.mkdir(parents=True, exist_ok=True)
-
-                        start_idx = meta.page_count + 1
-                        for local_i, (_fname, ext, data_or_path) in enumerate(items, start=1):
-                            dest_name = f"{local_i:05d}{ext}"
-                            dest_path = chap_dir / dest_name
-                            if isinstance(data_or_path, Path):
-                                self._link_or_copy_file(data_or_path, dest_path)
-                            else:
-                                dest_path.write_bytes(data_or_path)
-
-                            cur_idx = meta.page_count + local_i
-                            meta.pages.append(self._cached_page_record(cur_idx, dest_name, ext, new_chap_id, dest_path))
-                            fetched.remote_pages.append(
-                                RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter=new_chap_id)
-                            )
-
-                        meta.page_count += len(items)
-                        new_chap = Chapter(
-                            id=new_chap_id,
-                            index=new_chap_idx,
-                            title=new_chapter_title.strip() or f"第 {new_chap_idx} 话",
-                            page_count=len(items),
-                            start=start_idx,
-                        )
-                        meta.chapters.append(new_chap)
-                        try:
-                            self.ensure_webp_chapter_cover(meta, fetched, new_chap)
-                            self.ensure_webp_chapter_cover(meta, fetched, new_chap, COVER_THUMB_WIDTH)
-                        except Exception as e:
-                            logger.warning("Failed to generate cover for new chapter %s: %s", new_chap_id, e)
+                if new_chapter_title:
+                    self._append_as_new_chapters(fetched, target_pages_dir, new_chapter_title, items)
                 else:
-                    chap_id = target_chapter or (meta.chapters[0].id if meta.chapters else "")
-                    chap_dir = (target_pages_dir / self._safe(chap_id)) if chap_id else target_pages_dir
-                    chap_dir.mkdir(parents=True, exist_ok=True)
-
-                    existing_in_chap = [p for p in meta.pages if p.chapter == chap_id]
-                    offset = len(existing_in_chap)
-
-                    new_chap_pages: list[tuple[str, str, int | None, int | None]] = []
-                    for local_i, (_fname, ext, data_or_path) in enumerate(items, start=1):
-                        dest_name = f"{offset + local_i:05d}{ext}"
-                        dest_path = chap_dir / dest_name
-                        if isinstance(data_or_path, Path):
-                            self._link_or_copy_file(data_or_path, dest_path)
-                        else:
-                            dest_path.write_bytes(data_or_path)
-                        w, h = read_image_size(dest_path)
-                        new_chap_pages.append((dest_name, ext, w, h))
-
-                    if not meta.chapters:
-                        for local_i, (dest_name, ext, w, h) in enumerate(new_chap_pages, start=1):
-                            cur_idx = offset + local_i
-                            meta.pages.append(
-                                PageRecord(index=cur_idx, file=dest_name, ext=ext, cached=True, chapter="", w=w, h=h)
-                            )
-                            fetched.remote_pages.append(
-                                RemotePage(index=cur_idx, url="", file=dest_name, ext=ext, chapter="")
-                            )
-                        meta.page_count = len(meta.pages)
-                    else:
-                        old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
-                        chap_page_map: dict[str, list[PageRecord]] = {}
-                        for ch in meta.chapters:
-                            chap_page_map[ch.id] = [p for p in meta.pages if p.chapter == ch.id]
-
-                        if chap_id not in chap_page_map:
-                            chap_page_map[chap_id] = []
-
-                        for dest_name, ext, w, h in new_chap_pages:
-                            chap_page_map[chap_id].append(
-                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id, w=w, h=h)
-                            )
-
-                        self._renumber_by_chapter(fetched, chap_page_map)
+                    old_pages_for_thumbs = self._append_to_existing_chapter(
+                        fetched, target_pages_dir, target_chapter, items
+                    )
 
                 meta.custom_pages = True
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
@@ -1154,24 +1177,13 @@ class ComicStoreLocalMixin:
                 groups.append((c_id, c_title, [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in c_files]))
             return groups
 
-        def _list_dir_images(directory: Path) -> list[Path]:
-            imgs = [
-                f
-                for f in directory.iterdir()
-                if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-            ]
-            imgs.sort(key=lambda f: self._natural_key(f.name))
-            return imgs
-
-        def _unpack_server_pdf(
+        def _unpack_replace_pdf(
             pdf_p: Path, detect_chapters: bool, doc_title: str
         ) -> tuple[
             list[tuple[str, str, bytes | Path]],
             list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] | None,
         ]:
-            pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
-            extracted_pages, pdf_meta = unpack_pdf(pdf_p, pdf_staging)
-            pdf_temp_dirs.append(pdf_staging)
+            extracted_pages, pdf_meta = _unpack_server_pdf(pdf_p, pdf_temp_dirs, ".replace_pdf")
             if detect_chapters:
                 groups = _extract_pdf_chapters_if_any(pdf_p, extracted_pages, pdf_meta.get("title") or doc_title)
                 if groups:
@@ -1183,12 +1195,7 @@ class ComicStoreLocalMixin:
             for filename, content in sorted_files:
                 ext = Path(filename).suffix.lower()
                 if ext == ".pdf" and content:
-                    pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}"
-                    pdf_staging.mkdir(parents=True, exist_ok=True)
-                    tmp_pdf = pdf_staging / "upload.pdf"
-                    tmp_pdf.write_bytes(content)
-                    extracted_pages, pdf_meta = unpack_pdf(tmp_pdf, pdf_staging / "pages")
-                    pdf_temp_dirs.append(pdf_staging)
+                    tmp_pdf, extracted_pages, pdf_meta = _unpack_uploaded_pdf(content, pdf_temp_dirs, ".replace_pdf")
                     if not target_chapter and len(files) == 1:
                         chapter_groups = _extract_pdf_chapters_if_any(
                             tmp_pdf, extracted_pages, pdf_meta.get("title") or meta.title or "PDF"
@@ -1211,7 +1218,7 @@ class ComicStoreLocalMixin:
         if raw_path.is_file():
             suffix = raw_path.suffix.lower()
             if suffix == ".pdf" and _is_path_allowed(raw_path.resolve()):
-                return _unpack_server_pdf(
+                return _unpack_replace_pdf(
                     raw_path, detect_chapters=not target_chapter, doc_title=raw_path.stem or meta.title
                 )
             if suffix in IMAGE_EXTS and _is_path_allowed(raw_path.resolve()):
@@ -1221,7 +1228,7 @@ class ComicStoreLocalMixin:
         if not raw_path.is_dir():
             raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
 
-        pdf_files = [f for f in raw_path.iterdir() if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())]
+        pdf_files = _list_dir_pdfs(raw_path)
         candidate_subdirs = sorted(
             (
                 d
@@ -1242,7 +1249,7 @@ class ComicStoreLocalMixin:
                     detail="单话重订仅支持单个 PDF 文件或单话图片目录，检测到目录下包含多卷 PDF 或多个章节子目录",
                 )
             if len(pdf_files) == 1:
-                return _unpack_server_pdf(pdf_files[0], detect_chapters=False, doc_title="")
+                return _unpack_replace_pdf(pdf_files[0], detect_chapters=False, doc_title="")
             return [(f.name, f.suffix.lower(), f) for f in _list_dir_images(raw_path)], None
 
         if pdf_files and valid_chapter_subdirs:
@@ -1252,16 +1259,13 @@ class ComicStoreLocalMixin:
             )
 
         if len(pdf_files) == 1:
-            return _unpack_server_pdf(pdf_files[0], detect_chapters=True, doc_title=pdf_files[0].stem or meta.title)
+            return _unpack_replace_pdf(pdf_files[0], detect_chapters=True, doc_title=pdf_files[0].stem or meta.title)
 
         if pdf_files:
-            pdf_files.sort(key=lambda f: self._natural_key(f.name))
             pdf_groups: list[tuple[str, str, list[tuple[str, str, bytes | Path]]]] = []
             used_ids: set[str] = set()
             for chap_idx, pdf_f in enumerate(pdf_files, start=1):
-                pdf_staging = TMP_DIR / f".replace_pdf_{uuid.uuid4().hex[:12]}_{chap_idx}"
-                extracted_pages, _ = unpack_pdf(pdf_f, pdf_staging)
-                pdf_temp_dirs.append(pdf_staging)
+                extracted_pages, _ = _unpack_server_pdf(pdf_f, pdf_temp_dirs, f".replace_pdf_{chap_idx}")
                 matched_ch = existing_chaps[chap_idx - 1] if chap_idx <= len(existing_chaps) else None
                 chap_title = (
                     matched_ch.title if matched_ch and matched_ch.title else pdf_f.stem
@@ -1333,14 +1337,10 @@ class ComicStoreLocalMixin:
                 if not all_items_to_verify:
                     raise HTTPException(status_code=400, detail="未提供有效的图片或 PDF 画卷文件")
 
-                staging_dir = self._new_work_item(".tmp_replace")
+                for filename, _ext, content_or_path in all_items_to_verify:
+                    self._verify_image_item(content_or_path, filename)
 
-                for _idx, (filename, _ext, content_or_path) in enumerate(all_items_to_verify, start=1):
-                    try:
-                        self._verify_image_item(content_or_path, filename)
-                    except Exception:
-                        shutil.rmtree(staging_dir, ignore_errors=True)
-                        raise
+                staging_dir = self._new_work_item(".tmp_replace")
 
                 target_pages_dir = self.pages_dir(source, source_id)
                 target_pages_dir.mkdir(parents=True, exist_ok=True)
@@ -1351,10 +1351,7 @@ class ComicStoreLocalMixin:
                     for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
                         dest_name = f"{idx:05d}{ext}"
                         dest_path = staging_dir / dest_name
-                        if isinstance(content_or_path, Path):
-                            self._link_or_copy_file(content_or_path, dest_path)
-                        else:
-                            dest_path.write_bytes(content_or_path)
+                        self._write_page_item(content_or_path, dest_path)
                         w, h = read_image_size(dest_path)
                         staged_names.append((dest_name, ext, w, h))
 
@@ -1362,13 +1359,10 @@ class ComicStoreLocalMixin:
                     album_path = self.album_path(source, source_id)
                     remote_path = self.remote_path(source, source_id)
                     backup_dir = self._begin_metadata_backup(album_path, remote_path)
-                    installed = False
                     try:
                         self._replace_live_with_staging(backup_dir, staging_dir, chap_dir)
-                        installed = True
                     except Exception:
-                        if not installed:
-                            self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
+                        self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
                         shutil.rmtree(staging_dir, ignore_errors=True)
                         raise
 
@@ -1451,10 +1445,7 @@ class ComicStoreLocalMixin:
                             for local_i, (_filename, ext, content_or_path) in enumerate(chap_items, start=1):
                                 dest_name = f"{local_i:05d}{ext}"
                                 dest_path = chap_staging_dir / dest_name
-                                if isinstance(content_or_path, Path):
-                                    self._link_or_copy_file(content_or_path, dest_path)
-                                else:
-                                    dest_path.write_bytes(content_or_path)
+                                self._write_page_item(content_or_path, dest_path)
                                 rebuilt_pages.append(
                                     self._cached_page_record(global_idx, dest_name, ext, chap_id, dest_path)
                                 )
@@ -1481,10 +1472,7 @@ class ComicStoreLocalMixin:
                     for idx, (_filename, ext, content_or_path) in enumerate(valid_items, start=1):
                         dest_name = f"{idx:05d}{ext}"
                         dest_path = staging_dir / dest_name
-                        if isinstance(content_or_path, Path):
-                            self._link_or_copy_file(content_or_path, dest_path)
-                        else:
-                            dest_path.write_bytes(content_or_path)
+                        self._write_page_item(content_or_path, dest_path)
                         w, h = read_image_size(dest_path)
                         staged_names.append((dest_name, ext, w, h))
 
@@ -1501,13 +1489,10 @@ class ComicStoreLocalMixin:
                 album_path = self.album_path(source, source_id)
                 remote_path = self.remote_path(source, source_id)
                 backup_dir = self._begin_metadata_backup(album_path, remote_path)
-                installed = False
                 try:
                     self._replace_live_with_staging(backup_dir, staging_dir, target_pages_dir)
-                    installed = True
                 except Exception:
-                    if not installed:
-                        self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
+                    self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
                     shutil.rmtree(staging_dir, ignore_errors=True)
                     raise
 

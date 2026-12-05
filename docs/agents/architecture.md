@@ -533,6 +533,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - 工具链配置集中在仓库根 `pyproject.toml`：依赖（`uv.lock` 全量锁定）、ruff、ty。环境初始化 `vpr setup:py`。
 - 改了 Python 先跑 `vpr check:py`：`ruff check`（lint）→ `ruff format --check`（行宽 120）→ `ty check`（类型，只卡 `backend/app/` 与 `backend/server.py`），三者都要 0 诊断。自动修复用 `uv run ruff check --fix && uv run ruff format`。
 - 抑制必须点名规则并写明原因：`# noqa: <规则>` / `# ty: ignore[<规则>]`，禁止裸 `# type: ignore`。`BLE001` / `S110` / `S112`（吞异常）目前是暂缓而非豁免，新代码不要再添。
+- **控制流扁平化约定**：优先使用前置早返回守卫（early return）、常量查表字典或 `match` 收敛 ≥3–4 个同构分支，避免出现 ≥4 层深嵌套；对 ≤3 个异构条件保持简单直接的 `if/elif`，不引入多余抽象。将 `==` 链改写为字典 `.get()` 查表时，若键来自未经 Pydantic 强校验的 JSON/MCP 入参，必须前置 `isinstance(..., str)` 守卫防 `list`/`dict` 触发 `TypeError: unhashable type`（见 `docs/PITFALLS.md` #190）。
 - 导入根只有一个：后端代码与测试一律 `from app.xxx` / `from tests.xxx`（`scripts/` 下的工具用 `from scripts.xxx`），由 `scripts/test_py.sh` 统一设置 `PYTHONPATH`；测试文件里不要再写 `sys.path.insert`，也不要出现 `backend.app.xxx` 这第二个导入根（同一模块会被加载两次，进程内锁与缓存各持一份）。
 - 再跑 `vpr test:py`（`scripts/test_py.sh`）：逐文件独立进程运行 `backend/tests/test_*.py` 全部套件，要求全绿。逐进程是有意为之——`app.config` 在 import 期读取环境变量与 dotenv，进程隔离保证用例互不污染。
 - **测试不碰正在使用的书库**：脚本给每个测试文件一个一次性工作目录（跑完即删），其中 `data/` 注入为 `COMIC_SHELF_DATA`（从已建表的模板复制），`tmp/` 注入为 `TMPDIR`（测试里 `tempfile.mkdtemp()` 建的目录随之清掉，不在 `/tmp` 里累积）。所以后端测试只通过 `vpr test:py` 跑，不要直接 `python backend/tests/test_x.py`；新用例不得依赖数据目录里的存量内容，需要的本子自己用 `store.save_fetched()` 造（见 `docs/PITFALLS.md` #178）。

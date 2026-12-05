@@ -1316,15 +1316,9 @@ async def mcp_direct_rpc_endpoint(request: Request) -> JSONResponse:
     try:
         payload = await _read_bounded_mcp_json(request)
     except _McpBodyTooLargeError:
-        return JSONResponse(
-            status_code=413,
-            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request payload too large"}},
-        )
+        return JSONResponse(status_code=413, content=_jsonrpc_error(None, -32600, "Request payload too large"))
     except Exception:
-        return JSONResponse(
-            status_code=400,
-            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
-        )
+        return JSONResponse(status_code=400, content=_jsonrpc_error(None, -32700, "Parse error"))
 
     resp = await process_jsonrpc_request(payload)
     if resp is None:
