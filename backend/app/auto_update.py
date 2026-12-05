@@ -97,15 +97,9 @@ def run_auto_update_cycle(
             provider = get_provider(source)
             fetched = provider.fetch(source_id, existing=cached_bundle)
 
+            store.validate_auto_update_incoming(cached_bundle.meta if cached_bundle else None, fetched.meta)
             incoming_pages = fetched.meta.page_count or len(fetched.meta.pages)
             incoming_chaps = len(fetched.meta.chapters)
-            if incoming_pages <= 0 or any(chapter.page_count <= 0 for chapter in fetched.meta.chapters):
-                raise ValueError(f"远端返回残缺画页或 0 页空章节（{source}/{source_id}），已拦截自动追更覆盖")
-            if incoming_pages < prev_pages or incoming_chaps < prev_chaps:
-                raise ValueError(
-                    f"远端返回数据萎缩（{source}/{source_id}: {prev_chaps}话/{prev_pages}页 -> "
-                    f"{incoming_chaps}话/{incoming_pages}页），已保留本地既有记录"
-                )
 
             new_chapters_count = incoming_chaps - prev_chaps
             has_new_content = new_chapters_count > 0 or incoming_pages > prev_pages or has_broken_chapters

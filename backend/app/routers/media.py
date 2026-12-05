@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from ..config import COVER_THUMB_WIDTH
 from ..jobs import get_job, start_job
-from ..models import CacheProgress, JobInfo, PageResponse
+from ..models import CacheProgress, FetchedComic, JobInfo, PageResponse
 from .common import (
     _client_accepts_webp,
     _guess_media_type,
@@ -44,14 +44,18 @@ def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
     if fetched.meta.custom_pages:
         raise HTTPException(status_code=400, detail="该漫画画页已由馆长重新装订保护，禁止远端自动覆盖。")
 
-    store.reconcile_cached_pages(fetched.meta, backfill_dims=False)
-    cached = store.cached_page_count(fetched.meta)
-    if cached >= fetched.meta.page_count:
-        return CacheProgress(cached=cached, total=fetched.meta.page_count, complete=True)
+    meta_copy = fetched.meta.model_copy(deep=True)
+    prev_cached = store.cached_page_count(meta_copy)
+    cached = store.reconcile_cached_pages(meta_copy, backfill_dims=False)
+    if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
+        store.schedule_dimension_backfill(source, source_id)
+    if cached >= meta_copy.page_count:
+        return CacheProgress(cached=cached, total=meta_copy.page_count, complete=True)
 
-    start_job(source, source_id, lambda job: _prefetch_worker(job, fetched, fetched.meta.cover_count, True))
+    fetched_copy = FetchedComic(meta=meta_copy, remote_pages=fetched.remote_pages)
+    start_job(source, source_id, lambda job: _prefetch_worker(job, fetched_copy, meta_copy.cover_count, True))
 
-    return CacheProgress(cached=cached, total=fetched.meta.page_count, complete=False)
+    return CacheProgress(cached=cached, total=meta_copy.page_count, complete=False)
 
 
 @router.get("/api/library/{source}/{source_id}/cache/job", response_model=JobInfo)

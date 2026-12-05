@@ -513,37 +513,57 @@ def _parse_candidate_date(candidate_date: Any) -> float:
         return 0.0
 
 
-def _retire_album_auto_update(source: str, source_id: str, store: Any | None = None) -> None:
-    """Best-effort locked atomic update of album.json so retirement persists across index rebuilds."""
+def retire_comic_auto_update_index(source: str, source_id: str, mtime: float | None = None) -> bool:
+    """仅当影子索引仍为默认 15 天周期时原子归档为 0，并可选同步最新 album.json mtime。"""
+    with get_db() as conn:
+        if mtime is not None:
+            cur = conn.execute(
+                "UPDATE comics_index SET auto_update_interval_days = 0, mtime = ? "
+                "WHERE source = ? AND source_id = ? AND auto_update_interval_days = 15",
+                (mtime, source, source_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE comics_index SET auto_update_interval_days = 0 "
+                "WHERE source = ? AND source_id = ? AND auto_update_interval_days = 15",
+                (source, source_id),
+            )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def _retire_comic_index_and_album(source: str, source_id: str, store: Any | None = None) -> None:
+    """在 SQLite 事务之外完成 album.json 归档与索引条件更新，避免锁序反转与状态撕裂。"""
     try:
         if store is not None and hasattr(store, "retire_auto_update"):
-            store.retire_auto_update(source, source_id)
+            if store.retire_auto_update(source, source_id):
+                return
+            # 若 album.json 存在但已被馆长改写为非 15 天周期，严禁覆写 SQLite 索引
+            if hasattr(store, "album_path") and store.album_path(source, source_id).exists():
+                return
+            retire_comic_auto_update_index(source, source_id)
             return
 
         album_path = LIBRARY_DIR / source / source_id / "album.json"
+        mtime: float | None = None
         if album_path.exists():
             data = json.loads(album_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("auto_update_interval_days", 15) == 15:
-                data["auto_update_interval_days"] = 0
-                _write_json_atomic(album_path, data)
+            if not isinstance(data, dict) or data.get("auto_update_interval_days", 15) != 15:
+                return
+            data["auto_update_interval_days"] = 0
+            _write_json_atomic(album_path, data)
+            try:
+                mtime = album_path.stat().st_mtime
+            except OSError:
+                mtime = None
+        retire_comic_auto_update_index(source, source_id, mtime=mtime)
     except Exception as exc:
         logger.warning(
-            "Failed to sync auto-update retirement to album.json for %s/%s: %s",
+            "Failed to sync auto-update retirement for %s/%s: %s",
             source,
             source_id,
             exc,
         )
-
-
-def _retire_comic_index_and_album(
-    conn: sqlite3.Connection, source: str, source_id: str, store: Any | None = None
-) -> None:
-    """Atomically retire comic auto-update in SQLite index and album.json."""
-    conn.execute(
-        "UPDATE comics_index SET auto_update_interval_days = 0 WHERE source = ? AND source_id = ?",
-        (source, source_id),
-    )
-    _retire_album_auto_update(source, source_id, store=store)
 
 
 def get_comics_due_for_auto_update(max_count: int = 10, store: Any | None = None) -> list[dict[str, Any]]:
@@ -577,55 +597,59 @@ def get_comics_due_for_auto_update(max_count: int = 10, store: Any | None = None
             """
         ).fetchall()
 
-        now_ts = time.time()
-        candidates: list[dict[str, Any]] = []
-        for r in rows:
+    now_ts = time.time()
+    candidates: list[dict[str, Any]] = []
+    to_retire: list[tuple[str, str]] = []
+    for r in rows:
+        try:
+            chaps = json.loads(r["chapter_titles_json"] or "[]")
+            if len(chaps) <= 1:
+                continue
+        except Exception:
+            continue
+
+        interval_days = int(r["auto_update_interval_days"])
+
+        # 仅对系统默认周期（auto_update_interval_days == 15）生效；馆长意志绝对优先
+        if interval_days == 15:
+            # 1. 完结特征自动识别并关停
             try:
-                chaps = json.loads(r["chapter_titles_json"] or "[]")
-                if len(chaps) <= 1:
-                    continue
+                tags = json.loads(r["tags_json"] or "[]")
             except Exception:
+                tags = []
+            if is_comic_completed(r["title"], tags, chaps):
+                to_retire.append((r["source"], r["source_id"]))
                 continue
 
-            interval_days = int(r["auto_update_interval_days"])
-
-            # 仅对系统默认周期（auto_update_interval_days == 15）生效；馆长意志绝对优先
-            if interval_days == 15:
-                # 1. 完结特征自动识别并关停
-                try:
-                    tags = json.loads(r["tags_json"] or "[]")
-                except Exception:
-                    tags = []
-                if is_comic_completed(r["title"], tags, chaps):
-                    _retire_comic_index_and_album(conn, r["source"], r["source_id"], store=store)
-                    continue
-
-                # 2. 停更时效计算：最后更新/发布/入库时间
-                ref_ts = 0.0
-                for candidate_date in (r["updated_at"], r["published_at"], r["imported_at"]):
-                    ref_ts = _parse_candidate_date(candidate_date)
-                    if ref_ts > 0.0:
-                        break
-
+            # 2. 停更时效计算：最后更新/发布/入库时间
+            ref_ts = 0.0
+            for candidate_date in (r["updated_at"], r["published_at"], r["imported_at"]):
+                ref_ts = _parse_candidate_date(candidate_date)
                 if ref_ts > 0.0:
-                    diff_seconds = now_ts - ref_ts
-                    # 120 天硬关停（Dormancy Expiration Cutoff）：停更满 120 天永久关停归档
-                    if diff_seconds >= (120 * 86400):
-                        _retire_comic_index_and_album(conn, r["source"], r["source_id"], store=store)
-                        continue
-                    # 60 天休眠退避（Dormancy Backoff）：停更满 60 天平滑退避拉长至 60 天巡检
-                    elif diff_seconds >= (60 * 86400):
-                        interval_days = 60
-
-            last_checked = str(r["last_auto_checked_at"] or "")
-            last_ts = _parse_candidate_date(last_checked)
-
-            if (now_ts - last_ts) >= (interval_days * 86400):
-                candidates.append(dict(r))
-                if len(candidates) >= max_count:
                     break
-        conn.commit()
-        return candidates
+
+            if ref_ts > 0.0:
+                diff_seconds = now_ts - ref_ts
+                # 120 天硬关停（Dormancy Expiration Cutoff）：停更满 120 天永久关停归档
+                if diff_seconds >= (120 * 86400):
+                    to_retire.append((r["source"], r["source_id"]))
+                    continue
+                # 60 天休眠退避（Dormancy Backoff）：停更满 60 天平滑退避拉长至 60 天巡检
+                elif diff_seconds >= (60 * 86400):
+                    interval_days = 60
+
+        last_checked = str(r["last_auto_checked_at"] or "")
+        last_ts = _parse_candidate_date(last_checked)
+
+        if (now_ts - last_ts) >= (interval_days * 86400):
+            candidates.append(dict(r))
+            if len(candidates) >= max_count:
+                break
+
+    for source, source_id in to_retire:
+        _retire_comic_index_and_album(source, source_id, store=store)
+
+    return candidates
 
 
 def record_comic_auto_checked(source: str, source_id: str, checked_at: str) -> None:
@@ -644,7 +668,10 @@ def list_suspect_corrupted_comics() -> list[dict[str, Any]]:
         rows = conn.execute(
             """
             SELECT source, source_id, display_id, page_count,
-                   json_array_length(chapter_titles_json) AS chapter_count
+                   CASE
+                     WHEN json_valid(chapter_titles_json) THEN json_array_length(chapter_titles_json)
+                     ELSE 0
+                   END AS chapter_count
             FROM comics_index
             WHERE source != 'local'
               AND (

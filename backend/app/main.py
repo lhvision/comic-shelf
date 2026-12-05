@@ -179,7 +179,7 @@ async def lifespan(app: FastAPI):
         auto_update_stop_event.set()
         if auto_update_thread is not None:
             await asyncio.to_thread(auto_update_thread.join)
-        await asyncio.to_thread(store._dim_backfill_executor.shutdown, True)
+        await asyncio.to_thread(store.shutdown)
         os.close(lock_fd)
         shutdown_events()
 

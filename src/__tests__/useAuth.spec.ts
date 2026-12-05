@@ -6,7 +6,15 @@ import {
   getStoredAuthProfile,
   setStoredAuthProfile,
 } from '@/composables/useAuth'
-import { api, ApiError, getStoredToken, notifyUnauthorized, setStoredToken } from '@/api/client'
+import {
+  api,
+  ApiError,
+  getStoredToken,
+  memoizedDetail,
+  notifyUnauthorized,
+  onUnauthorized,
+  setStoredToken,
+} from '@/api/client'
 
 describe('useAuth', () => {
   beforeEach(() => {
@@ -414,5 +422,59 @@ describe('useAuth', () => {
     expect(authenticated.value).toBe(true)
     expect(username.value).toBe('GuestReader')
     expect(window.sessionStorage.getItem('comic-shelf:pending-token')).toBeNull()
+  })
+
+  it('clears memoizedDetail cache and notifies unauthorized listeners on logout', async () => {
+    setStoredToken('curator-secret-123')
+    vi.spyOn(api, 'logout').mockResolvedValueOnce({ ok: true })
+
+    memoizedDetail.cache.set(
+      'jm/private-1',
+      Promise.resolve({
+        meta: {
+          source: 'jm',
+          source_id: 'private-1',
+          display_id: 'JMprivate-1',
+          title: 'Private Comic',
+          authors: [],
+          works: [],
+          actors: [],
+          tags: [],
+          description: '',
+          uploader: '',
+          page_count: 1,
+          cover_count: 1,
+          cover_indices: [],
+          pages: [],
+          chapters: [],
+          views: '0',
+          likes: '0',
+          comment_count: 0,
+          favorite: false,
+          hidden_from_guest: true,
+          source_url: '',
+          published_at: '',
+          updated_at: '',
+          imported_at: '',
+          last_checked_at: '',
+          raw: {},
+        },
+        cached_pages: 0,
+        cache_complete: false,
+        cover_paths: [],
+      }),
+    )
+    expect(memoizedDetail.cache.has('jm/private-1')).toBe(true)
+
+    const unauthSpy = vi.fn<() => void>()
+    const unsubscribe = onUnauthorized(unauthSpy)
+    try {
+      const { logout } = useAuth()
+      await logout()
+      expect(memoizedDetail.cache.has('jm/private-1')).toBe(false)
+      expect(unauthSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      unsubscribe()
+    }
   })
 })

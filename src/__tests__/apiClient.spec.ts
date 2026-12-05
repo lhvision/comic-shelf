@@ -496,4 +496,48 @@ describe('combineSignals and withWidth', () => {
     await api.detail('jm', '2')
     expect(fetchMock).toHaveBeenCalledTimes(MAX_MEMOIZED_DETAIL_ENTRIES + 2)
   })
+
+  it('does not evict a newer memoizedDetail entry when an older bypassed request rejects later', async () => {
+    clearApiDetailCache()
+    let rejectFirst!: (reason?: unknown) => void
+    let callCount = 0
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(() => {
+      callCount += 1
+      if (callCount === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      }
+      return Promise.resolve(
+        mockJsonResponse({
+          meta: {
+            source: 'jm',
+            source_id: '777',
+            display_id: 'JM777',
+            title: 'Fresh Detail',
+            page_count: 12,
+            pages: [],
+            chapters: [],
+          },
+          cached_pages: 12,
+          cache_complete: true,
+          cover_paths: [],
+        }),
+      )
+    })
+    globalThis.fetch = fetchMock
+
+    const firstPromise = api.detail('jm', '777')
+    const secondResult = await api.detail('jm', '777', { bypassCache: true })
+    expect(secondResult.meta.title).toBe('Fresh Detail')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    rejectFirst(new Error('stale request timed out'))
+    await expect(firstPromise).rejects.toThrow('stale request timed out')
+
+    // Subsequent call must still hit the fresh cached entry instead of re-fetching
+    const thirdResult = await api.detail('jm', '777')
+    expect(thirdResult.meta.title).toBe('Fresh Detail')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
 })

@@ -66,6 +66,10 @@ class ComicStoreBase:
         )
         self._download_waiters: dict[tuple[str, str, int], threading.Event] = {}
 
+    def shutdown(self) -> None:
+        """优雅关停后台宽高回填执行器：取消未开始的排队任务并等待当前任务写盘结束。"""
+        self._dim_backfill_executor.shutdown(wait=True, cancel_futures=True)
+
     # ------------------------------------------------------------------
     # paths
     # ------------------------------------------------------------------
@@ -533,6 +537,28 @@ class ComicStoreBase:
         if any(chapter.page_count <= 0 for chapter in meta.chapters):
             raise ValueError(f"远端作品 {meta.source}/{meta.source_id} 存在 0 页空章节，拒绝落盘残缺数据")
 
+    @staticmethod
+    def validate_auto_update_incoming(existing: ComicMeta | None, incoming: ComicMeta) -> None:
+        """无人值守自动追更权威校验：非空画页/章节、零萎缩且既有非空章节不可丢失。"""
+        ComicStoreBase._validate_remote_completeness(incoming)
+        if existing is None:
+            return
+        prev_pages = existing.page_count or len(existing.pages)
+        incoming_pages = incoming.page_count or len(incoming.pages)
+        if incoming_pages < prev_pages:
+            raise ValueError(
+                f"自动追更拒绝总页数萎缩（{incoming.source}/{incoming.source_id}: {prev_pages} -> {incoming_pages}）"
+            )
+        if len(incoming.chapters) < len(existing.chapters):
+            raise ValueError(
+                f"自动追更拒绝章节数减少（{incoming.source}/{incoming.source_id}: "
+                f"{len(existing.chapters)} -> {len(incoming.chapters)}）"
+            )
+        existing_nonempty_ids = {chapter.id for chapter in existing.chapters if chapter.page_count > 0}
+        incoming_chap_ids = {chapter.id for chapter in incoming.chapters}
+        if not existing_nonempty_ids.issubset(incoming_chap_ids):
+            raise ValueError(f"自动追更拒绝丢失既有非空章节（{incoming.source}/{incoming.source_id}）")
+
     def save_fetched(
         self,
         fetched: FetchedComic,
@@ -576,7 +602,7 @@ class ComicStoreBase:
                     existing, "last_auto_checked_at", ""
                 )
 
-            if not (refresh and existing is not None and existing.custom_pages and not reset_custom_pages):
+            if not meta.custom_pages:
                 self._validate_remote_completeness(meta)
 
             # 完结识别自动关停（ADR 0029）：仅对默认 15 天生效，馆长自定义优先
@@ -634,24 +660,35 @@ class ComicStoreBase:
             return meta
 
     def retire_auto_update(self, source: str, source_id: str) -> bool:
-        """在作品锁内将默认 15 天自动追更归档为 0，并同步淘汰内存元数据缓存。"""
+        """在作品锁内将默认 15 天自动追更归档为 0，淘汰内存缓存后在锁外同步 SQLite 索引。"""
         album_path = self.album_path(source, source_id)
         if not album_path.exists():
             return False
+        mtime: float | None = None
         with self._lock_for(source, source_id):
             if not album_path.exists():
                 return False
-            data = json.loads(album_path.read_text(encoding="utf-8"))
+            try:
+                data = json.loads(album_path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                return False
             if not isinstance(data, dict) or data.get("auto_update_interval_days", 15) != 15:
                 return False
             data["auto_update_interval_days"] = 0
             _write_json_atomic(album_path, data)
+            try:
+                mtime = album_path.stat().st_mtime
+            except OSError:
+                mtime = None
             with self._cache_guard:
                 self._meta_cache.pop((source, source_id), None)
                 self._fetched_cache.pop((source, source_id), None)
             with self._dim_backfill_guard:
                 self._dim_backfill_last_run.pop((source, source_id), None)
-            return True
+        from ..db import retire_comic_auto_update_index
+
+        retire_comic_auto_update_index(source, source_id, mtime=mtime)
+        return True
 
     def record_auto_checked(self, source: str, source_id: str, checked_at: str) -> None:
         """Atomically updates last_auto_checked_at in album.json, cache, and DB index under lock."""
@@ -681,22 +718,9 @@ class ComicStoreBase:
         source, source_id = fetched.meta.source, fetched.meta.source_id
         with self._lock_for(source, source_id):
             latest = self.load_meta(source, source_id)
-            if latest is None:
+            if latest is None or latest.custom_pages:
                 return None
-            self._validate_remote_completeness(fetched.meta)
-
-            latest_pages = latest.page_count or len(latest.pages)
-            incoming_pages = fetched.meta.page_count or len(fetched.meta.pages)
-            if incoming_pages < latest_pages:
-                raise ValueError(f"自动追更拒绝总页数萎缩（{source}/{source_id}: {latest_pages} -> {incoming_pages}）")
-            if len(fetched.meta.chapters) < len(latest.chapters):
-                raise ValueError(
-                    f"自动追更拒绝章节数减少（{source}/{source_id}: {len(latest.chapters)} -> {len(fetched.meta.chapters)}）"
-                )
-            existing_nonempty_ids = {chapter.id for chapter in latest.chapters if chapter.page_count > 0}
-            incoming_chap_ids = {chapter.id for chapter in fetched.meta.chapters}
-            if not existing_nonempty_ids.issubset(incoming_chap_ids):
-                raise ValueError(f"自动追更拒绝丢失既有非空章节（{source}/{source_id}）")
+            self.validate_auto_update_incoming(latest, fetched.meta)
 
             merged = latest.model_copy(deep=True)
             merged.chapters = fetched.meta.chapters
@@ -922,6 +946,8 @@ class ComicStoreBase:
                 trash = self._new_work_path(".deleted")
                 target.rename(trash)
                 shutil.rmtree(trash, ignore_errors=True)
+            with self._dim_backfill_guard:
+                self._dim_backfill_last_run.pop((source, source_id), None)
             self._invalidate_cache(source, source_id)
             db_purged = False
             try:

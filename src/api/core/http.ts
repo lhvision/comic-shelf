@@ -59,6 +59,7 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
  * 广播 401 未授权事件
  */
 export function notifyUnauthorized(): void {
+  clearApiCaches()
   for (const handler of unauthorizedHandlers) {
     Promise.try(handler).catch(() => {})
   }
@@ -265,17 +266,19 @@ const boundedDetailCache: UseMemoizeCache<string, Promise<ComicDetail>> = {
  * 共享 Promise 后殃及并发复用同一键的新调用方。
  */
 export const memoizedDetail = useMemoize(
-  async (source: string, sourceId: string, options?: RequestOptions): Promise<ComicDetail> => {
-    try {
-      return await request<ComicDetail>(
-        `/library/${source}/${sourceId}`,
-        undefined,
-        options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined,
-      )
-    } catch (e) {
-      memoizedDetail.delete(source, sourceId)
-      throw e
-    }
+  (source: string, sourceId: string, options?: RequestOptions): Promise<ComicDetail> => {
+    const key = `${source}/${sourceId}`
+    const pending = request<ComicDetail>(
+      `/library/${source}/${sourceId}`,
+      undefined,
+      options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined,
+    )
+    void pending.catch(() => {
+      if (detailMemoStore.get(key) === pending) {
+        detailMemoStore.delete(key)
+      }
+    })
+    return pending
   },
   {
     cache: boundedDetailCache,

@@ -440,10 +440,12 @@ def import_comic(req: ImportRequest) -> ImportResult:
                 warnings=[],
                 cross_matches=cross_matches,
             )
-        # 存量部分章节为 0 页时走靶向补全：复用既有非空章节与本地设置，仅重拉空话
-        if cached is not None and has_broken_chapters and cached.meta.page_count > 0:
-            existing = cached
+        # 存量残缺档案（整书 0 页或含 0 页空话）自愈时保持 refresh 语义以保留本地元数据；
+        # 仅在已有非空页时透传 existing 复用既有非空章节
+        if cached is not None:
             effective_refresh = True
+            if has_broken_chapters and cached.meta.page_count > 0:
+                existing = cached
     else:
         cached_bundle = store.load_fetched(req.source, source_id)
         if cached_bundle is not None and cached_bundle.meta.page_count > 0:

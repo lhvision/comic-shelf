@@ -31,6 +31,7 @@ from .index import (
     purge_comic_db_records,
     query_library_index,
     record_comic_auto_checked,
+    retire_comic_auto_update_index,
     update_comic_cached_pages,
     upsert_comic_index,
 )
@@ -114,6 +115,7 @@ __all__ = [
     "rebuild_dialogue_vectors",
     "record_comic_auto_checked",
     "register_guest_device",
+    "retire_comic_auto_update_index",
     "search_dialogues",
     "search_dialogues_semantic",
     "set_data_dir",

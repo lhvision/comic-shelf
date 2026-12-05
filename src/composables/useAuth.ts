@@ -5,6 +5,7 @@ import {
   ApiError,
   getStoredToken,
   notifyAuthSuccess,
+  notifyUnauthorized,
   onUnauthorized,
   setStoredToken,
 } from '@/api/client'
@@ -399,6 +400,7 @@ export function useAuth() {
       userId.value = ''
       resetAuthFormState()
       persistCurrentProfile()
+      notifyUnauthorized()
       toast('已退出入馆状态', 'info')
     }
   }

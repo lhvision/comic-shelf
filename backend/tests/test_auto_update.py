@@ -1,5 +1,6 @@
 """Unit tests for multi-chapter auto-update engine and curator metadata protection (ADR 0029)."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -1272,6 +1273,112 @@ class TestAutoUpdateEngine(unittest.TestCase):
         )
         suspects = list_suspect_corrupted_comics()
         self.assertEqual([(s["source"], s["source_id"]) for s in suspects], [("jm", "286368")])
+
+    def test_retire_auto_update_respects_concurrent_curator_override_and_malformed_json_scan(self):
+        """回归：馆长并发将周期改为非 15 天时不得撕裂 SQLite 索引；坏 JSON 行不得让扫库崩盘。"""
+        from app.db import get_db, list_suspect_corrupted_comics
+
+        now = datetime.now(UTC)
+        old_date = (now - timedelta(days=150)).strftime("%Y-%m-%d")
+        meta = ComicMeta(
+            source="jm",
+            source_id="retire_race",
+            display_id="JM_retire_race",
+            title="并发改周期测试",
+            updated_at=old_date,
+            page_count=4,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=2, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=2, start=3),
+            ],
+            pages=[
+                PageRecord(index=1, file="01.webp", ext=".webp", cached=False, chapter="c1"),
+                PageRecord(index=2, file="02.webp", ext=".webp", cached=False, chapter="c1"),
+                PageRecord(index=3, file="03.webp", ext=".webp", cached=False, chapter="c2"),
+                PageRecord(index=4, file="04.webp", ext=".webp", cached=False, chapter="c2"),
+            ],
+            auto_update_interval_days=15,
+            last_auto_checked_at=(now - timedelta(days=70)).isoformat(),
+        )
+        self.store.save_fetched(FetchedComic(meta=meta, remote_pages=[]))
+
+        # 模拟并发窗口：album.json 已被馆长改为 7 天，但 SQLite 索引快照仍停留在 15 天
+        album_path = self.store.album_path("jm", "retire_race")
+        disk_data = json.loads(album_path.read_text(encoding="utf-8"))
+        disk_data["auto_update_interval_days"] = 7
+        album_path.write_text(json.dumps(disk_data), encoding="utf-8")
+
+        due = get_comics_due_for_auto_update(max_count=10, store=self.store)
+        self.assertEqual(due, [])
+
+        # album.json 保持 7 天，且 SQLite 索引绝不能被撕裂覆写为 0
+        self.assertEqual(json.loads(album_path.read_text(encoding="utf-8"))["auto_update_interval_days"], 7)
+        with get_db() as conn:
+            row = conn.execute(
+                "SELECT auto_update_interval_days FROM comics_index WHERE source = 'jm' AND source_id = 'retire_race'"
+            ).fetchone()
+            self.assertEqual(row["auto_update_interval_days"], 15)
+
+        # 验证 list_suspect_corrupted_comics 在 page_count <= 0 且 chapter_titles_json 为坏 JSON 时不抛错
+        upsert_comic_index(
+            make_comic_index_item(
+                source="jm",
+                source_id="malformed_zero",
+                chapter_titles_json="{not-valid-json",
+                page_count=0,
+            )
+        )
+        suspects = list_suspect_corrupted_comics()
+        hit = next((s for s in suspects if s["source_id"] == "malformed_zero"), None)
+        assert hit is not None
+        self.assertEqual(hit["chapter_count"], 0)
+
+    def test_save_auto_update_aborts_if_custom_pages_enabled_concurrently(self):
+        """回归：抓取期间馆长开启重新装订保护后，save_auto_update 锁内应直接短路返回 None。"""
+        base_meta = ComicMeta(
+            source="jm",
+            source_id="concurrent_rebind",
+            display_id="JM_rebind",
+            title="并发重订本",
+            page_count=2,
+            custom_pages=True,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=1, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=1, start=2),
+            ],
+            pages=[
+                PageRecord(index=1, file="01.webp", ext=".webp", cached=True, chapter="c1"),
+                PageRecord(index=2, file="02.webp", ext=".webp", cached=True, chapter="c2"),
+            ],
+        )
+        self.store.save_fetched(FetchedComic(meta=base_meta, remote_pages=[]))
+
+        incoming = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="concurrent_rebind",
+                display_id="JM_rebind",
+                title="并发重订本",
+                page_count=3,
+                chapters=[
+                    Chapter(id="c1", index=1, title="第 1 话", page_count=1, start=1),
+                    Chapter(id="c2", index=2, title="第 2 话", page_count=1, start=2),
+                    Chapter(id="c3", index=3, title="第 3 话", page_count=1, start=3),
+                ],
+                pages=[
+                    PageRecord(index=1, file="01.webp", ext=".webp", cached=False, chapter="c1"),
+                    PageRecord(index=2, file="02.webp", ext=".webp", cached=False, chapter="c2"),
+                    PageRecord(index=3, file="03.webp", ext=".webp", cached=False, chapter="c3"),
+                ],
+            ),
+            remote_pages=[],
+        )
+        result = self.store.save_auto_update(incoming, datetime.now(UTC).isoformat())
+        self.assertIsNone(result)
+        reloaded = self.store.load_meta("jm", "concurrent_rebind")
+        assert reloaded is not None
+        self.assertEqual(reloaded.page_count, 2)
+        self.assertEqual(len(reloaded.chapters), 2)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.models import Chapter, ComicMeta, FetchedComic, PageRecord, RemotePage
 from app.storage import ComicStore
@@ -25,7 +25,7 @@ class TestStorageMetadata(unittest.TestCase):
         self.addCleanup(temp_dir.cleanup)
         self.store = ComicStore(root=Path(temp_dir.name))
         self.addCleanup(self.store._cover_executor.shutdown)
-        self.addCleanup(self.store._dim_backfill_executor.shutdown)
+        self.addCleanup(self.store.shutdown)
         self.path = self.store.album_path("jm", "12345")
         self.path.parent.mkdir(parents=True)
         meta = ComicMeta(
@@ -1009,6 +1009,149 @@ class TestStorageMetadata(unittest.TestCase):
         assert reloaded is not None
         self.assertTrue(reloaded.pages[0].cached)
         self.assertEqual((reloaded.pages[0].w, reloaded.pages[0].h), (320, 480))
+
+    def test_cache_all_does_not_mutate_shared_meta_and_schedules_backfill_and_delete_clears_cooldown(self):
+        from starlette.requests import Request
+
+        from app.routers import media as media_router
+
+        meta = ComicMeta(
+            source="jm",
+            source_id="99888",
+            display_id="JM99888",
+            title="Cache All Immutability",
+            page_count=1,
+            pages=[PageRecord(index=1, file="00001.webp", ext=".webp", cached=False)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp")],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(create_sample_image(size=(260, 390)))
+
+        cached_ref = self.store.load_meta("jm", "99888")
+        assert cached_ref is not None
+        self.assertFalse(cached_ref.pages[0].cached)
+
+        req = Request({"type": "http", "method": "POST", "path": "/api/library/jm/99888/cache", "headers": []})
+        with (
+            patch.object(media_router, "store", self.store),
+            patch.object(media_router, "_require_meta", return_value=cached_ref),
+            patch("app.db.update_comic_cached_pages") as sync_cached_spy,
+        ):
+            progress = media_router.cache_all("jm", "99888", req)
+            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
+            sync_cached_spy.assert_called_once_with("jm", "99888", 1)
+
+        self.assertTrue(progress.complete)
+        self.assertEqual(progress.cached, 1)
+        # Shared _meta_cache instance must remain untouched
+        self.assertFalse(cached_ref.pages[0].cached)
+        reloaded = self.store.load_meta("jm", "99888")
+        assert reloaded is not None
+        self.assertTrue(reloaded.pages[0].cached)
+        self.assertEqual((reloaded.pages[0].w, reloaded.pages[0].h), (260, 390))
+        self.assertIn(("jm", "99888"), self.store._dim_backfill_last_run)
+
+        # delete() must clean up cooldown entry and shutdown() must drain cleanly
+        with patch("app.db.purge_comic_db_records", return_value=True):
+            self.assertTrue(self.store.delete("jm", "99888"))
+        self.assertNotIn(("jm", "99888"), self.store._dim_backfill_last_run)
+
+    def test_import_comic_healing_zero_page_record_preserves_local_settings(self):
+        from app.models import ImportRequest
+        from app.routers import library as library_router
+
+        broken_meta = ComicMeta(
+            source="jm",
+            source_id="77665",
+            display_id="JM77665",
+            title="历史零页坏档",
+            page_count=0,
+            pages=[],
+            chapters=[],
+            favorite=True,
+            hidden_from_guest=False,
+            auto_update_interval_days=7,
+            imported_at="2024-05-01T00:00:00+00:00",
+        )
+        album_path = self.store.album_path("jm", "77665")
+        album_path.parent.mkdir(parents=True, exist_ok=True)
+        album_path.write_text(json.dumps(broken_meta.model_dump()), encoding="utf-8")
+
+        repaired = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="77665",
+                display_id="JM77665",
+                title="修复后画册",
+                page_count=2,
+                pages=[
+                    PageRecord(index=1, file="00001.webp", ext=".webp", cached=False),
+                    PageRecord(index=2, file="00002.webp", ext=".webp", cached=False),
+                ],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp"),
+                RemotePage(index=2, url="https://example.com/2.webp", file="00002.webp", ext=".webp"),
+            ],
+        )
+        mock_provider = MagicMock()
+        mock_provider.normalize_id.return_value = "77665"
+        mock_provider.fetch.return_value = repaired
+
+        with (
+            patch.object(library_router, "store", self.store),
+            patch.object(library_router, "get_provider", return_value=mock_provider),
+            patch.object(library_router, "get_guest_hide_new_comics", return_value=True),
+            patch.object(library_router, "find_comic_mirrors", return_value=[]),
+            patch.object(library_router, "broadcast_event"),
+            patch.object(library_router, "start_job"),
+            patch("app.db.upsert_comic_index"),
+        ):
+            res = library_router.import_comic(ImportRequest(source="jm", id="77665", refresh=False))
+
+        mock_provider.fetch.assert_called_once_with("77665", existing=None)
+        self.assertFalse(res.from_cache)
+        self.assertEqual(res.meta.page_count, 2)
+        self.assertTrue(res.meta.favorite)
+        self.assertFalse(res.meta.hidden_from_guest)
+        self.assertEqual(res.meta.auto_update_interval_days, 7)
+        self.assertEqual(res.meta.imported_at, "2024-05-01T00:00:00+00:00")
+
+    def test_save_fetched_allows_custom_pages_rebind_and_retire_handles_corrupt_json(self):
+        # 馆长手动重新装订/补页（meta.custom_pages=True, refresh=False）即使尚含历史空话也不应被远端校验拦截
+        rebound_meta = ComicMeta(
+            source="jm",
+            source_id="77666",
+            display_id="JM77666",
+            title="手动重订补页本",
+            page_count=2,
+            custom_pages=True,
+            chapters=[
+                Chapter(id="c1", index=1, title="第 1 话", page_count=2, start=1),
+                Chapter(id="c2", index=2, title="第 2 话", page_count=0, start=3),
+            ],
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="c1"),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="c1"),
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            saved = self.store.save_fetched(FetchedComic(meta=rebound_meta, remote_pages=[]), refresh=False)
+        self.assertTrue(saved.custom_pages)
+        self.assertEqual(saved.page_count, 2)
+
+        # retire_auto_update 遇到损坏 JSON 时应安全返回 False 而非抛异常
+        corrupt_path = self.store.album_path("jm", "77667")
+        corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+        corrupt_path.write_text("{corrupt-json", encoding="utf-8")
+        self.assertFalse(self.store.retire_auto_update("jm", "77667"))
 
 
 if __name__ == "__main__":

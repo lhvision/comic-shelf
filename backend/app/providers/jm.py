@@ -963,7 +963,7 @@ class JMProvider(ComicProvider):
             for i, page in enumerate(remote_pages, start=1):
                 page.index = i
             chapters = [Chapter.model_validate(c.model_dump()) for c in existing.meta.chapters]
-            page_count = len(remote_pages) or int(detail.page_count or 0)
+            page_count = len(remote_pages)
             image_domain = str((existing.meta.raw or {}).get("image_domain", "") or "")
         else:
 
@@ -1047,7 +1047,7 @@ class JMProvider(ComicProvider):
                     ep_pages, chap_title = _fetch_episode(pid, ptitle, ordinal)
                     _append_episode(ep_pages, pid, chap_title, ordinal)
 
-            page_count = len(remote_pages) or int(detail.page_count or 0)
+            page_count = len(remote_pages)
             image_domain = (
                 getattr(first_photo, "data_original_domain", "")
                 if first_photo

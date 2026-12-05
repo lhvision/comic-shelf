@@ -487,7 +487,11 @@ class CopyMangaProvider(ComicProvider):
             try:
                 decrypted_pages_str = aes_decrypt(cct, ckey)
                 pages_arr = json.loads(decrypted_pages_str)
-                urls = [item["url"] for item in pages_arr if isinstance(item, dict) and "url" in item]
+                urls = [
+                    u.strip()
+                    for item in pages_arr
+                    if isinstance(item, dict) and isinstance((u := item.get("url")), str) and u.strip()
+                ]
             except Exception as exc:
                 raise RuntimeError(f"解密章节「{chap_item['name']}」画页列表失败: {exc}") from exc
             if not urls:

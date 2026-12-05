@@ -732,6 +732,24 @@ class TestCopyMangaProvider(unittest.TestCase):
             self.provider.fetch("empty_test")
         self.assertIn("未返回有效画页列表", str(ctx.exception))
 
+        # 1b. 上游返回仅含空串或非字符串 url 的条目时同样必须拒绝收录
+        def mock_get_blank_urls(url: str, **_kwargs):
+            resp = MagicMock(status_code=200)
+            if "/comicdetail/" in url:
+                resp.json.return_value = {"code": 200, "results": encrypted_chapters}
+            elif "/chapter/ch1" in url:
+                resp.text = make_chap_html([{"url": "https://img/ch1_01.jpg"}])
+            elif "/chapter/ch2" in url:
+                resp.text = make_chap_html([{"url": ""}, {"url": "   "}, {"url": None}])
+            else:
+                resp.text = detail_html
+            return resp
+
+        mock_sess.get.side_effect = mock_get_blank_urls
+        with self.assertRaises(RuntimeError) as blank_ctx:
+            self.provider.fetch("empty_test")
+        self.assertIn("未返回有效画页列表", str(blank_ctx.exception))
+
         # 2. 存量 0 页空章节不得复用，必须重新拉取并补全
         broken_existing = FetchedComic(
             meta=ComicMeta(
