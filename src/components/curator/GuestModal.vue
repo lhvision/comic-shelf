@@ -70,8 +70,6 @@ watch(activeTab, async (tab) => {
           width="16rem"
         >
           <AppButton
-            type="button"
-            shape="square"
             variant="ghost"
             size="xs"
             icon="info"
@@ -132,30 +130,22 @@ watch(activeTab, async (tab) => {
   gap: var(--space-2);
 }
 
+.guest-modal-title > span {
+  text-box: trim-both cap alphabetic;
+}
+
 .title-info-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-  padding: 0;
+  --btn-size: 22px;
   border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-  background: transparent;
   color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out);
 }
 
 .title-info-btn:hover {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: none;
+  transform: none;
 }
 
 /* 分段选项卡条（吸顶固定） */

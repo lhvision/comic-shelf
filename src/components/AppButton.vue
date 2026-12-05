@@ -234,13 +234,13 @@ if (import.meta.env.DEV) {
   border-radius: var(--radius-2);
 }
 
-/* 尺寸与宽高映射 */
+/* 尺寸与宽高映射（支持外部通过 --btn-size 精细覆写紧凑图标触发器尺寸） */
 .btn-shape-circle,
 .btn-shape-square,
 .is-icon-only {
-  width: var(--_btn-size, var(--control-md));
-  height: var(--_btn-size, var(--control-md));
-  min-height: var(--_btn-size, var(--control-md));
+  width: var(--btn-size, var(--_btn-size, var(--control-md)));
+  height: var(--btn-size, var(--_btn-size, var(--control-md)));
+  min-height: var(--btn-size, var(--_btn-size, var(--control-md)));
 }
 
 .btn-shape-circle.btn-xs,

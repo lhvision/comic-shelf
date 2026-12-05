@@ -10,6 +10,7 @@
  */
 
 import { useTemplateRef } from 'vue'
+import AppButton from '@/components/AppButton.vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -55,9 +56,13 @@ function handleInc() {
         tip="同时拉取的页数：调大存档更快，太高容易被 CDN 限流拖慢服务。"
         side="top"
       >
-        <button class="tooltip-icon touch-target" type="button" aria-label="关于下载并发">
-          <AppIcon name="info" size="xs" />
-        </button>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          icon="info"
+          class="tooltip-icon"
+          aria-label="关于下载并发"
+        />
       </AppTooltip>
 
       <div
@@ -105,11 +110,15 @@ function handleInc() {
 
 .download-settings__title {
   font-size: var(--text-xs);
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   color: var(--ink-1);
 }
 
 .download-settings__unit {
   font-size: var(--text-caption);
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   color: var(--ink-2);
 }
 
@@ -120,7 +129,7 @@ function handleInc() {
   border-radius: var(--radius-1);
   background: var(--paper-0);
   overflow: hidden;
-  height: 1.8rem;
+  height: 1.75rem;
 }
 
 .stepper__btn {

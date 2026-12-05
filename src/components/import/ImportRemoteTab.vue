@@ -11,8 +11,8 @@
  */
 
 import { computed, useTemplateRef } from 'vue'
+import AppButton from '@/components/AppButton.vue'
 import AppTooltip from '@/components/AppTooltip.vue'
-import AppIcon from '@/components/AppIcon.vue'
 
 /** 绑定的车号/链接输入值（v-model:id） */
 const idModel = defineModel<string>('id', { default: '' })
@@ -93,9 +93,13 @@ function handleSubmit() {
         <span>同时存档全部画页</span>
       </label>
       <AppTooltip :id="tooltipId" :tip="tooltipText" side="top">
-        <button class="tooltip-icon touch-target" type="button" aria-label="关于存档全部画页">
-          <AppIcon name="info" size="xs" />
-        </button>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          icon="info"
+          class="tooltip-icon"
+          aria-label="关于存档全部画页"
+        />
       </AppTooltip>
     </div>
   </div>
@@ -106,21 +110,5 @@ function handleSubmit() {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.cache-check {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  cursor: pointer;
-  user-select: none;
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.cache-check input {
-  accent-color: var(--accent);
-  width: 14px;
-  height: 14px;
 }
 </style>

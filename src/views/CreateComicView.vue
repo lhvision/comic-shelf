@@ -491,12 +491,19 @@ const {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-xs);
+  line-height: 1;
   color: var(--ink-1);
   cursor: pointer;
 }
 
+.multi-toggle > span {
+  text-box: trim-both cap alphabetic;
+}
+
 .multi-toggle input {
+  margin: 0;
   accent-color: var(--accent);
+  flex-shrink: 0;
 }
 
 .chapter-tabs-bar {

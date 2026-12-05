@@ -213,14 +213,21 @@ async function handleResetAll() {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-caption);
+  line-height: 1;
   color: var(--ink-1);
   cursor: pointer;
   user-select: none;
   padding: var(--space-0-5) 0;
 }
 
+.storage-resume-toggle > span {
+  text-box: trim-both cap alphabetic;
+}
+
 .storage-resume-checkbox {
+  margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+  flex-shrink: 0;
 }
 </style>

@@ -1144,23 +1144,43 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: 1.8rem;
+    min-height: 1.75rem;
   }
 
-  .tooltip-icon {
-    position: relative;
+  .cache-check {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    border: 0;
-    background: transparent;
-    color: var(--ink-2);
+    gap: var(--space-2);
     cursor: pointer;
-    padding: var(--space-0-5);
+    user-select: none;
+    font-size: var(--text-xs);
+    line-height: 1;
+    color: var(--ink-1);
+
+    input {
+      margin: 0;
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    > span {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
+  .btn.tooltip-icon {
+    --btn-size: 14px;
+    border: 0;
+    color: var(--ink-2);
     border-radius: var(--radius-1);
 
-    &:hover {
+    &:hover:not(:disabled) {
+      background: transparent;
       color: var(--accent);
+      box-shadow: none;
+      transform: none;
     }
   }
 

@@ -17,6 +17,7 @@ import { useAppSettings } from '@/stores/settings'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { api } from '@/api/client'
+import AppButton from '@/components/AppButton.vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ImportRemoteTab from './import/ImportRemoteTab.vue'
@@ -349,13 +350,13 @@ function incConcurrency() {
                 tip="开启后，新收录或导入的漫画初始状态将对访客隐身，防止私人敏感藏书误暴露。馆长审核后可在卡片底部手动公开借阅。"
                 side="top"
               >
-                <button
-                  class="tooltip-icon touch-target"
-                  type="button"
+                <AppButton
+                  variant="ghost"
+                  size="sm"
+                  icon="info"
+                  class="tooltip-icon"
                   aria-label="关于新入库默认对访客隐藏"
-                >
-                  <AppIcon name="info" size="xs" />
-                </button>
+                />
               </AppTooltip>
             </div>
 
@@ -502,22 +503,6 @@ function incConcurrency() {
   margin-top: var(--space-1);
   padding-top: var(--space-2);
   border-top: 1px dashed --mix(var(--line), 70%);
-}
-
-.cache-check {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  cursor: pointer;
-  user-select: none;
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.cache-check input {
-  accent-color: var(--accent);
-  width: 14px;
-  height: 14px;
 }
 
 .mobile-collapse-bar {

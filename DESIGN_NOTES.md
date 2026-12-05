@@ -114,6 +114,7 @@
 - 书架卡片标题 2 行、作者页数 1 行（350ms 唤起延迟，触控端禁用）；详情页元数据 2 行截断，长篇叙述采用 3 行内联折叠（`Inline Disclosure`）。
 - 性能铁律：默认 `lazy: true` 休眠 0 DOM 与 0 `window` 监听；严禁在 `onMounted` / `useResizeObserver` 批量测量高度，推迟至 `pointerenter` / `focusin` JIT 按需测量（0 首屏 Forced Reflow）。
 - 物理分层：`.tooltip__tip` 保持 `overflow: visible; padding: 0` 保护外置小三角与安全桥，内层 `.tooltip__content` 承接 `padding` 与 `overflow-y: auto` 杜绝幽灵滚动条；碰撞翻转同步更新 `actualSide` / `actualAlign`。
+- 触发器与对齐约定：辅助说明 `ⓘ` 触发器不另拆薄包装组件，统一组合 `<AppTooltip>` + `<AppButton variant="ghost" size="sm" icon="info" class="tooltip-icon" />`（由 `main.css` `.btn.tooltip-icon` 通过 `--btn-size: 14px` 渲染无框紧凑态，使触发器与 `14px` 图标和复选框保持同高同奇偶像素，避免 1.5× 等非整数 DPR 下亚像素取整错位，同时自动继承 `.touch-target` 触控热区与 DEV 无障碍校验）；单行「复选框 / 标题 + 图标」标签文字统一声明 `text-box: trim-both cap alphabetic` 消除字体不对称上下留白，并将原生 checkbox `margin` 归零。
 
 ### 3.6 通用微件胶囊（AppChip）
 
@@ -121,8 +122,8 @@
 
 ### 3.7 统一按钮体系（AppButton）
 
-- **单一真相源（ADR 0016）**：全站操作与图标按钮统一收敛至 `AppButton.vue`（历史 `ReaderButton.vue` 已删除并入 `theme="reader"`），严禁业务组件裸写 `<button class="btn ...">`。
-- **变体与真实尺寸阶梯**：六色变体 `primary | secondary | ghost | soft | danger | success`；四阶尺寸对应 `main.css` 实际高度 `xs` (28px) / `sm` (34.4px) / `md` (44px, `--control-md`) / `lg` (52px)；纯图标模式（`shape="circle|square"` 或无文本插槽）自动 1:1 排布并在开发环境强校验 `aria-label`/`title`；图文按钮 Loading 时保留文本插槽并前置 `.btn-spinner`。
+- **单一真相源（ADR 0016）**：全站操作、图标与气泡说明触发按钮统一收敛至 `AppButton.vue`（历史 `ReaderButton.vue` 已删除并入 `theme="reader"`），严禁业务组件裸写 `<button class="btn ...">` 或游离 `<button class="tooltip-icon">`（仅 Tab 切换、步进器内嵌 `-/+`、折叠横幅条与竖排印章提交键等非通用交互原语保留原生 `<button>`）。
+- **变体与真实尺寸阶梯**：六色变体 `primary | secondary | ghost | soft | danger | success`；四阶尺寸对应 `main.css` 实际高度 `xs` (28px) / `sm` (34.4px) / `md` (44px, `--control-md`) / `lg` (52px)；纯图标模式（`shape="circle|square"` 或无文本插槽）自动 1:1 排布、挂载 `.touch-target`、支持外部通过 `--btn-size` 覆写紧凑尺寸（如 `.btn.tooltip-icon` 的 `14px`、`.title-info-btn` 的 `22px`）并在开发环境强校验 `aria-label`/`title`；图文按钮 Loading 时保留文本插槽并前置 `.btn-spinner`。
 - **多态渲染与暗室对比度**：传 `to` 渲染 `<RouterLink>`、传 `href` 渲染 `<a>`（`_blank` 自动补 `rel="noopener noreferrer"`），**严禁覆写 `role="button"`**（防破坏原生链接语义与 Space 滚动）；禁用/Loading 态多态链接挂载 `aria-disabled="true"`、`tabindex="-1"` 并拦截点击；阅读器暗室统一传 `theme="reader"` 确保 WCAG AA 对比度（≥4.5:1）。
 
 ### 3.8 复用分子组件与阅读器视觉边界
