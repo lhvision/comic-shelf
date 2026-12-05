@@ -30,6 +30,7 @@
    - [2.16 动静分相栅格化架构与首帧超采样（Render Scale Separation & Instant Supersampling — ADR 0038）](#216-动静分相栅格化架构与首帧超采样render-scale-separation--instant-supersampling--adr-0038)
    - [2.17 CSS `if()` 行内条件函数](#217-css-if-行内条件函数)
    - [2.18 CSS `@function` 自定义函数](#218-css-function-自定义函数)
+   - [2.19 现代排版、表单与语义收敛（`field-sizing` / `<search>` / `clip-path` / Level 4 范围语法）](#219-现代排版表单与语义收敛field-sizing--search--clip-path--level-4-范围语法)
 3. [渐进增强特性（Progressive Enhancement）](#3-渐进增强特性progressive-enhancement)
    - [3.1 `interpolate-size: allow-keywords` 与 CSS Grid 复合轨道](#31-interpolate-size-allow-keywords-与-css-grid-复合轨道)
    - [3.2 `::details-content` — 原生展开内容伪元素](#32-details-content--原生展开内容伪元素)
@@ -64,7 +65,7 @@
 
 | 特性 / API                                             |        Chrome / Android         |             Firefox              |                Safari                 |                 规范状态 / Baseline                  |                                                   本项目落地状态                                                    |
 | :----------------------------------------------------- | :-----------------------------: | :------------------------------: | :-----------------------------------: | :--------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------: |
-| `light-dark()`                                         |              123+               |               120+               |                 17.5+                 |                   ✅ Baseline 2024                   |                                 ⚠️ 审慎评估（保留 hex+oklch 双层回退，防色彩丢失）                                  |
+| `light-dark()`                                         |              123+               |               120+               |                 17.5+                 |                   ✅ Baseline 2024                   |                  ⚠️ 审慎评估（`tokens.css` 已清剿 `oklch()` 前冗余 `#hex`，保留暗色 `@media` 块）                   |
 | `color-mix(in oklab, ...)`                             |              111+               |               113+               |                 16.2+                 |                   ✅ Baseline 2023                   |                                      ✅ 已落地（tokens.css / 柔和半透明色阶）                                       |
 | `@container (inline-size)`                             |              105+               |               110+               |                  16+                  |                   ✅ Baseline 2023                   |                   ✅ 已落地（`ComicCard` / `MetadataPanel` / `ChapterCard` / `DirectPassModal`）                    |
 | `@layer`                                               |               99+               |               97+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                       ✅ 已落地（main.css 顶层样式层级声明）                                        |
@@ -81,7 +82,7 @@
 | **CSS Gap Decorations (`row-rule` / `column-rule`)**   |              149+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2026                |                                  ✅ 渐进增强（`MetadataPanel.vue` 双列网格装饰线）                                  |
 | **`flex-wrap: balance`**                               |              150+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                       ✅ 渐进增强（`main.css` `.cluster` / `TagFilterBar.vue` 标签平衡换行）                        |
 | **HTML5 `<dialog>` (Top Layer)**                       |               37+               |               98+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                        ✅ 已落地（`Modal.vue` 核心弹窗基建）                                        |
-| **`<dialog closedby="any">`**                          |              134+               |               141+               |                  ⏳                   |               🔶 Newly Available 2025                |                                 ✅ 渐进增强（`Modal.vue` 原生属性 + 蒙层点击兜底）                                  |
+| **`<dialog closedby="any">`**                          |              134+               |               141+               |                 27.3+                 |                   ✅ Baseline 2026                   |         ✅ 已落地（`Modal.vue`；保留蒙层点击兜底防 Chrome 134–153 触控穿透 `crbug 425579196` 及淡出/jsdom）         |
 | **Invoker Commands (`commandfor`)**                    |              135+               |               144+               |                 26.2+                 |                ✅ Baseline 2025/2026                 |                                ✅ 渐进增强（支持原生调用，由 ToggleEvent 联动同步）                                 |
 | **`ToggleEvent` (`beforetoggle/toggle`)**              | 114+ (popover)<br>132+ (dialog) | 125+ (popover)<br>133+ (dialog)  |     17+ (popover)<br>26+ (dialog)     |                ✅ Baseline 2025/2026                 |                                 ✅ 已落地（`Modal.vue` / `AppPopover.vue` 状态机）                                  |
 | **Interest Invokers (`interestfor`)**                  |              142+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                             ✅ 渐进增强（`AppTooltip.vue` 声明式属性 + JS 定时器兜底）                              |
@@ -99,7 +100,7 @@
 | `interpolate-size: allow-keywords`                     |              129+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                            ✅ 已落地（TagFilterBar / MetadataPanel / ImportPanel 展开）                             |
 | `::details-content`                                    |              131+               |               143+               |                 18.4+                 |               🔶 Limited Availability                |                                      ✅ 渐进增强（main.css 全局 details 动画）                                      |
 | **`content-visibility: auto` / `contain-intrinsic-*`** |              108+               |               130+               |                  26+                  |                   ✅ Baseline 2025                   | ✅ 已落地（仅 `ReaderViewport` 翻页模式 `vertical-paged`/`horizontal`；竖向连续全模式仅用 `contain: layout style`） |
-| `scroll-timeline` / `view-timeline`                    |              115+               |              111+🚩              |                  26+                  |           ✅ Baseline 2026（双引擎已就绪）           |            ✅ 已落地（`ReaderView` / `ReaderViewport` / `ChapterSwitcher`，`animation-duration: auto`）             |
+| `scroll-timeline` / `view-timeline`                    |              115+               |              111+🚩              |                  26+                  |           ✅ Baseline 2026（双引擎已就绪）           | ✅ 已落地（`ReaderView`/`ReaderViewport`/`AppHeader`/`ChapterSwitcher`/`CoverCarousel`，去 `@supports` 与 JS 哨兵） |
 | `@container scroll-state(...)`                         |              133+               |                ❌                |                  ❌                   |                   🧪 Experimental                    |                                       ⚠️ LightningCSS 解析限制，降级为 VueUse                                       |
 | `@container style(...)`                                |              111+               |               151+               |                  18+                  |                     🔶 有限支持                      |                                            — 暂未采用（等范围语法成熟）                                             |
 | `CSSStyleSheet` (Constructable)                        |               73+               |               101+               |                 16.4+                 |                   ✅ Baseline 2023                   |                                          ⚠️ 与 Vue SFC scoped CSS 模式冲突                                          |
@@ -109,6 +110,9 @@
 | **`border-shape` / `shape()`**                         |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                             📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                             |
 | CSS `if()` 行内条件                                    |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                       ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）                        |
 | CSS `@function`                                        |              139+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                 ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）                  |
+| **`field-sizing: content`**                            |              123+               |               152+               |                 26.2+                 |                   ✅ Baseline 2026                   |                         ✅ 已落地（`main.css` `.field-textarea` 自动撑高 + `4.5lh`–`14lh`）                         |
+| **HTML `<search>` 语义元素**                           |              118+               |               118+               |                  17+                  |                   ✅ Baseline 2023                   |                      ✅ 已落地（`LibraryView.vue` 原生 `<search>` 取代 `div[role="search"]`）                       |
+| **Media / Container 范围语法 (`width <= ...`)**        |           104+ / 105+           |            63+ / 110+            |              16.4+ / 16+              |                   ✅ Baseline 2023                   |                       ✅ 已落地（全站 24 处 `@media` / `@container` 升级至 Level 4 范围语法）                       |
 | **`contrast-color()`**                                 |              147+               |               146+               |                  26+                  |               🔶 Newly Available 2026                |                        🚫 经 ui.md 评估否决（抽干纸墨暖调致水泥灰，击穿 WCAG AA 且暗室穿透）                        |
 
 **图例**：✅ 可用 · 🔶 部分支持 · 🧪 实验旗 · 🚩 需开 Flag · ❌ 未支持 · 🚫 本项目不采用
@@ -121,37 +125,31 @@
 
 **MDN**：[light-dark()](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark)  
 **Baseline**：2024 · Chrome 123+ · Firefox 120+ · Safari 17.5+  
-**本项目落地决策**：⚠️ **坚持 `#hex` + `oklch()` 双层回退，暂不全量替换为 `light-dark()`**
+**本项目落地决策**：⚠️ **`tokens.css` 已在双引擎基线下移除 `oklch()` 前的 30 行冗余 `#hex` 回退（仅保留无 oklch 配对的 `--accent-contrast: #fff8f2`），暂不全量替换为 `light-dark()`，继续保留 `@media (prefers-color-scheme: dark)` 主题块**
 
 **实战复盘与避坑红线**：
 
-1. **老旧内核色彩丢失风险**：若直接全量改用 `--warning: light-dark(oklch(...), oklch(...))`，在不支持或未完全兼容 `light-dark()` 的渲染引擎中，整条属性声明会被浏览器判定为 invalid 直接丢弃，导致界面缺少颜色、整体发灰严重坍塌；
-2. **纸间黄金基线模式（当前生产方案）**：
+1. **为什么保留 `@media (prefers-color-scheme: dark)` 而不强迁 `light-dark()`**：
+   - `light-dark()` 只接受 `<color>` 值，**不能用于非颜色复合属性**（如 `--shadow-*` 多层阴影令牌）；
+   - `e2e/tests/modern-css-engine.spec.ts` 校验亮/暗模式下的计算令牌差值（如 `--accent-soft`），保留暗色 `@media` 块结构清晰且与非颜色令牌协同一致；
+2. **纸间当前生产色板范式（`oklch()` Chrome 111+ / Safari 15.4+ 双引擎原生直写）**：
    ```css
    :root {
-     /* 双层回退：第一层 hex 兜底，第二层 oklch 高保真感知均匀色 */
-     --paper-0: #f7f2e9;
      --paper-0: oklch(0.965 0.014 88);
-     --ink-0: #211f1c;
      --ink-0: oklch(0.225 0.012 70);
-     --warning: #9a6b17;
      --warning: oklch(0.6 0.11 75);
+     --accent-contrast: #fff8f2;
    }
 
    @media (prefers-color-scheme: dark) {
      :root {
-       --paper-0: #191b19;
        --paper-0: oklch(0.225 0.012 120);
-       --ink-0: #f2ecdf;
        --ink-0: oklch(0.935 0.016 88);
-       --warning: #ffbe4a;
        --warning: oklch(0.78 0.14 78);
      }
    }
    ```
-3. **注意事项**：
-   - `light-dark()` 只接受颜色值，**不能用于非颜色属性**（如 `box-shadow` 的完整值不能直接套用）；
-   - 后续如需迁移，必须建立在自动化视觉回归快照（Midscene AI）覆盖 100% 页面且 0 色彩丢失的前提下进行。
+3. **后续评估前提**：若未来确需评估局部 `light-dark()`，须保证不拆碎暗色 `@media` 下的非颜色令牌，并通过自动化视觉回归校验 0 色彩偏差。
 
 ---
 
@@ -189,8 +187,8 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
   contain: layout style;
 }
 
-/* 2. 卡片内部根据自身宽度自适应 —— 在窄列宽下紧凑布局，完全解耦全局视口媒体查询 */
-@container (max-width: 220px) {
+/* 2. 卡片内部根据自身宽度自适应（Level 4 范围语法）—— 在窄列宽下紧凑布局，完全解耦全局视口媒体查询 */
+@container (width <= 220px) {
   .card-foot {
     align-items: flex-start;
     flex-direction: column;
@@ -625,7 +623,7 @@ overflow: hidden;
 **Baseline**：
 
 - `<dialog>` 基础与 `showModal()`：✅ **Baseline 2022**（Chrome 37+, Firefox 98+, Safari 15.4+）
-- `<dialog closedby="any">`：🔶 **Newly Available 2025**（Chrome 134+, Firefox 141+, Safari TP）  
+- `<dialog closedby="any">`：✅ **Baseline 2026**（Chrome / Chrome Android / WebView 134+、Samsung Internet 29+、Firefox 141+、Safari / iOS 27.3+）  
   **参考**：[张鑫旭 HTML command属性和JS toggle事件](https://www.zhangxinxu.com/wordpress/2026/06/html-common-toggle-beforetoggle-event/)  
   **本项目落地状态**：✅ 已在 `src/components/Modal.vue` 全面落地
 
@@ -634,17 +632,17 @@ overflow: hidden;
 1. **原生 Top Layer 与 0 层叠冲突**：
    - 彻底免除传统模态弹窗因父级容器声明了 `transform`、`perspective`、`filter`、`overflow: hidden` 或 `contain: paint` 导致的位置偏移与像素截断；
    - 浏览器原生将通过 `dialog.showModal()` 唤起的对话框提升至视口最顶层，无需在 CSS 中维系危险膨胀的 `z-index`。
-2. **原生 `::backdrop` 遮罩与滚动阻断**：
+2. **原生 `::backdrop` 遮罩与滚动穿透阻断**：
    - 原生提供全屏遮罩伪元素 `dialog::backdrop`，内置阻断下层页面一切鼠标与触控事件，天然防背景点击穿透；
-   - 纸间在 `::backdrop` 上绑定 `background: var(--reader-scrim-strong)` 与 `backdrop-filter: blur(4px)`，兼顾性能与质感。
+   - 纸间在 `::backdrop` 上绑定 `background: var(--reader-scrim-strong)` 与 `backdrop-filter: blur(4px)`，并在 `.modal-root` 添加 `overscroll-behavior: contain`、`.modal-root::backdrop` 添加 `overflow: hidden; overscroll-behavior: contain`（Chrome 144+ 原生防滚动链穿透），同时保留 `useScrollLock` / `body:has(dialog[open])` 以兼容 Safari 27.3（WebKit bug 243452）。
 3. **原生焦点捕获（Focus Trapping）与 Esc 监听**：
    - 键盘 Tab 键焦点被浏览器原生锁定在 `<dialog>` 内部循环，无需手写复杂的 Focus Trap 事件循环；
    - 按下 `Escape` 键原生派发 `cancel` 事件，支持被 `event.preventDefault()` 拦截以防未保存表单误关。
 4. **CSS 离散属性过渡（Discrete Transitions & @starting-style）**：
    - 借助 `overlay` 与 `display` 的 `allow-discrete` 特性，配合 `@starting-style`，原生 `<dialog>` 在调用 `close()` 时平滑等待 `--duration-2` 退场缩放过渡完成才切换为 `display: none`，彻底摆脱 Vue `<Transition>` 对原生 Top Layer 的撕裂影响。
-5. **渐进增强 Light Dismiss 兜底**：
-   - 声明 `closedby="any"`（针对 Chrome 134+ / Firefox 141+）；
-   - 在尚未实装 `closedby` 的 Safari iOS 等环境下，通过 `event.target === dialogEl` 判定点击是否落在 `::backdrop` 区域实现无缝兜底。
+5. **原生 `closedby="any"` 与蒙层点击兜底**：
+   - 声明 `closedby="any"`（Chrome / Android 134+、Safari / iOS 27.3+ 双引擎均已支持）；
+   - 仍保留 `.modal-scrim` 与 `onDialogClick` 兜底：一方面防范 **Chrome 134–153** 在 `closedby="any"` 下蒙层触控事件向下穿透的内核缺陷（`crbug 425579196`，154 起修复），另一方面承接 `.modal-scrim` 淡出过渡与 jsdom 单测环境。
 
 **纸间生产落地范式（`Modal.vue`）**：
 
@@ -840,7 +838,7 @@ overflow: hidden;
 1. **只收单属性条件分支，不拆多属性成组规则**：
    - 适合在单个声明内根据 `media(...)`、`supports(...)` 或 `style(...)` 切换取值（例如 `--target-size`、`.grid-2` 列模板、`AmbientWatermark.vue` 暗色混合模式、`AppButton.vue` 窄屏尺寸、`ReaderTopBar.vue` 响应式间距与 `text-fit`、单条 `prefers-reduced-motion` 动效关闭）；
    - 当同一个媒体/特性查询内需要联动修改多个属性或整组选择器（如 `MetadataPanel.vue` 的 `row-rule` + 去边框重置）时，继续使用块级 `@media` / `@supports`，避免把相关规则拆碎；
-   - `tokens.css` 的 `#hex` + `oklch()` 双层色板与 `@media (prefers-color-scheme: dark)` 主题块继续保持原样稳定运行。
+   - `tokens.css` 的 `oklch()` 色板与 `@media (prefers-color-scheme: dark)` 主题块继续保持原样稳定运行。
 2. **语法陷阱提醒（MDN 契约）**：
    - `if(` 之间**严禁空格**；各分支间以分号 `;` 分隔（末尾分号可选），`condition : value` 以冒号分隔；
    - 必须提供 `else:` 默认分支（未写 `else:` 且条件不满足时返回 `guaranteed-invalid`，会把该属性重置为初始值）。
@@ -924,6 +922,25 @@ overflow: hidden;
     inset 0 0 var(--b2) --mix(var(--accent), var(--a3));
 }
 ```
+
+---
+
+### 2.19 现代排版、表单与语义收敛（`field-sizing` / `<search>` / `clip-path` / Level 4 范围语法）
+
+在 **Chromium 139+（含 Android）与 Safari / iOS / iPadOS 27.3+** 双引擎基线下，以下已广泛就绪的现代 CSS / HTML 原语已全站收敛落地（2026-12）：
+
+1. **`field-sizing: content` 自动撑高文本域（`src/styles/main.css`）**：
+   - **兼容性**：Chrome / Chrome Android / WebView 123+（Samsung Internet 27+）、Safari / iOS 26.2+、Firefox 152+（✅ Baseline 2026）；
+   - `.field-textarea` 声明 `field-sizing: content; min-block-size: 4.5lh; max-block-size: 14lh;`，免 JS 随文本行数自然伸缩且封顶防撑爆弹窗。
+2. **现代无障碍隐藏 `clip-path: inset(50%)`（`src/styles/main.css`）**：
+   - `.visually-hidden` 以 `clip-path: inset(50%) !important` + `:where(:not(:focus-within, :active))` 取代已废弃的 `clip: rect(0 0 0 0) !important`，保留屏幕阅读器可读性与键盘聚焦可见。
+3. **原生 `<search>` 与原生 `<form>` / IME 安全提交**：
+   - `LibraryView.vue` 将 `<div role="search">` 升级为原生 `<search>` 语义地标（Chrome / Android 118+、Firefox 118+、Safari / iOS 17+，✅ Baseline 2023）；
+   - `ChapterView.vue` 采用原生 `<form id="edit-chap-form" @submit.prevent>` + `<AppButton type="submit" form="edit-chap-form">` 取代手写 `@keydown.enter.prevent`；`TagManager.vue` 与 `ChapterJumpPopover.vue` 补齐 `isComposing || keyCode === 229` 组合输入法防护（兼顾 Safari WebKit bug 165004）。
+4. **Media / Container Query Level 4 范围语法（全站 24 个样式与组件文件）**：
+   - **兼容性**：`@media` 范围语法 Chrome / Android 104+、Safari / iOS 16.4+；`@container` 范围语法 Chrome / Android 105+、Safari / iOS 16+（✅ Baseline 2023）；
+   - 全仓统一将 `@media (max-width: ...)` / `@media (max-height: ...)` / `@container (max-width: ...)` 迁移为 `width <= ...` / `height <= ...` 现代范围表达。
+5. **移动端前缀保留边界**：`css.properties.user-select` 在 macOS Safari 27.3 虽已无前缀，但 **iOS Safari / WebView iOS 仍须保留 `-webkit-user-select`**，与 `-webkit-line-clamp`、`-webkit-text-size-adjust`、`-webkit-touch-callout` 一并维持保留。
 
 ---
 
@@ -1034,7 +1051,7 @@ details[open]::details-content {
 **可用**：Chrome / Chrome Android / WebView 115+（Samsung Internet 23+）, Safari / iOS 26+（本项目目标基线 Chromium 139+ 含 Android & Safari / iOS / iPadOS 27.3+ 双引擎原生就绪） · Firefox 需开 Flag  
 **参考**：[张鑫旭 不能落后，好好缕缕CSS滚动动画](https://www.zhangxinxu.com/wordpress/2024/08/css-scroll-timeline/)
 
-**落地场景（`ReaderView.vue` / `ReaderViewport.vue` / `ChapterSwitcher.vue`）**：
+**落地场景（`ReaderView.vue` / `ReaderViewport.vue` / `AppHeader.vue` / `ChapterSwitcher.vue` / `CoverCarousel.vue`）**：
 
 ```css
 .reader-scroll {
@@ -1042,30 +1059,28 @@ details[open]::details-content {
   scroll-timeline-axis: block;
 }
 
-@supports (animation-timeline: scroll()) {
-  .reader-view {
-    timeline-scope: --reader-scroll;
-  }
+.reader-view {
+  timeline-scope: --reader-scroll;
+}
 
-  .reader-view :deep(.reader-progress span) {
-    transform: none;
-    animation-name: reader-progress;
-    animation-duration: auto;
-    animation-timing-function: linear;
-    animation-fill-mode: both;
-    animation-timeline: --reader-scroll;
-    transform-origin: 0 50%;
-  }
+.reader-view :deep(.reader-progress span) {
+  transform: none;
+  animation-name: reader-progress;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: --reader-scroll;
+  transform-origin: 0 50%;
 }
 ```
 
 > **工程守则与联动**：
 >
-> - 统一采用规范标准的 `animation-duration: auto` 长属性写法（CSS Animations Level 2 中 `auto` 仅在长属性有效，不可写入 `animation` 简写；替代早年 `1ms` hack）；
-> - 当 `CSS.supports('animation-timeline', 'scroll()')` 为真时，`useReaderNavigation.ts` 停止每帧 60Hz JS 写入 `progressValue`，仅在翻屏或 `scrollend` 时同步 ARIA 数值，彻底将进度条动画卸载至合成线程；
+> - **去 `@supports` 直驱与 `animation-duration: auto` 长属性防坑**：双引擎基线下已全面移除 `ReaderView.vue`、`ReaderViewport.vue` 与 `CoverCarousel.vue` 外层的 `@supports (animation-timeline: ...)` 包裹（保留 `@media (prefers-reduced-motion: no-preference)`）；**严禁**将滚动驱动动画写入 `animation` 简写（CSS Animations Level 2 中 `auto` 仅在长属性有效，且 LightningCSS 压缩简写可能产出 `animation-duration: 0s` 破坏驱动），全站统一显式书写 `animation-name` / `animation-duration: auto` / `animation-timeline` 长属性；
+> - **零 JS 进度回退**：`useReaderNavigation.ts` 已移除 `CSS.supports('animation-timeline', 'scroll()')` 60Hz 逐帧进度回退与 `'onscrollend' in window` 探测，直接依靠原生 `scrollend` 同步 ARIA 数值，将进度条动画完全卸载至合成线程；
 > - `ReaderViewport.vue` 的 `view()` 进场动画使用显式状态类 `.reader-page.is-hydrated`（避免 `:has()` 样式重算），并在 `.reader-scroll.is-zoom-locked` 时禁用，防止相邻页堆叠上下文裁切放大态 `z-index: 20` 画框；
-> - **竖向连续模式 Containment 守则（`ReaderViewport.vue`）**：仅 `vertical-paged` / `horizontal` 等定高翻页模式使用 `content-visibility: auto; contain-intrinsic-block-size: auto 100dvh;`；所有 `vertical-continuous`（含无缝与非无缝）统一仅施加 `contain: layout style`——严禁 `content-visibility: auto` / `100dvh` 伪高度（防缩放瞬移、向上滚回矮切片跳变及覆盖精确 `w`/`h` 比例占位，遵守 `PITFALLS #111`）且严禁 `contain: paint`（保护非无缝弥散阴影与 `view()` 进场动画，遵守 `PITFALLS #7`）；且 `.reader-scroll.is-zoom-locked .reader-spread:has(.page-frame[data-zoomed='true'])` 按屏清零 `content-visibility: visible !important; contain: none !important;`（仅解除当前放大屏 `contain: layout` 创建的独立堆叠上下文，屏外其余画页继续维持渲染隔离）；
-> - **横向切话条边缘渐隐（`ChapterSwitcher.vue`）**：结合 `@property --mask-left` / `--mask-right`、`mask: ... subtract` 与 `animation-timeline: scroll(self inline)` + `scroll-padding-inline`，实现 0 JS 滚动监听的自适应渐隐提示；不支持时回退至首尾哨兵 `IntersectionObserver`。
+> - **竖向连续模式 Containment 守则（`ReaderViewport.vue`）**：仅 `vertical-paged` / `horizontal` 等定高翻页模式使用 `content-visibility: auto; contain-intrinsic-block-size: auto 100dvh;`（横向为 `contain-intrinsic-inline-size: auto 100dvw`）；所有 `vertical-continuous`（含无缝与非无缝）统一仅施加 `contain: layout style`——严禁 `content-visibility: auto` / `100dvh` 伪高度（防缩放瞬移、向上滚回矮切片跳变及覆盖精确 `w`/`h` 比例占位，遵守 `PITFALLS #111`）且严禁 `contain: paint`（保护非无缝弥散阴影与 `view()` 进场动画，遵守 `PITFALLS #7`）；且 `.reader-scroll.is-zoom-locked .reader-spread:has(.page-frame[data-zoomed='true'])` 按屏清零 `content-visibility: visible !important; contain: none !important;`（仅解除当前放大屏 `contain: layout` 创建的独立堆叠上下文，屏外其余画页继续维持渲染隔离）；
+> - **顶栏导航与横向切话条零 JS 边缘渐隐（`AppHeader.vue` & `ChapterSwitcher.vue`）**：两者均已彻底移除 `IntersectionObserver` 与首尾哨兵 `<span>` 节点，统一以纯 CSS `animation-timeline: scroll(self inline)` 驱动 `@property --mask-left` / `--mask-right` + `scroll-padding-inline` 实现自适应边缘渐隐（`ChapterSwitcher.vue` 仅对 `mask-clip: no-clip` 保留 `@supports (mask: linear-gradient(black, black) no-clip subtract)` 渐进增强，因 Safari / iOS 尚不支持 `no-clip`，见 WebKit bug 137293）。
 
 ---
 
@@ -1704,6 +1719,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **双引擎过时回退清理与小 `@media` 内联收敛（2026-11）**：移除 Chromium 139+ / Safari 27.3+ 下冗余的 `@supports not (anchor-name / scrollbar-color)`、`-webkit-backdrop-filter`、`-webkit-mask-image`、`::-webkit-scrollbar` 及 `3lh` `calc()` 回退，并将单/双属性 `@media` 块统一内联为 `if()`。
 - [x] **三轴多端与现代视口/无障碍基线治理（2026-11）**：全站统一视口断点为 `480 / 680 / 960` 并扩展 `@container (inline-size)` 至 `MetadataPanel` / `ChapterCard` / `DirectPassModal`；触控热区解耦为纯 `@media (pointer: coarse)` 驱动 `--target-size: 44px`；全面替换 `100vh`/`vh` 为 `100dvh`/`dvh`、补充 `scroll-padding-top` / `overscroll-behavior: contain` / `scrollbar-gutter: stable` 与 `.cluster` `flex-wrap: balance`，废除全局 `0.01ms !important` 减动效反模式，并清剿存量未定义 Token、局部 Hex、死前缀与 `transition: all`。
 - [x] **双引擎基线确立与 `@function` / `if()` / `progress()` 原生收敛（2026-11）**：确立 Chromium 139+ & Safari/iOS 27.3+ 双引擎目标基线（显式排除 Firefox，写入 `AGENTS.md`）；在 `tokens.css` 落地全局 `--mix()` 自定义函数并收敛全仓近两百处 `color-mix(in oklab, ...)`，`ReaderBubbleOverlay.vue` 落地 `--reader-bubble-glow()`；在 `tokens.css` / `main.css` / `AmbientWatermark.vue` / `AppButton.vue` / `ReaderTopBar.vue` / `MetadataPanel.vue` / `BackToTop.vue` / `CacheProgress.vue` / `ReaderLoadingState.vue` / `ReaderFloatingPill.vue` 落地内联 `if()`；`AppProgressBar.vue` 剥离 JS `scaleTransform` 回退改为原生 CSS `progress()` 直驱。
+- [x] **Android 基线对齐与现代 CSS/HTML 深度清理（2026-12）**：清理 `tokens.css` `oklch()` 前 30 行冗余 `#hex` 回退；剥离 `ReaderView` / `ReaderViewport` / `CoverCarousel` 过时 `@supports (animation-timeline)` 包裹，将 `AppHeader` 与 `ChapterSwitcher` 全面升格为零 JS / 零哨兵的纯 CSS `scroll(self inline)` 边缘渐隐（统一显式 `animation-duration: auto` 长属性，`ChapterSwitcher` 仅保留 `mask-clip: no-clip` `@supports` 护栏）；落地 `.field-textarea` `field-sizing: content`、`.visually-hidden` `clip-path: inset(50%)`、原生 `<search>`、`<form>` + IME 防护、`Modal` `overscroll-behavior: contain` 以及全站 24 文件 Media/Container Level 4 范围语法。
 
 ### 短期（预计 2026 Q4，等 Safari / 双引擎对齐）
 
