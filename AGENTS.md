@@ -32,6 +32,7 @@
     - 即时包/临时包运行：使用 `vpx <pkg>` 或一次性执行 `vp dlx <pkg>`（禁止使用 `npx` / `pnpx`）；
     - 依赖增删：统一使用 `vp add / vp remove / vp install`（底层由 pnpm 守门）；
     - 纯 Node 运行时走 `vp node <file.js>`；外部 node 驱动 TS 走 `node --import vite-plus/register <file.ts>`。
+12. 扁平控制流：优先用早返回守卫、查表（`Map` / `Record` 配 `Object.hasOwn`、Python `dict`）或 `switch`/`match`，避免 ≥ 3 分支的同质 `else if`/`elif` 链与 ≥ 4 层深嵌套；对不可信键先做类型/归属校验再查表（JS 用 `Object.hasOwn` / `Map.get`，Python 用 `isinstance(..., str)` 防不可哈希 `TypeError`）；≤ 3 分支的异质条件守卫保持直写，不为消 `if` 强行抽象。
 
 ## 交付门禁
 

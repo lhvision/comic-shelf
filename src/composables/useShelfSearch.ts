@@ -385,7 +385,7 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
     }
 
     // 搜索历史浮层键盘交互
-    if (isHistoryOpen.value && isHistoryListboxShown.value) {
+    if (isHistoryListboxShown.value) {
       const historyLen = searchHistory.value.length
       switch (e.key) {
         case 'ArrowDown':

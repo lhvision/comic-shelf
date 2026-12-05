@@ -205,36 +205,37 @@ export function useSearchCommands(options: UseSearchCommandsOptions = {}): UseSe
 
     // 1. 若当前命令菜单展开
     if (isMenuOpen.value) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        navigateNext()
-        return true
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        navigatePrev()
-        return true
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault()
-        const selected = filteredCommands.value[menuFocusedIndex.value]
-        if (selected) {
-          selectCommand(selected)
-        }
-        return true
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeMenu()
-        return true
-      }
-      if (e.key === ' ') {
-        // 空格快捷确认首选匹配
-        const selected = filteredCommands.value[menuFocusedIndex.value]
-        if (selected && rawInput.value.trim().length > 1) {
+      switch (e.key) {
+        case 'ArrowDown':
           e.preventDefault()
-          selectCommand(selected)
+          navigateNext()
           return true
+        case 'ArrowUp':
+          e.preventDefault()
+          navigatePrev()
+          return true
+        case 'Enter':
+        case 'Tab': {
+          e.preventDefault()
+          const selected = filteredCommands.value[menuFocusedIndex.value]
+          if (selected) {
+            selectCommand(selected)
+          }
+          return true
+        }
+        case 'Escape':
+          e.preventDefault()
+          closeMenu()
+          return true
+        case ' ': {
+          // 空格快捷确认首选匹配
+          const selected = filteredCommands.value[menuFocusedIndex.value]
+          if (selected && rawInput.value.trim().length > 1) {
+            e.preventDefault()
+            selectCommand(selected)
+            return true
+          }
+          break
         }
       }
     }

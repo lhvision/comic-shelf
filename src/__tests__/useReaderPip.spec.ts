@@ -251,6 +251,17 @@ describe('ReaderPipWindow', () => {
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))
     expect(wrapper.emitted('next')?.length).toBe(1)
 
+    // Paged keyboard dispatch respects RTL for ArrowLeft/ArrowRight and handles vertical/page keys
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp' }))
+    expect(wrapper.emitted('next')?.length).toBe(5)
+    expect(wrapper.emitted('prev')?.length).toBe(4)
+
     const closeBtn = mountTarget.querySelector(
       'header button[title="还原到主阅读器窗口"]',
     ) as HTMLButtonElement
@@ -635,19 +646,23 @@ describe('ReaderPipWindow', () => {
       Object.defineProperty(node, 'offsetHeight', { configurable: true, value: 500 })
     })
 
-    // Left/Right arrows are ignored in continuous strip mode; Down/Space/PageUp scroll instead of prev/next
+    // Left/Right arrows are ignored in continuous strip mode; Down/Up/Space/Shift+Space/PageUp scroll instead of prev/next
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true }))
     targetDoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp' }))
 
     expect(wrapper.emitted('prev')).toBeFalsy()
     expect(wrapper.emitted('next')).toBeFalsy()
-    expect(scrollBySpy).toHaveBeenCalledTimes(3)
+    expect(scrollBySpy).toHaveBeenCalledTimes(5)
     expect(scrollBySpy).toHaveBeenNthCalledWith(1, { top: 72, left: 0, behavior: 'smooth' })
-    expect(scrollBySpy).toHaveBeenNthCalledWith(2, { top: 425, left: 0, behavior: 'smooth' })
-    expect(scrollBySpy).toHaveBeenNthCalledWith(3, { top: -425, left: 0, behavior: 'smooth' })
+    expect(scrollBySpy).toHaveBeenNthCalledWith(2, { top: -72, left: 0, behavior: 'smooth' })
+    expect(scrollBySpy).toHaveBeenNthCalledWith(3, { top: 425, left: 0, behavior: 'smooth' })
+    expect(scrollBySpy).toHaveBeenNthCalledWith(4, { top: -425, left: 0, behavior: 'smooth' })
+    expect(scrollBySpy).toHaveBeenNthCalledWith(5, { top: -425, left: 0, behavior: 'smooth' })
 
     // Scrolling continuous container emits syncPage for page 2
     scroller.scrollTop = 550

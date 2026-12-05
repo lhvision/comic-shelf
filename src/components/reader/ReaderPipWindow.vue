@@ -259,46 +259,48 @@ useEventListener(pipKeyTarget, 'keydown', (event: KeyboardEvent) => {
   if (isContinuousStrip.value && !props.endOpen) {
     const stage = continuousStageRef.value
     if (!stage) return
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      stage.scrollByStep('line-down')
-      return
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      stage.scrollByStep('line-up')
-      return
-    }
-    if (event.key === 'PageDown' || event.key === ' ') {
-      event.preventDefault()
-      stage.scrollByStep(event.key === ' ' && event.shiftKey ? 'page-up' : 'page-down')
-      return
-    }
-    if (event.key === 'PageUp') {
-      event.preventDefault()
-      stage.scrollByStep('page-up')
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        stage.scrollByStep('line-down')
+        break
+      case 'ArrowUp':
+        event.preventDefault()
+        stage.scrollByStep('line-up')
+        break
+      case 'PageDown':
+      case ' ':
+        event.preventDefault()
+        stage.scrollByStep(event.key === ' ' && event.shiftKey ? 'page-up' : 'page-down')
+        break
+      case 'PageUp':
+        event.preventDefault()
+        stage.scrollByStep('page-up')
+        break
     }
     return
   }
 
-  if (event.key === 'ArrowLeft') {
-    event.preventDefault()
-    handleLeftTap()
-    return
-  }
-  if (event.key === 'ArrowRight') {
-    event.preventDefault()
-    handleRightTap()
-    return
-  }
-  if (event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === ' ') {
-    event.preventDefault()
-    if (props.canNext) emit('next')
-    return
-  }
-  if (event.key === 'ArrowUp' || event.key === 'PageUp') {
-    event.preventDefault()
-    if (props.canPrev) emit('prev')
+  switch (event.key) {
+    case 'ArrowLeft':
+      event.preventDefault()
+      handleLeftTap()
+      return
+    case 'ArrowRight':
+      event.preventDefault()
+      handleRightTap()
+      return
+    case 'ArrowDown':
+    case 'PageDown':
+    case ' ':
+      event.preventDefault()
+      if (props.canNext) emit('next')
+      return
+    case 'ArrowUp':
+    case 'PageUp':
+      event.preventDefault()
+      if (props.canPrev) emit('prev')
+      return
   }
 })
 </script>

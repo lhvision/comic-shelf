@@ -45,11 +45,6 @@ export const useOfflineStorage = createGlobalState(() => {
   const coreAssetBytesFormatted = computed(() => formatBytes(coreAssetBytes.value))
   const mangaImageBytesFormatted = computed(() => formatBytes(mangaImageBytes.value))
 
-  const isSecureContext = computed(() => {
-    if (typeof window === 'undefined') return true
-    return window.isSecureContext !== false
-  })
-
   const environmentStatus = computed<'ready' | 'insecure_http' | 'unsupported'>(() => {
     if (typeof window === 'undefined') return 'ready'
     if (window.isSecureContext === false) return 'insecure_http'
@@ -349,7 +344,6 @@ export const useOfflineStorage = createGlobalState(() => {
     mangaImageBytesFormatted,
     coreAssetBytesFormatted,
     badgeText,
-    isSecureContext,
     environmentStatus,
     clearing,
     refreshEstimate,

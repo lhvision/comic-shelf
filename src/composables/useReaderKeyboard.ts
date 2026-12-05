@@ -213,8 +213,7 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
       lastRepeatTime = now
     }
 
-    const rtl = settings.mode === 'horizontal' && settings.direction === 'rtl'
-    const nextLeft = rtl
+    const nextLeft = settings.mode === 'horizontal' && settings.direction === 'rtl'
     // 长按连击期间采用 'auto'（即时）以杜绝多重 smooth 动画累积与排队滞后，单次点击采用 'smooth'
     const behavior: ScrollBehavior = event.repeat ? 'auto' : 'smooth'
 

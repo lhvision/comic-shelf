@@ -43,12 +43,14 @@ function createSvgIcon(elements, { className = 'icon-svg', size } = {}) {
 const INVALID_URL_MSG = '请输入合法的 URL 地址 (如 http://localhost:8000)'
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
 const SCHEMELESS_HOST_PORT_RE = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i
+const LEADING_SLASH_RE = /^[/\\]/
 const HTTP_PREFIX_RE = /^https?:/i
-const HTTP_ORIGIN_RE = /^https?:\/\/[^/]/i
+const HTTP_ORIGIN_RE = /^https?:\/\/[^/\\]/i
 
 /**
  * 校验并规范化纸间服务 URL（RFC 规范防御性校验）：
  * - 先大小写不敏感检测已有协议头（区分 hostname:port 与显式 scheme），杜绝 HTTPS:// 降级或 ftp/file/javascript 穿透；
+ * - 拒绝前导斜杠/反斜杠及 `http://\` 等畸形起源，杜绝 WHATWG URL 解析器归一化为主机名；
  * - 拒绝凭据段（user:pass@）及查询参数/锚点（?/#），确保后续 API 路径拼接安全。
  * @param {string} raw
  * @returns {{ ok: true, url: string } | { ok: false, msg: string }}
@@ -57,12 +59,13 @@ export function validateServerUrl(raw) {
   const input = typeof raw === 'string' ? raw.trim() : ''
   if (!input) return { ok: false, msg: '服务地址不能为空' }
 
+  if (LEADING_SLASH_RE.test(input) || (HTTP_PREFIX_RE.test(input) && !HTTP_ORIGIN_RE.test(input))) {
+    return { ok: false, msg: INVALID_URL_MSG }
+  }
+
   const normalized =
     !SCHEME_RE.test(input) || SCHEMELESS_HOST_PORT_RE.test(input) ? `http://${input}` : input
-  const parsed =
-    input.startsWith('//') || (HTTP_PREFIX_RE.test(input) && !HTTP_ORIGIN_RE.test(input))
-      ? null
-      : URL.parse(normalized)
+  const parsed = URL.parse(normalized)
   if (!parsed) return { ok: false, msg: INVALID_URL_MSG }
 
   const checks = [

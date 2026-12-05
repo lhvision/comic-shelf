@@ -368,17 +368,10 @@ export function useAuth() {
         username: sanitizedUsername,
       })
       if (res.ok) {
-        setStoredToken(res.token)
-        authenticated.value = true
-        role.value = 'guest'
-        username.value = res.username || '访客'
-        userId.value = res.user_id || ''
-        requiresClaim.value = false
-        requiresPin.value = false
-        pendingToken.value = ''
-        setSessionPendingToken('')
-        notifyAuthSuccess()
-        persistCurrentProfile()
+        applyAuthenticatedSession(
+          { ...res, role: 'guest' },
+          { fallbackRole: 'guest', storeToken: res.token },
+        )
         toast('借阅通行证认领成功！欢迎入馆', 'success')
         return true
       }
@@ -404,7 +397,6 @@ export function useAuth() {
       await api.logout()
     } finally {
       setStoredToken('')
-      setSessionPendingToken('')
       authenticated.value = false
       role.value = 'unauthorized'
       username.value = ''

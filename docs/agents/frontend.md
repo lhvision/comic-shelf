@@ -639,3 +639,9 @@ graph TD
   - 访客门禁与通行证：`src/api/modules/auth.ts`（`MIN/MAX_GUEST_PIN_LENGTH`、`GUEST_PIN_PATTERN`、`MAX_GUEST_NICKNAME_LENGTH`、`MIN/MAX_DIRECT_PASS_TTL_SECONDS`）；
   - 检索与筛选：`src/api/modules/search.ts`（`MIN_DIALOGUE_QUERY_LENGTH = 2`）、`src/utils/libraryFilterCore.ts`（`MAX_LIBRARY_FILTER_TAGS = 5`）、`src/utils/source.ts`（`ALL_LIBRARY_SOURCES = ''`）；
   - 阅读器设置与 WebMCP 入口同步复用 `src/composables/useReaderSettings.ts` 的 `MIN/MAX_AUTO_TURN_INTERVAL_SECONDS`（`1~300`），并做 `Number.isFinite` 钳位。
+
+## 18. 扁平控制流与安全分发
+
+- **早返回与扁平分发**：按键分发、菜单动作或同质多分支（≥ 3 支）优先用 `switch`、模块级 `Map` 或 `Record` 查表，函数主路径用早返回守卫消解 ≥ 4 层嵌套。
+- **防原型污染查表**：使用普通对象（`Record`）承接动态或不可信键（如 `event.key`、外部参数）前必须经 `Object.hasOwn(map, key)` 校验，或直接改用 `Map.get()`。
+- **不过度抽象**：≤ 3 支的异质条件守卫（如空值检查、级联 `Escape` 退出）直接写扁平 `if` 即可，不因单一场景强拆策略表。

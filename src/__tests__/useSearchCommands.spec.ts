@@ -210,4 +210,74 @@ describe('useSearchCommands', () => {
     })
     scope.stop()
   })
+
+  it('dispatches ArrowDown/ArrowUp/Enter/Tab/Escape/Space accurately while menu is open', () => {
+    const scope = effectScope()
+    scope.run(() => {
+      const { rawInput, activeCommand, isMenuOpen, menuFocusedIndex, handleKeydown } =
+        useSearchCommands()
+
+      const makeEvent = (key: string) => {
+        const preventDefault = vi.fn<() => void>()
+        return {
+          event: { key, preventDefault } as unknown as KeyboardEvent,
+          preventDefault,
+        }
+      }
+
+      rawInput.value = '/'
+      isMenuOpen.value = true
+
+      // ArrowDown / ArrowUp navigate focused index with preventDefault
+      const down = makeEvent('ArrowDown')
+      expect(handleKeydown(down.event)).toBe(true)
+      expect(down.preventDefault).toHaveBeenCalledTimes(1)
+      expect(menuFocusedIndex.value).toBe(1)
+
+      const up = makeEvent('ArrowUp')
+      expect(handleKeydown(up.event)).toBe(true)
+      expect(up.preventDefault).toHaveBeenCalledTimes(1)
+      expect(menuFocusedIndex.value).toBe(0)
+
+      // Space does NOT confirm when rawInput is only '/'
+      const spaceBare = makeEvent(' ')
+      expect(handleKeydown(spaceBare.event)).toBe(false)
+      expect(spaceBare.preventDefault).not.toHaveBeenCalled()
+      expect(isMenuOpen.value).toBe(true)
+
+      // Space confirms when rawInput has >1 chars (e.g. '/d')
+      rawInput.value = '/d'
+      const spaceConfirm = makeEvent(' ')
+      expect(handleKeydown(spaceConfirm.event)).toBe(true)
+      expect(spaceConfirm.preventDefault).toHaveBeenCalledTimes(1)
+      expect(activeCommand.value).toBe('dialogue')
+      expect(isMenuOpen.value).toBe(false)
+
+      // Tab & Enter select focused command; Escape closes menu
+      activeCommand.value = null
+      rawInput.value = '/作者'
+      isMenuOpen.value = true
+      const tab = makeEvent('Tab')
+      expect(handleKeydown(tab.event)).toBe(true)
+      expect(tab.preventDefault).toHaveBeenCalledTimes(1)
+      expect(activeCommand.value).toBe('author')
+
+      activeCommand.value = null
+      rawInput.value = '/标签'
+      isMenuOpen.value = true
+      const enter = makeEvent('Enter')
+      expect(handleKeydown(enter.event)).toBe(true)
+      expect(enter.preventDefault).toHaveBeenCalledTimes(1)
+      expect(activeCommand.value).toBe('tag')
+
+      activeCommand.value = null
+      rawInput.value = '/'
+      isMenuOpen.value = true
+      const esc = makeEvent('Escape')
+      expect(handleKeydown(esc.event)).toBe(true)
+      expect(esc.preventDefault).toHaveBeenCalledTimes(1)
+      expect(isMenuOpen.value).toBe(false)
+    })
+    scope.stop()
+  })
 })

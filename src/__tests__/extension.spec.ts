@@ -1221,9 +1221,21 @@ describe('extension service-worker', () => {
       expect(validateServerUrl('http://localhost:8000/?').ok).toBe(false)
       expect(validateServerUrl('http://localhost:8000/#').ok).toBe(false)
 
-      // Protocol-relative & missing slashes rejected
-      expect(validateServerUrl('//evil.example.com').ok).toBe(false)
-      expect(validateServerUrl('http:localhost:8000').ok).toBe(false)
+      // Protocol-relative, leading slash/backslash & malformed http(s) origins rejected
+      const invalidUrlMsg = '请输入合法的 URL 地址 (如 http://localhost:8000)'
+      for (const malformed of [
+        '//evil.example.com',
+        'http:localhost:8000',
+        '/foo',
+        '\\evil.com',
+        'http://\\evil.com',
+        'https://\\evil.com',
+      ]) {
+        expect(validateServerUrl(malformed)).toEqual({
+          ok: false,
+          msg: invalidUrlMsg,
+        })
+      }
     })
 
     it('blocks adding own http-* server hostname as a custom provider domain', async () => {
