@@ -11,6 +11,7 @@ vi.mock('@/api/client', () => ({
   getStoredToken: vi.fn<() => string>(() => ''),
   setStoredToken: vi.fn<(token: string) => void>(),
   notifyAuthSuccess: vi.fn<() => void>(),
+  notifyUnauthorized: vi.fn<() => void>(),
   onUnauthorized: vi.fn<(handler: () => void) => void>(),
 }))
 
