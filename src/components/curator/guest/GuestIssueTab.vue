@@ -35,7 +35,7 @@ const emit = defineEmits<{
   viewRoster: []
 }>()
 
-const { createPass } = useGuestPasses()
+const { creating, createPass } = useGuestPasses()
 
 /** 访客姓名/代号输入值 */
 const newUsername = ref('')
@@ -43,8 +43,6 @@ const newUsername = ref('')
 const selectedDays = ref<number | null>(DEFAULT_GUEST_PASS_DAYS)
 /** 选中的设备席位上限 */
 const selectedMaxDevices = ref(DEFAULT_GUEST_DEVICE_SLOTS)
-/** 是否正在创建中 */
-const creating = ref(false)
 /** 输入框 DOM Ref */
 const inputRef = useTemplateRef<HTMLInputElement>('inputRef')
 
@@ -66,19 +64,14 @@ const deviceOptions: { label: string; value: number }[] = [
 
 async function handleCreate() {
   if (!newUsername.value.trim() || creating.value) return
-  creating.value = true
-  try {
-    const created = await createPass({
-      username: newUsername.value.trim(),
-      expires_days: selectedDays.value,
-      max_devices: selectedMaxDevices.value,
-    })
-    if (created) {
-      newUsername.value = ''
-      emit('created', created)
-    }
-  } finally {
-    creating.value = false
+  const created = await createPass({
+    username: newUsername.value.trim(),
+    expires_days: selectedDays.value,
+    max_devices: selectedMaxDevices.value,
+  })
+  if (created) {
+    newUsername.value = ''
+    emit('created', created)
   }
 }
 

@@ -33,8 +33,11 @@ class _AuthCacheMiss(Exception):
 
 
 def safe_compare_digest(a: str, b: str) -> bool:
-    """Constant-time string comparison safe for arbitrary UTF-8 (non-ASCII) inputs."""
-    return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+    """Constant-time string comparison safe for arbitrary UTF-8 (including non-ASCII/surrogates)."""
+    return secrets.compare_digest(
+        a.encode("utf-8", errors="surrogatepass"),
+        b.encode("utf-8", errors="surrogatepass"),
+    )
 
 
 def is_auth_required() -> bool:

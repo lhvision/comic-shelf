@@ -198,8 +198,17 @@ def validate_security_config(
             raise RuntimeError(f"安全配置冲突：{prev} 与 {name} 不得使用相同的值，否则权限隔离与独立撤销机制失效")
         seen[value] = name
 
-    if mcp and not secret:
-        logger.warning(
-            "安全配置告警：已设置 COMIC_SHELF_MCP_TOKEN 但 COMIC_SHELF_SECRET 留空，"
-            "当前处于内网免密模式，MCP 子凭据不会生效"
-        )
+    if not secret:
+        orphan_tokens = [
+            name
+            for name, val in (
+                ("COMIC_SHELF_MCP_TOKEN", mcp),
+                ("COMIC_SHELF_MACHINE_TOKEN", machine),
+            )
+            if val
+        ]
+        if orphan_tokens:
+            logger.warning(
+                "安全配置告警：已设置 %s 但 COMIC_SHELF_SECRET 留空，当前处于内网免密模式，上述子凭据不会生效",
+                " / ".join(orphan_tokens),
+            )

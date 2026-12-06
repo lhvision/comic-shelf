@@ -42,20 +42,28 @@ const DYNAMIC_LIST_CLASSES = [
   'folio-card',
   'chapter-card',
 ]
+const MAX_OPENING_TAG_LINES = 25
+const PASSIVE_EVENT_RE = /['"](?:touchstart|touchmove|wheel)['"]/
+const TRANSITION_GROUP_TAG_RE = /<(?:TransitionGroup|transition-group)\b/g
 
 /**
- * 提取起始标签（`<Tag ...>`，支持跨行与属性引号内的 `>`）
+ * 提取起始标签（`<Tag ...>`，支持跨行、引号转义与属性引号内的 `>`；未闭合或遇非法嵌套 `<` 时返回空串）
  */
 function extractOpeningTag(lines, startLine, startCol) {
   let tag = lines[startLine].slice(startCol)
   let inQuote = null
   let cursor = 0
+  const maxLine = Math.min(lines.length, startLine + MAX_OPENING_TAG_LINES)
 
-  for (let j = startLine; j < lines.length; j++) {
+  for (let j = startLine; j < maxLine; j++) {
     if (j > startLine) tag += ` ${lines[j]}`
     for (; cursor < tag.length; cursor++) {
       const ch = tag[cursor]
       if (inQuote) {
+        if (ch === '\\') {
+          cursor++
+          continue
+        }
         if (ch === inQuote) inQuote = null
         continue
       }
@@ -63,10 +71,11 @@ function extractOpeningTag(lines, startLine, startCol) {
         inQuote = ch
         continue
       }
+      if (cursor > 0 && ch === '<') return ''
       if (ch === '>') return tag.slice(0, cursor + 1)
     }
   }
-  return tag
+  return ''
 }
 
 /**
@@ -233,10 +242,17 @@ function analyzeFile(filePath) {
     }
   }
 
-  // 3. 逐行检查触控事件监听是否缺少 passive: true
+  // 3. 逐行检查触控事件监听是否缺少显式 passive 配置，以及模板内是否滥用 <TransitionGroup>
+  const isVueFile = filePath.endsWith('.vue')
+  let templateDepth = 0
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const lineNum = i + 1
+
+    // 追踪 .vue 的 <template> 区块深度，避免 <script>/<style> 中的字符串或注释误触发模板规则
+    if (isVueFile) {
+      templateDepth += (line.match(/<template\b/g) || []).length
+    }
 
     // 检查 @touchstart / @touchmove 是否具备 passive
     const touchTemplateMatch = /@(touchstart|touchmove)(?!\.passive)\b/.exec(line)
@@ -254,7 +270,7 @@ function analyzeFile(filePath) {
     // 检查 useEventListener / addEventListener 监听 touchstart / touchmove / wheel 是否显式声明 passive
     if (
       (line.includes('useEventListener') || line.includes('addEventListener')) &&
-      (line.includes("'touchstart'") || line.includes("'touchmove'") || line.includes("'wheel'"))
+      PASSIVE_EVENT_RE.test(line)
     ) {
       const block = lines.slice(i, Math.min(lines.length, i + 5)).join(' ')
       if (!/\bpassive\s*:\s*(?:true|false)\b/.test(block)) {
@@ -263,7 +279,8 @@ function analyzeFile(filePath) {
           severity: 'warning',
           file: relativePath,
           line: lineNum,
-          message: '触控/轮盘事件监听器未显式配置 { passive: true }，可能导致高频手势滑动掉帧。',
+          message:
+            '触控/轮盘事件监听器未显式配置 { passive: true } 或 { passive: false }，可能导致高频手势滑动掉帧。',
           snippet: line.trim(),
         })
       }
@@ -276,19 +293,25 @@ function analyzeFile(filePath) {
       trimmed.startsWith('/*') ||
       trimmed.startsWith('*') ||
       trimmed.startsWith('<!--')
-    if (!isComment && line.includes('<TransitionGroup')) {
-      const openTag = extractOpeningTag(lines, i, line.indexOf('<TransitionGroup'))
-      if (DYNAMIC_LIST_CLASSES.some((cls) => openTag.includes(cls))) {
-        findings.push({
-          rule: 'transition-group-in-dynamic-lists',
-          severity: 'error',
-          file: relativePath,
-          line: lineNum,
-          message:
-            '严禁在海量卡片网格或长列表上使用 <TransitionGroup>。Vue 内部在 render 函数中无条件对所有子节点读取 getBoundingClientRect() 并对离开节点读取 getComputedStyle()，引发连环 Forced Reflow。请改用原生容器与 CSS @starting-style 合成器补间。',
-          snippet: openTag.replace(/\s+/g, ' ').trim(),
-        })
+    if (isVueFile && templateDepth > 0 && !isComment) {
+      for (const tagMatch of line.matchAll(TRANSITION_GROUP_TAG_RE)) {
+        const openTag = extractOpeningTag(lines, i, tagMatch.index)
+        if (openTag && DYNAMIC_LIST_CLASSES.some((cls) => openTag.includes(cls))) {
+          findings.push({
+            rule: 'transition-group-in-dynamic-lists',
+            severity: 'error',
+            file: relativePath,
+            line: lineNum,
+            message:
+              '严禁在海量卡片网格或长列表上使用 <TransitionGroup>。Vue 内部在 render 函数中无条件对所有子节点读取 getBoundingClientRect() 并对离开节点读取 getComputedStyle()，引发连环 Forced Reflow。请改用原生容器与 CSS @starting-style 合成器补间。',
+            snippet: openTag.replace(/\s+/g, ' ').trim(),
+          })
+        }
       }
+    }
+
+    if (isVueFile) {
+      templateDepth = Math.max(0, templateDepth - (line.match(/<\/template>/g) || []).length)
     }
   }
 

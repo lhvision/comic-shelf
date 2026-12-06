@@ -289,7 +289,7 @@ def record_ip_login_failure_and_check_lock(ip: str, credential: str = "") -> boo
 
         cutoff = now - _LOGIN_ATTEMPT_WINDOW_SECONDS
         if credential:
-            fp = hashlib.sha256(credential.encode("utf-8")).hexdigest()[:16]
+            fp = hashlib.sha256(credential.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
             seen = {k: t for k, t in _login_failed_creds.get(ip, {}).items() if t > cutoff}
             if fp in seen:
                 _login_failed_creds[ip] = seen

@@ -131,6 +131,17 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
 
     is_sec = is_request_secure(request)
     secret = req.secret.strip()
+    try:
+        for field in (secret, req.pin, req.username):
+            if field:
+                field.encode("utf-8")
+    except UnicodeEncodeError:
+        locked = record_ip_login_failure_and_check_lock(ip, secret)
+        if locked:
+            raise HTTPException(
+                status_code=429, detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试"
+            ) from None
+        raise HTTPException(status_code=401, detail="口令无效，请核对后重试") from None
     if secret.startswith("cs_curator_") and verify_and_touch_curator_session(secret):
         set_auth_cookie(response, secret, secure=is_sec)
         clear_device_cookie(response, secure=is_sec)

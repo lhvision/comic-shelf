@@ -187,6 +187,7 @@ export function useGuestPasses() {
   }
 
   function closeModal() {
+    if (creating.value || operatingId.value !== null) return
     modalVisible.value = false
   }
 

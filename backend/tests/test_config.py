@@ -105,13 +105,31 @@ class TestSecurityConfigValidation(unittest.TestCase):
                 # Error message must identify variable names without leaking the secret value
                 self.assertNotIn("same-val", str(ctx.exception))
 
-    def test_orphan_mcp_token_without_auth_secret_logs_warning(self):
-        with self.assertLogs("app.config", level="WARNING") as logs:
-            validate_security_config(auth_secret="", mcp_token="orphan-mcp-only", machine_token="")
-        joined = "\n".join(logs.output)
-        self.assertIn("COMIC_SHELF_MCP_TOKEN", joined)
-        self.assertIn("COMIC_SHELF_SECRET", joined)
-        self.assertNotIn("orphan-mcp-only", joined)
+    def test_orphan_sub_tokens_without_auth_secret_log_warning(self):
+        cases = [
+            ("orphan-mcp-only", "", ["COMIC_SHELF_MCP_TOKEN"], ["orphan-mcp-only"]),
+            ("", "orphan-machine-only", ["COMIC_SHELF_MACHINE_TOKEN"], ["orphan-machine-only"]),
+            (
+                "orphan-mcp-only",
+                "orphan-machine-only",
+                ["COMIC_SHELF_MCP_TOKEN", "COMIC_SHELF_MACHINE_TOKEN"],
+                ["orphan-mcp-only", "orphan-machine-only"],
+            ),
+        ]
+        for mcp_token, machine_token, expected_names, forbidden_secrets in cases:
+            with self.subTest(mcp_token=mcp_token, machine_token=machine_token):
+                with self.assertLogs("app.config", level="WARNING") as logs:
+                    validate_security_config(
+                        auth_secret="",
+                        mcp_token=mcp_token,
+                        machine_token=machine_token,
+                    )
+                joined = "\n".join(logs.output)
+                self.assertIn("COMIC_SHELF_SECRET", joined)
+                for name in expected_names:
+                    self.assertIn(name, joined)
+                for secret_val in forbidden_secrets:
+                    self.assertNotIn(secret_val, joined)
 
     def test_module_globals_used_by_default(self):
         with (

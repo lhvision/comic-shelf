@@ -69,7 +69,7 @@ def acquire_library_writer_lock(library_dir: Path) -> int:
 
 
 def _next_monotonic_timestamp(prev: str = "") -> str:
-    """Return a ``YYYY-MM-DD HH:MM:SS`` timestamp strictly greater than ``prev`` when formatted identically."""
+    """Return a UTC ``YYYY-MM-DD HH:MM:SS`` timestamp strictly greater than ``prev`` when formatted identically."""
     now_dt = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
     if prev and len(prev) == 19 and prev[10] == " ":
         try:

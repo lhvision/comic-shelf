@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test'
 import { config, mount } from '@vue/test-utils'
 import MetadataPanel from '@/components/MetadataPanel.vue'
+import { formatDateTime } from '@/utils/format'
 import type { ComicMeta } from '@/types'
 
 config.global.stubs = {
@@ -261,5 +262,21 @@ describe('MetadataPanel', () => {
     expect(wrapper.text()).toContain('加载中…')
     expect(wrapper.text()).toContain('正在载入作品简介…')
     expect(wrapper.text()).not.toContain('原页面没有填写叙述。')
+  })
+
+  it('preserves date-only fields verbatim and formats full UTC datetime strings to local time', () => {
+    const utcTimestamp = '2026-12-06 19:25:00'
+    const wrapper = mount(MetadataPanel, {
+      props: {
+        meta: makeMeta({
+          source: 'local',
+          published_at: '2026-01-01',
+          updated_at: utcTimestamp,
+        }),
+      },
+    })
+
+    expect(wrapper.text()).toContain('2026-01-01')
+    expect(wrapper.text()).toContain(formatDateTime(utcTimestamp))
   })
 })

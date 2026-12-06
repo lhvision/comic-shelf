@@ -101,6 +101,7 @@ watch(activeTab, async (tab) => {
           v-model="activeTab"
           :items="tabs"
           size="md"
+          :disabled="creating || operatingId !== null"
           :full-width="true"
           aria-label="访客簿功能切换"
         />

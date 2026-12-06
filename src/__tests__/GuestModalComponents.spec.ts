@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import GuestDeviceList from '@/components/curator/guest/GuestDeviceList.vue'
 import GuestCard from '@/components/curator/guest/GuestCard.vue'
@@ -6,6 +7,10 @@ import GuestPassActions from '@/components/curator/guest/GuestPassActions.vue'
 import GuestSuccessVoucher from '@/components/curator/guest/GuestSuccessVoucher.vue'
 import GuestRosterTab from '@/components/curator/guest/GuestRosterTab.vue'
 import GuestIssueTab from '@/components/curator/guest/GuestIssueTab.vue'
+import GuestModal from '@/components/curator/GuestModal.vue'
+import Modal from '@/components/Modal.vue'
+import SegmentedTabs from '@/components/SegmentedTabs.vue'
+import { useGuestPasses } from '@/composables/useGuestPasses'
 import guestIssueTabSource from '@/components/curator/guest/GuestIssueTab.vue?raw'
 import type { GuestPass } from '@/types'
 
@@ -247,6 +252,36 @@ describe('Guest Modal Components', () => {
       await input.setValue('NewVisitor')
       const submitBtn = wrapper.findComponent({ name: 'AppButton' })
       expect(submitBtn.exists()).toBe(true)
+    })
+
+    it('shares creating state from useGuestPasses and locks GuestModal close and tabs while busy', async () => {
+      const { creating, modalVisible } = useGuestPasses()
+      modalVisible.value = true
+      creating.value = true
+      try {
+        const wrapper = mount(GuestModal, {
+          global: {
+            stubs: {
+              Teleport: true,
+              AmbientWatermark: true,
+            },
+          },
+        })
+        const modal = wrapper.findComponent(Modal)
+        const tabs = wrapper.findComponent(SegmentedTabs)
+        expect(modal.props()).toMatchObject({ preventClose: true })
+        expect(tabs.props()).toMatchObject({ disabled: true })
+
+        creating.value = false
+        await nextTick()
+        await nextTick()
+        expect(wrapper.findComponent(Modal).props()).toMatchObject({ preventClose: false })
+        expect(wrapper.findComponent(SegmentedTabs).props()).toMatchObject({ disabled: false })
+        wrapper.unmount()
+      } finally {
+        creating.value = false
+        modalVisible.value = false
+      }
     })
   })
 })

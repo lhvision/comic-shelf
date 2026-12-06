@@ -7,10 +7,17 @@ import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppTextClamp from '@/components/AppTextClamp.vue'
 import AppChip from '@/components/AppChip.vue'
+import { formatDateTime } from '@/utils/format'
 import { getSourceIdLabel, getSourceShortName } from '@/utils/source'
 
 const MAX_COLLAPSED_DESCRIPTION_LINES = 3
 const MAX_COLLAPSED_DESCRIPTION_LENGTH = 90
+const FULL_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/
+
+function formatMetaDate(val: string | undefined): string {
+  if (!val) return '—'
+  return FULL_DATETIME_RE.test(val) ? formatDateTime(val) || val : val
+}
 
 const props = defineProps<{
   meta: ComicMeta
@@ -51,8 +58,8 @@ const fieldRows = computed(() => {
         (props.meta.chapters?.length ?? 0) > 1 ? `共 ${props.meta.chapters!.length} 话` : '单话',
       mono: true,
     },
-    { label: '上架日期', value: props.meta.published_at || '—', mono: true },
-    { label: '更新日期', value: props.meta.updated_at || '—', mono: true },
+    { label: '上架日期', value: formatMetaDate(props.meta.published_at), mono: true },
+    { label: '更新日期', value: formatMetaDate(props.meta.updated_at), mono: true },
   ]
   if (props.meta.source !== 'local') {
     let statValue = '—'

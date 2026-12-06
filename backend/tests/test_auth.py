@@ -964,15 +964,27 @@ def test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_r
 
 
 def test_non_ascii_secret_and_token_comparison():
-    """非 ASCII 口令或客户端传入中文/Emoji 凭据时不得触发 secrets.compare_digest TypeError (500)。"""
+    """非 ASCII/孤立代理项口令或客户端传入中文/Emoji 凭据时不得触发 TypeError/UnicodeEncodeError (500)。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
     import app.routers.auth as auth_router_mod
     import app.routers.mcp as mcp_router_mod
-    from app.abuse import clear_ip_login_failures
+    from app.abuse import clear_ip_login_failures, record_ip_login_failure_and_check_lock
+    from app.db import (
+        create_guest_pass,
+        delete_curator_session,
+        delete_guest_pass,
+        invalidate_auth_session_cache,
+        register_guest_device,
+    )
     from app.models import LoginRequest
 
     assert auth_mod.safe_compare_digest("馆长口令🔑", "馆长口令🔑") is True
     assert auth_mod.safe_compare_digest("馆长口令🔑", "wrong-secret") is False
     assert auth_mod.safe_compare_digest("ascii", "中文") is False
+    assert auth_mod.safe_compare_digest("\ud800", "ascii") is False
+    assert auth_mod.safe_compare_digest("\ud800", "\ud800") is True
 
     ip = "203.0.113.42"
     orig_auth = auth_mod.AUTH_SECRET
@@ -980,9 +992,13 @@ def test_non_ascii_secret_and_token_comparison():
     orig_router_auth = auth_router_mod.AUTH_SECRET
     orig_machine = auth_mod.MACHINE_TOKEN
     orig_mcp = mcp_router_mod.MCP_TOKEN
+    created_session_token = ""
+    created_pass_id: int | None = None
     try:
         clear_ip_login_failures(ip)
         clear_ip_login_failures(f"mcp:{ip}")
+        assert record_ip_login_failure_and_check_lock(ip, "\ud800") is False
+        clear_ip_login_failures(ip)
 
         # 1. ASCII secret + non-ASCII submitted token -> clean 401/unauthorized, never TypeError
         auth_mod.AUTH_SECRET = "ascii-curator-secret"
@@ -991,11 +1007,38 @@ def test_non_ascii_secret_and_token_comparison():
         auth_mod.MACHINE_TOKEN = "ascii-machine-token"
         mcp_router_mod.MCP_TOKEN = "ascii-mcp-token"
 
+        # Real FastAPI HTTP stack: raw JSON lone UTF-16 surrogate must return 401, never 500
+        surrogate_app = FastAPI()
+        surrogate_app.include_router(auth_router_mod.router)
+        surrogate_client = TestClient(surrogate_app, raise_server_exceptions=False)
+        surrogate_resp = surrogate_client.post(
+            "/api/auth/login",
+            content=b'{"secret": "\\ud800"}',
+            headers={"Content-Type": "application/json", "CF-Connecting-IP": ip},
+        )
+        assert surrogate_resp.status_code == 401, f"Expected 401 for lone surrogate, got {surrogate_resp.status_code}"
+        clear_ip_login_failures(ip)
+
         req_bad = make_mock_request(
             "/api/library",
             headers={"Authorization": "Bearer 错了的中文口令", "X-Machine-Token": "机器🔑", "CF-Connecting-IP": ip},
         )
         assert auth_mod.is_authenticated(req_bad) is False
+
+        # Device session + mismatched non-ASCII token hits auth.py device pass_token comparison cleanly
+        gp = create_guest_pass(username="NonAsciiDevGuest", expires_days=7, max_devices=2)
+        created_pass_id = gp["id"]
+        dev = register_guest_device(gp["id"], "TestUA", ip)
+        req_dev_non_ascii = make_mock_request(
+            "/api/library",
+            headers={
+                "Authorization": "Bearer 错的中文通行证🔑",
+                "X-Device-Token": dev["device_token"],
+                "CF-Connecting-IP": ip,
+            },
+        )
+        assert auth_mod.is_guest(req_dev_non_ascii) is True
+        assert getattr(req_dev_non_ascii.state, "bad_credential", False) is True
 
         req_login = make_mock_request("/api/auth/login", headers={"CF-Connecting-IP": ip})
         req_login.url.scheme = "http"
@@ -1034,6 +1077,7 @@ def test_non_ascii_secret_and_token_comparison():
         req_login_ok.url.scheme = "http"
         login_res = auth_router_mod.auth_login(LoginRequest(secret="馆长专属口令-2026"), req_login_ok, Response())
         assert login_res.ok is True and login_res.role == "admin"
+        created_session_token = login_res.token
 
         req_mcp_ok = make_mock_request(
             "/api/mcp/rpc",
@@ -1041,6 +1085,11 @@ def test_non_ascii_secret_and_token_comparison():
         )
         mcp_router_mod._require_mcp_auth(req_mcp_ok)
     finally:
+        if created_session_token:
+            delete_curator_session(created_session_token)
+        if created_pass_id is not None:
+            delete_guest_pass(created_pass_id)
+        invalidate_auth_session_cache()
         clear_ip_login_failures(ip)
         clear_ip_login_failures(f"mcp:{ip}")
         auth_mod.AUTH_SECRET = orig_auth

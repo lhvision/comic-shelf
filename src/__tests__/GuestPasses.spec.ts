@@ -235,4 +235,45 @@ describe('useGuestPasses', () => {
     expect(passes.value[0]?.is_cooling_locked).toBe(true)
     expect(passes.value[0]?.is_rate_limited).toBe(true)
   })
+
+  it('deduplicates concurrent createPass calls and blocks closeModal while creating or operating', async () => {
+    const newPass: GuestPass = {
+      id: 42,
+      username: 'ConcurrentGuest',
+      token: 'token42424242424242424242424242',
+      expires_at: null,
+      is_active: true,
+      is_expired: false,
+      max_devices: 2,
+      device_count: 0,
+      devices: [],
+      activation_status: 'pending',
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    }
+    const { promise: pendingCreate, resolve: resolveCreate } = Promise.withResolvers<GuestPass>()
+    vi.mocked(api.createCuratorPass).mockReturnValueOnce(pendingCreate)
+    vi.mocked(api.getCuratorPasses).mockResolvedValueOnce([])
+
+    const { createPass, creating, openModal, closeModal, modalVisible } = useGuestPasses()
+    openModal()
+    expect(modalVisible.value).toBe(true)
+
+    const first = createPass({ username: 'ConcurrentGuest', expires_days: null })
+    expect(creating.value).toBe(true)
+    const second = await createPass({ username: 'ConcurrentGuest', expires_days: null })
+    expect(second).toBeNull()
+    expect(api.createCuratorPass).toHaveBeenCalledTimes(1)
+
+    // Programmatic closeModal must be ignored while creating is in flight
+    closeModal()
+    expect(modalVisible.value).toBe(true)
+
+    resolveCreate(newPass)
+    expect(await first).toEqual(newPass)
+    expect(creating.value).toBe(false)
+
+    closeModal()
+    expect(modalVisible.value).toBe(false)
+  })
 })
