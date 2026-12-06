@@ -1,12 +1,12 @@
 # E2E 测试
 
-用例在 `e2e/tests/`，统一纳入 Vitest 多项目配置（`vitest.config.ts` 的 `e2e` 项目），通过 `e2e/tests/fixture.ts` 复用 `vite-plus/test` 执行器与 `playwright/test` 浏览器驱动与自动重试断言（`expect`）。
+用例在 `e2e/tests/`，由独立 Vitest 配置（`vitest.e2e.config.ts`）管理（与默认单测配置 `vitest.config.ts` 隔离），通过 `e2e/tests/fixture.ts` 复用 `vite-plus/test` 执行器与 `playwright/test` 浏览器驱动与自动重试断言（`expect`）。
 
 ## 什么时候跑
 
 - 不跑：纯样式或 CSS 微调、TS 类型修复、单组件逻辑修复、纯后端逻辑与文档改动。
 - 跑单条：新增页面路由、核心跨页流程重构、新增全流程交互，或用户明确要求时，在功能全部写完后的最后阶段跑对应的一条：
-  `vp test e2e/tests/<file>.spec.ts -t "用例名"`
+  `vp test -c vitest.e2e.config.ts e2e/tests/<file>.spec.ts -t "用例名"`
 - 编码过程中不要边改边跑：E2E 启动浏览器与真实页面较慢，收尾验证即可。
 
 ## 运行机制与环境变量
@@ -25,7 +25,7 @@
 
 ## 常用命令
 
-- `vp test e2e/tests/<file>.spec.ts -t "用例名"`：跑单条用例
-- `vp test e2e/tests/<file>.spec.ts`：跑单个 spec 文件
-- `vpr e2e`：运行全部 E2E 用例（`vp test --project e2e`）
+- `vp test -c vitest.e2e.config.ts e2e/tests/<file>.spec.ts -t "用例名"`：跑单条用例
+- `vp test -c vitest.e2e.config.ts e2e/tests/<file>.spec.ts`：跑单个 spec 文件
+- `vpr e2e`：运行全部 E2E 用例（`vp test -c vitest.e2e.config.ts`）
 - `vpr e2e:ui`：打开 Vitest UI 交互式运行与排查 E2E 用例

@@ -49,7 +49,7 @@
 | `src/composables/useReaderSync.ts`                 | 阅读进度防抖持久化（800ms）、跨标签广播与单本阅读排版偏好记忆                                                                                                                                                                                                                                               |
 | `src/composables/useComicRatioPool.ts`             | 漫画会话级宽高比共享池：24 条 LRU 有界单例 Map，跨组件实时互通解码物理尺寸，提供 O(1) 瞬态定盘与防抖撑高                                                                                                                                                                                                    |
 | `src/composables/useReaderCompletion.ts`           | 阅读器末页完读感知、接卷推荐算法计算、单本沙箱书目源头隔离与直达离开路由                                                                                                                                                                                                                                    |
-| `src/composables/useChapterNavigation.ts`          | 详情/子路由章节导航：锁定章节、章节切片、48 增量渲染、「继续阅读」文案                                                                                                                                                                                                                                      |
+| `src/composables/useChapterNavigation.ts`          | 详情/子路由章节导航：锁定章节、章节切片、24 增量渲染、「继续阅读」文案                                                                                                                                                                                                                                      |
 | `src/composables/useChapterPageInfo.ts`            | 章节相对页码换算、跨话首尾探测、全局切话快捷键（[ / ]，含修饰键/弹窗/长按防抖豁免）与切话跳转状态机                                                                                                                                                                                                         |
 | `src/composables/useChapterManagement.ts`          | 章节重命名弹窗、删除章节二次确认与全局页码自愈、重新装订本话与在本话追加画页的状态机编排                                                                                                                                                                                                                    |
 | `src/composables/useComicDetail.ts`                | 漫画详情生命周期、SWR 内存态占位、离线容错降级与后台任务对齐                                                                                                                                                                                                                                                |
@@ -231,7 +231,7 @@
   `ChapterIndex`（目录卡片：该话第一页封面 + 序数/标题/页数），**不铺开几千页**；
   点某话进入章节子路由。
 - **章节子路由**：`/comic/:source/:id/chapter/:chapterId` → `ChapterView.vue`，
-  只渲染这一话的 `PageIndexGrid`（复用 48 页增量 + 章节前缀计数），头部带
+  只渲染这一话的 `PageIndexGrid`（复用 24 页增量 + 章节前缀计数），头部带
   上一话/下一话 pager + `ChapterSwitcher` 跳话；目标话不存在/单章节时自动回详情页。
 - **单话详情页零变化**：`chapters` 为空时 `ComicDetailView` 直接渲染全部
   `PageIndexGrid`（每页平铺），与旧版一致。

@@ -63,8 +63,8 @@ function copyStylesToPipWindow(pipWindow: Window): void {
       width: 100%;
       height: 100dvh;
       overflow: hidden;
-      background: var(--reader-bg, #0d0e0c);
-      color: var(--reader-ink, #eee7da);
+      background: var(--reader-bg);
+      color: var(--reader-ink);
       font-family: var(--font-body, system-ui, sans-serif);
     }
   `

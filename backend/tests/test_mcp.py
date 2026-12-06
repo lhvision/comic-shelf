@@ -145,7 +145,7 @@ def test_mcp_protocol_initialize_and_tools():
         )
         assert ping_resp == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
-        # 3. Test tools/list
+        # 3. Test tools/list (exact read-only / direct-pass allowlist — no silent write tools)
         tools_resp = asyncio.run(
             process_jsonrpc_request(
                 {
@@ -161,6 +161,7 @@ def test_mcp_protocol_initialize_and_tools():
         expected_tools = {
             "search_by_image",
             "search_by_dialogue",
+            "search_by_meaning",
             "query_shelf",
             "get_comic_detail",
             "recommend_unread",
@@ -168,7 +169,8 @@ def test_mcp_protocol_initialize_and_tools():
             "get_shelf_stats",
             "get_story_context",
         }
-        assert expected_tools.issubset(tool_names)
+        assert tool_names == expected_tools, f"MCP 工具清单漂移: {tool_names ^ expected_tools}"
+        assert set(mcp_mod.TOOL_HANDLERS) == expected_tools
 
         # 4. Test JSON-RPC 2.0 batch array request
         batch_resp = asyncio.run(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import time
 from typing import Any
 from urllib.parse import quote
@@ -26,6 +25,7 @@ from ..auth import (
     is_auth_required,
     is_request_secure,
     require_curator,
+    safe_compare_digest,
     set_auth_cookie,
     set_device_cookie,
 )
@@ -136,7 +136,7 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
         clear_device_cookie(response, secure=is_sec)
         return LoginResponse(ok=True, token=secret, role="admin", username="馆长", user_id="curator")
 
-    if AUTH_SECRET and secrets.compare_digest(secret, AUTH_SECRET):
+    if AUTH_SECRET and safe_compare_digest(secret, AUTH_SECRET):
         ua = request.headers.get("user-agent", "")[:250]
         session_token = create_curator_session(client_ip=ip, user_agent=ua)
         set_auth_cookie(response, session_token, secure=is_sec)

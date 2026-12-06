@@ -19,8 +19,6 @@
     "test:unit": "vp test --project unit",
     "test:py": "bash scripts/test_py.sh",
     "check:py": "uv run ruff check && uv run ruff format --check && uv run ty check",
-    "critique": "vpx scripts/critique.mjs",
-    "detect:slop": "vpx scripts/detect.mjs --json",
     "detect:perf": "vpx scripts/detect-perf.mjs",
     "build-only": "vp build",
     "build:ext": "vpx scripts/build-extension.mjs",
@@ -29,8 +27,8 @@
     "lint:oxlint": "vp lint . --fix",
     "format": "vp fmt src/",
     "prepare": "vp config",
-    "e2e": "vp test --project e2e",
-    "e2e:ui": "vp test --project e2e --ui"
+    "e2e": "vp test -c vitest.e2e.config.ts",
+    "e2e:ui": "vp test -c vitest.e2e.config.ts --ui"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",

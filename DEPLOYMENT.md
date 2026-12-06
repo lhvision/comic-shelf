@@ -1132,9 +1132,9 @@ curl -X POST "http://<NAS_IP>:8000/api/mcp/rpc" \
 
 三条运维红线：
 
-1. **两把不许填同一个值**——代码不校验，同值等于两把钥匙没分家，撤销收益归零；
+1. **三把钥匙不许填同一个值**——启动阶段 `validate_security_config()` 会主动校验 `COMIC_SHELF_SECRET`、`COMIC_SHELF_MCP_TOKEN` 与 `COMIC_SHELF_MACHINE_TOKEN`，任意两把相同即抛 `RuntimeError` 拒绝启动（报错仅点名变量名，不泄露密文），避免权限隔离与独立撤销机制失效；
 2. 原先拿机器密钥调 MCP 的客户端一律 401，必须换成子凭据（这是刻意的，不是 bug）；
-3. **子凭据离不开站长口令**：没配 `COMIC_SHELF_SECRET` 时所有请求都按馆长放行，上表不适用。
+3. **子凭据离不开站长口令**：没配 `COMIC_SHELF_SECRET` 时所有请求都按馆长放行，上表不适用；此时若单独设置了 `COMIC_SHELF_MCP_TOKEN`，启动阶段 `validate_security_config()` 会输出告警日志提醒该子凭据当前不会生效。
 
 #### 3. 泄露时换谁（撤销半径）
 

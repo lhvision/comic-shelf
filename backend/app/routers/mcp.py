@@ -24,7 +24,7 @@ from ..abuse import (
     is_ip_login_locked,
     record_ip_login_failure_and_check_lock,
 )
-from ..auth import extract_token, get_client_ip, is_curator
+from ..auth import extract_token, get_client_ip, is_curator, safe_compare_digest
 from ..config import MCP_TOKEN, PUBLIC_URL
 from ..db import (
     MAX_PAGE_BOXES,
@@ -1169,7 +1169,7 @@ def _require_mcp_auth(request: Request) -> None:
     granted = is_curator(request)
     token = extract_token(request)
     if not granted and MCP_TOKEN:
-        granted = bool(token) and secrets.compare_digest(token, MCP_TOKEN)
+        granted = bool(token) and safe_compare_digest(token, MCP_TOKEN)
 
     if granted:
         # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令

@@ -32,6 +32,11 @@ class _AuthCacheMiss(Exception):
     """内部哨兵：纯内存鉴权快路径未命中或需写库，交由线程池慢路径处理。"""
 
 
+def safe_compare_digest(a: str, b: str) -> bool:
+    """Constant-time string comparison safe for arbitrary UTF-8 (non-ASCII) inputs."""
+    return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def is_auth_required() -> bool:
     """True if curator secret is configured."""
     return bool(AUTH_SECRET)
@@ -120,13 +125,13 @@ def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tupl
                 ctx = ("curator", "馆长", "admin")
                 request.state.user_context = ctx
                 return ctx
-        if AUTH_SECRET and secrets.compare_digest(token, AUTH_SECRET):
+        if AUTH_SECRET and safe_compare_digest(token, AUTH_SECRET):
             ctx = ("curator", "馆长", "admin")
             request.state.user_context = ctx
             return ctx
 
-    machine_by_token = bool(MACHINE_TOKEN and token and secrets.compare_digest(token, MACHINE_TOKEN))
-    machine_by_header = bool(MACHINE_TOKEN and x_machine and secrets.compare_digest(x_machine, MACHINE_TOKEN))
+    machine_by_token = bool(MACHINE_TOKEN and token and safe_compare_digest(token, MACHINE_TOKEN))
+    machine_by_header = bool(MACHINE_TOKEN and x_machine and safe_compare_digest(x_machine, MACHINE_TOKEN))
     if x_machine and not machine_by_header:
         request.state.bad_credential = True
     if machine_by_token or machine_by_header:
@@ -150,7 +155,7 @@ def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tupl
             request.state.user_context = ctx
             return ctx
 
-        if token and not secrets.compare_digest(token, dev.get("pass_token") or ""):
+        if token and not safe_compare_digest(token, dev.get("pass_token") or ""):
             request.state.bad_credential = True
         now = int(time.time())
         if not dev["pass_is_active"]:

@@ -963,6 +963,93 @@ def test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_r
         config_mod.AUTH_SECRET = ""
 
 
+def test_non_ascii_secret_and_token_comparison():
+    """非 ASCII 口令或客户端传入中文/Emoji 凭据时不得触发 secrets.compare_digest TypeError (500)。"""
+    import app.routers.auth as auth_router_mod
+    import app.routers.mcp as mcp_router_mod
+    from app.abuse import clear_ip_login_failures
+    from app.models import LoginRequest
+
+    assert auth_mod.safe_compare_digest("馆长口令🔑", "馆长口令🔑") is True
+    assert auth_mod.safe_compare_digest("馆长口令🔑", "wrong-secret") is False
+    assert auth_mod.safe_compare_digest("ascii", "中文") is False
+
+    ip = "203.0.113.42"
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg_auth = config_mod.AUTH_SECRET
+    orig_router_auth = auth_router_mod.AUTH_SECRET
+    orig_machine = auth_mod.MACHINE_TOKEN
+    orig_mcp = mcp_router_mod.MCP_TOKEN
+    try:
+        clear_ip_login_failures(ip)
+        clear_ip_login_failures(f"mcp:{ip}")
+
+        # 1. ASCII secret + non-ASCII submitted token -> clean 401/unauthorized, never TypeError
+        auth_mod.AUTH_SECRET = "ascii-curator-secret"
+        config_mod.AUTH_SECRET = "ascii-curator-secret"
+        auth_router_mod.AUTH_SECRET = "ascii-curator-secret"
+        auth_mod.MACHINE_TOKEN = "ascii-machine-token"
+        mcp_router_mod.MCP_TOKEN = "ascii-mcp-token"
+
+        req_bad = make_mock_request(
+            "/api/library",
+            headers={"Authorization": "Bearer 错了的中文口令", "X-Machine-Token": "机器🔑", "CF-Connecting-IP": ip},
+        )
+        assert auth_mod.is_authenticated(req_bad) is False
+
+        req_login = make_mock_request("/api/auth/login", headers={"CF-Connecting-IP": ip})
+        req_login.url.scheme = "http"
+        try:
+            auth_router_mod.auth_login(LoginRequest(secret="中文错误口令"), req_login, Response())
+            assert False, "Expected 401 for wrong non-ASCII secret"
+        except HTTPException as exc:
+            assert exc.status_code == 401
+
+        req_mcp_bad = make_mock_request(
+            "/api/mcp/rpc",
+            headers={"Authorization": "Bearer 中文错误令牌", "CF-Connecting-IP": ip},
+        )
+        try:
+            mcp_router_mod._require_mcp_auth(req_mcp_bad)
+            assert False, "Expected 401 for wrong non-ASCII MCP token"
+        except HTTPException as exc:
+            assert exc.status_code == 401
+
+        # 2. Non-ASCII configured secrets work end-to-end across auth, login, and MCP
+        clear_ip_login_failures(ip)
+        clear_ip_login_failures(f"mcp:{ip}")
+        auth_mod.AUTH_SECRET = "馆长专属口令-2026"
+        config_mod.AUTH_SECRET = "馆长专属口令-2026"
+        auth_router_mod.AUTH_SECRET = "馆长专属口令-2026"
+        auth_mod.MACHINE_TOKEN = "机器令牌-2026"
+        mcp_router_mod.MCP_TOKEN = "智能体令牌-2026"
+
+        req_curator = make_mock_request("/api/library", headers={"Authorization": "Bearer 馆长专属口令-2026"})
+        assert auth_mod.is_curator(req_curator) is True
+
+        req_machine = make_mock_request("/api/library", headers={"X-Machine-Token": "机器令牌-2026"})
+        assert auth_mod.is_machine(req_machine) is True
+
+        req_login_ok = make_mock_request("/api/auth/login", headers={"CF-Connecting-IP": ip})
+        req_login_ok.url.scheme = "http"
+        login_res = auth_router_mod.auth_login(LoginRequest(secret="馆长专属口令-2026"), req_login_ok, Response())
+        assert login_res.ok is True and login_res.role == "admin"
+
+        req_mcp_ok = make_mock_request(
+            "/api/mcp/rpc",
+            headers={"Authorization": "Bearer 智能体令牌-2026", "CF-Connecting-IP": ip},
+        )
+        mcp_router_mod._require_mcp_auth(req_mcp_ok)
+    finally:
+        clear_ip_login_failures(ip)
+        clear_ip_login_failures(f"mcp:{ip}")
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg_auth
+        auth_router_mod.AUTH_SECRET = orig_router_auth
+        auth_mod.MACHINE_TOKEN = orig_machine
+        mcp_router_mod.MCP_TOKEN = orig_mcp
+
+
 if __name__ == "__main__":
     test_auth_logic()
     test_hotlink_protection()
@@ -979,4 +1066,5 @@ if __name__ == "__main__":
     test_machine_token_permission_boundaries()
     test_auth_session_memory_cache_hits_and_immediate_invalidation()
     test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_revoke()
+    test_non_ascii_secret_and_token_comparison()
     print("All backend auth, middleware & hotlink protection tests passed!")

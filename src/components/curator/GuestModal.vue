@@ -20,7 +20,16 @@ import { useGuestPasses } from '@/composables/useGuestPasses'
 import type { TabItem } from '@/components/SegmentedTabs.vue'
 import type { GuestPass } from '@/types'
 
-const { passes, loading, fetchError, modalVisible, fetchPasses, closeModal } = useGuestPasses()
+const {
+  passes,
+  loading,
+  creating,
+  operatingId,
+  fetchError,
+  modalVisible,
+  fetchPasses,
+  closeModal,
+} = useGuestPasses()
 
 /** 选项卡类型键 */
 type TabKey = 'roster' | 'issue'
@@ -59,7 +68,12 @@ watch(activeTab, async (tab) => {
 </script>
 
 <template>
-  <Modal :open="modalVisible" title="纸间 · 访客簿" @cancel="closeModal">
+  <Modal
+    :open="modalVisible"
+    title="纸间 · 访客簿"
+    :prevent-close="creating || operatingId !== null"
+    @cancel="closeModal"
+  >
     <template #title>
       <div class="guest-modal-title">
         <span>纸间 · 访客簿</span>
@@ -152,7 +166,7 @@ watch(activeTab, async (tab) => {
 .tabs-nav-bar {
   position: sticky;
   top: calc(-1 * var(--space-5));
-  z-index: 10;
+  z-index: var(--z-nav);
   background: var(--paper-0);
   margin-left: calc(-1 * var(--space-5));
   margin-right: calc(-1 * var(--space-5));

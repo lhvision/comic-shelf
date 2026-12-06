@@ -414,6 +414,59 @@ class TestJMProvider(unittest.TestCase):
             self.assertEqual(comic.meta.display_id, "JM523607")
             self.assertEqual(call_count, 2)  # Refreshed session and retried
 
+    def test_download_page_decodes_via_jm_image_tool(self) -> None:
+        """JM 画页必须经 JmImageTool.get_num_by_url + decode_and_save 解密，严禁直接返回/落盘未解密字节。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="523607",
+            display_id="JM523607",
+            title="加密测试本",
+            cover_count=1,
+            pages=[],
+        )
+        page_url = "https://cdn-msp.jmapiproxy1.cc/media/photos/523607/00001.webp"
+        page = RemotePage(
+            index=1,
+            url=page_url,
+            file="00001.webp",
+            ext=".webp",
+            scramble_id="220980",
+            chapter="",
+            headers={},
+        )
+        comic = FetchedComic(meta=meta, remote_pages=[page])
+
+        raw_scrambled = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\xaa" * 64
+        decoded_payload = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x55" * 64
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = raw_scrambled
+
+        mock_session = MagicMock()
+        mock_session.get.return_value = mock_resp
+        mock_img = MagicMock()
+
+        def fake_decode_and_save(num: int, img: object, save_path: str) -> None:
+            self.assertEqual(num, 6)
+            self.assertIs(img, mock_img)
+            Path(save_path).write_bytes(decoded_payload)
+
+        with (
+            patch.object(self.provider, "_session", return_value=mock_session),
+            patch("jmcomic.JmImageTool.get_num_by_url", return_value=6) as mock_get_num,
+            patch("jmcomic.JmImageTool.open_image", return_value=mock_img) as mock_open,
+            patch("jmcomic.JmImageTool.decode_and_save", side_effect=fake_decode_and_save) as mock_decode,
+        ):
+            result = self.provider.download_page(comic, page)
+
+        mock_get_num.assert_called_once_with("220980", page_url)
+        mock_open.assert_called_once_with(raw_scrambled)
+        mock_decode.assert_called_once()
+        mock_img.close.assert_called_once()
+        self.assertEqual(result, decoded_payload)
+        self.assertNotEqual(result, raw_scrambled)
+
     def test_download_page_multi_cdn_failover_on_waf_html(self) -> None:
         meta = ComicMeta(
             source="jm",

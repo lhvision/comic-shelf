@@ -25,7 +25,7 @@
   - **处理方式**：直接读取现有设计 Token 执行最小必要修改，运行 `vp check` 与对应的精准单测，**豁免完整评审与快照流程**。
 - 🟣 **探索级（即时变体探索：`/impeccable live`）**：
   - **场景**：视觉概念未定、需对比多种版式方案，或用户明确提出“看看几种排版/设计变体”、“实时挑选视觉效果/动效”。
-  - **处理方式**：在开发服务（`vpr dev:all`）运行状态下切入 **Live 实时探索流**（执行 `/impeccable generate` 定向变体或 `/impeccable live` 全页拾取），由人类在浏览器直观比对并拍板（Accept）。Accept 后**必须执行变体收敛清洗**（去临时 wrapper、样式 Token 化、`vpr detect:slop` 扫描）。局部排版探索豁免子代理快照，新建核心组件或视图级重构仍需在收敛后补齐子代理快照。
+  - **处理方式**：在开发服务（`vpr dev:all`）运行状态下切入 **Live 实时探索流**（执行 `/impeccable generate` 定向变体或 `/impeccable live` 全页拾取），由人类在浏览器直观比对并拍板（Accept）。Accept 后**必须执行变体收敛清洗**（去临时 wrapper、样式 Token 化、显性 Slop 红线核验）。局部排版探索豁免子代理快照，新建核心组件或视图级重构仍需在收敛后补齐子代理快照。
 - 🔴 **重量级（结构性变更）**：
   - **场景**：新建组件（`src/components/*.vue`）、视图与路由级重构（`src/views/*.vue`）、核心交互与弹层体系演进。
   - **处理方式**：**必须完整执行以下实质性指令链**。
@@ -70,7 +70,7 @@
     1. **解构临时包裹**：清除 `data-impeccable-*` 属性、`carbonize` 外层 wrapper 及临时占位注释；
     2. **设计 Token 化**：将生成的临时内联 CSS 解构，颜色、间距、字体收敛进 `src/styles/tokens.css` 现有变量；
     3. **组件架构契约**：遵循纸间规范，单文件脚本不得臃肿（视图 `<script setup>` 常规建议 ≤150 行、重编排视图硬上限 ≤250 行，禁止用 `// prettier-ignore` 压行凑数，状态与业务逻辑下沉至 `src/composables/`）；
-    4. **机器规则扫描**：运行 `vpr detect:slop <target>`，确保零显性 Slop。
+    4. **显性 Slop 核验**：对照 `DESIGN_NOTES.md` §1.2 与 `vp check --deny-warnings` 核验，确保零硬编码非 Token 值与零显性 Slop。
     - **门禁衔接**：若是已有组件的局部排版/样式微调，单测验证通过后即可交付；若是新建组件或视图重构，进入 Step 3 补齐子代理快照。
 
 ### 3. 双轨隔离挑刺：`/impeccable critique <target>`
@@ -80,8 +80,8 @@
 - **A 轨（主观·独立设计总监）**：
   - **必须派一个独立子代理（独立上下文）评审**（角色：`Design Director`）；
   - **子代理派发指令契约**：Prompt 中必须显式要求：_“请先读取 `<impeccable-dir>/reference/critique.md`，严格按照其 10 项 Nielsen 可用性评分标准与认知负荷检测逻辑审查目标代码，必须挑出至少 1~2 项实质性 P1 缺陷，严禁全打满分（40/40）的虚假汇报”_；
-- **B 轨（客观·机器规则扫描）**：
-  - 必须在终端运行 `vpr detect:slop <target-file>`，通过确定性规则扫描排除显性 Slop 与格式漏洞；
+- **B 轨（客观·静态检查与红线核验）**：
+  - 在终端运行 `vp check --deny-warnings` 与 `vpr detect:perf`，并对照 `DESIGN_NOTES.md` §1.2 排除显性 Slop、硬编码非 Token 值与性能反模式；
 - **分级归类**：整理为 **P0（阻断）/ P1（缺陷）/ P2（体验）** 清单；刻意保留的取舍写进 `.impeccable/critique/ignore.md`。
 
 ### 4. 照单系统修复：`/impeccable polish <target>`
@@ -95,10 +95,7 @@
 - **多端与动效适配**：查阅 `<impeccable-dir>/reference/adapt.md`，遵循三轴多端模型（`<=680px` 窄屏折行、`@media (pointer: coarse)` 触控热区 ≥ 44px）与 `prefers-reduced-motion`；
 - **按需真浏览器双端抽检（仅限 🔴 重量级非 Live 大改动）**：🟢 轻量微调一律不截图，🟣 Live 探索流程本身已在浏览器目视确认、不重复抓图；仅当涉及核心视图重构、首屏大改或移动端关键交互变更（且本地开发服务已运行）时，用 `chrome-devtools` MCP 抽检桌面（`1280×800`）与移动（`390×844`）两视角，核对首屏露出、折行溢出与暗色对比度，避免纯静态审码盲区，但不作为无运行服务时的阻塞门禁；
 - **产物双轨落盘铁律（必须物理分开）**：
-  1. **评审快照（事实痕迹）**：运行项目便携命令落盘至 `.impeccable/critique/`，**只追加不覆盖**：
-     ```bash
-     vpr critique write <slug> <critique-report.md>
-     ```
+  1. **评审快照（事实痕迹）**：按时间戳命名直接落盘至 `.impeccable/critique/<timestamp>__<slug>.md`（使用仓库相对路径），**只追加不覆盖**；
   2. **现状地图（最新真理）**：若涉及**设计 Token 演进、核心组件变体（如 Modal 变体）、破坏性视觉规范变更或新增全局交互隐喻**，提炼并更新 `DESIGN_NOTES.md`（常青设计系统规范）；单次评审细节由 `.impeccable/critique/` 快照承载，避免历史流水账无节制堆叠；
   3. **严禁混写**：重写决策会污染历史，快照只记录当次评审，设计系统规范只记录当前真实基准与通用定律。
 
@@ -111,5 +108,5 @@ Agent 在声明任务完成前，必须核对以下红线：
 1. **严禁口头走流程**：对话里写了“我执行了 Impeccable”，但 `.impeccable/critique/` 没生成文件的，判定为任务未完成（豁免快照的局部微调任务除外）；
 2. **严禁自导自演假评审**：Critique 阶段必须派一个独立子代理（独立上下文）评审，严禁在同一会话中自己量自己的尺子；
 3. **严禁无瑕疵满分快照**：全新或重构组件若出现 40/40 满分且无任何 P1 待办，判定为敷衍应付；
-4. **严禁绝对系统路径**：落盘与检测工具必须走 `vpr critique write` / `vpr detect:slop` 跨平台代理，严禁硬编码本机路径；
+4. **严禁绝对系统路径**：评审快照与引用一律使用仓库相对路径，落盘前剥离 `file://` 协议与宿主机绝对路径；
 5. **严禁 Live 临时污染残留（Clean Exit）**：任务结束或提交前必须核对 `git diff`，严禁将任何包含 `data-impeccable-*` 属性、`impeccable-variants-*` 占位注释或 `live.js` 脚本注入残留带入源码库；若 Live 流程异常中断，必须手动或执行自愈清理至零污染。

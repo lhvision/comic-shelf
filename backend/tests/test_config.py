@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.config import _load_dotenv
+from app.config import _load_dotenv, validate_security_config
 
 
 class TestConfigEnvCascade(unittest.TestCase):
@@ -76,6 +76,68 @@ class TestConfigEnvCascade(unittest.TestCase):
                     self.assertEqual(os.environ.get("COMIC_SHELF_PORT"), "8888")
                     # Tier 3 (data dir .env) provides missing keys as fallback
                     self.assertEqual(os.environ.get("COMIC_SHELF_HOST"), "0.0.0.0")
+
+
+class TestSecurityConfigValidation(unittest.TestCase):
+    def test_distinct_or_empty_tokens_pass_without_warning(self):
+        with self.assertNoLogs("app.config", level="WARNING"):
+            validate_security_config(auth_secret="", mcp_token="", machine_token="")
+            validate_security_config(auth_secret="   ", mcp_token="   ", machine_token=" ")
+            validate_security_config(auth_secret="secret-a", mcp_token="", machine_token="")
+            validate_security_config(auth_secret="secret-a", mcp_token="mcp-b", machine_token="machine-c")
+
+    def test_colliding_tokens_raise_runtime_error(self):
+        collision_cases = [
+            ("same-val", "same-val", ""),
+            ("same-val", "", "same-val"),
+            ("", "same-val", "same-val"),
+            ("same-val", "same-val", "same-val"),
+            ("  same-val  ", "same-val", "other"),
+        ]
+        for auth_secret, mcp_token, machine_token in collision_cases:
+            with self.subTest(auth_secret=auth_secret, mcp_token=mcp_token, machine_token=machine_token):
+                with self.assertRaises(RuntimeError) as ctx:
+                    validate_security_config(
+                        auth_secret=auth_secret,
+                        mcp_token=mcp_token,
+                        machine_token=machine_token,
+                    )
+                # Error message must identify variable names without leaking the secret value
+                self.assertNotIn("same-val", str(ctx.exception))
+
+    def test_orphan_mcp_token_without_auth_secret_logs_warning(self):
+        with self.assertLogs("app.config", level="WARNING") as logs:
+            validate_security_config(auth_secret="", mcp_token="orphan-mcp-only", machine_token="")
+        joined = "\n".join(logs.output)
+        self.assertIn("COMIC_SHELF_MCP_TOKEN", joined)
+        self.assertIn("COMIC_SHELF_SECRET", joined)
+        self.assertNotIn("orphan-mcp-only", joined)
+
+    def test_module_globals_used_by_default(self):
+        with (
+            patch("app.config.AUTH_SECRET", "dup-secret"),
+            patch("app.config.MCP_TOKEN", "dup-secret"),
+            patch("app.config.MACHINE_TOKEN", ""),
+            self.assertRaises(RuntimeError),
+        ):
+            validate_security_config()
+
+    def test_app_lifespan_invokes_security_validation(self):
+        import asyncio
+
+        from app.main import app, lifespan
+
+        async def _enter():
+            async with lifespan(app):
+                pass
+
+        with (
+            patch("app.config.AUTH_SECRET", "dup-secret"),
+            patch("app.config.MCP_TOKEN", "dup-secret"),
+            patch("app.config.MACHINE_TOKEN", ""),
+            self.assertRaises(RuntimeError),
+        ):
+            asyncio.run(_enter())
 
 
 if __name__ == "__main__":

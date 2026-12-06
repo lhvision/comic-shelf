@@ -101,7 +101,7 @@
 - **典藏首屏与顶栏导览**：全部藏书视图下 `LibraryHero.vue` 采用单栏留白典藏首屏（两行大宋体标题 + 导语 + 三列朱砂 `tabular-nums` 统计 + 直达来源收录胶囊），单源视图（`?source=...`）保留左右收录工作台与「← 返回全部藏书」面包屑；`TagFilterBar.vue` 标签重置胶囊使用「全部标签」与阅读状态分段器「全部」消歧；顶栏 `AppHeader.vue` 保留带编号/「精选」角标的来源导览，馆长退出收拢为 `AppPopover` 会话浮层防误触。
 - **卡片交互与防双点**：悬浮位移与 3D 透视仅在交互态按需激活，作用域锚定至静止宿主 `.comic-card:hover .card-link`（严格收束于 `@media (hover: hover)`）与 `.comic-card:has(:focus-visible) .card-link`（**严禁泛化 `:focus-within`** 避免触屏触发伪悬停）；触屏不监听 `touchstart`、不注入叠牌 DOM、禁用卡内 `AppTextClamp` Tooltip，彻底根治移动端卡片需点击两次的问题（PITFALLS #185）。
 - **角标防碰撞与元数据洁净**：卡片四角错位排布（左上 `FavoriteButton`、右上阅读/新话印章、左下以图搜图 `.match-stamp`、右下车号 `.id-stamp`），归档抽屉内隐藏冗余「已读」角标，角标严禁 `backdrop-filter: blur`；无浏览量时 `<span v-if="comic.views">` 隐退，进度条通过 `.card-progress { margin-left: auto }` 保持右对齐。
-- **网格渲染与分批预算**：大容量动态网格（`comic-grid` / `page-grid` / `chapter-grid`）严禁 `<TransitionGroup>`（改用原生 `<div>` + `@starting-style`）与常驻 `viewTransitionName`（仅点击目标动态挂载 `comic-cover-active`）；书架每批 12 本（48 图预算），前 60 本平滑自动加载后触发折叠刹车，全量展开上限 240 本；详情页缩略图按 48 页切片。
+- **网格渲染与分批预算**：大容量动态网格（`comic-grid` / `page-grid` / `chapter-grid`）严禁 `<TransitionGroup>`（改用原生 `<div>` + `@starting-style`）与常驻 `viewTransitionName`（仅点击目标动态挂载 `comic-cover-active`）；书架每批 12 本（48 图预算），前 60 本平滑自动加载后触发折叠刹车，全量展开上限 240 本；详情页缩略图按 24 页切片。
 - **封面 `srcset` / `sizes` 阶梯**：多阶封面（`360w` / `720w`）必须显式声明 `sizes`（书架卡片 `"(max-width: 680px) 120px, 240px"`，详情 `CoverCarousel.vue` `"(max-width: 680px) 120px, 360px"` + 原生 `scrollend` 同步；严禁 `sizes="auto"` 防止高 DPR 越级拉大图）。
 - **静态插画与按需立体鉴赏**：全屏背景水印（`AmbientWatermark.vue`）仅消费离线静态 AVIF 彩插（`getRandomStaticIllustration()`）且无常驻 `will-change: opacity`；详情页「立体鉴赏」（`CoverParallaxModal.vue`）默认关闭零首屏开销，暖纸无黑框悬浮呈现，点击后按需加载独立 `parallax-runtime`（排除出 Workbox 预缓存），遵循 `prefers-reduced-motion` 与无 WebGPU 静默回退静态高清封面。
 
@@ -160,7 +160,7 @@
 
 ### §55 画卷折叠架、归档专匣与零重排浮层定律
 
-- **受控分批折叠**：书架（60 本自动加载安全刹车，全量展开上限 240 本）与画页索引（48 页切片，尾格 `.page-fold-card` 单步按钮 + `.page-sentinel` 全量/收整控制条）禁止无界贪婪无限滚动及遮盖末项卡片的透明蒙层幽灵焦点（ADR 0015）。
+- **受控分批折叠**：书架（60 本自动加载安全刹车，全量展开上限 240 本）与画页索引（24 页切片，尾格 `.page-fold-card` 单步按钮 + `.page-sentinel` 全量/收整控制条）禁止无界贪婪无限滚动及遮盖末项卡片的透明蒙层幽灵焦点（ADR 0015）。
 - **卷末归档专匣**：仅默认排序下分桶归档已读作品；标题栏为语义化 `<button aria-expanded>`，闭合态主体强制 `:inert="!archiveOpen"` + `visibility: hidden` 彻底断绝幽灵焦点；全部已读时自动展开。
 - **零重排浮层与零 FLIP 网格**：溢出标签统一收进 `AppPopover` 顶层浮层实现 0 像素主干流推移；长列表网格严禁 `<TransitionGroup>`（改用原生 `<div>` + `@starting-style`，ADR 0014）。
 

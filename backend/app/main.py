@@ -33,7 +33,7 @@ from .auth import (
     resolve_request_auth_async,
 )
 from .auto_update import auto_update_worker
-from .config import COOKIE_NAME, ENABLE_AUTO_UPDATE, ENABLE_DOCS, LIBRARY_DIR
+from .config import COOKIE_NAME, ENABLE_AUTO_UPDATE, ENABLE_DOCS, LIBRARY_DIR, validate_security_config
 from .db import (
     clean_expired_curator_sessions,
     clean_expired_direct_passes,
@@ -147,6 +147,7 @@ def sync_library_index(store: ComicStore) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_security_config()
     lock_fd = acquire_library_writer_lock(LIBRARY_DIR)
     auto_update_stop_event = threading.Event()
     auto_update_thread: threading.Thread | None = None

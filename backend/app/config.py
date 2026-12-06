@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = PROJECT_ROOT / "backend"
@@ -169,3 +172,34 @@ COPY_BASE_URL = os.getenv("COPY_BASE_URL", "https://www.mangacopy.com").rstrip("
 COPY_TOKEN = os.getenv("COPY_TOKEN", "").strip()
 COPY_USERNAME = os.getenv("COPY_USERNAME", "").strip()
 COPY_PASSWORD = os.getenv("COPY_PASSWORD", "").strip()
+
+
+def validate_security_config(
+    *,
+    auth_secret: str | None = None,
+    mcp_token: str | None = None,
+    machine_token: str | None = None,
+) -> None:
+    """Validate privilege-separated security tokens at startup (DEPLOYMENT.md §9.5)."""
+    secret = (AUTH_SECRET if auth_secret is None else auth_secret).strip()
+    mcp = (MCP_TOKEN if mcp_token is None else mcp_token).strip()
+    machine = (MACHINE_TOKEN if machine_token is None else machine_token).strip()
+
+    seen: dict[str, str] = {}
+    for name, value in (
+        ("COMIC_SHELF_SECRET", secret),
+        ("COMIC_SHELF_MCP_TOKEN", mcp),
+        ("COMIC_SHELF_MACHINE_TOKEN", machine),
+    ):
+        if not value:
+            continue
+        prev = seen.get(value)
+        if prev is not None:
+            raise RuntimeError(f"安全配置冲突：{prev} 与 {name} 不得使用相同的值，否则权限隔离与独立撤销机制失效")
+        seen[value] = name
+
+    if mcp and not secret:
+        logger.warning(
+            "安全配置告警：已设置 COMIC_SHELF_MCP_TOKEN 但 COMIC_SHELF_SECRET 留空，"
+            "当前处于内网免密模式，MCP 子凭据不会生效"
+        )

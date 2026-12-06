@@ -103,5 +103,5 @@
   - **移动端显存与热稳定性**：通过 256×256 静态 Tile（2–4 块）、视口像素硬钳制、角像素白屏探测、Worker 隔离与显式 `dispose`/`canvas.width = 0` 守住 `< 100 MB` VRAM 与 16.7 MP 安全红线；
   - **端到端回退与权限回归**：每阶段交付须覆盖 WebGPU 不可用 → WebGL2 → 原生 `<img>` 回退、`<canvas>` 节点替换、B2 隐藏本 404 / 访客与单本直达限流单测。
 - **交付门禁**：
-  - 前端每阶段：`vp check --deny-warnings`、`vpr type-check`、相关 `vp test src/__tests__/<Target>.spec.ts`；涉及结构性 UI 变更（`ReaderZoomBar.vue`、`ReaderSettingsPanel.vue`、B2 浮层）须经独立子代理评审并执行 `vpr critique write`；
+  - 前端每阶段：`vp check --deny-warnings`、`vpr type-check`、相关 `vp test src/__tests__/<Target>.spec.ts`；涉及结构性 UI 变更（`ReaderZoomBar.vue`、`ReaderSettingsPanel.vue`、B2 浮层）须经独立子代理评审并按 `docs/agents/ui.md` 落盘快照至 `.impeccable/critique/`；
   - 后端 Phase 2（B2 `/bubbles`）：`vpr check:py` + `vpr test:py`（严禁直接裸跑后端测试污染书库）。

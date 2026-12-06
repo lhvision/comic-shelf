@@ -80,14 +80,14 @@ metadata:
 
 - **藏书淘选**：调用 `recommend_unread(tag=...)` 或 `query_shelf(status='unread', favorite=true)`；
 - **书架操作**：调用 WebMCP `shelf_pick_random()`（随机开卷）或 `shelf_open_comic()`；
-- **单本/批量收录**：调用 WebMCP `shelf_import_comic({ source: 'jm', id: ... })` 或 `shelf_batch_import_comics({ source: 'jm', items: "JM111111, JM222222" })`（`source` 必填，单批次严格同源以杜绝跨平台车号冲突；上限 50 本，内部 5s 安全间隔串行防风控）；
+- **单本/批量收录**：调用 WebMCP `shelf_import_comic({ source: 'jm', id: ... })` 或 `shelf_batch_import_comics({ source: 'jm', items: "JM111111, JM222222" })`（`source` 必填，支持 `'jm' | 'picacg' | 'local' | 'copymanga'`，单批次严格同源以杜绝跨平台车号冲突；上限 50 本，内部 5s 安全间隔串行防风控）；
 - **详情与章节**：调用 WebMCP `detail_start_reading()`、`detail_open_chapter({ chapter_id })`、`detail_toggle_favorite()`；
 - **发现与榜单**：调用 WebMCP `discovery_get_ranking({ timeframe })` 查榜，`discovery_switch_timeframe` 切榜，`discovery_switch_source` 切换榜源，`discovery_open_detail` 查看榜单详情，`discovery_ingest_comic()` 或 `shelf_import_comic()` 收录。
 
 ### 4. 阅读器微操 (Reader Remote Control)
 
-- **排版与缩放**：`reader_switch_mode({ mode: 'waterfall' | 'single' | 'double' | 'horizontal' | 'manga_rtl' })`，`reader_switch_fit({ fit: 'fit_width' | 'fit_height' | 'fit_both' | 'original' })`；
-- **翻页与跳章**：`reader_turn_page({ direction })`，`reader_toggle_auto_turn({ enable, interval_seconds })`，`reader_jump_chapter({ direction })`；
+- **排版与缩放**：`reader_switch_mode({ mode: 'vertical-continuous' | 'vertical-paged' | 'horizontal', pagesPerView: 1 | 2 | 4, direction: 'ltr' | 'rtl', seamless })`，`reader_switch_fit({ fit: 'width' | 'height' })`；
+- **翻页与跳章**：`reader_turn_page({ direction })`，`reader_toggle_auto_turn({ enable, interval })`，`reader_jump_chapter({ direction })`；
 - **收藏红心**：`reader_toggle_favorite({ favorite })`。
 
 ---

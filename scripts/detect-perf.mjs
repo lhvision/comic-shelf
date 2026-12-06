@@ -5,12 +5,11 @@
  * 纸间 · Paper Room 确定性性能与强制同步重排静态扫描引擎 (Performance & Forced Reflow Detector)
  *
  * 扫描规则库：
- * 1. [forced-reflow-in-lifecycle] 严禁在 onMounted / onUpdated / watch + nextTick 顶层直接同步读取排版属性
- * 2. [resize-observer-scroll-read] useResizeObserver 回调中读取 scrollHeight/scrollWidth 导致几何抖动
- * 3. [unthrottled-scroll-layout] 滚动/轮盘/触控监听中未通过 requestAnimationFrame 节流即读取排版属性
- * 4. [missing-passive-listener] touchstart / touchmove / wheel 事件缺少 { passive: true }
- * 5. [layout-read-in-loop] 循环体内执行 DOM 布局读取导致高阶 Layout Thrashing
- * 6. [transition-group-in-dynamic-lists] 严禁在海量卡片网格使用 TransitionGroup 引发连环 Layout Thrashing (PITFALLS #76)
+ * 1. [forced-reflow-in-lifecycle] 严禁在 onMounted / onUpdated 顶层直接同步读取排版属性
+ * 2. [forced-reflow-in-watch] 严禁在 watch / watchEffect 回调内直接同步读取排版属性
+ * 3. [resize-observer-scroll-read] useResizeObserver 回调中读取 scrollHeight/scrollWidth 导致几何抖动
+ * 4. [missing-passive-listener] touchstart / touchmove / wheel 事件缺少显式 passive 配置
+ * 5. [transition-group-in-dynamic-lists] 严禁在海量卡片网格使用 TransitionGroup 引发连环 Layout Thrashing (PITFALLS #76)
  */
 
 import fs from 'node:fs'
@@ -35,6 +34,40 @@ const LAYOUT_PROPS = [
 ]
 
 const LAYOUT_REGEX = new RegExp(`\\b(${LAYOUT_PROPS.join('|')})\\b`)
+const DYNAMIC_LIST_CLASSES = [
+  'comic-grid',
+  'shelf-card',
+  'page-grid',
+  'chapter-grid',
+  'folio-card',
+  'chapter-card',
+]
+
+/**
+ * 提取起始标签（`<Tag ...>`，支持跨行与属性引号内的 `>`）
+ */
+function extractOpeningTag(lines, startLine, startCol) {
+  let tag = lines[startLine].slice(startCol)
+  let inQuote = null
+  let cursor = 0
+
+  for (let j = startLine; j < lines.length; j++) {
+    if (j > startLine) tag += ` ${lines[j]}`
+    for (; cursor < tag.length; cursor++) {
+      const ch = tag[cursor]
+      if (inQuote) {
+        if (ch === inQuote) inQuote = null
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        inQuote = ch
+        continue
+      }
+      if (ch === '>') return tag.slice(0, cursor + 1)
+    }
+  }
+  return tag
+}
 
 /**
  * 递归收集源码文件 (排除单测与声明文件)
@@ -224,7 +257,7 @@ function analyzeFile(filePath) {
       (line.includes("'touchstart'") || line.includes("'touchmove'") || line.includes("'wheel'"))
     ) {
       const block = lines.slice(i, Math.min(lines.length, i + 5)).join(' ')
-      if (!block.includes('passive: true') && !block.includes('passive:false')) {
+      if (!/\bpassive\s*:\s*(?:true|false)\b/.test(block)) {
         findings.push({
           rule: 'missing-passive-listener',
           severity: 'warning',
@@ -243,25 +276,19 @@ function analyzeFile(filePath) {
       trimmed.startsWith('/*') ||
       trimmed.startsWith('*') ||
       trimmed.startsWith('<!--')
-    if (
-      !isComment &&
-      line.includes('<TransitionGroup') &&
-      (line.includes('comic-grid') ||
-        line.includes('shelf-card') ||
-        line.includes('page-grid') ||
-        line.includes('chapter-grid') ||
-        line.includes('folio-card') ||
-        line.includes('chapter-card'))
-    ) {
-      findings.push({
-        rule: 'transition-group-in-dynamic-lists',
-        severity: 'error',
-        file: relativePath,
-        line: lineNum,
-        message:
-          '严禁在海量卡片网格或长列表上使用 <TransitionGroup>。Vue 内部在 render 函数中无条件对所有子节点读取 getBoundingClientRect() 并对离开节点读取 getComputedStyle()，引发连环 Forced Reflow。请改用原生容器与 CSS @starting-style 合成器补间。',
-        snippet: line.trim(),
-      })
+    if (!isComment && line.includes('<TransitionGroup')) {
+      const openTag = extractOpeningTag(lines, i, line.indexOf('<TransitionGroup'))
+      if (DYNAMIC_LIST_CLASSES.some((cls) => openTag.includes(cls))) {
+        findings.push({
+          rule: 'transition-group-in-dynamic-lists',
+          severity: 'error',
+          file: relativePath,
+          line: lineNum,
+          message:
+            '严禁在海量卡片网格或长列表上使用 <TransitionGroup>。Vue 内部在 render 函数中无条件对所有子节点读取 getBoundingClientRect() 并对离开节点读取 getComputedStyle()，引发连环 Forced Reflow。请改用原生容器与 CSS @starting-style 合成器补间。',
+          snippet: openTag.replace(/\s+/g, ' ').trim(),
+        })
+      }
     }
   }
 

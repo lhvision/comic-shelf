@@ -7,6 +7,7 @@ import type { CreateGuestPassPayload, GuestPass, UpdateGuestPassPayload } from '
 
 const passes = ref<GuestPass[]>([])
 const loading = ref(false)
+const creating = ref(false)
 const operatingId = ref<number | null>(null)
 const fetchError = ref<string | null>(null)
 const modalVisible = ref(false)
@@ -30,6 +31,8 @@ export function useGuestPasses() {
   }
 
   async function createPass(payload: CreateGuestPassPayload): Promise<GuestPass | null> {
+    if (creating.value) return null
+    creating.value = true
     try {
       const newPass = await api.createCuratorPass(payload)
       passes.value.unshift(newPass)
@@ -39,6 +42,8 @@ export function useGuestPasses() {
       const msg = err instanceof Error ? err.message : '派发失败'
       toast(msg, 'error')
       return null
+    } finally {
+      creating.value = false
     }
   }
 
@@ -188,6 +193,7 @@ export function useGuestPasses() {
   return {
     passes,
     loading,
+    creating,
     operatingId,
     fetchError,
     modalVisible,

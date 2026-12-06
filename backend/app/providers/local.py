@@ -30,7 +30,7 @@ class LocalProvider(ComicProvider):
 
     def generate_id(self) -> str:
         """Generates a clean, time-ordered identifier for local comics, e.g. '20260918_010452'."""
-        return datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        return datetime.datetime.now(datetime.UTC).strftime("%Y%m%d_%H%M%S")
 
     def display_id(self, source_id: str) -> str:
         """Constructs human-facing display_id / book plate stamp (e.g. 'LOC_20260918_010452').

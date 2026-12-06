@@ -287,7 +287,7 @@ class ComicStoreLocalMixin:
         fallback_author: str = "",
     ) -> ComicMeta:
         """本地自建画卷的元数据骨架：五条建卷路径只在标题、默认上传者与画页来源上不同。"""
-        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S")
         pages = pages or []
         return ComicMeta(
             source="local",
@@ -866,7 +866,9 @@ class ComicStoreLocalMixin:
         for c_order, ch_spec in enumerate(ch_data):
             new_chap_idx = len(meta.chapters) + 1
             raw_cid = ch_spec.get("id") or f"c{new_chap_idx}"
-            new_chap_id = provider.normalize_id(f"{raw_cid}_{datetime.datetime.now().strftime('%M%S')}_{c_order}")
+            new_chap_id = provider.normalize_id(
+                f"{raw_cid}_{datetime.datetime.now(datetime.UTC).strftime('%M%S')}_{c_order}"
+            )
             chap_title = ch_spec.get("title") or f"第 {new_chap_idx} 话"
             c_start = ch_spec.get("start", 1)
             c_count = ch_spec.get("page_count", 0)
@@ -1022,14 +1024,14 @@ class ComicStoreLocalMixin:
         composite_groups = self._group_by_composite_chapter_pattern(items)
         if not composite_groups:
             new_chap_idx = len(meta.chapters) + 1
-            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}"
+            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now(datetime.UTC).strftime('%M%S')}"
             chap_title = new_chapter_title.strip() or f"第 {new_chap_idx} 话"
             self._append_single_new_chapter(fetched, target_pages_dir, new_chap_id, chap_title, items)
             return
 
         for c_order, chap_num in enumerate(sorted(composite_groups.keys())):
             new_chap_idx = len(meta.chapters) + 1
-            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now().strftime('%M%S')}_{c_order}"
+            new_chap_id = f"c{new_chap_idx}_{datetime.datetime.now(datetime.UTC).strftime('%M%S')}_{c_order}"
             chap_title = f"第 {new_chap_idx} 话"
             if c_order == 0 and new_chapter_title.strip() and f"第 {new_chap_idx}" not in new_chapter_title:
                 chap_title = new_chapter_title.strip()
