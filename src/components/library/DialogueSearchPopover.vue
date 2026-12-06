@@ -14,6 +14,7 @@
  */
 
 import { nextTick, ref, useTemplateRef, watch } from 'vue'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { MAX_HIGHLIGHT_BOXES } from '@/composables/useReaderBubble'
 import type { DialogueSearchItem } from '@/types'
@@ -165,16 +166,18 @@ function onMouseEnterItem(index: number) {
           <span class="head-text">分镜台词检索</span>
           <span v-if="results.length > 0" class="head-badge">命中 {{ total }} 页</span>
         </div>
-        <button
-          type="button"
+        <AppButton
+          variant="text"
+          size="xs"
+          icon="close"
+          icon-position="right"
           class="head-close-btn"
           aria-label="关闭台词搜索面板"
           title="关闭 (Esc)"
           @click="emit('close')"
         >
           <kbd class="kbd-hint">Esc</kbd>
-          <AppIcon name="close" size="xs" />
-        </button>
+        </AppButton>
       </div>
 
       <!-- 顶层轻量进度指示条：已有结果时在后台静默刷新，不销毁列表防闪烁 -->
@@ -334,26 +337,6 @@ function onMouseEnterItem(index: number) {
   background: --mix(var(--accent), 14%);
   color: var(--accent);
   border-radius: var(--radius-1);
-}
-
-.head-close-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  background: none;
-  border: none;
-  min-height: 44px;
-  min-width: 44px;
-  padding: var(--space-1) var(--space-2);
-  color: var(--ink-2);
-  cursor: pointer;
-  border-radius: var(--radius-1);
-  transition: color var(--duration-2) var(--ease-out);
-}
-
-.head-close-btn:hover {
-  color: var(--ink-0);
 }
 
 /* 顶部轻量进度指示条 */

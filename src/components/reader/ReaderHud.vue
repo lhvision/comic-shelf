@@ -4,6 +4,7 @@
  * 纯展示组件：倒计时刻度和页码都由 ReaderView 计算后通过 props 传入，
  * 交互统一以 emit 上抛（切换暂停 / 翻页）。
  */
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import type { IconName } from '@/components/icons'
 
@@ -79,13 +80,29 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
     </button>
 
     <div class="reader-page-indicator reader-glass">
-      <button type="button" aria-label="上一屏" @click="emit('prev')" :disabled="!canPrev">
-        <AppIcon :name="prevIcon" size="xs" />
-      </button>
+      <AppButton
+        theme="reader"
+        variant="ghost"
+        shape="circle"
+        size="md"
+        :icon="prevIcon"
+        class="reader-page-nav-btn"
+        aria-label="上一屏"
+        :disabled="!canPrev"
+        @click="emit('prev')"
+      />
       <span>{{ currentGroupLabel }} / {{ total }}</span>
-      <button type="button" aria-label="下一屏" @click="emit('next')" :disabled="!canNext">
-        <AppIcon :name="nextIcon" size="xs" />
-      </button>
+      <AppButton
+        theme="reader"
+        variant="ghost"
+        shape="circle"
+        size="md"
+        :icon="nextIcon"
+        class="reader-page-nav-btn"
+        aria-label="下一屏"
+        :disabled="!canNext"
+        @click="emit('next')"
+      />
     </div>
 
     <button
@@ -125,35 +142,8 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
   font-size: var(--text-xs);
 }
 
-.reader-page-indicator button {
-  width: var(--control-md);
-  height: var(--control-md);
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--reader-surface-strong);
-  color: var(--reader-ink);
-  font-size: var(--text-sm);
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.reader-page-indicator button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 50%;
-}
-
-.reader-page-indicator button:hover:not(:disabled) {
-  background: if(
-    media(hover: hover): var(--reader-surface-hover); else: var(--reader-surface-strong)
-  );
-}
-
-.reader-page-indicator button:disabled {
-  opacity: 0.35;
-  cursor: default;
+.reader-page-nav-btn {
+  --btn-size: var(--control-md);
 }
 
 /* 倒计时只显示数字；hover/focus 时同位置切换成"暂停/继续" */
@@ -273,11 +263,6 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-2);
-  }
-
-  .reader-page-indicator button {
-    width: var(--control-md);
-    height: var(--control-md);
   }
 
   /* 移动端：倒计时做成页码左边的小圆，不再与页码器等宽；

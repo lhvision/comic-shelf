@@ -245,12 +245,15 @@ async function save() {
         v-if="(meta?.chapters?.length ?? 0) > 1 && meta?.source !== 'local'"
         class="field-group auto-update-box"
       >
-        <label class="form-label">多章节自动追更巡检 (Auto-Update)</label>
+        <label id="meta-auto-update-label" class="form-label">
+          多章节自动追更巡检 (Auto-Update)
+        </label>
         <AppDropdown
           v-model="autoUpdateIntervalDays"
           :options="autoUpdateOptions"
           block
           size="md"
+          aria-labelledby="meta-auto-update-label"
         />
         <p class="field-tip">
           仅对非本地多章节作品生效。巡检只追加新章节，不会改动已编辑的标题、标签等资料。
@@ -278,6 +281,7 @@ async function save() {
 <style scoped>
 .edit-meta-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   transition: opacity var(--duration-1) var(--ease-out);
 }

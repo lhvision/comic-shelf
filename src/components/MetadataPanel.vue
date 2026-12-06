@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useToggle } from '@vueuse/core'
 import { DEFAULT_AUTO_UPDATE_INTERVAL_DAYS } from '@/api/modules/library'
 import type { ComicMeta, DuplicateCheckMatch } from '@/types'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppTextClamp from '@/components/AppTextClamp.vue'
 import AppChip from '@/components/AppChip.vue'
@@ -182,22 +183,25 @@ const autoUpdateLabel = computed(() => {
     <div class="meta-block">
       <div class="meta-block-header">
         <h3>叙述</h3>
-        <button
+        <AppButton
           v-if="hasLongDescription"
-          type="button"
+          variant="text"
+          size="xs"
           class="desc-toggle-btn"
           :aria-expanded="descExpanded"
           aria-controls="meta-description"
           @click="toggleDesc()"
         >
-          <span>{{ descExpanded ? '收起' : '展开全文' }}</span>
-          <AppIcon
-            name="chevron-down"
-            size="xs"
-            class="desc-chevron"
-            :class="{ 'is-rotated': descExpanded }"
-          />
-        </button>
+          {{ descExpanded ? '收起' : '展开全文' }}
+          <template #suffix>
+            <AppIcon
+              name="chevron-down"
+              size="xs"
+              class="desc-chevron"
+              :class="{ 'is-rotated': descExpanded }"
+            />
+          </template>
+        </AppButton>
       </div>
       <div class="description">
         <p
@@ -376,27 +380,17 @@ const autoUpdateLabel = computed(() => {
 }
 
 .desc-toggle-btn {
-  --_focus-offset: 1px;
-  --_focus-radius: var(--radius-1);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  background: none;
-  border: none;
-  padding: var(--space-0-5) var(--space-1);
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  color: var(--accent);
-  cursor: pointer;
-  border-radius: var(--radius-1);
-  transition:
-    color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out);
+  color: var(--accent-strong);
 }
 
-.desc-toggle-btn:hover {
-  color: var(--accent-strong);
-  background-color: var(--accent-soft);
+@media (hover: hover) {
+  .desc-toggle-btn:hover:not(:disabled):not(:active) {
+    background-color: var(--accent-soft);
+  }
+}
+
+.desc-toggle-btn:active:not(:disabled) {
+  background-color: --mix(var(--accent), 24%);
 }
 
 .desc-chevron {

@@ -25,7 +25,7 @@ import { pageThumbUrl } from '@/api/client'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import type { Chapter } from '@/types'
 import type { ReaderMode } from '@/composables/useReaderSettings'
-import AppIcon from '@/components/AppIcon.vue'
+import AppButton from '@/components/AppButton.vue'
 import ReaderHoverPreview from '@/components/reader/ReaderHoverPreview.vue'
 import { binarySearchNearestIndex, clamp } from '@/utils/math'
 
@@ -474,34 +474,41 @@ function handleThumbLoad(page: number, e: Event) {
         </div>
 
         <div class="filmstrip-actions">
-          <button
+          <AppButton
             v-if="prevChapter"
-            type="button"
-            class="filmstrip-chap-btn touch-target"
+            theme="reader"
+            variant="ghost"
+            size="xs"
+            icon="arrow-left"
+            class="filmstrip-chap-btn"
             aria-label="上一话胶卷"
             @click="emit('selectChapter', prevChapter.id)"
           >
-            <AppIcon name="arrow-left" size="xs" />
-            <span>上一话</span>
-          </button>
-          <button
+            上一话
+          </AppButton>
+          <AppButton
             v-if="nextChapter"
-            type="button"
-            class="filmstrip-chap-btn touch-target"
+            theme="reader"
+            variant="ghost"
+            size="xs"
+            icon="arrow-right"
+            icon-position="right"
+            class="filmstrip-chap-btn"
             aria-label="下一话胶卷"
             @click="emit('selectChapter', nextChapter.id)"
           >
-            <span>下一话</span>
-            <AppIcon name="arrow-right" size="xs" />
-          </button>
-          <button
-            type="button"
-            class="filmstrip-close-btn touch-target"
+            下一话
+          </AppButton>
+          <AppButton
+            theme="reader"
+            variant="ghost"
+            size="sm"
+            shape="circle"
+            icon="close"
+            class="filmstrip-close-btn"
             aria-label="收起胶片轨"
             @click="emit('close')"
-          >
-            <AppIcon name="close" size="xs" />
-          </button>
+          />
         </div>
       </header>
 
@@ -643,47 +650,6 @@ function handleThumbLoad(page: number, e: Event) {
   align-items: center;
   gap: var(--space-1-5);
   flex-shrink: 0;
-}
-
-.filmstrip-chap-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--control-sm);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--reader-line);
-  background: var(--reader-surface);
-  color: var(--reader-ink);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color var(--duration-1) var(--ease-out);
-}
-
-.filmstrip-chap-btn:hover {
-  background: var(--reader-surface-hover);
-}
-
-.filmstrip-close-btn {
-  position: relative;
-  width: var(--control-sm);
-  height: var(--control-sm);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  border-radius: 50%;
-  border: 1px solid var(--reader-line);
-  background: var(--reader-surface);
-  color: var(--reader-ink);
-  cursor: pointer;
-  transition: background-color var(--duration-1) var(--ease-out);
-}
-
-.filmstrip-close-btn:hover {
-  background: var(--reader-surface-hover);
 }
 
 /* 核心滚动轨：显式点击居中由 JS 控制 smooth，拖拽与滚轮保持零粘滞跟手 */
@@ -843,16 +809,14 @@ function handleThumbLoad(page: number, e: Event) {
     height: 3.625rem;
   }
 
-  /* 视觉上保持紧凑单行；粗指针 44×44px 触控热区由 .touch-target::before 透明扩展承担 */
+  /* 视觉上保持紧凑单行；粗指针 44×44px 触控热区由 AppButton 内置 .touch-target / .touch-target--y 承担 */
   .filmstrip-chap-btn {
-    height: 1.875rem;
-    padding: 0 var(--space-1-5);
-    gap: 2px;
+    padding-inline: var(--space-1-5);
+    gap: var(--space-0-5);
   }
 
   .filmstrip-close-btn {
-    width: 1.875rem;
-    height: 1.875rem;
+    --btn-size: 1.875rem;
     margin-inline-start: var(--space-1);
   }
 }

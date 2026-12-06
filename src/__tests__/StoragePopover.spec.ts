@@ -42,7 +42,9 @@ describe('StoragePopover component', () => {
     const clearBtn = wrapper.find('.storage-panel__footer .btn')
     expect(clearBtn.exists()).toBe(true)
     expect(clearBtn.find('.app-icon--trash').exists()).toBe(true)
-    expect(wrapper.find('.reset-btn').text()).toBe('重置全部离线环境')
+    const resetBtn = wrapper.find('.reset-btn')
+    expect(resetBtn.text()).toBe('重置全部离线环境')
+    expect(resetBtn.classes()).toContain('btn-text')
   })
 
   it('triggers two-step confirmation flow for resetAll', async () => {

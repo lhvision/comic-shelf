@@ -239,4 +239,217 @@ describe('AppButton', () => {
     expect(wrapper.find('.btn-prefix').exists()).toBe(true)
     expect(wrapper.find('.btn-content').text()).toBe('新增话')
   })
+
+  it('renders borderless text variant with touch-target--y on compact sizes and reader theme support', () => {
+    const xsText = mount(AppButton, {
+      props: {
+        variant: 'text',
+        size: 'xs',
+      },
+      slots: {
+        default: '展开全文',
+      },
+    })
+
+    expect(xsText.classes()).toContain('btn')
+    expect(xsText.classes()).toContain('btn-text')
+    expect(xsText.classes()).toContain('btn-xs')
+    expect(xsText.classes()).toContain('touch-target--y')
+
+    const iconText = mount(AppButton, {
+      props: {
+        variant: 'text',
+        shape: 'square',
+        size: 'xs',
+        icon: 'close',
+      },
+      attrs: {
+        'aria-label': '删除记录',
+      },
+    })
+
+    expect(iconText.classes()).toContain('btn-text')
+    expect(iconText.classes()).toContain('btn-shape-square')
+    expect(iconText.classes()).toContain('is-icon-only')
+    expect(iconText.classes()).toContain('touch-target')
+    expect(iconText.classes()).not.toContain('touch-target--y')
+
+    const readerText = mount(AppButton, {
+      props: {
+        variant: 'text',
+        theme: 'reader',
+        size: 'sm',
+      },
+      slots: {
+        default: '暗室轻按钮',
+      },
+    })
+
+    expect(readerText.classes()).toContain('btn-text')
+    expect(readerText.classes()).toContain('is-reader')
+    expect(readerText.classes()).toContain('touch-target--y')
+  })
+
+  it('forwards caller tabindex without overwriting it with undefined', () => {
+    const attrBtn = mount(AppButton, {
+      props: {
+        variant: 'text',
+        size: 'xs',
+      },
+      attrs: {
+        tabindex: '-1',
+      },
+      slots: {
+        default: '清空',
+      },
+    })
+
+    expect(attrBtn.attributes('tabindex')).toBe('-1')
+
+    const propBtn = mount(AppButton, {
+      props: {
+        variant: 'text',
+        tabindex: -1,
+      },
+      slots: {
+        default: '删除',
+      },
+    })
+
+    expect(propBtn.attributes('tabindex')).toBe('-1')
+
+    const defaultBtn = mount(AppButton, {
+      slots: {
+        default: '默认',
+      },
+    })
+
+    expect(defaultBtn.attributes('tabindex')).toBeUndefined()
+  })
+
+  it('enforces tabindex="-1" on disabled or loading polymorphic links and restores caller tabindex when re-enabled', async () => {
+    const link = mount(AppButton, {
+      props: {
+        href: 'https://example.com',
+        disabled: true,
+        tabindex: 0,
+      },
+      slots: {
+        default: '外链',
+      },
+    })
+
+    expect(link.attributes('tabindex')).toBe('-1')
+    expect(link.attributes('aria-disabled')).toBe('true')
+
+    await link.setProps({ disabled: false } as Record<string, unknown>)
+    expect(link.attributes('tabindex')).toBe('0')
+    expect(link.attributes('aria-disabled')).toBeUndefined()
+
+    await link.setProps({ loading: true } as Record<string, unknown>)
+    expect(link.attributes('tabindex')).toBe('-1')
+    expect(link.attributes('aria-disabled')).toBe('true')
+  })
+
+  it('blocks navigation on disabled or loading RouterLink by rendering non-navigable span[role="link"]', async () => {
+    const routerLinkStub = {
+      template: '<a class="stub-router-link" :href="String(to)"><slot /></a>',
+      props: ['to'],
+    }
+    const wrapper = mount(AppButton, {
+      props: {
+        to: '/comic/jm/123456',
+        disabled: true,
+        target: '_blank',
+      },
+      slots: {
+        default: '查看详情',
+      },
+      global: {
+        stubs: {
+          RouterLink: routerLinkStub,
+        },
+      },
+    })
+
+    expect(wrapper.element.tagName.toLowerCase()).toBe('span')
+    expect(wrapper.attributes('role')).toBe('link')
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.attributes('tabindex')).toBe('-1')
+    expect(wrapper.attributes('href')).toBeUndefined()
+    expect(wrapper.attributes('to')).toBeUndefined()
+    expect(wrapper.attributes('target')).toBeUndefined()
+    expect(wrapper.attributes('rel')).toBeUndefined()
+    expect(wrapper.classes()).toContain('is-disabled')
+
+    const disabledClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    const preventSpy = vi.spyOn(disabledClick, 'preventDefault')
+    wrapper.element.dispatchEvent(disabledClick)
+    expect(preventSpy).toHaveBeenCalled()
+    expect(wrapper.emitted('click')).toBeUndefined()
+
+    // Re-enabling restores RouterLink with native link semantics (no role="link" override)
+    await wrapper.setProps({ disabled: false } as Record<string, unknown>)
+    expect(wrapper.element.tagName.toLowerCase()).toBe('a')
+    expect(wrapper.classes()).toContain('stub-router-link')
+    expect(wrapper.attributes('href')).toBe('/comic/jm/123456')
+    expect(wrapper.attributes('role')).toBeUndefined()
+    expect(wrapper.attributes('aria-disabled')).toBeUndefined()
+    expect(wrapper.attributes('rel')).toBe('noopener noreferrer')
+
+    // Loading state also blocks RouterLink navigation and renders spinner
+    await wrapper.setProps({ loading: true } as Record<string, unknown>)
+    expect(wrapper.element.tagName.toLowerCase()).toBe('span')
+    expect(wrapper.attributes('role')).toBe('link')
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.attributes('tabindex')).toBe('-1')
+    expect(wrapper.attributes('href')).toBeUndefined()
+    expect(wrapper.find('.btn-spinner').exists()).toBe(true)
+
+    await wrapper.trigger('click')
+    expect(wrapper.emitted('click')).toBeUndefined()
+  })
+
+  it('always merges noopener noreferrer when target="_blank" even with custom rel without duplication', () => {
+    const withExternal = mount(AppButton, {
+      props: {
+        href: 'https://example.com',
+        target: '_blank',
+        rel: 'external',
+      },
+      slots: { default: '外链' },
+    })
+    expect(withExternal.attributes('rel')).toBe('external noopener noreferrer')
+
+    const withPartial = mount(AppButton, {
+      props: {
+        href: 'https://example.com',
+        target: '_blank',
+        rel: 'noopener external',
+      },
+      slots: { default: '外链' },
+    })
+    expect(withPartial.attributes('rel')).toBe('noopener external noreferrer')
+
+    const withMixedCase = mount(AppButton, {
+      props: {
+        href: 'https://example.com',
+        target: '_BLANK',
+        rel: 'NOOPENER  NoReferrer external',
+      },
+      slots: { default: '外链' },
+    })
+    expect(withMixedCase.attributes('rel')).toBe('NOOPENER NoReferrer external')
+
+    const nonBlank = mount(AppButton, {
+      props: {
+        href: 'https://example.com',
+        target: '_self',
+        rel: 'nofollow',
+      },
+      slots: { default: '当前页链接' },
+    })
+    expect(nonBlank.attributes('rel')).toBe('nofollow')
+  })
 })

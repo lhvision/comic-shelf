@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends string | number">
 import { computed, getCurrentInstance, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPopover from '@/components/AppPopover.vue'
 import type { DropdownOption } from '@/types'
@@ -23,6 +24,10 @@ const props = withDefaults(
     /** 显式控制是否为可选中模式；缺省时仅在绑定 v-model 或传入非空 modelValue 时启用 */
     selectable?: boolean
     ariaLabel?: string
+    /** 外部可见标签元素 id，组合内部选中值 id 写入 aria-labelledby，避免 <label for> 吞掉当前选中项朗读 */
+    ariaLabelledby?: string
+    /** 绑定至默认触发器按钮的 id（保留 DOM 锚点，避免与 <label for> 联用触发 Light Dismiss 双重切换） */
+    triggerId?: string
   }>(),
   {
     placeholder: '请选择',
@@ -36,6 +41,8 @@ const props = withDefaults(
     closeOnSelect: true,
     selectable: undefined,
     ariaLabel: '下拉菜单',
+    ariaLabelledby: undefined,
+    triggerId: undefined,
   },
 )
 
@@ -70,9 +77,58 @@ const triggerText = computed(() => {
 })
 
 const isOpen = ref(false)
+const popoverRef = useTemplateRef<InstanceType<typeof AppPopover>>('popoverRef')
+const defaultTriggerEl = useTemplateRef<HTMLButtonElement>('defaultTriggerEl')
 const panelRef = useTemplateRef<HTMLElement>('panelRef')
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const listboxId = `dropdown-list-${uid}`
+const triggerValueId = `dropdown-value-${uid}`
+
+const triggerAriaLabelledby = computed(() =>
+  props.ariaLabelledby ? `${props.ariaLabelledby} ${triggerValueId}` : undefined,
+)
+
+function getTriggerElement(): HTMLElement | null {
+  if (defaultTriggerEl.value) return defaultTriggerEl.value
+  const root = popoverRef.value?.$el as HTMLElement | undefined
+  return (
+    root?.querySelector<HTMLElement>(
+      '.app-popover-trigger button:not([disabled]), .app-popover-trigger [tabindex]:not([tabindex="-1"])',
+    ) ?? null
+  )
+}
+
+function focusTrigger() {
+  const trigger = getTriggerElement()
+  if (!trigger || (trigger instanceof HTMLButtonElement && trigger.disabled)) return
+  trigger.focus({ preventScroll: true })
+}
+
+function closeAndRestoreFocus(event?: KeyboardEvent) {
+  if (event) {
+    event.preventDefault()
+    event.stopPropagation()
+    event.stopImmediatePropagation()
+  }
+  isOpen.value = false
+  focusTrigger()
+}
+
+// 展开态在 window capture 阶段拦截 Escape，覆盖 Safari 非聚焦按钮点击及点击面板滚动条/外边距场景，并归还焦点至触发器
+const openWindowTarget = computed(() =>
+  isOpen.value && typeof window !== 'undefined' ? window : null,
+)
+useEventListener(
+  openWindowTarget,
+  'keydown',
+  (event: KeyboardEvent) => {
+    if (!isOpen.value || event.key !== 'Escape') return
+    const root = popoverRef.value?.$el as HTMLElement | undefined
+    if (!root?.isConnected) return
+    closeAndRestoreFocus(event)
+  },
+  { capture: true },
+)
 
 const activeIndex = ref<number>(-1)
 
@@ -105,6 +161,15 @@ watch(activeIndex, () => {
     scrollActiveIntoView()
   }
 })
+
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled && isOpen.value) {
+      isOpen.value = false
+    }
+  },
+)
 
 function moveBy(step: number) {
   const len = props.options.length
@@ -141,7 +206,8 @@ function moveToLast() {
 }
 
 function selectOption(option: DropdownOption<T>) {
-  if (option.disabled || option.separator) return
+  if (props.disabled || option.disabled || option.separator) return
+  const activeBeforeEmit = typeof document !== 'undefined' ? document.activeElement : null
   emit('select', option)
   if (isSelectMode.value) {
     modelValue.value = option.key
@@ -149,15 +215,24 @@ function selectOption(option: DropdownOption<T>) {
   emit('change', option.key)
   if (props.closeOnSelect) {
     isOpen.value = false
+    const activeAfterEmit = typeof document !== 'undefined' ? document.activeElement : null
+    if (activeAfterEmit === activeBeforeEmit) {
+      focusTrigger()
+    }
   }
 }
 
-const triggerAttrs = computed(() => ({
-  'aria-haspopup': isSelectMode.value ? ('listbox' as const) : ('menu' as const),
-  'aria-expanded': isOpen.value,
-  'aria-controls': listboxId,
-  onKeydown: onTriggerKeydown,
-}))
+function buildTriggerAttrs(commandProps?: { commandfor: string; command: string }) {
+  return {
+    ...(props.triggerId ? { id: props.triggerId } : {}),
+    ...(!props.disabled && commandProps ? commandProps : {}),
+    'aria-haspopup': isSelectMode.value ? ('listbox' as const) : ('menu' as const),
+    'aria-expanded': isOpen.value,
+    'aria-controls': listboxId,
+    ...(props.ariaLabelledby ? { 'aria-labelledby': props.ariaLabelledby } : {}),
+    onKeydown: onTriggerKeydown,
+  }
+}
 
 function onTriggerKeydown(event: KeyboardEvent) {
   if (props.disabled) return
@@ -200,6 +275,8 @@ function onTriggerKeydown(event: KeyboardEvent) {
       return
     }
     case 'Escape':
+      closeAndRestoreFocus(event)
+      return
     case 'Tab':
       isOpen.value = false
       return
@@ -209,6 +286,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
 <template>
   <AppPopover
+    ref="popoverRef"
     v-model:open="isOpen"
     :side="side"
     :align="align"
@@ -221,16 +299,20 @@ function onTriggerKeydown(event: KeyboardEvent) {
       [`is-${size}`]: true,
     }"
   >
-    <template #default="{ open, targetId }">
+    <template #default="{ open, targetId, commandProps }">
       <slot
         name="trigger"
         :open="open"
         :selected="selectedOption"
         :label="triggerText"
         :target-id="targetId"
-        :trigger-attrs="triggerAttrs"
+        :command-props="disabled ? undefined : commandProps"
+        :trigger-attrs="buildTriggerAttrs(commandProps)"
       >
         <button
+          :id="triggerId || undefined"
+          ref="defaultTriggerEl"
+          v-bind="disabled ? undefined : commandProps"
           class="dropdown-trigger btn"
           :class="{
             'is-open': open,
@@ -240,6 +322,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
           :aria-haspopup="isSelectMode ? 'listbox' : 'menu'"
           :aria-expanded="open"
           :aria-controls="listboxId"
+          :aria-labelledby="triggerAriaLabelledby"
           :disabled="disabled"
           :title="triggerText"
           @keydown="onTriggerKeydown"
@@ -252,7 +335,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
             />
           </slot>
 
-          <span class="trigger-label truncate">{{ triggerText }}</span>
+          <span :id="triggerValueId" class="trigger-label truncate">{{ triggerText }}</span>
 
           <AppIcon class="chevron" name="chevron-down" size="xs" />
         </button>
@@ -265,7 +348,8 @@ function onTriggerKeydown(event: KeyboardEvent) {
         ref="panelRef"
         class="dropdown-menu-panel"
         :role="isSelectMode ? 'listbox' : 'menu'"
-        :aria-label="ariaLabel"
+        :aria-label="ariaLabelledby ? undefined : ariaLabel"
+        :aria-labelledby="ariaLabelledby || undefined"
         tabindex="-1"
         @keydown="onTriggerKeydown"
       >
@@ -280,17 +364,17 @@ function onTriggerKeydown(event: KeyboardEvent) {
               'is-active': idx === activeIndex,
               'is-selected': option.key === modelValue || option.checked === true,
               'is-danger': option.danger,
-              'is-disabled': option.disabled,
+              'is-disabled': disabled || option.disabled,
             }"
             :data-active="idx === activeIndex"
             :aria-selected="
               isSelectMode ? option.key === modelValue || option.checked === true : undefined
             "
-            :disabled="option.disabled"
+            :disabled="disabled || option.disabled"
             :title="option.hint ? `${option.label} (${option.hint})` : option.label"
             @click="selectOption(option)"
-            @focus="!option.disabled && (activeIndex = idx)"
-            @mouseenter="!option.disabled && (activeIndex = idx)"
+            @focus="!disabled && !option.disabled && (activeIndex = idx)"
+            @mouseenter="!disabled && !option.disabled && (activeIndex = idx)"
           >
             <!-- 勾选指示器 / 图标（仅在选择模式或有图标时保留前导空间） -->
             <span v-if="isSelectMode || hasIcons" class="item-leading">
@@ -306,7 +390,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
             <span class="item-body">
               <span class="item-label truncate">{{ option.label }}</span>
-              <small v-if="option.sub" class="item-sub">{{ option.sub }}</small>
+              <small v-if="option.sub" class="item-sub truncate">{{ option.sub }}</small>
             </span>
 
             <small v-if="option.hint" class="item-hint">{{ option.hint }}</small>
@@ -325,11 +409,15 @@ function onTriggerKeydown(event: KeyboardEvent) {
 .app-dropdown-root.is-block {
   display: flex;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .app-dropdown-root.is-block :deep(.app-popover-trigger),
 .app-dropdown-root.is-block .dropdown-trigger {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .dropdown-trigger {
@@ -384,6 +472,7 @@ function onTriggerKeydown(event: KeyboardEvent) {
 
 .trigger-label {
   flex: 1 1 auto;
+  min-width: 0;
   text-align: left;
 }
 
@@ -401,7 +490,8 @@ function onTriggerKeydown(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  min-width: 10rem;
+  min-width: min(10rem, 100%);
+  max-width: 100%;
   outline: none;
 }
 
@@ -416,6 +506,8 @@ function onTriggerKeydown(event: KeyboardEvent) {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: var(--radius-1);
@@ -495,6 +587,12 @@ function onTriggerKeydown(event: KeyboardEvent) {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.item-label,
+.item-sub {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .item-sub {

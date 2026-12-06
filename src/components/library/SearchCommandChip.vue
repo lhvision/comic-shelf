@@ -43,7 +43,7 @@ const commandIcons: Record<SearchCommandType, string> = {
     </div>
     <AppButton
       shape="circle"
-      variant="ghost"
+      variant="text"
       size="xs"
       icon="close"
       class="chip-clear-btn"
@@ -92,22 +92,15 @@ const commandIcons: Record<SearchCommandType, string> = {
 }
 
 .chip-clear-btn {
-  position: relative;
+  --btn-size: 1.6rem;
   color: var(--ink-2);
-  width: 1.6rem;
-  height: 1.6rem;
 }
 
-/* 扩展触控响应区至 44px 满足 WCAG 2.5.5 / Apple HIG 标准 */
-.chip-clear-btn::before {
-  content: '';
-  position: absolute;
-  inset: -10px;
-}
-
-.chip-clear-btn:hover {
-  color: var(--accent);
-  background: --mix(var(--accent), 16%);
+@media (hover: hover) {
+  .chip-clear-btn:hover {
+    color: var(--accent);
+    background: --mix(var(--accent), 16%);
+  }
 }
 
 @keyframes chip-enter {

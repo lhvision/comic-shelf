@@ -81,7 +81,7 @@ function confirmKick(deviceId: number) {
         <AppButton
           v-else
           shape="circle"
-          variant="ghost"
+          variant="text"
           size="xs"
           icon="close"
           class="device-kick-btn"
@@ -167,43 +167,18 @@ function confirmKick(deviceId: number) {
 }
 
 .device-kick-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-1);
-  border: 1px solid transparent;
-  background: transparent;
   color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out);
-  flex-shrink: 0;
 }
 
-/* 触控热区扩展（桌面 40px，coarse 指针 >= 44px） */
-.device-kick-btn::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  min-width: if(media(pointer: coarse): var(--target-size); else: 40px);
-  min-height: if(media(pointer: coarse): var(--target-size); else: 40px);
+@media (hover: hover) {
+  .device-kick-btn:hover:not(:disabled):not(:active) {
+    color: var(--accent);
+    background-color: var(--accent-soft);
+  }
 }
 
-.device-kick-btn:hover:not(:disabled) {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: --mix(var(--accent), 30%);
-}
-
-.device-kick-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.device-kick-btn:active:not(:disabled) {
+  color: var(--accent-strong);
+  background-color: --mix(var(--accent), 24%);
 }
 </style>

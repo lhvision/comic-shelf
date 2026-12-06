@@ -88,12 +88,14 @@ watch(
     :aria-label="mode === 'chapters' ? '本话章节目录' : '快捷切换藏书'"
   >
     <div class="pip-switcher-tabs">
-      <div class="pip-switcher-tab-group">
+      <div class="pip-switcher-tab-group" role="tablist" aria-label="切换目录与藏书">
         <button
           v-if="hasChapters"
           type="button"
+          role="tab"
           class="pip-tab-btn"
           :class="{ 'is-active': mode === 'chapters' }"
+          :aria-selected="mode === 'chapters'"
           @click="$emit('switchMode', 'chapters')"
         >
           本话目录 ({{ chapters.length }})
@@ -101,8 +103,10 @@ watch(
         <button
           v-if="canSwitchBooks"
           type="button"
+          role="tab"
           class="pip-tab-btn"
           :class="{ 'is-active': mode === 'books' }"
+          :aria-selected="mode === 'books'"
           @click="$emit('switchMode', 'books')"
         >
           快捷换书

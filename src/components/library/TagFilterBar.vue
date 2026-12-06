@@ -29,6 +29,7 @@
 import { computed, nextTick, useTemplateRef } from 'vue'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import { useToast } from '@/composables/useToast'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppChip from '@/components/AppChip.vue'
 import AppPopover from '@/components/AppPopover.vue'
@@ -246,14 +247,15 @@ function clearAllFilters() {
                   <span class="overflow-title">更多分类标签</span>
                   <span class="overflow-meta">{{ moreCount }} 个次级标签</span>
                 </div>
-                <button
+                <AppButton
                   v-if="isOverflowActive"
-                  type="button"
-                  class="overflow-clear-btn touch-target--y"
+                  variant="text"
+                  size="xs"
+                  class="overflow-clear-btn"
                   @click="clearFilter"
                 >
                   清除筛选
-                </button>
+                </AppButton>
               </div>
 
               <!-- 置顶当前已激活的次级标签集合 -->
@@ -293,19 +295,20 @@ function clearAllFilters() {
 
     <p v-if="hasActiveFilters" class="filter-note">
       <span>{{ filterStatusAnnouncement }}</span>
-      <button
-        class="copy-link-btn touch-target--y"
-        type="button"
+      <AppButton
+        variant="text"
+        size="xs"
+        icon="copy"
+        class="copy-link-btn"
         title="复制当前筛选直达链接"
         aria-label="复制当前筛选直达链接"
         @click="emit('copyLink')"
       >
-        <AppIcon name="copy" size="xs" />
-        <span>复制筛选链接</span>
-      </button>
-      <button class="clear-btn touch-target--y" type="button" @click="clearAllFilters">
+        复制筛选链接
+      </AppButton>
+      <AppButton variant="text" size="xs" class="clear-btn" @click="clearAllFilters">
         清除筛选
-      </button>
+      </AppButton>
     </p>
     <span class="visually-hidden" role="status" aria-live="polite">
       {{ filterStatusAnnouncement }}
@@ -413,24 +416,6 @@ function clearAllFilters() {
   color: var(--ink-2);
 }
 
-.overflow-clear-btn {
-  position: relative;
-  background: transparent;
-  border: none;
-  color: var(--accent-strong);
-  font-size: var(--text-caption);
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-@media (hover: hover) {
-  .overflow-clear-btn:hover {
-    color: var(--accent);
-  }
-}
-
 .overflow-active-row {
   display: flex;
   align-items: center;
@@ -473,31 +458,10 @@ function clearAllFilters() {
   font-variant-numeric: tabular-nums;
 }
 
+.overflow-clear-btn,
 .copy-link-btn,
 .clear-btn {
-  position: relative;
-  background: transparent;
-  border: none;
   color: var(--accent-strong);
-  cursor: pointer;
-  padding: 0;
-  font: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .copy-link-btn:hover,
-  .clear-btn:hover {
-    opacity: 0.8;
-  }
-}
-
-.clear-btn {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 @media (pointer: coarse) {

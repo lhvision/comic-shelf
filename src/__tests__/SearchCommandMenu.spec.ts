@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import SearchCommandMenu from '@/components/library/SearchCommandMenu.vue'
+import SearchHistoryMenu from '@/components/library/SearchHistoryMenu.vue'
 import { AVAILABLE_COMMANDS } from '@/composables/useSearchCommands'
 
 describe('SearchCommandMenu.vue', () => {
@@ -112,5 +113,48 @@ describe('SearchCommandMenu.vue', () => {
 
     expect(wrapper.find('.menu-empty').exists()).toBe(true)
     expect(wrapper.find('.menu-empty').text()).toBe('未找到匹配的快捷指令')
+  })
+})
+
+describe('SearchHistoryMenu.vue', () => {
+  const sampleHistory = [
+    { id: 'h1', query: '测试漫画', command: null, timestamp: 1700000000000 },
+    { id: 'h2', query: '经典台词', command: 'dialogue' as const, timestamp: 1700000001000 },
+  ]
+
+  it('keeps tabindex="-1" on AppButton actions and stops click propagation on delete', async () => {
+    const wrapper = mount(SearchHistoryMenu, {
+      props: {
+        open: true,
+        history: sampleHistory,
+        focusedIndex: 0,
+      },
+    })
+
+    const clearBtn = wrapper.find('.clear-all-btn')
+    expect(clearBtn.exists()).toBe(true)
+    expect(clearBtn.classes()).toContain('btn-text')
+    expect(clearBtn.attributes('tabindex')).toBe('-1')
+
+    const deleteBtns = wrapper.findAll('.delete-btn')
+    expect(deleteBtns.length).toBe(2)
+    expect(deleteBtns[0]?.classes()).toContain('btn-text')
+    expect(deleteBtns[0]?.classes()).toContain('btn-shape-square')
+    expect(deleteBtns[0]?.attributes('tabindex')).toBe('-1')
+
+    const deleteMouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    deleteBtns[0]?.element.dispatchEvent(deleteMouseDown)
+    expect(deleteMouseDown.defaultPrevented).toBe(true)
+
+    await deleteBtns[0]?.trigger('click')
+    expect(wrapper.emitted('remove')?.[0]).toEqual(['h1'])
+    expect(wrapper.emitted('select')).toBeUndefined()
+
+    const clearMouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    clearBtn.element.dispatchEvent(clearMouseDown)
+    expect(clearMouseDown.defaultPrevented).toBe(true)
+
+    await clearBtn.trigger('click')
+    expect(wrapper.emitted('clear')).toBeTruthy()
   })
 })

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import Modal from '@/components/Modal.vue'
+import AppDropdown from '@/components/AppDropdown.vue'
 
 describe('Modal Component', () => {
   it('renders default paper theme and size-md correctly', () => {
@@ -383,5 +384,168 @@ describe('Modal Component', () => {
     expect(cmdEvent.defaultPrevented).toBe(true)
     expect(wrapper.emitted('cancel')).toBeFalsy()
     expect(wrapper.find('.modal-panel').classes()).toContain('is-shaking')
+  })
+
+  it('defers Escape to an open popover inside dialog or an already defaultPrevented event', async () => {
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '嵌套浮层弹窗',
+      },
+      slots: {
+        default: '<div popover="auto" class="inner-popover is-open">展开中浮层</div>',
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      // 存在展开态 popover 时，按 Escape 放行给顶层 popover，不关闭整个 Modal
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+
+      // 模拟原生 :popover-open 命中同样放行
+      const dialog = wrapper.find('dialog.modal-dialog').element
+      const popoverEl = wrapper.find('.inner-popover').element
+      popoverEl.classList.remove('is-open')
+      const origQuerySelector = dialog.querySelector.bind(dialog)
+      const querySpy = vi.spyOn(dialog, 'querySelector').mockImplementation((selector: string) => {
+        if (selector === '[popover="auto"]:popover-open, [popover=""]:popover-open') {
+          return popoverEl
+        }
+        return origQuerySelector(selector)
+      })
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+      querySpy.mockRestore()
+
+      // 事件已被内层消费（defaultPrevented=true）时同样不关闭 Modal
+      const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+      preventedEsc.preventDefault()
+      window.dispatchEvent(preventedEsc)
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+
+      // 无展开 popover 且未阻止默认行为时，常规按 Escape 正常关闭弹窗
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps Modal open when Escape closes an inner AppDropdown even while focus is on modal-close (Safari baseline)', async () => {
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '含下拉弹窗',
+      },
+      slots: {
+        default: () =>
+          h(AppDropdown, {
+            options: [
+              { key: 'a', label: '第一话' },
+              { key: 'b', label: '第二话' },
+            ],
+            modelValue: 'a',
+          }),
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      const closeBtn = wrapper.find<HTMLButtonElement>('.modal-close')
+      const trigger = wrapper.find<HTMLButtonElement>('.dropdown-trigger')
+
+      // 打开下拉后模拟 Safari 点击按钮不聚焦、焦点仍停留在 .modal-close
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      closeBtn.element.focus()
+      expect(document.activeElement).toBe(closeBtn.element)
+
+      // 第一次 Escape：只关闭下拉并归还焦点至触发器，Modal 保持打开
+      const firstEsc = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      })
+      closeBtn.element.dispatchEvent(firstEsc)
+      await nextTick()
+
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger.element)
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+
+      // 第二次 Escape：下拉已关闭，现在关闭整个 Modal
+      const secondEsc = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      })
+      trigger.element.dispatchEvent(secondEsc)
+      await nextTick()
+
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not block Escape closing Modal when only an inner popover="hint" is open, while still deferring to popover="auto"', () => {
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '含提示气泡与下拉的弹窗',
+      },
+      slots: {
+        default:
+          '<span popover="hint" class="inner-hint is-open">提示信息</span><div popover="auto" class="inner-auto is-open">展开中浮层</div>',
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      const dialog = wrapper.find('dialog.modal-dialog').element
+      const autoPopover = wrapper.find('.inner-auto').element
+
+      // 1) jsdom 回退路径：popover="auto" 处于打开态时正常拦截 Escape，不关闭 Modal
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+
+      // 2) 模拟原生 :popover-open 匹配：仅当选择器匹配 auto/"" 且对应节点处于 .is-open 时才返回命中
+      const origQuerySelector = dialog.querySelector.bind(dialog)
+      const querySpy = vi.spyOn(dialog, 'querySelector').mockImplementation((selector: string) => {
+        if (selector.includes(':popover-open')) {
+          return origQuerySelector(selector.replaceAll(':popover-open', '.is-open'))
+        }
+        return origQuerySelector(selector)
+      })
+
+      // auto 浮层仍处于打开态时，原生路径同样拦截 Escape
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+
+      // 3) 关闭 auto 浮层后仅剩 popover="hint" 处于打开态：原生路径与回退路径均不得拦截，Escape 正常关闭 Modal
+      autoPopover.classList.remove('is-open')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+
+      querySpy.mockRestore()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

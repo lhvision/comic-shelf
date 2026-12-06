@@ -6,6 +6,7 @@ import GuestPassActions from '@/components/curator/guest/GuestPassActions.vue'
 import GuestSuccessVoucher from '@/components/curator/guest/GuestSuccessVoucher.vue'
 import GuestRosterTab from '@/components/curator/guest/GuestRosterTab.vue'
 import GuestIssueTab from '@/components/curator/guest/GuestIssueTab.vue'
+import guestIssueTabSource from '@/components/curator/guest/GuestIssueTab.vue?raw'
 import type { GuestPass } from '@/types'
 
 const mockToast = vi.fn<(msg: string, type?: string) => void>()
@@ -76,8 +77,11 @@ describe('Guest Modal Components', () => {
         },
       })
       const kickBtn = wrapper.find('.device-kick-btn')
+      expect(kickBtn.classes()).toContain('btn-text')
+      expect(kickBtn.classes()).not.toContain('btn-ghost')
       await kickBtn.trigger('click')
       expect(wrapper.text()).toContain('下线？')
+      expect(wrapper.find('.device-kick-action.confirm-no').classes()).toContain('btn-ghost')
 
       const confirmBtn = wrapper.find('.device-kick-action.confirm-yes')
       await confirmBtn.trigger('click')
@@ -181,11 +185,44 @@ describe('Guest Modal Components', () => {
         },
       })
       expect(wrapper.findAllComponents(GuestCard).length).toBe(3)
+      const refreshBtn = wrapper.find('.refresh-btn')
+      expect(refreshBtn.classes()).toContain('btn-text')
+      expect(refreshBtn.classes()).not.toContain('btn-ghost')
 
       const searchInput = wrapper.find('.roster-search-input')
       expect(searchInput.exists()).toBe(true)
       await searchInput.setValue('nonexistent')
       expect(wrapper.findAllComponents(GuestCard).length).toBe(0)
+    })
+
+    it('renders AppChip status filters with counts and filters passes on click', async () => {
+      const wrapper = mount(GuestRosterTab, {
+        props: {
+          passes: [
+            samplePass,
+            { ...samplePass, id: 2, username: 'PendingGuest', activation_status: 'pending' },
+            { ...samplePass, id: 3, username: 'ExpiredGuest', activation_status: 'expired' },
+          ],
+          loading: false,
+          fetchError: null,
+        },
+      })
+
+      const filterBar = wrapper.find('.filter-bar')
+      expect(filterBar.attributes('role')).toBe('group')
+
+      const chips = filterBar.findAll('.chip-button')
+      expect(chips.length).toBe(5)
+      expect(chips[0]?.attributes('aria-pressed')).toBe('true')
+      expect(chips[0]?.find('.tag-count').text()).toBe('3')
+      expect(chips[1]?.find('.tag-count').text()).toBe('1')
+      expect(chips[3]?.find('.tag-count').text()).toBe('0')
+      expect(chips[4]?.find('.tag-count').text()).toBe('1')
+
+      await chips[4]?.trigger('click')
+      expect(chips[4]?.attributes('aria-pressed')).toBe('true')
+      expect(wrapper.findAllComponents(GuestCard).length).toBe(1)
+      expect(wrapper.find('.pass-name').text()).toBe('ExpiredGuest')
     })
   })
 
@@ -198,6 +235,12 @@ describe('Guest Modal Components', () => {
       })
       const input = wrapper.find('#modal-guest-name-input')
       expect(input.exists()).toBe(true)
+      expect(input.classes()).toContain('field-input')
+      expect(input.classes()).toContain('issue-name-input')
+      expect(input.classes()).not.toContain('field-input--lg')
+      expect(guestIssueTabSource).toMatch(
+        /\.issue-name-input\s*\{[^}]*min-height:\s*var\(--control-md\);[^}]*font-size:\s*var\(--text-md\);/s,
+      )
       await input.setValue('NewVisitor')
       const submitBtn = wrapper.findComponent({ name: 'AppButton' })
       expect(submitBtn.exists()).toBe(true)

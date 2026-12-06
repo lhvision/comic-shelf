@@ -342,7 +342,18 @@ defineExpose({
   position-area: v-bind(positionArea);
   justify-self: v-bind(justifySelf);
   align-self: v-bind(alignSelf);
-  position-try-fallbacks: flip-block, flip-inline;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --popover-fit-comfort,
+    --popover-fit-comfort flip-block,
+    --popover-fit-comfort flip-inline,
+    --popover-fit-comfort flip-block flip-inline,
+    --popover-fit-block,
+    --popover-fit-block flip-block,
+    --popover-fit-block flip-inline,
+    --popover-fit-block flip-block flip-inline;
   container-type: anchored;
 
   /* 进退场与微动效 */
@@ -383,6 +394,16 @@ defineExpose({
 }
 .app-popover-panel[data-side='right'] {
   margin-left: var(--space-1-5);
+}
+
+/* 当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）时，先优先选择有舒适高度的一侧再压缩至 position-area 可用区间 */
+@position-try --popover-fit-comfort {
+  min-height: min(14rem, 40dvh);
+  max-height: min(calc(100% - var(--space-4)), 80dvh, 36rem);
+}
+
+@position-try --popover-fit-block {
+  max-height: min(calc(100% - var(--space-4)), 80dvh, 36rem);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import ReplacePagesModal from '@/components/detail/ReplacePagesModal.vue'
+import AppendPagesModal from '@/components/detail/AppendPagesModal.vue'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import { api } from '@/api/client'
@@ -145,6 +146,9 @@ describe('ReplacePagesModal Component', () => {
     const cancelProps = cancelBtn?.props() as Record<string, unknown> | undefined
     expect(cancelProps?.disabled).toBe(true)
 
+    const chapterTrigger = wrapper.find('#replace-select-chap')
+    expect((chapterTrigger.element as HTMLButtonElement).disabled).toBe(true)
+
     // Submit button displays loading state and spinner
     const activeSubmitBtn = buttons.find((b) => {
       const p = b.props() as Record<string, unknown>
@@ -164,11 +168,142 @@ describe('ReplacePagesModal Component', () => {
 
     // Resolve API call
     resolveApi({ meta: baseMeta } as ComicDetail)
-    await nextTick()
-    await nextTick()
+    await flushPromises()
 
     const updatedModalProps = modal.props() as Record<string, unknown>
     expect(updatedModalProps.preventClose).toBe(false)
+    expect((wrapper.find('#replace-select-chap').element as HTMLButtonElement).disabled).toBe(false)
     expect(wrapper.emitted('replaced')).toHaveLength(1)
+  })
+
+  it('selects chapter via AppDropdown inside Modal without triggering backdrop close and truncates long titles', async () => {
+    const longTitle = '超长章节标题用于验证弹窗内块级下拉触发器截断不撑宽'.repeat(3)
+    const wrapper = createWrapper({
+      meta: {
+        ...baseMeta,
+        chapters: [
+          { id: 'ch1', title: longTitle, index: 1, page_count: 10, start: 1 },
+          { id: 'ch2', title: '第 2 话', index: 2, page_count: 15, start: 11 },
+        ],
+      },
+    })
+
+    const trigger = wrapper.find('#replace-select-chap')
+    expect(trigger.exists()).toBe(true)
+    expect(wrapper.find('.app-dropdown-root').classes()).toContain('is-block')
+    expect(wrapper.find('.trigger-label').classes()).toContain('truncate')
+    expect(trigger.attributes('title')).toBe(`第 1 话：${longTitle}`)
+
+    await trigger.trigger('click')
+    const items = wrapper.findAll('.dropdown-item')
+    expect(items).toHaveLength(2)
+    expect(items[1]!.text()).toContain('现有 15 页')
+
+    await items[1]!.trigger('click')
+    await nextTick()
+
+    expect(wrapper.emitted('cancel')).toBeUndefined()
+    expect(wrapper.find('.replace-alert').text()).toContain('第 2 话《第 2 话》（现有 15 页）')
+  })
+
+  it('associates chapter label via aria-labelledby instead of label[for] and handles Escape without closing modal', async () => {
+    const wrapper = mount(ReplacePagesModal, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        meta: baseMeta,
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+          AppIcon: {
+            template: '<span class="app-icon" :data-name="name" />',
+            props: ['name'],
+          },
+          FileStagingDropZone: {
+            template: '<div class="file-staging-stub" />',
+            props: ['mode', 'files', 'serverPath', 'disabled'],
+          },
+        },
+      },
+    })
+
+    try {
+      const label = wrapper.find('#replace-select-chap-label')
+      const trigger = wrapper.find<HTMLButtonElement>('#replace-select-chap')
+      const valueId = wrapper.find('#replace-select-chap .trigger-label').attributes('id')
+
+      expect(label.exists()).toBe(true)
+      expect(label.attributes('for')).toBeUndefined()
+      expect(trigger.attributes('aria-labelledby')).toBe(`replace-select-chap-label ${valueId}`)
+      expect(trigger.attributes('command')).toBe('toggle-popover')
+      expect(trigger.attributes('commandfor')).toBeTruthy()
+
+      // 点击章节下拉并展开；焦点停留在 .modal-close 时按 Escape 只关闭下拉并归还焦点至触发器
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+
+      const closeBtn = wrapper.find<HTMLButtonElement>('.modal-close')
+      closeBtn.element.focus()
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      closeBtn.element.dispatchEvent(esc)
+      await nextTick()
+
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger.element)
+      expect(wrapper.emitted('cancel')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('uses aria-labelledby without label[for] on AppendPagesModal chapter dropdown while keeping #select-chap anchor', async () => {
+    const wrapper = mount(AppendPagesModal, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        meta: baseMeta,
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+          AppIcon: {
+            template: '<span class="app-icon" :data-name="name" />',
+            props: ['name'],
+          },
+          FileStagingDropZone: {
+            template: '<div class="file-staging-stub" />',
+            props: ['mode', 'files', 'serverPath', 'disabled'],
+          },
+        },
+      },
+    })
+
+    try {
+      const label = wrapper.find('#select-chap-label')
+      const trigger = wrapper.find<HTMLButtonElement>('#select-chap')
+      const valueId = wrapper.find('#select-chap .trigger-label').attributes('id')
+
+      expect(label.exists()).toBe(true)
+      expect(label.attributes('for')).toBeUndefined()
+      expect(trigger.attributes('aria-labelledby')).toBe(`select-chap-label ${valueId}`)
+      expect(trigger.attributes('command')).toBe('toggle-popover')
+      expect(trigger.attributes('commandfor')).toBeTruthy()
+
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+
+      const closeBtn = wrapper.find<HTMLButtonElement>('.modal-close')
+      closeBtn.element.focus()
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      closeBtn.element.dispatchEvent(esc)
+      await nextTick()
+
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger.element)
+      expect(wrapper.emitted('cancel')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

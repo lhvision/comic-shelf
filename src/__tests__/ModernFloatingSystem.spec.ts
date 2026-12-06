@@ -4,7 +4,6 @@ import { nextTick } from 'vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import AppPopover from '@/components/AppPopover.vue'
 import AppDropdown from '@/components/AppDropdown.vue'
-import ThemeSelect from '@/components/ThemeSelect.vue'
 import SegmentedTabs from '@/components/SegmentedTabs.vue'
 import type { DropdownOption } from '@/types'
 
@@ -365,20 +364,265 @@ describe('Modern Floating System', () => {
       expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['danger'])
       expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({ key: 'danger' })
     })
-  })
 
-  describe('ThemeSelect Integration', () => {
-    it('wraps AppDropdown and displays selected option label even when label prop is provided', async () => {
-      const options = [
-        { value: 'recent', label: '最近收录' },
-        { value: 'title', label: '标题' },
+    it('binds triggerId to the default trigger button and forwards it via triggerAttrs', () => {
+      const wrapper = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+          triggerId: 'select-chap',
+        },
+      })
+
+      expect(wrapper.find('.dropdown-trigger').attributes('id')).toBe('select-chap')
+
+      const withoutId = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+        },
+      })
+
+      expect(withoutId.find('.dropdown-trigger').attributes('id')).toBeUndefined()
+
+      const customTrigger = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+          triggerId: 'custom-select-id',
+        },
+        slots: {
+          trigger:
+            '<template #trigger="{ triggerAttrs }"><button class="custom-trigger" v-bind="triggerAttrs">选择</button></template>',
+        },
+      })
+
+      expect(customTrigger.find('.custom-trigger').attributes('id')).toBe('custom-select-id')
+    })
+
+    it('disables trigger interaction, blocks option selection, and closes when disabled flips true', async () => {
+      const wrapper = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+          disabled: true,
+        },
+      })
+
+      const trigger = wrapper.find('.dropdown-trigger')
+      expect(wrapper.find('.app-dropdown-root').classes()).toContain('is-disabled')
+      expect((trigger.element as HTMLButtonElement).disabled).toBe(true)
+
+      await trigger.trigger('click')
+      await trigger.trigger('keydown', { key: 'ArrowDown' })
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+
+      await wrapper.findAll('.dropdown-item')[1]?.trigger('click')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(wrapper.emitted('change')).toBeUndefined()
+      expect(wrapper.emitted('select')).toBeUndefined()
+
+      await wrapper.setProps({ disabled: false } as Record<string, unknown>)
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+
+      await wrapper.setProps({ disabled: true } as Record<string, unknown>)
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+    })
+
+    it('applies is-block and truncation classes with full title tooltips for long option labels', () => {
+      const longLabel =
+        '第 128 话：超长章节标题用于验证块级下拉触发器与菜单选项在弹窗内能够稳定省略截断而不撑破容器宽度'
+      const longSub = '附加超长副标题说明用于验证副文案同样应用单行截断类名'
+      const wrapper = mount(AppDropdown, {
+        props: {
+          options: [{ key: 'long', label: longLabel, sub: longSub, hint: '42 页' }],
+          modelValue: 'long',
+          block: true,
+        },
+      })
+
+      expect(wrapper.find('.app-dropdown-root').classes()).toContain('is-block')
+
+      const trigger = wrapper.find('.dropdown-trigger')
+      expect(trigger.attributes('title')).toBe(longLabel)
+      expect(wrapper.find('.trigger-label').classes()).toContain('truncate')
+      expect(wrapper.find('.trigger-label').text()).toBe(longLabel)
+
+      const item = wrapper.find('.dropdown-item')
+      expect(item.attributes('title')).toBe(`${longLabel} (42 页)`)
+      expect(wrapper.find('.item-label').classes()).toContain('truncate')
+      expect(wrapper.find('.item-sub').classes()).toContain('truncate')
+    })
+
+    it('stops Escape propagation when open so parent modals stay open, but lets Escape bubble when closed', async () => {
+      const parentEscSpy = vi.fn<() => void>()
+      const host = document.createElement('div')
+      host.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') parentEscSpy()
+      })
+      document.body.appendChild(host)
+
+      const wrapper = mount(AppDropdown, {
+        attachTo: host,
+        props: {
+          options,
+          modelValue: 'opt1',
+        },
+      })
+
+      try {
+        const trigger = wrapper.find('.dropdown-trigger')
+
+        // 闭合态按 Escape：放行冒泡（供父级 Modal 关闭弹窗）
+        const closedEsc = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        })
+        trigger.element.dispatchEvent(closedEsc)
+        await nextTick()
+        expect(closedEsc.defaultPrevented).toBe(false)
+        expect(parentEscSpy).toHaveBeenCalledTimes(1)
+
+        // 展开态按 Escape：拦截冒泡并仅关闭下拉面板
+        await trigger.trigger('click')
+        expect(trigger.attributes('aria-expanded')).toBe('true')
+
+        const openEsc = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        })
+        trigger.element.dispatchEvent(openEsc)
+        await nextTick()
+        expect(openEsc.defaultPrevented).toBe(true)
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+        expect(parentEscSpy).toHaveBeenCalledTimes(1)
+
+        // 展开态在菜单项内按 Escape：同样拦截冒泡并仅关闭下拉面板
+        await trigger.trigger('click')
+        expect(trigger.attributes('aria-expanded')).toBe('true')
+
+        const itemEsc = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        })
+        const firstItem = wrapper.find<HTMLButtonElement>('.dropdown-item')
+        firstItem.element.focus()
+        expect(document.activeElement).toBe(firstItem.element)
+        firstItem.element.dispatchEvent(itemEsc)
+        await nextTick()
+        expect(itemEsc.defaultPrevented).toBe(true)
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(trigger.element)
+        expect(parentEscSpy).toHaveBeenCalledTimes(1)
+
+        // 展开态焦点位于面板外部（模拟 Safari 非聚焦点击或点击滚动条/外边距）按 Escape：同样关闭并归还焦点至触发器
+        await trigger.trigger('click')
+        expect(trigger.attributes('aria-expanded')).toBe('true')
+        const outsideBtn = document.createElement('button')
+        host.appendChild(outsideBtn)
+        outsideBtn.focus()
+        expect(document.activeElement).toBe(outsideBtn)
+
+        const outsideEsc = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        })
+        outsideBtn.dispatchEvent(outsideEsc)
+        await nextTick()
+        expect(outsideEsc.defaultPrevented).toBe(true)
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(trigger.element)
+        expect(parentEscSpy).toHaveBeenCalledTimes(1)
+
+        // 焦点位于 .dropdown-item 内点击选定并关闭后：同样归还焦点至触发器
+        await trigger.trigger('click')
+        const secondItem = wrapper.findAll<HTMLButtonElement>('.dropdown-item')[1]!
+        secondItem.element.focus()
+        expect(document.activeElement).toBe(secondItem.element)
+        await secondItem.trigger('click')
+        await nextTick()
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+        expect(document.activeElement).toBe(trigger.element)
+      } finally {
+        wrapper.unmount()
+        host.remove()
+      }
+    })
+
+    it('binds commandfor/command="toggle-popover" on triggers to prevent Light Dismiss double-toggle race and toggles cleanly in jsdom', async () => {
+      const wrapper = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+        },
+      })
+
+      const trigger = wrapper.find('.dropdown-trigger')
+      const popoverPanel = wrapper.find('.app-popover-panel')
+      const popoverId = popoverPanel.attributes('id')
+
+      expect(popoverId).toBeTruthy()
+      expect(trigger.attributes('commandfor')).toBe(popoverId)
+      expect(trigger.attributes('command')).toBe('toggle-popover')
+
+      // jsdom（无原生 commandForElement）下点击开合稳定
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+
+      // 模拟原生支持 Invoker Commands 的浏览器：由原生 commandfor 接管，AppPopover 不再二次 toggle
+      Object.defineProperty(HTMLButtonElement.prototype, 'commandForElement', {
+        configurable: true,
+        value: null,
+      })
+      try {
+        await trigger.trigger('click')
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+      } finally {
+        delete (HTMLButtonElement.prototype as unknown as Record<string, unknown>).commandForElement
+      }
+
+      // 禁用态剥离 commandfor/command，防止误触发
+      await wrapper.setProps({ disabled: true } as Record<string, unknown>)
+      expect(trigger.attributes('commandfor')).toBeUndefined()
+      expect(trigger.attributes('command')).toBeUndefined()
+
+      // 自定义 trigger 插槽通过 triggerAttrs 同步继承 commandfor/command
+      const customWrapper = mount(AppDropdown, {
+        props: {
+          options,
+          modelValue: 'opt1',
+        },
+        slots: {
+          trigger:
+            '<template #trigger="{ triggerAttrs }"><button class="custom-invoker" v-bind="triggerAttrs">菜单</button></template>',
+        },
+      })
+      const customPanelId = customWrapper.find('.app-popover-panel').attributes('id')
+      const customInvoker = customWrapper.find('.custom-invoker')
+      expect(customInvoker.attributes('commandfor')).toBe(customPanelId)
+      expect(customInvoker.attributes('command')).toBe('toggle-popover')
+      expect(customInvoker.attributes('aria-haspopup')).toBe('listbox')
+      expect(customInvoker.attributes('aria-expanded')).toBe('false')
+    })
+
+    it('displays selected option label when both label prop and v-model are provided', async () => {
+      const sortOptions: DropdownOption[] = [
+        { key: 'recent', label: '最近收录' },
+        { key: 'title', label: '标题' },
       ]
 
-      const wrapper = mount(ThemeSelect, {
+      const wrapper = mount(AppDropdown, {
         props: {
           label: '排序',
           modelValue: 'recent',
-          options,
+          options: sortOptions,
         },
       })
 
@@ -392,24 +636,27 @@ describe('Modern Floating System', () => {
       expect(wrapper.emitted('change')?.[0]).toEqual(['title'])
     })
 
-    it('forwards triggerAttrs to custom trigger slots', () => {
-      const wrapper = mount(ThemeSelect, {
+    it('combines external ariaLabelledby with internal trigger value id so screen readers announce both label and selected value', () => {
+      const wrapper = mount(AppDropdown, {
         props: {
-          modelValue: 'recent',
-          options: [
-            { value: 'recent', label: '最近收录' },
-            { value: 'title', label: '标题' },
-          ],
-        },
-        slots: {
-          trigger:
-            '<template #trigger="{ triggerAttrs }"><button class="theme-custom-trigger" v-bind="triggerAttrs">排序</button></template>',
+          options,
+          modelValue: 'opt1',
+          triggerId: 'select-chap',
+          ariaLabelledby: 'select-chap-label',
         },
       })
 
-      const trigger = wrapper.find('.theme-custom-trigger')
-      expect(trigger.attributes('aria-haspopup')).toBe('listbox')
-      expect(trigger.attributes('aria-expanded')).toBe('false')
+      const trigger = wrapper.find('.dropdown-trigger')
+      const valueSpan = wrapper.find('.trigger-label')
+      const panel = wrapper.find('.dropdown-menu-panel')
+
+      expect(trigger.attributes('id')).toBe('select-chap')
+      expect(valueSpan.attributes('id')).toBeTruthy()
+      expect(trigger.attributes('aria-labelledby')).toBe(
+        `select-chap-label ${valueSpan.attributes('id')}`,
+      )
+      expect(panel.attributes('aria-labelledby')).toBe('select-chap-label')
+      expect(panel.attributes('aria-label')).toBeUndefined()
     })
   })
 

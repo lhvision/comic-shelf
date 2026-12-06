@@ -75,7 +75,7 @@ defineExpose({
     <div class="reset-wrapper" :class="{ 'is-confirming': isConfirmingReset }">
       <template v-if="!isConfirmingReset">
         <AppButton
-          variant="ghost"
+          variant="text"
           size="xs"
           class="reset-btn"
           :disabled="clearing"
@@ -120,29 +120,21 @@ defineExpose({
 }
 
 .reset-btn {
-  background: transparent;
-  border: none;
-  min-height: 38px;
-  padding: var(--space-1) var(--space-3);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--ink-2);
-  cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
-  transition: color var(--duration-1) var(--ease-out);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.reset-btn:hover:not(:disabled) {
-  color: var(--accent);
+@media (hover: hover) {
+  .reset-btn:hover:not(:disabled):not(:active) {
+    color: var(--accent);
+  }
 }
 
-.reset-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.reset-btn:active:not(:disabled) {
+  color: var(--accent-strong);
 }
 
 .confirm-box {
@@ -187,7 +179,7 @@ defineExpose({
   border: 1px solid var(--accent-strong);
 }
 
-.confirm-btn.danger:hover {
+.confirm-btn.danger:hover:not(:disabled) {
   background: var(--accent-strong);
 }
 

@@ -66,9 +66,13 @@ describe('ImportPanel Component', () => {
     })
 
     // Tabs
-    const tabs = wrapper.findAll('.panel-tab')
+    const tablist = wrapper.find('[role="tablist"]')
+    expect(tablist.exists()).toBe(true)
+    expect(tablist.attributes('aria-label')).toBe('收录来源')
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
     expect(tabs[0]?.text()).toBe('禁漫车号')
     expect(tabs[0]?.classes()).toContain('is-active')
+    expect(tabs[0]?.attributes('aria-selected')).toBe('true')
     expect(tabs[1]?.text()).toBe('哔咔漫画')
     expect(tabs[2]?.text()).toBe('拷贝漫画')
     expect(tabs[3]?.text()).toBe('本地自建 / 拆帧')
@@ -90,7 +94,7 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    const tabs = wrapper.findAll('.panel-tab')
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
     // Click "哔咔漫画" tab
     await tabs[1]?.trigger('click')
     expect(tabs[1]?.classes()).toContain('is-active')
@@ -109,7 +113,7 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    const tabs = wrapper.findAll('.panel-tab')
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
     // Click "拷贝漫画" tab
     await tabs[2]?.trigger('click')
     expect(tabs[2]?.classes()).toContain('is-active')
@@ -128,7 +132,7 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    const tabs = wrapper.findAll('.panel-tab')
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
     // Click "本地自建 / 拆帧" tab
     await tabs[3]?.trigger('click')
     expect(tabs[3]?.classes()).toContain('is-active')
@@ -145,7 +149,21 @@ describe('ImportPanel Component', () => {
     expect(wrapper.text()).toContain('新入库默认对访客隐藏')
   })
 
-  it('hides internal panel-tabs and locks to picacg when source="picacg" prop is provided', () => {
+  it('supports keyboard ArrowRight navigation across source tabs', async () => {
+    const pinia = createPinia()
+    const wrapper = mount(ImportPanel, {
+      global: {
+        plugins: [pinia],
+      },
+    })
+
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
+    await tabs[0]?.trigger('keydown', { key: 'ArrowRight' })
+    expect(tabs[1]?.classes()).toContain('is-active')
+    expect(wrapper.find('.field-prefix').text()).toBe('PICA')
+  })
+
+  it('hides internal segmented tabs and locks to picacg when source="picacg" prop is provided', () => {
     const pinia = createPinia()
     const wrapper = mount(ImportPanel, {
       props: {
@@ -157,7 +175,7 @@ describe('ImportPanel Component', () => {
     })
 
     // Panel tabs should NOT be rendered when source prop is provided (decoupled architecture)
-    expect(wrapper.findAll('.panel-tab').length).toBe(0)
+    expect(wrapper.findAll('[role="tab"]').length).toBe(0)
 
     // Displays PicAcg dedicated heading and input
     expect(wrapper.text()).toContain('收录哔咔画卷')
@@ -165,7 +183,7 @@ describe('ImportPanel Component', () => {
     expect(wrapper.text()).toContain('同时存档全部画页')
   })
 
-  it('hides internal panel-tabs and locks to copymanga when source="copymanga" prop is provided', () => {
+  it('hides internal segmented tabs and locks to copymanga when source="copymanga" prop is provided', () => {
     const pinia = createPinia()
     const wrapper = mount(ImportPanel, {
       props: {
@@ -176,13 +194,13 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    expect(wrapper.findAll('.panel-tab').length).toBe(0)
+    expect(wrapper.findAll('[role="tab"]').length).toBe(0)
     expect(wrapper.text()).toContain('收录拷贝漫画')
     expect(wrapper.find('.field-prefix').text()).toBe('COPY')
     expect(wrapper.text()).toContain('同时存档全部画页')
   })
 
-  it('hides internal panel-tabs and locks to local when source="local" prop is provided', () => {
+  it('hides internal segmented tabs and locks to local when source="local" prop is provided', () => {
     const pinia = createPinia()
     const wrapper = mount(ImportPanel, {
       props: {
@@ -193,7 +211,7 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    expect(wrapper.findAll('.panel-tab').length).toBe(0)
+    expect(wrapper.findAll('[role="tab"]').length).toBe(0)
     expect(wrapper.text()).toContain('收录本地图集')
     expect(wrapper.find('.field-prefix').text()).toBe('PATH')
   })
@@ -239,7 +257,7 @@ describe('ImportPanel Component', () => {
       },
     })
 
-    const tabs = wrapper.findAll('.panel-tab')
+    const tabs = wrapper.findAll('.segmented-tab[role="tab"]')
     await tabs[3]?.trigger('click')
     await wrapper.get('input[aria-label="服务器本地目录路径"]').setValue('/data/2899054')
     await wrapper.get('form.import-form').trigger('submit')

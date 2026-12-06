@@ -241,4 +241,10 @@ function onKeydown(event: KeyboardEvent, index: number) {
 .segmented-tab.is-active .tab-sub {
   color: var(--accent);
 }
+
+@media (pointer: coarse) {
+  .segmented-tabs {
+    row-gap: var(--space-4);
+  }
+}
 </style>

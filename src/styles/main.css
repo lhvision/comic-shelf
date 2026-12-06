@@ -267,6 +267,31 @@
     }
   }
 
+  .btn-text {
+    background: transparent;
+    color: var(--ink-1);
+    border: 0;
+    font-weight: 500;
+
+    &:hover:not(:disabled):not(.is-disabled) {
+      transform: none;
+      box-shadow: none;
+    }
+
+    @media (hover: hover) {
+      &:hover:not(:disabled):not(.is-disabled) {
+        background: --mix(var(--ink-0), 6%);
+        color: var(--ink-0);
+      }
+    }
+
+    &:active:not(:disabled):not(.is-disabled) {
+      background: --mix(var(--ink-0), 11%);
+      color: var(--ink-0);
+      transform: none;
+    }
+  }
+
   .btn-xs {
     min-height: 1.75rem;
     padding: 0.2rem 0.55rem;
@@ -369,7 +394,7 @@
     }
   }
 
-  /* Badges & Pills */
+  /* Badges */
   .badge {
     display: inline-flex;
     align-items: center;
@@ -382,26 +407,6 @@
     font-size: var(--text-caption);
     color: var(--ink-1);
     line-height: 1.3;
-  }
-
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-badge-y) var(--space-badge-x);
-    border-radius: var(--radius-pill);
-    background: var(--paper-1);
-    border: 1px solid var(--line);
-    font-size: var(--text-caption);
-    font-weight: 600;
-    color: var(--ink-1);
-    line-height: 1.3;
-  }
-
-  .pill--accent {
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-    border-color: --mix(var(--accent), 30%);
   }
 
   /* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 硬件加速驱动) */
@@ -429,6 +434,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1-5);
+    min-width: 0;
   }
 
   .drop-zone {
@@ -462,8 +468,7 @@
   }
 
   .field-input,
-  .field-textarea,
-  .field-select {
+  .field-textarea {
     width: 100%;
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--line);

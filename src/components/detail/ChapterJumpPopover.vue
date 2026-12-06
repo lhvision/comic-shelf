@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPopover from '@/components/AppPopover.vue'
 import { clamp } from '@/utils/math'
@@ -180,18 +181,21 @@ defineExpose({ openAt })
     @close="onJumpClose"
   >
     <template #default="{ open, commandProps }">
-      <button
-        type="button"
+      <AppButton
+        variant="ghost"
+        size="md"
+        icon="search"
         class="chapter-jump-trigger"
         v-bind="commandProps"
         :aria-expanded="open"
         aria-label="快速跳转到任意话"
         title="快速跳转到任意话"
       >
-        <AppIcon name="search" size="xs" />
-        <span>{{ activeOrdinalLabel }}/{{ chapters.length }}</span>
-        <AppIcon name="chevron-down" size="xs" />
-      </button>
+        {{ activeOrdinalLabel }}/{{ chapters.length }}
+        <template #suffix>
+          <AppIcon name="chevron-down" size="xs" />
+        </template>
+      </AppButton>
     </template>
 
     <template #content>
@@ -264,14 +268,15 @@ defineExpose({ openAt })
           <span v-else class="chapter-jump-note">
             匹配 {{ filteredJump.total }} 话，仅显示前 {{ JUMP_RENDER_LIMIT }} 条
           </span>
-          <button
+          <AppButton
             v-if="filteredJump.isSegmentTruncated"
-            type="button"
+            variant="text"
+            size="xs"
             class="chapter-jump-expand"
             @click="segmentExpanded = true"
           >
             显示本段全部
-          </button>
+          </AppButton>
         </div>
       </div>
     </template>
@@ -281,29 +286,16 @@ defineExpose({ openAt })
 <style scoped>
 .chapter-jump-trigger {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-1-5);
-  min-height: var(--control-md);
-  padding: 0 var(--space-2-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-  color: var(--ink-1);
+  padding-inline: var(--space-2-5);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  white-space: nowrap;
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out);
 }
 
-.chapter-jump-trigger:hover,
 .chapter-jump-trigger[aria-expanded='true'] {
   border-color: var(--accent);
   color: var(--accent-strong);
-  background: var(--accent-soft);
+  background-color: var(--accent-soft);
 }
 
 .chapter-jump-panel {
@@ -423,12 +415,18 @@ defineExpose({ openAt })
 }
 
 .chapter-jump-expand {
-  border: 0;
-  background: transparent;
-  padding: var(--space-1) var(--space-1-5);
+  flex-shrink: 0;
   color: var(--accent-strong);
-  font-size: var(--text-caption);
   font-weight: 600;
-  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .chapter-jump-expand:hover:not(:disabled):not(:active) {
+    background-color: var(--accent-soft);
+  }
+}
+
+.chapter-jump-expand:active:not(:disabled) {
+  background-color: --mix(var(--accent), 24%);
 }
 </style>

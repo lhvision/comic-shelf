@@ -89,6 +89,9 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     expect(wrapper.emitted('close')).toBeTruthy()
 
     const closeBtn = wrapper.find('.filmstrip-close-btn')
+    expect(closeBtn.classes()).toEqual(
+      expect.arrayContaining(['btn', 'btn-ghost', 'btn-sm', 'btn-shape-circle', 'is-reader']),
+    )
     await closeBtn.trigger('click')
     expect(wrapper.emitted('close')?.length).toBe(2)
   })
@@ -129,6 +132,9 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     // Previous chapter button should exist
     const prevBtn = wrapper.find('.filmstrip-chap-btn')
     expect(prevBtn.exists()).toBe(true)
+    expect(prevBtn.classes()).toEqual(
+      expect.arrayContaining(['btn', 'btn-ghost', 'btn-xs', 'is-reader']),
+    )
     await prevBtn.trigger('click')
     expect(wrapper.emitted('selectChapter')?.[0]).toEqual(['c1'])
   })

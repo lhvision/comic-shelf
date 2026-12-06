@@ -126,6 +126,46 @@ describe('Reader AutoTurn Custom Seconds and Paused Icon', () => {
     await wrapper.find('.auto-turn-countdown').trigger('click')
     expect(wrapper.emitted('toggleAutoTurnPause')).toBeTruthy()
   })
+
+  it('renders reader circle AppButton nav controls and single indicator span in ReaderHud', async () => {
+    const wrapper = mount(ReaderHud, {
+      props: {
+        autoTurn: false,
+        atLastGroup: false,
+        autoTurnPaused: false,
+        settingsOpen: false,
+        autoTurnRemaining: 0,
+        currentGroupLabel: '10',
+        total: 917,
+        prevIcon: 'arrow-left',
+        nextIcon: 'arrow-right',
+        canPrev: false,
+        canNext: true,
+        hidden: false,
+      },
+    })
+
+    const prevBtn = wrapper.find('.reader-page-indicator button[aria-label="上一屏"]')
+    const nextBtn = wrapper.find('.reader-page-indicator button[aria-label="下一屏"]')
+    expect(prevBtn.exists()).toBe(true)
+    expect(nextBtn.exists()).toBe(true)
+    expect(prevBtn.classes()).toEqual(
+      expect.arrayContaining(['btn', 'btn-ghost', 'btn-md', 'btn-shape-circle', 'is-reader']),
+    )
+    expect(prevBtn.attributes('disabled')).toBeDefined()
+    expect(nextBtn.attributes('disabled')).toBeUndefined()
+
+    const indicatorSpans = wrapper.findAll('.reader-page-indicator span')
+    expect(indicatorSpans).toHaveLength(1)
+    expect(indicatorSpans[0]?.text()).toBe('10 / 917')
+
+    await nextBtn.trigger('click')
+    expect(wrapper.emitted('next')).toHaveLength(1)
+
+    await wrapper.setProps({ canPrev: true } as Record<string, unknown>)
+    await prevBtn.trigger('click')
+    expect(wrapper.emitted('prev')).toHaveLength(1)
+  })
 })
 
 describe('useAutoTurn Composable - Discrete Paged AutoTurn State Machine', () => {

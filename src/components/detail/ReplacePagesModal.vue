@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FileStagingDropZone from '@/components/form/FileStagingDropZone.vue'
 import { api } from '@/api/client'
@@ -106,6 +107,14 @@ const detectedCompositeChapters = computed(() => {
 
 const hasChapters = computed(() => (props.meta.chapters?.length ?? 0) >= 1)
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
+
+const chapterOptions = computed<DropdownOption<string>[]>(() =>
+  (props.meta.chapters ?? []).map((ch) => ({
+    key: ch.id,
+    label: `第 ${ch.index} 话：${ch.title}`,
+    hint: `现有 ${ch.page_count} 页`,
+  })),
+)
 
 const targetDescription = computed(() => {
   if (hasChapters.value && replaceScope.value === 'chapter') {
@@ -267,17 +276,16 @@ async function submit() {
       </div>
 
       <div v-if="isMulti && replaceScope === 'chapter'" class="field-group">
-        <label class="form-label" for="replace-select-chap">选择要重订的目标章节</label>
-        <select
-          id="replace-select-chap"
+        <label id="replace-select-chap-label" class="form-label">选择要重订的目标章节</label>
+        <AppDropdown
           v-model="selectedChapterId"
-          class="field-select"
+          :options="chapterOptions"
+          block
+          size="md"
+          trigger-id="replace-select-chap"
+          aria-labelledby="replace-select-chap-label"
           :disabled="submitting"
-        >
-          <option v-for="ch in meta.chapters" :key="ch.id" :value="ch.id">
-            第 {{ ch.index }} 话：{{ ch.title }}（现有 {{ ch.page_count }} 页）
-          </option>
-        </select>
+        />
       </div>
 
       <div ref="dropZoneEl">
@@ -359,6 +367,7 @@ async function submit() {
 <style scoped>
 .replace-modal-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   transition: opacity var(--duration-1) var(--ease-out);
 }
@@ -455,7 +464,7 @@ async function submit() {
   accent-color: var(--accent);
 }
 
-.is-disabled {
+.replace-ack.is-disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }

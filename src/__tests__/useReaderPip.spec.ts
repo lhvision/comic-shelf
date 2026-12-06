@@ -382,6 +382,12 @@ describe('ReaderPipWindow', () => {
     await wrapper.vm.$nextTick()
     const chapterItems = mountTarget.querySelectorAll('.pip-chapter-item')
     expect(chapterItems.length).toBe(2)
+    const tablist = mountTarget.querySelector('.pip-switcher-tab-group')
+    expect(tablist?.getAttribute('role')).toBe('tablist')
+    expect(tablist?.getAttribute('aria-label')).toBeTruthy()
+    const chapterTabs = Array.from(mountTarget.querySelectorAll('.pip-tab-btn'))
+    expect(chapterTabs.map((t) => t.getAttribute('role'))).toEqual(['tab', 'tab'])
+    expect(chapterTabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     ;(chapterItems[1] as HTMLButtonElement).click()
     expect(wrapper.emitted('selectChapter')?.[0]).toEqual(['c2'])
 
@@ -397,7 +403,9 @@ describe('ReaderPipWindow', () => {
     expect(bookTitles).toEqual(['在读中的漫画', '已读完的漫画'])
 
     // Clicking the already-active 快捷换书 tab inside panel keeps drawer open
-    const activeBooksTab = Array.from(mountTarget.querySelectorAll('.pip-tab-btn')).find((b) =>
+    const bookTabs = Array.from(mountTarget.querySelectorAll('.pip-tab-btn'))
+    expect(bookTabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+    const activeBooksTab = bookTabs.find((b) =>
       b.textContent?.includes('快捷换书'),
     ) as HTMLButtonElement
     activeBooksTab.click()

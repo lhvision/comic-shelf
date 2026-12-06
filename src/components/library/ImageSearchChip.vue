@@ -25,7 +25,7 @@ const isModalOpen = ref(false)
     </button>
     <AppButton
       shape="circle"
-      variant="ghost"
+      variant="text"
       size="xs"
       icon="close"
       class="chip-clear-btn"
@@ -90,24 +90,7 @@ const isModalOpen = ref(false)
 }
 
 .chip-clear-btn {
-  display: grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  padding: 0;
-  border: none;
-  background-color: transparent;
-  color: var(--ink-2);
-  border-radius: var(--radius-1);
-  cursor: pointer;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.chip-clear-btn:hover {
-  background-color: var(--paper-2);
-  color: var(--ink-0);
+  --btn-size: 1.5rem;
 }
 
 .modal-img-container {

@@ -8,13 +8,21 @@ import DialogueSearchPopover from '@/components/library/DialogueSearchPopover.vu
 import SearchCommandChip from '@/components/library/SearchCommandChip.vue'
 import SearchCommandMenu from '@/components/library/SearchCommandMenu.vue'
 import SearchHistoryMenu from '@/components/library/SearchHistoryMenu.vue'
-import ThemeSelect from '@/components/ThemeSelect.vue'
+import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { useLibraryPage } from '@/composables/useLibraryPage'
 import { AVAILABLE_COMMANDS } from '@/composables/useSearchCommands'
+import type { SortKey } from '@/types'
 
 const ImportPanel = defineAsyncComponent(() => import('@/components/ImportPanel.vue'))
+
+const sortOptions: DropdownOption<SortKey>[] = [
+  { key: 'recent', label: '最近收录（未读优先）' },
+  { key: 'title', label: '标题' },
+  { key: 'pages', label: '页数' },
+  { key: 'cached', label: '存档完整度' },
+]
 
 const searchContainerEl = useTemplateRef<HTMLElement>('searchContainerEl')
 const searchInputEl = useTemplateRef<HTMLInputElement>('searchInputEl')
@@ -194,16 +202,13 @@ const {
         </div>
 
         <div class="sort-field">
-          <span>排序</span>
-          <ThemeSelect
+          <span id="shelf-sort-label">排序</span>
+          <AppDropdown
             v-model="sortBy"
             label="排序"
-            :options="[
-              { value: 'recent', label: '最近收录（未读优先）' },
-              { value: 'title', label: '标题' },
-              { value: 'pages', label: '页数' },
-              { value: 'cached', label: '存档完整度' },
-            ]"
+            align="end"
+            aria-labelledby="shelf-sort-label"
+            :options="sortOptions"
           />
         </div>
       </div>

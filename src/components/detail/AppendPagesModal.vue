@@ -2,6 +2,7 @@
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
+import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import AppProgressBar from '@/components/AppProgressBar.vue'
 import FileStagingDropZone from '@/components/form/FileStagingDropZone.vue'
 import { useUploadQueue } from '@/composables/useUploadQueue'
@@ -72,13 +73,12 @@ watch(
 
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
-const selectedChapter = computed(
-  () => props.meta.chapters?.find((ch) => ch.id === selectedChapterId.value) ?? null,
-)
-const selectedChapterLabel = computed(() =>
-  selectedChapter.value
-    ? `第 ${selectedChapter.value.index} 话：${selectedChapter.value.title}（当前 ${selectedChapter.value.page_count} 页）`
-    : '',
+const chapterOptions = computed<DropdownOption<string>[]>(() =>
+  (props.meta.chapters ?? []).map((ch) => ({
+    key: ch.id,
+    label: `第 ${ch.index} 话：${ch.title}`,
+    hint: `当前 ${ch.page_count} 页`,
+  })),
 )
 
 async function submit() {
@@ -173,23 +173,17 @@ async function submit() {
         </div>
       </div>
 
-      <div v-if="appendType === 'current' && isMulti">
-        <label class="form-label" for="select-chap">选择目标章节</label>
-        <select
-          id="select-chap"
+      <div v-if="appendType === 'current' && isMulti" class="field-group">
+        <label id="select-chap-label" class="form-label">选择目标章节</label>
+        <AppDropdown
           v-model="selectedChapterId"
-          class="field-select"
-          :title="selectedChapterLabel"
-        >
-          <option
-            v-for="ch in meta.chapters"
-            :key="ch.id"
-            :value="ch.id"
-            :title="`第 ${ch.index} 话：${ch.title}（当前 ${ch.page_count} 页）`"
-          >
-            第 {{ ch.index }} 话：{{ ch.title }}（当前 {{ ch.page_count }} 页）
-          </option>
-        </select>
+          :options="chapterOptions"
+          block
+          size="md"
+          trigger-id="select-chap"
+          aria-labelledby="select-chap-label"
+          :disabled="submitting || isUploading"
+        />
       </div>
 
       <div v-if="appendType === 'new'">
@@ -270,6 +264,7 @@ async function submit() {
 <style scoped>
 .append-modal-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 

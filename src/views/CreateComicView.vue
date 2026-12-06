@@ -138,7 +138,7 @@ const {
                   v-if="chapters.length > 1"
                   class="chap-del-btn"
                   shape="circle"
-                  variant="ghost"
+                  variant="text"
                   size="xs"
                   icon="close"
                   title="删除本话"
@@ -558,15 +558,13 @@ const {
   color: var(--ink-2);
 }
 
-.chap-del-btn {
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-  font-size: var(--text-sm);
+@media (hover: hover) {
+  .chap-del-btn:hover:not(:disabled):not(:active) {
+    color: var(--accent-strong);
+  }
 }
 
-.chap-del-btn:hover {
+.chap-del-btn:active:not(:disabled) {
   color: var(--accent-strong);
 }
 

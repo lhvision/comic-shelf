@@ -20,7 +20,7 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
     // 验证弹出的 StoragePanel 内部按钮均规范收敛为 AppButton
     const resetBtn = page.locator('.reset-btn')
     await expect(resetBtn).toBeVisible()
-    await expect(resetBtn).toHaveClass(/btn-ghost/)
+    await expect(resetBtn).toHaveClass(/btn-text/)
 
     // 点击进入二次确认状态，验证 AppButton 变体
     await resetBtn.click()

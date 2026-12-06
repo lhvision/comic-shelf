@@ -12,6 +12,7 @@
 
 import { computed, ref } from 'vue'
 import AppButton from '@/components/AppButton.vue'
+import AppChip from '@/components/AppChip.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import GuestCard from './GuestCard.vue'
 import type { GuestPass } from '@/types'
@@ -114,8 +115,8 @@ function resetFilters() {
           />
         </div>
         <AppButton
-          variant="ghost"
-          size="sm"
+          variant="text"
+          size="xs"
           icon="refresh"
           class="refresh-btn"
           title="重新获取最新名册数据"
@@ -131,22 +132,18 @@ function resetFilters() {
     <div
       v-if="passes.length > 0"
       class="filter-bar scrollbar-none"
-      role="radiogroup"
+      role="group"
       aria-label="名册激活状态筛选"
     >
-      <button
+      <AppChip
         v-for="flt in filterTabs"
         :key="flt.key"
-        type="button"
-        class="filter-tab-btn"
-        :class="{ active: currentFilter === flt.key }"
-        :aria-checked="currentFilter === flt.key"
-        role="radio"
+        :pressed="currentFilter === flt.key"
+        :count="flt.count"
         @click="currentFilter = flt.key"
       >
-        <span>{{ flt.label }}</span>
-        <span class="filter-badge">{{ flt.count }}</span>
-      </button>
+        {{ flt.label }}
+      </AppChip>
     </div>
 
     <!-- 加载中 -->
@@ -258,83 +255,16 @@ function resetFilters() {
 }
 
 .refresh-btn {
-  min-height: 32px;
-  padding: 0 var(--space-2);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-1);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  cursor: pointer;
-  white-space: nowrap;
   flex-shrink: 0;
-  transition:
-    color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out);
-}
-
-.refresh-btn:hover {
-  color: var(--ink-0);
-  border-color: var(--line);
 }
 
 /* 状态快捷筛选胶囊栏 */
 .filter-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   overflow-x: auto;
   padding: var(--space-0-5) var(--space-1) var(--space-1) var(--space-1);
-}
-
-.filter-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--paper-1);
-  color: var(--ink-1);
-  font-size: var(--text-caption);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.filter-tab-btn:hover {
-  background: var(--paper-2);
-  color: var(--ink-0);
-  border-color: var(--line-strong);
-}
-
-.filter-tab-btn.active {
-  background: var(--paper-0);
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: var(--shadow-1);
-}
-
-.filter-badge {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--paper-2);
-  color: var(--ink-2);
-}
-
-.filter-tab-btn.active .filter-badge {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 /* 状态占位 */

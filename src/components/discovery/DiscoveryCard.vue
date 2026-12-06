@@ -120,9 +120,14 @@ function retryCover() {
         <div v-if="coverError" class="cover-error-overlay">
           <AppIcon name="info" size="xs" />
           <span>封面加载失败</span>
-          <button type="button" class="cover-retry-btn" @click.stop.prevent="retryCover">
+          <AppButton
+            variant="ghost"
+            size="xs"
+            class="cover-retry-btn"
+            @click.stop.prevent="retryCover"
+          >
             重试
-          </button>
+          </AppButton>
         </div>
 
         <!-- Hide cover button (toggle off) -->
@@ -667,20 +672,5 @@ function retryCover() {
 
 .cover-retry-btn {
   margin-top: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  font-size: var(--text-caption);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-  background: var(--paper-0);
-  color: var(--ink-0);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.cover-retry-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 </style>

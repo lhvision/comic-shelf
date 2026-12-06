@@ -5,8 +5,8 @@ import AppIcon from '@/components/AppIcon.vue'
 import type { IconName } from '@/components/icons'
 
 export interface AppButtonProps {
-  /** 视觉变体 */
-  variant?: 'primary' | 'secondary' | 'ghost' | 'soft' | 'danger' | 'success'
+  /** 视觉变体：primary | secondary | ghost | soft | danger | success | text（无边框纯文字轻按钮） */
+  variant?: 'primary' | 'secondary' | 'ghost' | 'soft' | 'danger' | 'success' | 'text'
   /** 尺寸档位 */
   size?: 'xs' | 'sm' | 'md' | 'lg'
   /** 形状外观：default (常规矩形药丸) | circle (正圆图标按钮) | square (圆角方块图标按钮) */
@@ -33,6 +33,8 @@ export interface AppButtonProps {
   target?: string
   /** 外部链接安全属性 */
   rel?: string
+  /** 自定义原生 tabindex（禁用或加载态下的多态链接始终强制为 -1） */
+  tabindex?: string | number
 }
 
 const props = withDefaults(defineProps<AppButtonProps>(), {
@@ -93,20 +95,54 @@ const iconSize = computed(() => {
 const isRouterLink = computed(() => Boolean(props.to))
 const isAnchor = computed(() => !props.to && Boolean(props.href))
 const isLink = computed(() => isRouterLink.value || isAnchor.value)
+const isDisabled = computed(() => props.disabled || props.loading)
+const isDisabledRouterLink = computed(() => isRouterLink.value && isDisabled.value)
 
 const tag = computed(() => {
-  if (isRouterLink.value) return 'RouterLink'
+  if (isRouterLink.value) return isDisabled.value ? 'span' : 'RouterLink'
   if (isAnchor.value) return 'a'
   return 'button'
 })
 
 const computedRel = computed(() => {
-  if (props.rel) return props.rel
-  if (props.target === '_blank') return 'noopener noreferrer'
-  return undefined
+  const tokens = (props.rel ?? '').trim().split(/\s+/).filter(Boolean)
+  if (props.target?.toLowerCase() === '_blank') {
+    const lowerSet = new Set(tokens.map((t) => t.toLowerCase()))
+    if (!lowerSet.has('noopener')) tokens.push('noopener')
+    if (!lowerSet.has('noreferrer')) tokens.push('noreferrer')
+  }
+  return tokens.length > 0 ? tokens.join(' ') : undefined
 })
 
-const isDisabled = computed(() => props.disabled || props.loading)
+const computedTabindex = computed(() => (isLink.value && isDisabled.value ? -1 : props.tabindex))
+
+const rootAttrs = computed(() => {
+  if (tag.value === 'button') {
+    return {
+      type: props.type,
+      disabled: isDisabled.value,
+    }
+  }
+  if (isDisabledRouterLink.value) {
+    return {
+      role: 'link',
+      'aria-disabled': 'true',
+    }
+  }
+  if (tag.value === 'RouterLink') {
+    return {
+      to: props.to,
+      target: props.target,
+      rel: computedRel.value,
+    }
+  }
+  return {
+    href: isDisabled.value ? undefined : props.href,
+    target: isDisabled.value ? undefined : props.target,
+    rel: isDisabled.value ? undefined : computedRel.value,
+    'aria-disabled': isDisabled.value ? 'true' : undefined,
+  }
+})
 
 const btnClasses = computed(() => [
   'btn',
@@ -150,15 +186,9 @@ if (import.meta.env.DEV) {
 <template>
   <component
     :is="tag"
-    :type="tag === 'button' ? type : undefined"
-    :to="to"
-    :href="isDisabled ? undefined : href"
-    :target="target"
-    :rel="computedRel"
+    v-bind="rootAttrs"
     :class="btnClasses"
-    :disabled="tag === 'button' ? isDisabled : undefined"
-    :aria-disabled="isLink && isDisabled ? 'true' : undefined"
-    :tabindex="isLink && isDisabled ? -1 : undefined"
+    :tabindex="computedTabindex"
     :aria-busy="loading ? 'true' : undefined"
     @click="handleClick"
   >
@@ -327,5 +357,26 @@ if (import.meta.env.DEV) {
   background: var(--reader-scrim-soft);
   border-color: var(--reader-line-strong);
   color: var(--reader-ink);
+}
+
+.btn.is-reader.btn-text {
+  background: transparent;
+  color: var(--reader-ink);
+}
+
+@media (hover: hover) {
+  .btn.is-reader.btn-text:hover:not(.is-disabled):not(:disabled) {
+    background: var(--reader-surface-strong);
+    color: var(--reader-ink);
+  }
+}
+
+.btn.is-reader.btn-text:active:not(.is-disabled):not(:disabled) {
+  background: var(--reader-surface-hover);
+  color: var(--reader-ink);
+}
+
+.btn.is-reader.btn-text:focus-visible {
+  outline-color: var(--reader-accent);
 }
 </style>

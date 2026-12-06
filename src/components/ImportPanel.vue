@@ -20,6 +20,7 @@ import { api } from '@/api/client'
 import AppButton from '@/components/AppButton.vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import SegmentedTabs, { type TabItem } from '@/components/SegmentedTabs.vue'
 import ImportRemoteTab from './import/ImportRemoteTab.vue'
 import ImportLocalTab from './import/ImportLocalTab.vue'
 import ImportConcurrencyStepper from './import/ImportConcurrencyStepper.vue'
@@ -80,6 +81,13 @@ watch(
     }
   },
 )
+
+const SOURCE_TABS: TabItem<ComicSource>[] = [
+  { key: 'jm', label: '禁漫车号' },
+  { key: 'picacg', label: '哔咔漫画' },
+  { key: 'copymanga', label: '拷贝漫画' },
+  { key: 'local', label: '本地自建 / 拆帧' },
+]
 
 const PANEL_TITLES: Record<ComicSource, string> = {
   jm: '收录禁漫车号',
@@ -240,40 +248,14 @@ function incConcurrency() {
     >
       <div class="import-content">
         <div class="import-info">
-          <div v-if="!source" class="panel-tabs">
-            <button
-              class="panel-tab"
-              :class="{ 'is-active': activeTab === 'jm' }"
-              type="button"
-              @click="activeTab = 'jm'"
-            >
-              禁漫车号
-            </button>
-            <button
-              class="panel-tab"
-              :class="{ 'is-active': activeTab === 'picacg' }"
-              type="button"
-              @click="activeTab = 'picacg'"
-            >
-              哔咔漫画
-            </button>
-            <button
-              class="panel-tab"
-              :class="{ 'is-active': activeTab === 'copymanga' }"
-              type="button"
-              @click="activeTab = 'copymanga'"
-            >
-              拷贝漫画
-            </button>
-            <button
-              class="panel-tab"
-              :class="{ 'is-active': activeTab === 'local' }"
-              type="button"
-              @click="activeTab = 'local'"
-            >
-              本地自建 / 拆帧
-            </button>
-          </div>
+          <SegmentedTabs
+            v-if="!source"
+            v-model="activeTab"
+            :items="SOURCE_TABS"
+            size="sm"
+            aria-label="收录来源"
+            class="import-tabs"
+          />
 
           <h2 id="import-title">{{ panelTitle }}</h2>
           <p class="hint">{{ panelHint }}</p>
@@ -432,44 +414,9 @@ function incConcurrency() {
   flex-direction: column;
 }
 
-.panel-tabs {
-  display: inline-flex;
-  gap: var(--space-1);
-  margin-bottom: var(--space-4);
-  padding: var(--space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
+.import-tabs {
   align-self: flex-start;
-}
-
-.panel-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-1-5) var(--space-3-5);
-  border: 0;
-  border-radius: var(--radius-1);
-  background: transparent;
-  font-size: var(--text-xs);
-  line-height: 1.2;
-  color: var(--ink-1);
-  cursor: pointer;
-  transition:
-    color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out),
-    box-shadow var(--duration-1) var(--ease-out);
-}
-
-.panel-tab:hover:not(.is-active) {
-  color: var(--ink-0);
-}
-
-.panel-tab.is-active {
-  background: var(--paper-0);
-  color: var(--accent-strong);
-  font-weight: 600;
-  box-shadow: var(--shadow-1);
+  margin-bottom: var(--space-4);
 }
 
 .import-panel h2 {

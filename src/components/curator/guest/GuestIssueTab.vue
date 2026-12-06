@@ -128,7 +128,7 @@ defineExpose({
           ref="inputRef"
           v-model="newUsername"
           type="text"
-          class="form-input"
+          class="field-input issue-name-input"
           placeholder="如：好友xx / 客厅 iPad (1~20字)"
           maxlength="20"
           required
@@ -215,21 +215,9 @@ defineExpose({
   color: var(--ink-1);
 }
 
-.form-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-  background: var(--paper-0);
+.issue-name-input {
+  min-height: var(--control-md);
   font-size: var(--text-md);
-  color: var(--ink-0);
-  outline: none;
-  transition: border-color var(--duration-1) var(--ease-out);
-}
-
-.form-input:focus {
-  border-color: var(--accent);
 }
 
 .field-hint {

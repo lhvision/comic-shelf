@@ -11,6 +11,7 @@
  */
 
 import { nextTick, useTemplateRef, watch } from 'vue'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import type { SearchHistoryItem } from '@/composables/useSearchHistory'
 import { AVAILABLE_COMMANDS } from '@/composables/useSearchCommands'
@@ -65,17 +66,19 @@ function onClickItem(item: SearchHistoryItem) {
           <span class="header-title">最近搜索</span>
         </div>
         <div class="header-right">
-          <button
+          <AppButton
             v-if="props.history.length > 0"
-            type="button"
+            variant="text"
+            size="xs"
+            icon="trash"
             tabindex="-1"
             class="clear-all-btn"
             aria-label="清空全部搜索历史"
+            @mousedown.prevent
             @click.stop="emit('clear')"
           >
-            <AppIcon name="trash" size="xs" />
-            <span>清空</span>
-          </button>
+            清空
+          </AppButton>
         </div>
       </div>
 
@@ -105,16 +108,18 @@ function onClickItem(item: SearchHistoryItem) {
           </div>
 
           <div class="item-actions">
-            <button
-              type="button"
+            <AppButton
+              variant="text"
+              shape="square"
+              size="xs"
+              icon="close"
               tabindex="-1"
               class="delete-btn"
               :aria-label="`删除 ${item.query} (Delete)`"
               :title="`删除 ${item.query} (Delete)`"
+              @mousedown.prevent
               @click.stop="emit('remove', item.id)"
-            >
-              <AppIcon name="close" size="xs" />
-            </button>
+            />
           </div>
         </div>
       </div>
@@ -148,27 +153,6 @@ function onClickItem(item: SearchHistoryItem) {
 .header-right {
   display: flex;
   align-items: center;
-}
-
-.clear-all-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  border-radius: var(--radius-1);
-  transition:
-    color var(--duration-1) var(--ease-out),
-    background var(--duration-1) var(--ease-out);
-}
-
-.clear-all-btn:hover {
-  color: var(--danger);
-  background: --mix(var(--danger), 10%);
 }
 
 .menu-list {
@@ -227,41 +211,17 @@ function onClickItem(item: SearchHistoryItem) {
   flex-shrink: 0;
 }
 
-.delete-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  min-width: 1.75rem;
-  min-height: 1.75rem;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--ink-2);
-  border-radius: var(--radius-1);
-  cursor: pointer;
-  transition:
-    color var(--duration-1) var(--ease-out),
-    background var(--duration-1) var(--ease-out);
+@media (hover: hover) {
+  .clear-all-btn:hover:not(:disabled):not(:active),
+  .delete-btn:hover:not(:disabled):not(:active) {
+    color: var(--danger);
+    background-color: var(--danger-soft);
+  }
 }
 
-/* 扩展移动端触控热区（满足 44×44px 规范），杜绝触屏误触父级列表项 */
-.delete-btn::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  width: 100%;
-  height: 100%;
-}
-
-.delete-btn:hover {
+.clear-all-btn:active:not(:disabled),
+.delete-btn:active:not(:disabled) {
   color: var(--danger);
-  background: --mix(var(--danger), 10%);
+  background-color: --mix(var(--danger), 24%);
 }
 </style>

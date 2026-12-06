@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useToast } from '@/composables/useToast'
+import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 const { toasts, dismiss } = useToast()
 </script>
@@ -17,7 +18,9 @@ const { toasts, dismiss } = useToast()
         </span>
         <div class="toast-content">
           <p class="toast-text">{{ toast.text }}</p>
-          <button class="toast-close" type="button" @click="dismiss(toast.id)">知道了</button>
+          <AppButton variant="text" size="xs" class="toast-close" @click="dismiss(toast.id)">
+            知道了
+          </AppButton>
         </div>
       </div>
     </TransitionGroup>
@@ -105,12 +108,11 @@ const { toasts, dismiss } = useToast()
 
 .toast-close {
   justify-self: start;
-  padding: 0;
-  background: transparent;
+  min-height: auto;
+  padding: var(--space-0-5) var(--space-1-5);
+  margin-inline-start: calc(-1 * var(--space-1-5));
   color: var(--accent-strong);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
 }

@@ -188,9 +188,25 @@ onUnmounted(() => {
   }
 })
 
+const OPEN_AUTO_POPOVER_SELECTOR = '[popover="auto"]:popover-open, [popover=""]:popover-open'
+const OPEN_AUTO_POPOVER_FALLBACK_SELECTOR = '[popover="auto"].is-open, [popover=""].is-open'
+
+function hasOpenPopover(root: HTMLElement | null): boolean {
+  if (!root) return false
+  try {
+    if (root.querySelector(OPEN_AUTO_POPOVER_SELECTOR)) return true
+  } catch {
+    // jsdom 等不支持 :popover-open 伪类的测试环境忽略选择器异常
+  }
+  const supportsNativePopover =
+    typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
+  return !supportsNativePopover && Boolean(root.querySelector(OPEN_AUTO_POPOVER_FALLBACK_SELECTOR))
+}
+
 // 原生 cancel 事件（如 ESC 键触发）
 function onCancel(event: Event) {
   event.preventDefault()
+  if (hasOpenPopover(dialogEl.value)) return
   if (!canCloseOnEsc.value) {
     triggerAttention()
     return
@@ -245,8 +261,9 @@ useEventListener(beforeUnloadTarget, 'beforeunload', (event: BeforeUnloadEvent) 
 // 键盘 Escape 与焦点辅助监听（休眠期 0 全局监听，兼顾测试环境与无障碍焦点循环）
 const keydownTarget = computed(() => (open.value && typeof window !== 'undefined' ? window : null))
 useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
-  if (!open.value) return
+  if (!open.value || !dialogEl.value?.isConnected) return
   if (event.key === 'Escape') {
+    if (event.defaultPrevented || hasOpenPopover(dialogEl.value)) return
     event.preventDefault()
     if (!canCloseOnEsc.value) {
       triggerAttention()
