@@ -87,10 +87,10 @@
 
 ### 3.1 弹窗、门禁与浮层分层
 
-- **通用弹窗（`Modal.vue`）**：基于 HTML5 `<dialog>` + `<Teleport to="body">` + `v-if="open"` + `<Transition>`（`::backdrop` 透明，视觉遮罩由内部元素过渡），支持 `variant="paper" | "reader"`、`size="sm|md|lg|xl"`、`watermark`、`preventClose`（批处理/提交中锁定遮罩、ESC 与取消钮，触发 `is-shaking` 微弹并注入 `beforeunload` 防逃逸）、声明式 `commandfor`/`command="close"` 与关闭后焦点归还（WCAG 2.4.3）。
+- **通用弹窗（`Modal.vue`）**：基于 HTML5 `<dialog>` + `<Teleport to="body">` + `v-if="open"` + `<Transition>`（`::backdrop` 透明，视觉遮罩由内部元素过渡），支持 `variant="paper" | "reader"`、`size="sm|md|lg|xl"`、`watermark`、`preventClose`（批处理/提交中锁定遮罩、ESC 与取消钮，触发 `is-shaking` 微弹并注入 `beforeunload` 防逃逸）、声明式 `commandfor`/`command="close"`、内嵌 `popover="auto"` 展开时 `Escape` 优先放行关闭浮层并由浮层归还焦点（仅匹配 `popover="auto"` / 空值，不误拦 `popover="hint"` 气泡）与关闭后焦点归还（WCAG 2.4.3）。
 - **单本借阅笺弹窗（`DirectPassModal`）**：采用古籍借阅笺虚线装订隐喻（`1px dashed var(--line-strong)`），4 档黄金时效（2h / 24h / 3d / 7d）挂载 WAI-ARIA `role="radiogroup"` / `role="radio"` 键盘循环切换，页码实时夹取且回车直发。
 - **系统门禁（`GateView.vue`）**：未鉴权时根级 Zero-DOM 物理隔离，三态表单复用 `GatePasswordInput.vue`。
-- **顶层浮层 vs Combobox Listbox 正交防线**：按钮触发的独立面板（`AppPopover` / `AppTooltip` / `AppDropdown`）基于 Popover API + CSS Anchor Positioning（`position-try-fallbacks: flip-block, flip-inline` + 悬停安全桥）；搜索输入框附属候选列表（`SearchCommandMenu` / `SearchHistoryMenu`）必须保持普通 DOM 内联 Combobox Listbox，**不复用 `popover="auto"`**，避免打字/IME 触发 Light Dismiss 闪退或劫持三阶 `Escape` 退场。
+- **顶层浮层 vs Combobox Listbox 正交防线**：按钮触发的独立面板（`AppPopover` / `AppTooltip` / `AppDropdown`）基于 Popover API + CSS Anchor Positioning（`position-try-fallbacks` 含 `flip-block`/`flip-inline` 与 `@position-try --popover-fit-comfort` / `--popover-fit-block` 高度封顶兜底 + 悬停安全桥）；其中 `AppDropdown` 透传 `AppPopover` 的 `commandProps`（`commandfor`/`command="toggle-popover"`）消除展开态点击 Light Dismiss 重入竞态，展开期于 `window` capture 阶段拦截 `Escape` 并在关闭/选定后归还焦点至触发器，并通过 `ariaLabelledby`（拼接外部标签与内部当前值 id）与 `triggerId` 关联表单标签（避免与 `<label for>` 联用引发二次切换与读屏遮蔽）；搜索输入框附属候选列表（`SearchCommandMenu` / `SearchHistoryMenu`）必须保持普通 DOM 内联 Combobox Listbox，**不复用 `popover="auto"`**，避免打字/IME 触发 Light Dismiss 闪退或劫持三阶 `Escape` 退场。
 
 ### 3.2 矢量图标单源契约
 
@@ -123,8 +123,8 @@
 ### 3.7 统一按钮体系（AppButton）
 
 - **单一真相源（ADR 0016）**：全站操作、图标与气泡说明触发按钮统一收敛至 `AppButton.vue`（历史 `ReaderButton.vue` 已删除并入 `theme="reader"`），严禁业务组件裸写 `<button class="btn ...">` 或游离 `<button class="tooltip-icon">`（仅 Tab 切换、步进器内嵌 `-/+`、折叠横幅条与竖排印章提交键等非通用交互原语保留原生 `<button>`）。
-- **变体与真实尺寸阶梯**：六色变体 `primary | secondary | ghost | soft | danger | success`；四阶尺寸对应 `main.css` 实际高度 `xs` (28px) / `sm` (34.4px) / `md` (44px, `--control-md`) / `lg` (52px)；纯图标模式（`shape="circle|square"` 或无文本插槽）自动 1:1 排布、挂载 `.touch-target`、支持外部通过 `--btn-size` 覆写紧凑尺寸（如 `.btn.tooltip-icon` 的 `14px`、`.title-info-btn` 的 `22px`）并在开发环境强校验 `aria-label`/`title`；图文按钮 Loading 时保留文本插槽并前置 `.btn-spinner`。
-- **多态渲染与暗室对比度**：传 `to` 渲染 `<RouterLink>`、传 `href` 渲染 `<a>`（`_blank` 自动补 `rel="noopener noreferrer"`），**严禁覆写 `role="button"`**（防破坏原生链接语义与 Space 滚动）；禁用/Loading 态多态链接挂载 `aria-disabled="true"`、`tabindex="-1"` 并拦截点击；阅读器暗室统一传 `theme="reader"` 确保 WCAG AA 对比度（≥4.5:1）。
+- **变体与真实尺寸阶梯**：七种变体 `primary | secondary | ghost | soft | danger | success | text`（其中 `text` 为无边框纯文字轻按钮，支持纸间与暗室双主题）；四阶尺寸对应 `main.css` 实际高度 `xs` (28px) / `sm` (34.4px) / `md` (44px, `--control-md`) / `lg` (52px)；纯图标模式（`shape="circle|square"` 或无文本插槽）自动 1:1 排布、挂载 `.touch-target`、支持外部通过 `--btn-size` 覆写紧凑尺寸（如 `.btn.tooltip-icon` 的 `14px`、`.title-info-btn` 的 `22px`）并在开发环境强校验 `aria-label`/`title`；图文按钮 Loading 时保留文本插槽并前置 `.btn-spinner`。
+- **多态渲染与暗室对比度**：传 `to` 渲染 `<RouterLink>`、传 `href` 渲染 `<a>`（`target="_blank"` 大小写无关强制合并去重 `noopener noreferrer`），**严禁覆写 `role="button"`**（防破坏原生链接语义与 Space 滚动）；禁用/Loading 态下 `RouterLink` 物理降级为 `span[role="link"][aria-disabled="true"][tabindex="-1"]`（阻断左/中键与 `Ctrl/Cmd+Click` 导航），`<a>` 剥离 `href` 并挂载 `aria-disabled="true"`、`tabindex="-1"` 与点击拦截；阅读器暗室统一传 `theme="reader"` 确保 WCAG AA 对比度（≥4.5:1）。
 
 ### 3.8 复用分子组件与阅读器视觉边界
 

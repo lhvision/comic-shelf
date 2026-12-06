@@ -1004,7 +1004,7 @@
 - **红线**：
   1. `vite.config.ts` 所有 Rolldown `codeSplitting.groups` 必须显式设 `includeDependenciesRecursively: false`，构建后核验 `dist/index.html` 与路由 chunk 对 `parallax-runtime` 零静态引入。
   2. `http.ts` 为 `memoizedDetail` 维护同步已解析快照 `peekCachedDetail()`（零 IndexedDB 写入），`useComicDetail` 首帧优先同步水合；真正未命中时使用无 `.surface`、与 `ChapterCard`/`PageTile` 3:4.15 几何像素对齐的骨架，并抑制切入真卡片的 `@starting-style` 二次弹跳。
-  3. `DetailActionBar` 严格拆分权限可见（`canWrite` → `v-if`）与加载禁用（`loading` → `:disabled`）；详情管理 Modal 统一走 `defineAsyncComponent` + 单向挂载闩；`router/index.ts` View Transition `update` 必须等待 `afterEach` 路由提交后再 `nextTick()`（配超时兜底防死锁）。
+  3. `DetailActionBar` 严格拆分权限可见（`canWrite` → `v-if`）与加载禁用（`loading` → `:disabled`）；重型按需 Modal 统一走 `defineLazyModal`（`src/composables/useLazyModal.ts`）+ 单向挂载闩（`onError` 先双复位开关与挂载闩再必调 `fail()` 防 Vue 内部 `pendingRequest` 挂起致重试失效）；`router/index.ts` View Transition `update` 必须等待 `afterEach` 路由提交后再 `nextTick()`（配超时兜底防死锁）。
 
 ### 193. 后台存档期图片加载阻塞：热路径文件锁、每页双 `fsync`、无优先级下载闸门与事件循环同步 SQLite
 

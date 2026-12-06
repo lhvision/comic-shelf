@@ -422,29 +422,47 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 1. **九宫格声明式定位（`position-area`）**：彻底取代传统 JS 坐标重算与繁琐的 `anchor(top)` 手动计算，使用 `position-area: bottom span-right` 或 `top` 配合 `justify-self: anchor-center` 直观宣告相对锚点的相对方位；
 2. **视口越界自适应翻转（`position-try-fallbacks` 与 `@position-try`）**：
    - **首选内置关键字**：声明 `position-try-fallbacks: flip-block, flip-inline`，满足 95% 的镜像翻转需求，浏览器渲染引擎自动判定并翻转，**无需手写任何额外规则**；
-   - **高级定制回退（`@position-try`）**：当需要非镜像避让、特定贴边或改变对齐轴（如从 bottom 翻转到 left 或重设 `justify-self: start`）时，通过 `@position-try --name { ... }` 声明专属回退策略并在属性末尾挂载引用；
+   - **高级定制回退（`@position-try`）**：当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）或需要非镜像避让时，通过 `@position-try --name { ... }` 声明专属高度封顶/重排策略（如 `AppPopover.vue` 的 `--popover-fit-comfort` 与 `--popover-fit-block`）并在 `position-try-fallbacks` 末尾挂载组合引用；
 3. **物理滑动胶囊动效（`SegmentedTabs.vue`）**：利用 `anchor-name` 给当前激活项赋予锚点名，滑块指示器纯 CSS 绑定锚点四边，实现 0 JS 重排的 120Hz 满帧跟手滑动。
 
 **纸间生产落地范式 A（`AppPopover.vue` 浮层锚定）**：
 
 ```css
 .app-popover-trigger {
-  anchor-name: --popover-uid;
+  anchor-name: v-bind(anchorName);
 }
 
 .app-popover-panel {
+  max-height: min(80dvh, 36rem);
+  overflow-y: auto;
   position: fixed;
-  position-anchor: --popover-uid;
-  position-area: bottom span-right;
-  justify-self: anchor-center;
-  position-try-fallbacks: flip-block, flip-inline, --custom-bottom-left;
+  position-anchor: v-bind(anchorName);
+  position-area: v-bind(positionArea);
+  justify-self: v-bind(justifySelf);
+  align-self: v-bind(alignSelf);
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --popover-fit-comfort,
+    --popover-fit-comfort flip-block,
+    --popover-fit-comfort flip-inline,
+    --popover-fit-comfort flip-block flip-inline,
+    --popover-fit-block,
+    --popover-fit-block flip-block,
+    --popover-fit-block flip-inline,
+    --popover-fit-block flip-block flip-inline;
   container-type: anchored;
 }
 
-/* 自定义回退策略（@position-try） */
-@position-try --custom-bottom-left {
-  position-area: bottom span-left;
-  justify-self: start;
+/* 当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）时，先优先选择有舒适高度的一侧再压缩至 position-area 可用区间 */
+@position-try --popover-fit-comfort {
+  min-height: min(14rem, 40dvh);
+  max-height: min(calc(100% - var(--space-4)), 80dvh, 36rem);
+}
+
+@position-try --popover-fit-block {
+  max-height: min(calc(100% - var(--space-4)), 80dvh, 36rem);
 }
 ```
 
@@ -1243,7 +1261,7 @@ details[open]::details-content {
 **MDN**：[Invoker Commands API](https://developer.mozilla.org/en-US/docs/Web/API/Invoker_Commands_API) · [CommandEvent](https://developer.mozilla.org/en-US/docs/Web/API/CommandEvent)  
 **Baseline**：2025/2026 · Chrome 135+, Firefox 144+, Safari 26.2+  
 **参考**：[张鑫旭 全是好东西！HTML command属性和JS toggle事件](https://www.zhangxinxu.com/wordpress/2026/06/html-common-toggle-beforetoggle-event/)  
-**本项目落地状态**：✅ **已在 `Modal.vue`（`command="close"` 与 `@command` 监听）、`AppPopover.vue`、`StoragePopover.vue` 与 `ReaderPassPopover.vue`（`command="toggle-popover"`）全量实装落地**
+**本项目落地状态**：✅ **已在 `Modal.vue`（`command="close"` 与 `@command` 监听）、`AppPopover.vue`、`AppDropdown.vue`、`ChapterJumpPopover.vue`、`StoragePopover.vue` 与 `ReaderPassPopover.vue`（`command="toggle-popover"`）全量实装落地**
 
 **核心原理与优势**：
 
@@ -1675,7 +1693,7 @@ text-fit: <fit-type> <fit-target>;
    - `contrast-color()` 仅为静态语法解析，不具备视口像素合成感知能力；
    - 暗室中的幽灵按钮与气泡常伴有极微透明蒙层（如 `--reader-surface`），算法根据局部未合成 Alpha 容易误判为“浅底”并输出 `black`，导致暗室中的“退出”与“翻页”按钮在纯黑背景上彻底隐形。
 4. **业务上属于过度工程（纸间无此痛点）**：
-   - 纸间是精致克制的单体收藏馆，不是通用换肤工具。按钮固定为 6 种标准变体，均已人工校准了高保真象牙暖白令牌（`--accent-contrast: #fff8f2`）与墨色令牌，0 兼容风险且表现远超算法。
+   - 纸间是精致克制的单体收藏馆，不是通用换肤工具。按钮固定为 7 种标准变体（含 `text`），均已人工校准了高保真象牙暖白令牌（`--accent-contrast: #fff8f2`）与墨色令牌，0 兼容风险且表现远超算法。
 
 #### 未来边缘防御储备（若引入未知外部色块）
 
