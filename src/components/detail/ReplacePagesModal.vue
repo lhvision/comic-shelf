@@ -276,7 +276,7 @@ async function submit() {
       </div>
 
       <div v-if="isMulti && replaceScope === 'chapter'" class="field-group">
-        <label id="replace-select-chap-label" class="form-label">选择要重订的目标章节</label>
+        <span id="replace-select-chap-label" class="form-label">选择要重订的目标章节</span>
         <AppDropdown
           v-model="selectedChapterId"
           :options="chapterOptions"

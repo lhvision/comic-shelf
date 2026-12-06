@@ -245,9 +245,9 @@ async function save() {
         v-if="(meta?.chapters?.length ?? 0) > 1 && meta?.source !== 'local'"
         class="field-group auto-update-box"
       >
-        <label id="meta-auto-update-label" class="form-label">
+        <span id="meta-auto-update-label" class="form-label">
           多章节自动追更巡检 (Auto-Update)
-        </label>
+        </span>
         <AppDropdown
           v-model="autoUpdateIntervalDays"
           :options="autoUpdateOptions"

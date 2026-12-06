@@ -124,7 +124,7 @@
 
 - **单一真相源（ADR 0016）**：全站操作、图标与气泡说明触发按钮统一收敛至 `AppButton.vue`（历史 `ReaderButton.vue` 已删除并入 `theme="reader"`），严禁业务组件裸写 `<button class="btn ...">` 或游离 `<button class="tooltip-icon">`（仅 Tab 切换、步进器内嵌 `-/+`、折叠横幅条与竖排印章提交键等非通用交互原语保留原生 `<button>`）。
 - **变体与真实尺寸阶梯**：七种变体 `primary | secondary | ghost | soft | danger | success | text`（其中 `text` 为无边框纯文字轻按钮，支持纸间与暗室双主题）；四阶尺寸对应 `main.css` 实际高度 `xs` (28px) / `sm` (34.4px) / `md` (44px, `--control-md`) / `lg` (52px)；纯图标模式（`shape="circle|square"` 或无文本插槽）自动 1:1 排布、挂载 `.touch-target`、支持外部通过 `--btn-size` 覆写紧凑尺寸（如 `.btn.tooltip-icon` 的 `14px`、`.title-info-btn` 的 `22px`）并在开发环境强校验 `aria-label`/`title`；图文按钮 Loading 时保留文本插槽并前置 `.btn-spinner`。
-- **多态渲染与暗室对比度**：传 `to` 渲染 `<RouterLink>`、传 `href` 渲染 `<a>`（`target="_blank"` 大小写无关强制合并去重 `noopener noreferrer`），**严禁覆写 `role="button"`**（防破坏原生链接语义与 Space 滚动）；禁用/Loading 态下 `RouterLink` 物理降级为 `span[role="link"][aria-disabled="true"][tabindex="-1"]`（阻断左/中键与 `Ctrl/Cmd+Click` 导航），`<a>` 剥离 `href` 并挂载 `aria-disabled="true"`、`tabindex="-1"` 与点击拦截；阅读器暗室统一传 `theme="reader"` 确保 WCAG AA 对比度（≥4.5:1）。
+- **多态渲染与暗室对比度**：传 `to` 渲染 `<RouterLink>`、传 `href` 渲染 `<a>`（`target="_blank"` 大小写无关强制合并去重 `noopener noreferrer`），**严禁覆写 `role="button"`**（防破坏原生链接语义与 Space 滚动）；禁用/Loading 态下 `RouterLink` 物理降级为 `span[role="link"][aria-disabled="true"][tabindex="-1"]`（阻断左/中键与 `Ctrl/Cmd+Click` 导航），`<a>` 剥离 `href` 并挂载 `role="link"`、`aria-disabled="true"`、`tabindex="-1"` 与点击拦截（禁用/Loading 态下两者均保 `role="link"`，启用态不设 `role`）；阅读器暗室统一传 `theme="reader"` 确保 WCAG AA 对比度（≥4.5:1）。
 
 ### 3.8 复用分子组件与阅读器视觉边界
 

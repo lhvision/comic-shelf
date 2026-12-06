@@ -189,18 +189,92 @@ describe('useLazyModal / defineLazyModal', () => {
 
     wrapper.unmount()
   })
+
+  it('still calls fail() when onLoadError throws so unmount + remount can retry', async () => {
+    let attempt = 0
+    const loader = vi.fn<() => Promise<typeof ResolvedModal>>(() => {
+      attempt += 1
+      if (attempt === 1) {
+        return Promise.reject(new Error('ChunkLoadError: boom'))
+      }
+      return Promise.resolve(ResolvedModal)
+    })
+
+    const open = ref(false)
+    const everOpened = ref(false)
+    const onLoadError = vi.fn<() => void>(() => {
+      throw new Error('onLoadError callback failed')
+    })
+    const LazyModal = defineLazyModal(loader, onLoadError)
+
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          return () =>
+            everOpened.value
+              ? h(LazyModal, { open: open.value, label: '异常后重试成功' })
+              : h('span', { class: 'unmounted' })
+        },
+      }),
+      {
+        global: {
+          config: {
+            errorHandler: () => {
+              // 抑制 Vue 异步组件加载失败向上传播的告警日志
+            },
+          },
+        },
+      },
+    )
+
+    // 第 1 次点击：onLoadError 抛出异常，但 finally { fail() } 仍须执行以释放 pendingRequest
+    everOpened.value = true
+    open.value = true
+    await flushPromises()
+
+    expect(loader).toHaveBeenCalledTimes(1)
+    expect(onLoadError).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.resolved-modal').exists()).toBe(false)
+
+    // 卸载后重新挂载：若 fail() 未执行，Vue 会卡在挂起的 pendingRequest 上且不会再次调用 loader
+    everOpened.value = false
+    open.value = false
+    await nextTick()
+    expect(wrapper.find('.unmounted').exists()).toBe(true)
+
+    everOpened.value = true
+    open.value = true
+    await flushPromises()
+
+    expect(loader).toHaveBeenCalledTimes(2)
+    expect(onLoadError).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.resolved-modal').exists()).toBe(true)
+    expect(wrapper.find('.resolved-modal').text()).toBe('异常后重试成功')
+
+    wrapper.unmount()
+  })
 })
+
+function clearAllToasts() {
+  const { toasts, dismiss } = useToast()
+  for (const id of toasts.value.map((item) => item.id)) {
+    dismiss(id)
+  }
+}
 
 describe('useChapterManagement lazy modal latches and error recovery', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    clearAllToasts()
+  })
+
+  afterEach(() => {
+    clearAllToasts()
   })
 
   it('latches replace/append modals on open and resets switch, latch, and toast on load error', async () => {
     const toastState = useToast()
-    const beforeCount = toastState.toasts.value.filter(
-      (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
-    ).length
+    expect(toastState.toasts.value).toHaveLength(0)
 
     let exposed!: ReturnType<typeof useChapterManagement>
     const activeChapter = ref<Chapter | null>({
@@ -245,24 +319,22 @@ describe('useChapterManagement lazy modal latches and error recovery', () => {
     await nextTick()
     expect(exposed.replaceModalEverOpened.value).toBe(true)
 
-    // 加载失败 -> 双复位并弹错误 toast
+    // 加载失败 -> 双复位并精准弹出 1 条错误 toast
     exposed.replaceOpen.value = true
     await nextTick()
     exposed.onModalLoadError('replace')
     expect(exposed.replaceOpen.value).toBe(false)
     expect(exposed.replaceModalEverOpened.value).toBe(false)
-    expect(
-      toastState.toasts.value.some(
-        (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
-      ),
-    ).toBe(true)
-    expect(
-      toastState.toasts.value.filter(
-        (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
-      ).length,
-    ).toBeGreaterThanOrEqual(beforeCount === 0 ? 1 : beforeCount)
+    expect(toastState.toasts.value).toHaveLength(1)
+    expect(toastState.toasts.value[0]).toMatchObject({
+      tone: 'error',
+      text: MODAL_LOAD_ERROR_MESSAGE,
+    })
 
-    // 追加画页弹窗同理
+    // 清理上一条 toast 后验证追加画页弹窗失败同样独立弹错误 toast
+    clearAllToasts()
+    expect(toastState.toasts.value).toHaveLength(0)
+
     exposed.appendOpen.value = true
     await nextTick()
     expect(exposed.appendModalEverOpened.value).toBe(true)
@@ -270,6 +342,11 @@ describe('useChapterManagement lazy modal latches and error recovery', () => {
     exposed.onModalLoadError('append')
     expect(exposed.appendOpen.value).toBe(false)
     expect(exposed.appendModalEverOpened.value).toBe(false)
+    expect(toastState.toasts.value).toHaveLength(1)
+    expect(toastState.toasts.value[0]).toMatchObject({
+      tone: 'error',
+      text: MODAL_LOAD_ERROR_MESSAGE,
+    })
 
     wrapper.unmount()
   })

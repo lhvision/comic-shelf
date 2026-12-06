@@ -174,7 +174,7 @@ async function submit() {
       </div>
 
       <div v-if="appendType === 'current' && isMulti" class="field-group">
-        <label id="select-chap-label" class="form-label">选择目标章节</label>
+        <span id="select-chap-label" class="form-label">选择目标章节</span>
         <AppDropdown
           v-model="selectedChapterId"
           :options="chapterOptions"

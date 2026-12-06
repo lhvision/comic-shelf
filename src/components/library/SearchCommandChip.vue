@@ -97,10 +97,15 @@ const commandIcons: Record<SearchCommandType, string> = {
 }
 
 @media (hover: hover) {
-  .chip-clear-btn:hover {
+  .chip-clear-btn:hover:not(:disabled):not(:active) {
     color: var(--accent);
     background: --mix(var(--accent), 16%);
   }
+}
+
+.chip-clear-btn:active:not(:disabled) {
+  color: var(--accent-strong);
+  background: --mix(var(--accent), 24%);
 }
 
 @keyframes chip-enter {

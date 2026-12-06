@@ -238,9 +238,12 @@ describe('Guest Modal Components', () => {
       expect(input.classes()).toContain('field-input')
       expect(input.classes()).toContain('issue-name-input')
       expect(input.classes()).not.toContain('field-input--lg')
-      expect(guestIssueTabSource).toMatch(
-        /\.issue-name-input\s*\{[^}]*min-height:\s*var\(--control-md\);[^}]*font-size:\s*var\(--text-md\);/s,
-      )
+      const issueNameInputBlock = guestIssueTabSource.match(
+        /\.issue-name-input\s*\{([^}]*)\}/s,
+      )?.[1]
+      expect(issueNameInputBlock).toBeDefined()
+      expect(issueNameInputBlock).toMatch(/min-height:\s*var\(--control-md\);/)
+      expect(issueNameInputBlock).toMatch(/font-size:\s*var\(--text-md\);/)
       await input.setValue('NewVisitor')
       const submitBtn = wrapper.findComponent({ name: 'AppButton' })
       expect(submitBtn.exists()).toBe(true)

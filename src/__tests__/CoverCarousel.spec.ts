@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import CoverCarousel from '@/components/CoverCarousel.vue'
@@ -8,8 +8,23 @@ import { useToast } from '@/composables/useToast'
 
 vi.mock('@/composables/useLazyModal', { spy: true })
 
+function clearAllToasts() {
+  const { toasts, dismiss } = useToast()
+  for (const id of toasts.value.map((item) => item.id)) {
+    dismiss(id)
+  }
+}
+
 describe('CoverCarousel', () => {
   const covers = ['/cover1.webp', '/cover2.webp', '/cover3.webp', '/cover4.webp']
+
+  beforeEach(() => {
+    clearAllToasts()
+  })
+
+  afterEach(() => {
+    clearAllToasts()
+  })
 
   it('renders all cover slides and arrow buttons', () => {
     const wrapper = mount(CoverCarousel, {
@@ -169,6 +184,8 @@ describe('CoverCarousel', () => {
     )
 
     const toastState = useToast()
+    expect(toastState.toasts.value).toHaveLength(0)
+
     const wrapper = mount(CoverCarousel, {
       props: {
         covers,
@@ -176,23 +193,25 @@ describe('CoverCarousel', () => {
       },
     })
 
-    // 首次点击失败：应复位状态并弹错误 toast，不挂死按钮
+    // 首次点击失败：应复位状态并精准弹出 1 条错误 toast，不挂死按钮
     await wrapper.find('.parallax-trigger').trigger('click')
     await flushPromises()
 
     expect(attempt).toBe(1)
     expect(wrapper.find('.stub-parallax-modal').exists()).toBe(false)
-    expect(
-      toastState.toasts.value.some(
-        (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
-      ),
-    ).toBe(true)
+    expect(toastState.toasts.value).toHaveLength(1)
+    expect(toastState.toasts.value[0]).toMatchObject({
+      tone: 'error',
+      text: MODAL_LOAD_ERROR_MESSAGE,
+    })
 
-    // 再次点击应可正常重试并打开弹窗
+    // 清理后再次点击应可正常重试并打开弹窗，且不再触发错误 toast
+    clearAllToasts()
     await wrapper.find('.parallax-trigger').trigger('click')
     await flushPromises()
 
     expect(attempt).toBe(2)
+    expect(toastState.toasts.value).toHaveLength(0)
     const modal = wrapper.find('.stub-parallax-modal')
     expect(modal.exists()).toBe(true)
     expect(modal.attributes('data-open')).toBe('true')

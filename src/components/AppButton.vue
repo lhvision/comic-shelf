@@ -140,6 +140,7 @@ const rootAttrs = computed(() => {
     href: isDisabled.value ? undefined : props.href,
     target: isDisabled.value ? undefined : props.target,
     rel: isDisabled.value ? undefined : computedRel.value,
+    role: isDisabled.value ? 'link' : undefined,
     'aria-disabled': isDisabled.value ? 'true' : undefined,
   }
 })

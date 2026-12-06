@@ -1261,7 +1261,7 @@ details[open]::details-content {
 **MDN**：[Invoker Commands API](https://developer.mozilla.org/en-US/docs/Web/API/Invoker_Commands_API) · [CommandEvent](https://developer.mozilla.org/en-US/docs/Web/API/CommandEvent)  
 **Baseline**：2025/2026 · Chrome 135+, Firefox 144+, Safari 26.2+  
 **参考**：[张鑫旭 全是好东西！HTML command属性和JS toggle事件](https://www.zhangxinxu.com/wordpress/2026/06/html-common-toggle-beforetoggle-event/)  
-**本项目落地状态**：✅ **已在 `Modal.vue`（`command="close"` 与 `@command` 监听）、`AppPopover.vue`、`AppDropdown.vue`、`ChapterJumpPopover.vue`、`StoragePopover.vue` 与 `ReaderPassPopover.vue`（`command="toggle-popover"`）全量实装落地**
+**本项目落地状态**：✅ **已在 `Modal.vue`（`command="close"` 与 `@command` 监听）、`AppPopover.vue`、`AppDropdown.vue`、`ChapterJumpPopover.vue`、`StoragePopover.vue`、`ReaderPassPopover.vue`、`AppHeader.vue` 与 `TagFilterBar.vue`（`command="toggle-popover"`）全量实装落地**
 
 **核心原理与优势**：
 

@@ -234,6 +234,7 @@ describe('ReplacePagesModal Component', () => {
       const valueId = wrapper.find('#replace-select-chap .trigger-label').attributes('id')
 
       expect(label.exists()).toBe(true)
+      expect(label.element.tagName.toLowerCase()).toBe('span')
       expect(label.attributes('for')).toBeUndefined()
       expect(trigger.attributes('aria-labelledby')).toBe(`replace-select-chap-label ${valueId}`)
       expect(trigger.attributes('command')).toBe('toggle-popover')
@@ -285,6 +286,7 @@ describe('ReplacePagesModal Component', () => {
       const valueId = wrapper.find('#select-chap .trigger-label').attributes('id')
 
       expect(label.exists()).toBe(true)
+      expect(label.element.tagName.toLowerCase()).toBe('span')
       expect(label.attributes('for')).toBeUndefined()
       expect(trigger.attributes('aria-labelledby')).toBe(`select-chap-label ${valueId}`)
       expect(trigger.attributes('command')).toBe('toggle-popover')

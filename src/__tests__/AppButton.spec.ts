@@ -109,6 +109,7 @@ describe('AppButton', () => {
 
     expect(wrapper.element.tagName.toLowerCase()).toBe('a')
     expect(wrapper.attributes('href')).toBeUndefined()
+    expect(wrapper.attributes('role')).toBe('link')
     expect(wrapper.attributes('aria-disabled')).toBe('true')
     expect(wrapper.attributes('tabindex')).toBe('-1')
     expect(wrapper.classes()).toContain('is-disabled')
@@ -118,6 +119,27 @@ describe('AppButton', () => {
     wrapper.element.dispatchEvent(event)
 
     expect(preventSpy).toHaveBeenCalled()
+    expect(wrapper.emitted('click')).toBeUndefined()
+
+    // 启用态恢复原生链接语义，不设置 role
+    await wrapper.setProps({ disabled: false } as Record<string, unknown>)
+    expect(wrapper.attributes('href')).toBe('https://example.com')
+    expect(wrapper.attributes('role')).toBeUndefined()
+    expect(wrapper.attributes('aria-disabled')).toBeUndefined()
+
+    // 加载态同样剥离 href 并保留 role="link" 与点击拦截
+    await wrapper.setProps({ loading: true } as Record<string, unknown>)
+    expect(wrapper.element.tagName.toLowerCase()).toBe('a')
+    expect(wrapper.attributes('href')).toBeUndefined()
+    expect(wrapper.attributes('role')).toBe('link')
+    expect(wrapper.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.attributes('tabindex')).toBe('-1')
+
+    const loadingEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
+    const loadingPreventSpy = vi.spyOn(loadingEvent, 'preventDefault')
+    wrapper.element.dispatchEvent(loadingEvent)
+    expect(loadingPreventSpy).toHaveBeenCalled()
     expect(wrapper.emitted('click')).toBeUndefined()
   })
 
@@ -340,14 +362,17 @@ describe('AppButton', () => {
     })
 
     expect(link.attributes('tabindex')).toBe('-1')
+    expect(link.attributes('role')).toBe('link')
     expect(link.attributes('aria-disabled')).toBe('true')
 
     await link.setProps({ disabled: false } as Record<string, unknown>)
     expect(link.attributes('tabindex')).toBe('0')
+    expect(link.attributes('role')).toBeUndefined()
     expect(link.attributes('aria-disabled')).toBeUndefined()
 
     await link.setProps({ loading: true } as Record<string, unknown>)
     expect(link.attributes('tabindex')).toBe('-1')
+    expect(link.attributes('role')).toBe('link')
     expect(link.attributes('aria-disabled')).toBe('true')
   })
 
