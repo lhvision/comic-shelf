@@ -1,12 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  defineAsyncComponent,
-  onMounted,
-  ref,
-  type AsyncComponentLoader,
-  type Component,
-} from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pageFileUrl, resolvePageCacheVersion } from '@/api/client'
 import { useLastRead } from '@/composables/useLastRead'
@@ -18,7 +11,8 @@ import { useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useChapterCache } from '@/composables/useChapterCache'
 import { useComicDetail } from '@/composables/useComicDetail'
-import { useComicDetailActions, type DetailModalKey } from '@/composables/useComicDetailActions'
+import { useComicDetailActions } from '@/composables/useComicDetailActions'
+import { defineLazyModal } from '@/composables/useLazyModal'
 import CoverCarousel from '@/components/CoverCarousel.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -141,35 +135,25 @@ const {
   isPlaceholder,
 })
 
-function lazyModal<T extends Component>(loader: AsyncComponentLoader<T>, key: DetailModalKey) {
-  return defineAsyncComponent<T>({
-    loader,
-    onError(_err, _retry, fail) {
-      onModalLoadError(key)
-      fail()
-    },
-  })
-}
-
-const EditMetadataModal = lazyModal(
+const EditMetadataModal = defineLazyModal(
   () => import('@/components/detail/EditMetadataModal.vue'),
-  'edit',
+  () => onModalLoadError('edit'),
 )
-const AppendPagesModal = lazyModal(
+const AppendPagesModal = defineLazyModal(
   () => import('@/components/detail/AppendPagesModal.vue'),
-  'append',
+  () => onModalLoadError('append'),
 )
-const ReplacePagesModal = lazyModal(
+const ReplacePagesModal = defineLazyModal(
   () => import('@/components/detail/ReplacePagesModal.vue'),
-  'replace',
+  () => onModalLoadError('replace'),
 )
-const ChapterGroupsModal = lazyModal(
+const ChapterGroupsModal = defineLazyModal(
   () => import('@/components/detail/ChapterGroupsModal.vue'),
-  'groups',
+  () => onModalLoadError('groups'),
 )
-const DirectPassModal = lazyModal(
+const DirectPassModal = defineLazyModal(
   () => import('@/components/detail/DirectPassModal.vue'),
-  'directPass',
+  () => onModalLoadError('directPass'),
 )
 
 const isMulti = computed(() => (chapters.value?.length ?? 0) > 1)

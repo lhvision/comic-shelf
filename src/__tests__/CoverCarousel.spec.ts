@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from 'vite-plus/test'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
 import CoverCarousel from '@/components/CoverCarousel.vue'
+import * as lazyModalModule from '@/composables/useLazyModal'
+import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useToast } from '@/composables/useToast'
+
+vi.mock('@/composables/useLazyModal', { spy: true })
 
 describe('CoverCarousel', () => {
   const covers = ['/cover1.webp', '/cover2.webp', '/cover3.webp', '/cover4.webp']
@@ -134,5 +140,63 @@ describe('CoverCarousel', () => {
     const trigger = wrapper.find('.parallax-trigger')
     expect(trigger.exists()).toBe(true)
     expect(trigger.text()).toContain('立体鉴赏')
+  })
+
+  it('recovers state, notifies toast, and allows retry when CoverParallaxModal fails to load', async () => {
+    const actualLazyModal = await vi.importActual<typeof import('@/composables/useLazyModal')>(
+      '@/composables/useLazyModal',
+    )
+    const StubParallaxModal = defineComponent({
+      name: 'StubParallaxModal',
+      props: {
+        open: { type: Boolean, default: false },
+      },
+      setup(props) {
+        return () => h('div', { class: 'stub-parallax-modal', 'data-open': String(props.open) })
+      },
+    })
+
+    let attempt = 0
+    vi.mocked(lazyModalModule.defineLazyModal).mockImplementationOnce(
+      (_loader, onLoadError) =>
+        actualLazyModal.defineLazyModal(() => {
+          attempt += 1
+          if (attempt === 1) {
+            return Promise.reject(new Error('ChunkLoadError'))
+          }
+          return Promise.resolve(StubParallaxModal)
+        }, onLoadError) as never,
+    )
+
+    const toastState = useToast()
+    const wrapper = mount(CoverCarousel, {
+      props: {
+        covers,
+        title: '测试漫画',
+      },
+    })
+
+    // 首次点击失败：应复位状态并弹错误 toast，不挂死按钮
+    await wrapper.find('.parallax-trigger').trigger('click')
+    await flushPromises()
+
+    expect(attempt).toBe(1)
+    expect(wrapper.find('.stub-parallax-modal').exists()).toBe(false)
+    expect(
+      toastState.toasts.value.some(
+        (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
+      ),
+    ).toBe(true)
+
+    // 再次点击应可正常重试并打开弹窗
+    await wrapper.find('.parallax-trigger').trigger('click')
+    await flushPromises()
+
+    expect(attempt).toBe(2)
+    const modal = wrapper.find('.stub-parallax-modal')
+    expect(modal.exists()).toBe(true)
+    expect(modal.attributes('data-open')).toBe('true')
+
+    wrapper.unmount()
   })
 })

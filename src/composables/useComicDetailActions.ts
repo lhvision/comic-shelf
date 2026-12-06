@@ -11,6 +11,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Ref } f
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useToast } from '@/composables/useToast'
+import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useCoverTransition } from '@/composables/useCoverTransition'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
 import { useComicDetailWebMCP } from '@/composables/useComicDetailWebMCP'
@@ -118,7 +119,7 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
   function onModalLoadError(key: DetailModalKey) {
     modalOpenRefs[key].value = false
     mountedModals[key] = false
-    toast('弹窗模块加载失败，请检查网络或刷新后重试', 'error')
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 
   // 占位骨架切换至真实目录期间双帧抑制 @starting-style 入场弹跳；切书或卸载时清理挂起帧回调防误触

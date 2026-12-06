@@ -10,6 +10,7 @@ import { useChapterPageInfo } from '@/composables/useChapterPageInfo'
 import { useChapterManagement } from '@/composables/useChapterManagement'
 import { useIdlePrefetch } from '@/composables/useIdlePrefetch'
 import { useToast } from '@/composables/useToast'
+import { defineLazyModal } from '@/composables/useLazyModal'
 import { useChapterCache } from '@/composables/useChapterCache'
 import { useComicDetail } from '@/composables/useComicDetail'
 import ChapterSwitcher from '@/components/detail/ChapterSwitcher.vue'
@@ -18,8 +19,6 @@ import CacheProgress from '@/components/CacheProgress.vue'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppDropdown from '@/components/AppDropdown.vue'
-import AppendPagesModal from '@/components/detail/AppendPagesModal.vue'
-import ReplacePagesModal from '@/components/detail/ReplacePagesModal.vue'
 import { useLibraryStore } from '@/stores/library'
 import type { CacheJob } from '@/types'
 
@@ -120,8 +119,11 @@ const {
   removing,
   replaceOpen,
   appendOpen,
+  replaceModalEverOpened,
+  appendModalEverOpened,
   chapterMoreOptions,
   onChapterMoreSelect,
+  onModalLoadError,
   saveChapterTitle,
   confirmRemoveChapter,
 } = useChapterManagement({
@@ -130,6 +132,15 @@ const {
   activeChapter,
   onDetailUpdated: (updated) => (detail.value = updated),
 })
+
+const ReplacePagesModal = defineLazyModal(
+  () => import('@/components/detail/ReplacePagesModal.vue'),
+  () => onModalLoadError('replace'),
+)
+const AppendPagesModal = defineLazyModal(
+  () => import('@/components/detail/AppendPagesModal.vue'),
+  () => onModalLoadError('append'),
+)
 
 watch(
   chapterId,
@@ -401,6 +412,7 @@ onMounted(() => {
 
       <!-- 重新装订本话弹窗 -->
       <ReplacePagesModal
+        v-if="replaceModalEverOpened || replaceOpen"
         :open="replaceOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"
@@ -415,6 +427,7 @@ onMounted(() => {
 
       <!-- 在本话追加画页弹窗 -->
       <AppendPagesModal
+        v-if="appendModalEverOpened || appendOpen"
         :open="appendOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"

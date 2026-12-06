@@ -18,6 +18,8 @@ import { useReaderBubble } from '@/composables/useReaderBubble'
 import { useReaderCompletion } from '@/composables/useReaderCompletion'
 import { useReaderInteraction } from '@/composables/useReaderInteraction'
 import { useReadingSession } from '@/composables/useReadingSession'
+import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useToast } from '@/composables/useToast'
 import ReaderTopBar from '@/components/reader/ReaderTopBar.vue'
 import ReaderLoadingState from '@/components/reader/ReaderLoadingState.vue'
 import ReaderViewport from '@/components/reader/ReaderViewport.vue'
@@ -25,7 +27,6 @@ import ReaderProgress from '@/components/reader/ReaderProgress.vue'
 import ReaderChapterBanners from '@/components/reader/ReaderChapterBanners.vue'
 import ReaderHud from '@/components/reader/ReaderHud.vue'
 import ReaderFloatingPill from '@/components/reader/ReaderFloatingPill.vue'
-import ReaderSettingsPanel from '@/components/reader/ReaderSettingsPanel.vue'
 import ReaderFilmstrip from '@/components/reader/ReaderFilmstrip.vue'
 import ReaderPipWindow from '@/components/reader/ReaderPipWindow.vue'
 import ReaderZoomBar from '@/components/reader/ReaderZoomBar.vue'
@@ -34,6 +35,7 @@ import AppIcon from '@/components/AppIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
+const { toast } = useToast()
 const readerSettings = useReaderSettings()
 const { settings } = readerSettings
 
@@ -44,12 +46,26 @@ const currentPage = ref(initP > 0 ? initP : 1)
 const currentGroupIndex = ref(initP > 0 ? Math.max(0, initP - 1) : 0)
 const userInteracted = ref(false)
 const settingsOpen = ref(false)
+const settingsEverOpened = ref(false)
 const [filmstripOpen, toggleFilmstrip] = useToggle(false)
 const pipOpen = ref(false)
 const pipBlocked = ref(false)
 const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY)
 const viewportRef = useTemplateRef<{ scrollEl: HTMLElement | null }>('viewportRef')
 const scrollEl = computed(() => viewportRef.value?.scrollEl ?? null)
+
+watch(settingsOpen, (open) => {
+  if (open) settingsEverOpened.value = true
+})
+
+const ReaderSettingsPanel = defineLazyModal(
+  () => import('@/components/reader/ReaderSettingsPanel.vue'),
+  () => {
+    settingsOpen.value = false
+    settingsEverOpened.value = false
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  },
+)
 
 // 移动端全屏视口锁：进入阅读器时锁定 body 滚动防止滚动穿透与顶栏错位
 const isBodyLocked = useScrollLock(typeof document !== 'undefined' ? document.body : null)
@@ -441,7 +457,11 @@ onUnmounted(() => {
       @update:clarity-level="setClarityLevel"
     />
 
-    <ReaderSettingsPanel :open="settingsOpen" @close="settingsOpen = false" />
+    <ReaderSettingsPanel
+      v-if="settingsEverOpened || settingsOpen"
+      :open="settingsOpen"
+      @close="settingsOpen = false"
+    />
   </div>
 </template>
 

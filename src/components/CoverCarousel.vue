@@ -1,22 +1,32 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, useTemplateRef, watch } from 'vue'
+import { ref, useTemplateRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import AppButton from '@/components/AppButton.vue'
 import { coverSrcset } from '@/api/client'
+import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useToast } from '@/composables/useToast'
 import { prefersReducedMotion } from '@/utils/is'
 import { clamp } from '@/utils/math'
-
-const CoverParallaxModal = defineAsyncComponent(() => import('@/components/CoverParallaxModal.vue'))
 
 const props = defineProps<{
   covers: string[]
   title: string
 }>()
 
+const { toast } = useToast()
 const track = useTemplateRef<HTMLElement>('track')
 const activeIndex = ref(0)
 const parallaxOpen = ref(false)
 const parallaxEverOpened = ref(false)
+
+const CoverParallaxModal = defineLazyModal(
+  () => import('@/components/CoverParallaxModal.vue'),
+  () => {
+    parallaxEverOpened.value = false
+    parallaxOpen.value = false
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  },
+)
 
 // 详情页互跳时组件被复用，换书后归位到首张封面，避免箭头禁用态沿用上一本的索引
 watch(

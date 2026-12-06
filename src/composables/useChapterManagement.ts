@@ -7,13 +7,16 @@
  * - 精准解构与契约自解释。
  */
 
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
+import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
 import type { Chapter, ComicDetail, DropdownOption } from '@/types'
+
+export type ChapterLazyModalKey = 'replace' | 'append'
 
 export interface UseChapterManagementOptions {
   /** 漫画来源渠道 */
@@ -43,9 +46,32 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
   const ackRemove = ref(false)
   const removing = ref(false)
 
-  // 重新装订与追加画页弹窗状态
+  // 重新装订与追加画页弹窗状态及按需单向挂载闩
   const replaceOpen = ref(false)
   const appendOpen = ref(false)
+  const replaceModalEverOpened = ref(false)
+  const appendModalEverOpened = ref(false)
+
+  watch([replaceOpen, appendOpen], ([replace, append]) => {
+    if (replace) replaceModalEverOpened.value = true
+    if (append) appendModalEverOpened.value = true
+  })
+
+  /**
+   * 章节页异步弹窗 chunk 加载失败回滚：关闭弹窗开关、复位单向挂载闩并提示用户。
+   *
+   * @param key 加载失败的弹窗键（`'replace'` 重新装订 / `'append'` 追加画页）
+   */
+  function onModalLoadError(key: ChapterLazyModalKey) {
+    if (key === 'replace') {
+      replaceOpen.value = false
+      replaceModalEverOpened.value = false
+    } else {
+      appendOpen.value = false
+      appendModalEverOpened.value = false
+    }
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  }
 
   const chapterMoreOptions = computed<DropdownOption[]>(() => [
     {
@@ -164,8 +190,11 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
     removing,
     replaceOpen,
     appendOpen,
+    replaceModalEverOpened,
+    appendModalEverOpened,
     chapterMoreOptions,
     onChapterMoreSelect,
+    onModalLoadError,
     openEditModal,
     saveChapterTitle,
     requestRemoveChapter,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { api, DEFAULT_PROVIDERS, onAuthSuccess } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
@@ -10,10 +10,10 @@ import AppPopover from '@/components/AppPopover.vue'
 import StoragePopover from '@/components/StoragePopover.vue'
 import ReaderPassPopover from '@/components/ReaderPassPopover.vue'
 import { useGuestPasses } from '@/composables/useGuestPasses'
-import { prefersReducedMotion } from '@/utils/is'
-
-const GuestModal = defineAsyncComponent(() => import('@/components/curator/GuestModal.vue'))
+import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useToast } from '@/composables/useToast'
 import { useShelfState } from '@/composables/useShelfState'
+import { prefersReducedMotion } from '@/utils/is'
 import type { ProviderInfo } from '@/types'
 
 interface NavItem {
@@ -29,10 +29,20 @@ const router = useRouter()
 const providers = ref<ProviderInfo[]>(DEFAULT_PROVIDERS)
 const { authRequired, isGuest, canWrite, logout, isDirectPass } = useAuth()
 const { brandIcon } = useBrandIcon()
-const { openModal: openGuestModal } = useGuestPasses()
+const { toast } = useToast()
+const { openModal: openGuestModal, closeModal: closeGuestModal } = useGuestPasses()
 const guestModalEverOpened = ref(false)
 const curatorMenuOpen = ref(false)
 const curatorLoggingOut = ref(false)
+
+const GuestModal = defineLazyModal(
+  () => import('@/components/curator/GuestModal.vue'),
+  () => {
+    guestModalEverOpened.value = false
+    closeGuestModal()
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  },
+)
 
 function handleOpenGuestModal() {
   guestModalEverOpened.value = true

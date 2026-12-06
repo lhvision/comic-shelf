@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, nextTick, ref } from 'vue'
 import { useComicDetailActions } from '@/composables/useComicDetailActions'
+import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useToast } from '@/composables/useToast'
 import type { Chapter, ComicDetail, ComicSource } from '@/types'
 
@@ -113,6 +114,11 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
     expect(toastState.toasts.value.filter((t) => t.tone === 'error').length).toBeGreaterThan(
       beforeErrorCount,
     )
+    expect(
+      toastState.toasts.value.some(
+        (t) => t.tone === 'error' && t.text === MODAL_LOAD_ERROR_MESSAGE,
+      ),
+    ).toBe(true)
 
     // 4. 卸载时清理任何挂起 rAF
     isPlaceholder.value = true
