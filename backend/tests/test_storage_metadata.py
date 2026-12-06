@@ -1153,6 +1153,330 @@ class TestStorageMetadata(unittest.TestCase):
         corrupt_path.write_text("{corrupt-json", encoding="utf-8")
         self.assertFalse(self.store.retire_auto_update("jm", "77667"))
 
+    def test_load_meta_and_load_fetched_warm_fast_path_avoid_locks_and_remote_reread(self):
+        meta = ComicMeta(
+            source="jm",
+            source_id="88001",
+            display_id="JM88001",
+            title="Warm Cache Fast Path",
+            page_count=2,
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=False),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=False),
+            ],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp"),
+                RemotePage(index=2, url="https://example.com/2.webp", file="00002.webp", ext=".webp"),
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        # 预热 _meta_cache 与 _fetched_cache
+        loaded_fetched = self.store.load_fetched("jm", "88001")
+        assert loaded_fetched is not None
+
+        # 命中缓存时 load_meta 与 load_fetched 严禁再抢 _lock_for / fcntl.flock
+        with patch.object(self.store, "_lock_for", side_effect=AssertionError("should not acquire lock on warm hit")):
+            m = self.store.load_meta("jm", "88001")
+            f = self.store.load_fetched("jm", "88001")
+            assert m is not None and f is not None
+            self.assertEqual(m.title, "Warm Cache Fast Path")
+            self.assertEqual(len(f.remote_pages), 2)
+
+        # update_page_cached 修改 album.json 后，load_fetched 不应重读 remote.json（remote_stamp 未变）
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(create_sample_image(size=(300, 400)))
+        with patch("app.db.update_comic_cached_pages"):
+            self.store.update_page_cached(loaded_fetched.meta, 1, True)
+
+        with patch.object(self.store, "_lock_for", side_effect=AssertionError("remote.json unchanged: must hit cache")):
+            refetched = self.store.load_fetched("jm", "88001")
+            assert refetched is not None
+            self.assertTrue(refetched.meta.pages[0].cached)
+            self.assertEqual((refetched.meta.pages[0].w, refetched.meta.pages[0].h), (300, 400))
+            self.assertEqual(len(refetched.remote_pages), 2)
+
+    def test_prefetch_batches_album_writes_skips_page_thumbs_and_reads_dims_in_memory(self):
+        meta = ComicMeta(
+            source="jm",
+            source_id="88002",
+            display_id="JM88002",
+            title="Batch Flush Prefetch",
+            page_count=5,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 6)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 6)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        sample_bytes = create_sample_image(size=(360, 540))
+        mock_provider = MagicMock()
+        mock_provider.download_page.return_value = sample_bytes
+        del mock_provider.download_cover
+
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as album_write_spy,
+            patch("app.storage.media.read_image_size", wraps=read_image_size) as size_spy,
+            patch.object(self.store, "ensure_page_thumb") as thumb_spy,
+            patch.object(self.store, "ensure_webp_cover"),
+            patch("app.db.update_comic_cached_pages") as db_sync_spy,
+        ):
+            done, warnings = self.store.prefetch(fetched, cover_count=1, prefetch_all=True)
+
+        self.assertEqual(done, 5)
+        self.assertEqual(warnings, [])
+        # 5 页未达 20 页阈值，仅在结束 finally 合并落盘 1 次 album.json 与 1 次 SQLite 更新
+        self.assertEqual(album_write_spy.call_count, 1)
+        db_sync_spy.assert_called_once_with("jm", "88002", 5)
+        # 后台存档绝不逐页预压页面索引 thumbs/
+        thumb_spy.assert_not_called()
+        # 5 次尺寸探测全部直接消费内存 bytes，零磁盘重读
+        self.assertEqual(size_spy.call_count, 5)
+        for call in size_spy.call_args_list:
+            self.assertIsInstance(call.args[0], bytes)
+
+        reloaded = self.store.load_meta("jm", "88002")
+        assert reloaded is not None
+        self.assertEqual(self.store.cached_page_count(reloaded), 5)
+        self.assertTrue(all((p.w, p.h) == (360, 540) for p in reloaded.pages))
+
+    def test_concurrency_gate_prioritizes_foreground_and_jobs_serialize_fifo(self):
+        from app import jobs as jobs_mod
+        from app.gate import ConcurrencyGate
+
+        gate = ConcurrencyGate(2)
+        bg1_entered = threading.Event()
+        release_bg1 = threading.Event()
+        bg2_entered = threading.Event()
+        fg_entered = threading.Event()
+
+        def hold_bg1():
+            with gate.background(), gate:
+                bg1_entered.set()
+                release_bg1.wait(timeout=3.0)
+
+        def try_bg2():
+            # limit=2 时后台上限为 limit-1=1，bg1 占满后台配额后 bg2 必须等待，给前台留直通槽
+            with gate.background(), gate:
+                bg2_entered.set()
+
+        def run_fg():
+            with gate:
+                fg_entered.set()
+
+        t_bg1 = threading.Thread(target=hold_bg1)
+        t_bg1.start()
+        self.assertTrue(bg1_entered.wait(timeout=2.0))
+
+        t_bg2 = threading.Thread(target=try_bg2)
+        t_bg2.start()
+        self.assertFalse(bg2_entered.wait(timeout=0.1))
+
+        # 前台请求应立刻穿过保留槽，不被 bg1/bg2 阻塞
+        t_fg = threading.Thread(target=run_fg)
+        t_fg.start()
+        self.assertTrue(fg_entered.wait(timeout=1.0))
+        t_fg.join(timeout=1.0)
+
+        release_bg1.set()
+        t_bg1.join(timeout=2.0)
+        self.assertTrue(bg2_entered.wait(timeout=2.0))
+        t_bg2.join(timeout=2.0)
+
+        # 验证 start_job 串行 FIFO 排队：同时最多 1 个后台存档任务在跑
+        order: list[str] = []
+        active_now = 0
+        max_concurrent = 0
+        guard = threading.Lock()
+        all_done = threading.Event()
+
+        def make_runner(label: str, is_last: bool = False):
+            def _run(_job):
+                nonlocal active_now, max_concurrent
+                with guard:
+                    active_now += 1
+                    max_concurrent = max(max_concurrent, active_now)
+                    order.append(f"start:{label}")
+                time.sleep(0.05)
+                with guard:
+                    order.append(f"end:{label}")
+                    active_now -= 1
+                if is_last:
+                    all_done.set()
+
+            return _run
+
+        jobs_mod.start_job("jm", "serial-1", make_runner("1"))
+        jobs_mod.start_job("jm", "serial-2", make_runner("2", is_last=True))
+        self.assertTrue(all_done.wait(timeout=3.0))
+        self.assertEqual(max_concurrent, 1)
+        self.assertEqual(order, ["start:1", "end:1", "start:2", "end:2"])
+
+    def test_ensure_page_fast_path_zero_byte_self_heal_no_fsync_and_shared_meta_isolation(self):
+        from app import file_io
+
+        meta = ComicMeta(
+            source="jm",
+            source_id="88003",
+            display_id="JM88003",
+            title="Zero Disk Waste",
+            page_count=2,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 3)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 3)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        # 模拟断电遗留的 0 字节残文件：ensure_page 必须自愈重下，且远端原图写盘传 fsync=False
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(b"")
+
+        shared_fetched = self.store.load_fetched("jm", "88003")
+        assert shared_fetched is not None
+        shared_meta_before = shared_fetched.meta
+        self.assertFalse(shared_meta_before.pages[0].cached)
+
+        sample_bytes = create_sample_image(size=(240, 360))
+        mock_provider = MagicMock()
+        mock_provider.download_page.return_value = sample_bytes
+        fsync_flags: list[bool] = []
+        orig_write_bytes = file_io.write_bytes_atomic
+
+        def spy_write_bytes(path, payload, *, root=None, overwrite=True, fsync=True):
+            fsync_flags.append(fsync)
+            return orig_write_bytes(path, payload, root=root, overwrite=overwrite, fsync=fsync)
+
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch("app.storage.media._write_bytes_atomic", side_effect=spy_write_bytes),
+            patch("app.db.update_comic_cached_pages"),
+        ):
+            target = self.store.ensure_page(shared_fetched, 1)
+
+        self.assertEqual(target.read_bytes(), sample_bytes)
+        self.assertEqual(fsync_flags, [False])
+        # 原共享快照对象未被原地篡改（并发读安全），新缓存已切为最新副本
+        self.assertFalse(shared_meta_before.pages[0].cached)
+        latest = self.store.load_meta("jm", "88003")
+        assert latest is not None
+        self.assertTrue(latest.pages[0].cached)
+
+        # 已缓存页再次调用 ensure_page 必须命中无锁快路径，0 次 _lock_for 加锁
+        with patch.object(self.store, "_lock_for", side_effect=AssertionError("cached ensure_page must not lock")):
+            hit = self.store.ensure_page(shared_fetched, 1)
+        self.assertEqual(hit, target)
+
+    def test_prefetch_skips_existing_cover_and_chapter_skips_cached_pages_and_shutdown_drains(self):
+        from app import jobs as jobs_mod
+
+        meta = ComicMeta(
+            source="picacg",
+            source_id="88004",
+            display_id="PICA88004",
+            title="Skip Existing Cover & Pages",
+            page_count=2,
+            cover_count=1,
+            chapters=[Chapter(id="c1", index=1, title="第 1 话", page_count=2, start=1)],
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="c1"),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=False, chapter="c1"),
+            ],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp", chapter="c1"),
+                RemotePage(index=2, url="https://example.com/2.webp", file="00002.webp", ext=".webp", chapter="c1"),
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        # 预置第 1 页和两档官方封面 WebP
+        sample_bytes = create_sample_image(size=(200, 300))
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(sample_bytes)
+        for width in (None, 360):
+            cov = self.store.cover_path(meta, 1, width, ext="webp")
+            cov.parent.mkdir(parents=True, exist_ok=True)
+            cov.write_bytes(sample_bytes)
+
+        mock_provider = MagicMock()
+        mock_provider.download_page.return_value = sample_bytes
+        mock_provider.download_cover.return_value = sample_bytes
+
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch("app.db.update_comic_cached_pages"),
+        ):
+            done, warnings = self.store.prefetch(fetched.model_copy(deep=True), cover_count=1, prefetch_all=True)
+        self.assertEqual(done, 1)
+        self.assertEqual(warnings, [])
+        # 封面已存在，严禁重复请求 download_cover
+        mock_provider.download_cover.assert_not_called()
+
+        # 单话存档跳过已缓存的第 1 页，仅调用 ensure_page 处理未缓存的第 2 页
+        fetched_ch = fetched.model_copy(deep=True)
+        fetched_ch.meta.pages[1].cached = False
+        self.store.page_path(fetched_ch.meta, 2).unlink(missing_ok=True)
+        ensured_indexes: list[int] = []
+
+        def record_ensure(_f, idx):
+            ensured_indexes.append(idx)
+            p = self.store.page_path(fetched_ch.meta, idx)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(sample_bytes)
+            return p
+
+        with (
+            patch.object(self.store, "ensure_page", side_effect=record_ensure),
+            patch.object(self.store, "ensure_webp_chapter_cover"),
+        ):
+            ch_done, ch_warnings = self.store.prefetch_chapter(fetched_ch, fetched_ch.meta.chapters[0])
+        self.assertEqual(ch_done, 2)
+        self.assertEqual(ch_warnings, [])
+        self.assertEqual(ensured_indexes, [2])
+
+        # 验证 shutdown_jobs 取消排队与在途任务并等待收尾
+        started = threading.Event()
+        second_ran = threading.Event()
+
+        def active_runner(job):
+            started.set()
+            deadline = time.monotonic() + 2.0
+            while not job.get("cancelled") and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+        jobs_mod.start_job("jm", "shutdown-1", active_runner)
+        jobs_mod.start_job("jm", "shutdown-2", lambda _j: second_ran.set())
+        self.assertTrue(started.wait(timeout=2.0))
+        jobs_mod.shutdown_jobs(timeout=2.0)
+        self.assertFalse(second_ran.is_set())
+        self.assertTrue(jobs_mod.is_job_cancelled("jm", "shutdown-1"))
+        self.assertTrue(jobs_mod.is_job_cancelled("jm", "shutdown-2"))
+
 
 if __name__ == "__main__":
     unittest.main()

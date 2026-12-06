@@ -231,6 +231,7 @@ export async function request<T>(
 export const MAX_MEMOIZED_DETAIL_ENTRIES = 50
 
 const detailMemoStore = new Map<string, Promise<ComicDetail>>()
+const resolvedDetailStore = new Map<string, ComicDetail>()
 
 const boundedDetailCache: UseMemoizeCache<string, Promise<ComicDetail>> = {
   get(key) {
@@ -238,6 +239,11 @@ const boundedDetailCache: UseMemoizeCache<string, Promise<ComicDetail>> = {
     if (entry !== undefined) {
       detailMemoStore.delete(key)
       detailMemoStore.set(key, entry)
+    }
+    const resolved = resolvedDetailStore.get(key)
+    if (resolved !== undefined) {
+      resolvedDetailStore.delete(key)
+      resolvedDetailStore.set(key, resolved)
     }
     return entry
   },
@@ -248,16 +254,33 @@ const boundedDetailCache: UseMemoizeCache<string, Promise<ComicDetail>> = {
       const oldestKey = detailMemoStore.keys().next().value
       if (oldestKey !== undefined) {
         detailMemoStore.delete(oldestKey)
+        resolvedDetailStore.delete(oldestKey)
       }
     }
   },
   has: (key) => detailMemoStore.has(key),
   delete: (key) => {
     detailMemoStore.delete(key)
+    resolvedDetailStore.delete(key)
   },
   clear: () => {
     detailMemoStore.clear()
+    resolvedDetailStore.clear()
   },
+}
+
+/**
+ * 同步窥探内存 LRU 中已解析完成的漫画详情快照（零网络、零 IndexedDB 写入）。
+ * 供详情页首帧同步水合悬停预取结果，消除已预取作品进入时的占位闪烁。
+ */
+export function peekCachedDetail(source: string, sourceId: string): ComicDetail | undefined {
+  const key = `${source}/${sourceId}`
+  const entry = resolvedDetailStore.get(key)
+  if (entry !== undefined) {
+    resolvedDetailStore.delete(key)
+    resolvedDetailStore.set(key, entry)
+  }
+  return entry
 }
 
 /**
@@ -273,11 +296,20 @@ export const memoizedDetail = useMemoize(
       undefined,
       options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined,
     )
-    void pending.catch(() => {
-      if (detailMemoStore.get(key) === pending) {
-        detailMemoStore.delete(key)
-      }
-    })
+    void pending.then(
+      (data) => {
+        if (detailMemoStore.get(key) === pending) {
+          resolvedDetailStore.delete(key)
+          resolvedDetailStore.set(key, data)
+        }
+      },
+      () => {
+        if (detailMemoStore.get(key) === pending) {
+          detailMemoStore.delete(key)
+          resolvedDetailStore.delete(key)
+        }
+      },
+    )
     return pending
   },
   {

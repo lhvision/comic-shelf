@@ -31,12 +31,21 @@ const props = withDefaults(
     cachedPages: number
     pageCount: number
     canWrite?: boolean
+    /** 详情是否仍在占位加载中（保持按钮原地挂载，仅短时禁用写操作防误触与后插跳动） */
+    loading?: boolean
     source?: string
     customPages?: boolean
     /** 是否包含多个章节分组（如连载与单行本） */
     hasMultipleGroups?: boolean
   }>(),
-  { canWrite: true, source: 'jm', customPages: false, refreshing: false, hasMultipleGroups: false },
+  {
+    canWrite: true,
+    loading: false,
+    source: 'jm',
+    customPages: false,
+    refreshing: false,
+    hasMultipleGroups: false,
+  },
 )
 
 const emit = defineEmits<{
@@ -118,6 +127,7 @@ const moreActionHandlers = new Map<string | number, () => void>([
 ])
 
 function onMoreSelect(option: DropdownOption) {
+  if (props.loading) return
   moreActionHandlers.get(option.key)?.()
 }
 
@@ -210,15 +220,17 @@ function prefetchReader() {
         class="btn-cache"
         type="button"
         :loading="caching"
-        :disabled="caching || cacheComplete || customPages || refreshing"
+        :disabled="loading || caching || cacheComplete || customPages || refreshing"
         :title="
-          customPages
-            ? '画页已由馆长重新装订保护，禁止远端自动覆盖'
-            : cacheComplete
-              ? '所有画页均已存档完成'
-              : caching
-                ? `正在后台存档中（${cachePercent}%）`
-                : `存档整本作品至书库（已存档 ${cachedPages}/${pageCount}）`
+          loading
+            ? '详情载入中…'
+            : customPages
+              ? '画页已由馆长重新装订保护，禁止远端自动覆盖'
+              : cacheComplete
+                ? '所有画页均已存档完成'
+                : caching
+                  ? `正在后台存档中（${cachePercent}%）`
+                  : `存档整本作品至书库（已存档 ${cachedPages}/${pageCount}）`
         "
         @click="emit('cacheAll')"
       >
@@ -237,7 +249,8 @@ function prefetchReader() {
         v-if="canWrite"
         variant="ghost"
         type="button"
-        title="编辑作品标题、作者、标签与元数据"
+        :disabled="loading"
+        :title="loading ? '详情载入中…' : '编辑作品标题、作者、标签与元数据'"
         @click="emit('editMetadata')"
       >
         编辑资料
@@ -258,7 +271,8 @@ function prefetchReader() {
             :class="{ 'is-open': open }"
             type="button"
             icon="more"
-            title="更多操作选项"
+            :disabled="loading"
+            :title="loading ? '详情载入中…' : '更多操作选项'"
           >
             <span>更多</span>
           </AppButton>

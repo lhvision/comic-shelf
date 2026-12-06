@@ -7,10 +7,23 @@ import { useShelfState } from '@/composables/useShelfState'
 import { useAuth } from '@/composables/useAuth'
 
 const VIEW_TRANSITION_GUARD_TIMEOUT_MS = 350
+const VIEW_TRANSITION_COMMIT_TIMEOUT_MS = 200
 const COVER_TRANSITION_CLEANUP_DELAY_MS = 400
 
 let hasPreScrolled = false
 let isPopStateNavigation = false
+let pendingNavigationCommitResolve: (() => void) | null = null
+let pendingNavigationCommitTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushPendingNavigationCommit(): void {
+  if (pendingNavigationCommitTimer !== null) {
+    clearTimeout(pendingNavigationCommitTimer)
+    pendingNavigationCommitTimer = null
+  }
+  const resolve = pendingNavigationCommitResolve
+  pendingNavigationCommitResolve = null
+  resolve?.()
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
@@ -135,6 +148,9 @@ router.beforeResolve(async (to, from) => {
   const toRank = Number(to.meta?.rank ?? 1)
   const direction = toRank >= fromRank ? 'forward' : 'backward'
 
+  // 若上一次过渡尚在等待导航提交，先立即放行避免并发点击卡死
+  flushPendingNavigationCommit()
+
   const { promise, resolve } = Promise.withResolvers<void>()
   let resolved = false
   const safeResolve = () => {
@@ -166,7 +182,16 @@ router.beforeResolve(async (to, from) => {
         window.scrollTo({ top: 0, behavior: 'instant' })
       }
     }
+    // 等到 Vue Router 真正提交新路由（afterEach 触发，currentRoute.value 已更新）后再 nextTick 截帧，
+    // 避免 safeResolve 后直接 nextTick 抢跑 5~6 个微任务而截到旧视图或半成品 DOM。
+    const commit = Promise.withResolvers<void>()
+    pendingNavigationCommitResolve = commit.resolve
+    pendingNavigationCommitTimer = setTimeout(
+      flushPendingNavigationCommit,
+      VIEW_TRANSITION_COMMIT_TIMEOUT_MS,
+    )
     safeResolve()
+    await commit.promise
     await nextTick()
   }
 
@@ -189,6 +214,8 @@ router.beforeResolve(async (to, from) => {
 const { clearActiveCover } = useCoverTransition()
 
 router.afterEach((to) => {
+  // 通知 View Transition update 回调：新路由已正式提交，可进入 nextTick 等待新视图 DOM 挂载
+  flushPendingNavigationCommit()
   // 确保单次推进生命周期结束后重置标记，杜绝状态跨路由泄露
   hasPreScrolled = false
   isPopStateNavigation = false
@@ -203,6 +230,7 @@ router.afterEach((to) => {
 })
 
 router.onError(() => {
+  flushPendingNavigationCommit()
   hasPreScrolled = false
   isPopStateNavigation = false
 })

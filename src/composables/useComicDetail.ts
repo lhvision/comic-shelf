@@ -15,7 +15,7 @@
  */
 
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { api } from '@/api/client'
+import { api, peekCachedDetail } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
@@ -69,9 +69,10 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   const { toast } = useToast()
   const { lastLibraryEvent } = useSystemEvents()
 
-  // SWR 即时占位：若书架 Store 中已有完整缓存或概要，立即构造初态渲染
+  // SWR 即时占位：优先同步命中 Store 或已解析的悬停预取快照（零闪烁），未命中再退化至书架概要占位
   const cachedSummary = store.byId(source.value, sourceId.value)
-  const existingDetail = store.getDetail(source.value, sourceId.value)
+  const existingDetail =
+    store.getDetail(source.value, sourceId.value) ?? peekCachedDetail(source.value, sourceId.value)
   const detail = ref<ComicDetail | null>(
     existingDetail ?? (cachedSummary ? createPlaceholderDetail(cachedSummary) : null),
   )
@@ -167,7 +168,9 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     () => [source.value, sourceId.value],
     () => {
       const summary = store.byId(source.value, sourceId.value)
-      const existing = store.getDetail(source.value, sourceId.value)
+      const existing =
+        store.getDetail(source.value, sourceId.value) ??
+        peekCachedDetail(source.value, sourceId.value)
       detail.value = existing ?? (summary ? createPlaceholderDetail(summary) : null)
       isPlaceholder.value = !existing && Boolean(summary)
       loadError.value = ''

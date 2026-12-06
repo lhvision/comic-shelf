@@ -14,6 +14,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import anyio
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -24,13 +25,14 @@ from .auth import (
     can_read,
     check_hotlink_protection,
     clear_auth_cookie,
-    enforce_credential_attempts,
     get_client_ip,
     get_user_context,
+    is_auth_fast_path,
     is_curator,
     is_guest,
     is_machine,
     is_request_secure,
+    resolve_request_auth,
 )
 from .auto_update import auto_update_worker
 from .config import COOKIE_NAME, ENABLE_AUTO_UPDATE, ENABLE_DOCS, LIBRARY_DIR
@@ -44,6 +46,7 @@ from .db import (
 )
 from .events import router as events_router
 from .events import shutdown_events
+from .jobs import shutdown_jobs
 from .routers import (
     auth_router,
     chapters_router,
@@ -175,10 +178,11 @@ async def lifespan(app: FastAPI):
 
         yield
     finally:
-        # 巡检与异步宽高回填线程写完手上这本才能放写锁，否则新起的实例会和它同时写书库
+        # 巡检、后台存档与异步宽高回填线程写完手上这本才能放写锁，否则新起的实例会和它同时写书库
         auto_update_stop_event.set()
         if auto_update_thread is not None:
             await asyncio.to_thread(auto_update_thread.join)
+        await asyncio.to_thread(shutdown_jobs)
         await asyncio.to_thread(store.shutdown)
         os.close(lock_fd)
         shutdown_events()
@@ -253,7 +257,10 @@ async def auth_and_security_middleware(request: Request, call_next):
         return await call_next(request)
 
     try:
-        enforce_credential_attempts(request)
+        if is_auth_fast_path(request):
+            resolve_request_auth(request)
+        else:
+            await anyio.to_thread.run_sync(resolve_request_auth, request)
     except HTTPException as exc:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 

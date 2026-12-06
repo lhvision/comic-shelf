@@ -694,29 +694,30 @@ class PicacgProvider(ComicProvider):
         proxies: ProxySpec | None = {"http": PICA_PROXY, "https": PICA_PROXY} if PICA_PROXY else None
 
         last_error: Exception | None = None
-        with download_gate:
-            for url in candidate_urls:
-                try:
+        for url in candidate_urls:
+            try:
+                # 闸门仅包裹单次远端 HTTP 取图，节流休眠与多 CDN 切换不占网络并发槽
+                with download_gate:
                     resp = self._get_image(url, headers=headers, proxies=proxies, timeout=20)
-                    if resp.status_code == 200 and len(resp.content) >= 100:
-                        if is_valid_image(resp.content):
-                            if PICA_DOWNLOAD_PACING_MS > 0:
-                                _apply_pacing(PICA_DOWNLOAD_PACING_MS)
-                            return bytes(resp.content)
-                        logger.debug(
-                            f"分流节点 {sanitize_proxy_url(url)} 响应非合法图片格式 "
-                            f"(magic: {resp.content[:8]!r}, len: {len(resp.content)})，尝试下一个分流..."
-                        )
-                    else:
-                        logger.debug(
-                            f"分流节点 {sanitize_proxy_url(url)} 响应无效 "
-                            f"(status: {resp.status_code}, len: {len(resp.content)})，尝试下一个分流..."
-                        )
-                except Exception as exc:
-                    last_error = exc
+                if resp.status_code == 200 and len(resp.content) >= 100:
+                    if is_valid_image(resp.content):
+                        if PICA_DOWNLOAD_PACING_MS > 0:
+                            _apply_pacing(PICA_DOWNLOAD_PACING_MS)
+                        return bytes(resp.content)
                     logger.debug(
-                        f"分流节点 {sanitize_proxy_url(url)} 异常: {sanitize_proxy_url(str(exc))}，尝试下一个分流..."
+                        f"分流节点 {sanitize_proxy_url(url)} 响应非合法图片格式 "
+                        f"(magic: {resp.content[:8]!r}, len: {len(resp.content)})，尝试下一个分流..."
                     )
+                else:
+                    logger.debug(
+                        f"分流节点 {sanitize_proxy_url(url)} 响应无效 "
+                        f"(status: {resp.status_code}, len: {len(resp.content)})，尝试下一个分流..."
+                    )
+            except Exception as exc:
+                last_error = exc
+                logger.debug(
+                    f"分流节点 {sanitize_proxy_url(url)} 异常: {sanitize_proxy_url(str(exc))}，尝试下一个分流..."
+                )
 
         safe_last_error = sanitize_proxy_url(str(last_error)) if last_error else "未知错误"
         raise RuntimeError(

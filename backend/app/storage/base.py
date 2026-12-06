@@ -50,15 +50,18 @@ class ComicStoreBase:
         self._page_locks: dict[tuple[str, str, int] | tuple[str, str], threading.RLock] = {}
         self._locks_guard = threading.Lock()
         self._thumb_semaphore = threading.BoundedSemaphore(int(os.getenv("COMIC_SHELF_THUMB_CONCURRENCY", "4")))
-        self._meta_cache: dict[tuple[str, str], tuple[float, ComicMeta]] = {}
-        self._fetched_cache: dict[tuple[str, str], tuple[float, float, FetchedComic]] = {}
+        self._meta_cache: dict[tuple[str, str], tuple[tuple[int, int, int], ComicMeta]] = {}
+        self._fetched_cache: dict[
+            tuple[str, str], tuple[tuple[int, int, int] | None, list[RemotePage], ComicMeta, FetchedComic]
+        ] = {}
         self._cache_guard = threading.Lock()
+        self._batch_local = threading.local()
         self._cover_executor = ThreadPoolExecutor(
             max_workers=int(os.getenv("COMIC_SHELF_COVER_CONCURRENCY", "2")),
             thread_name_prefix="cover-worker",
         )
         self._dim_backfill_inflight: set[tuple[str, str]] = set()
-        self._dim_backfill_last_run: dict[tuple[str, str], tuple[float, float]] = {}
+        self._dim_backfill_last_run: dict[tuple[str, str], float] = {}
         self._dim_backfill_guard = threading.Lock()
         self._dim_backfill_executor = ThreadPoolExecutor(
             max_workers=1,
@@ -501,10 +504,21 @@ class ComicStoreBase:
             }
         )
 
+    @staticmethod
+    def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
+        """Single-syscall file identity stamp (inode, mtime_ns, size) for lock-free cache validation."""
+        try:
+            st = path.stat()
+            return (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
     def _invalidate_cache(self, source: str, source_id: str) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
             self._fetched_cache.pop((source, source_id), None)
+        with self._dim_backfill_guard:
+            self._dim_backfill_last_run.pop((source, source_id), None)
         try:
             album_path = self.album_path(source, source_id)
             if album_path.exists():
@@ -699,12 +713,12 @@ class ComicStoreBase:
                 meta_copy.last_auto_checked_at = checked_at
                 p = self.album_path(source, source_id)
                 _write_json_atomic(p, meta_copy.model_dump())
-                try:
-                    mtime = p.stat().st_mtime
-                except Exception:
-                    mtime = 0.0
+                stamp = self._stat_stamp(p)
                 with self._cache_guard:
-                    self._meta_cache[(source, source_id)] = (mtime, meta_copy)
+                    if stamp is not None:
+                        self._meta_cache[(source, source_id)] = (stamp, meta_copy)
+                    else:
+                        self._meta_cache.pop((source, source_id), None)
         from ..db import record_comic_auto_checked
 
         record_comic_auto_checked(source, source_id, checked_at)
@@ -749,22 +763,24 @@ class ComicStoreBase:
     def load_meta(self, source: str, source_id: str, verify_cache: bool = False) -> ComicMeta | None:
         """Loads comic metadata from memory cache or album.json with self-healing support."""
         path = self.album_path(source, source_id)
-        # 缺失本的读取不能创建持久锁；锁内再检查，防止等待期间被删除。
-        if not path.exists():
+        # 无锁快路径：单次 stat 核验 (ino, mtime_ns, size)，命中内存缓存时免抢文件锁与读盘
+        stamp = self._stat_stamp(path)
+        if stamp is None:
             return None
+        if not verify_cache:
+            with self._cache_guard:
+                cached = self._meta_cache.get((source, source_id))
+                if cached is not None and cached[0] == stamp:
+                    return cached[1]
         with self._lock_for(source, source_id):
-            if not path.exists():
-                return None
-
-            try:
-                mtime = path.stat().st_mtime
-            except Exception:
+            stamp = self._stat_stamp(path)
+            if stamp is None:
                 return None
 
             if not verify_cache:
                 with self._cache_guard:
                     cached = self._meta_cache.get((source, source_id))
-                    if cached is not None and cached[0] == mtime:
+                    if cached is not None and cached[0] == stamp:
                         return cached[1]
 
             try:
@@ -844,7 +860,7 @@ class ComicStoreBase:
                     logger.warning("Deferred chapter repair for %s/%s: %s", source, source_id, exc)
                 else:
                     meta = healed
-                    mtime = path.stat().st_mtime
+                    stamp = self._stat_stamp(path) or stamp
 
             # Display-only normalization must not rewrite a stale snapshot or require write access.
             meta.views = format_count(meta.views)
@@ -863,35 +879,48 @@ class ComicStoreBase:
                     )
 
             with self._cache_guard:
-                self._meta_cache[(source, source_id)] = (mtime, meta)
+                self._meta_cache[(source, source_id)] = (stamp, meta)
             return meta
 
     def load_fetched(self, source: str, source_id: str, verify_cache: bool = False) -> FetchedComic | None:
         """Loads both metadata and remote page descriptors, executing self-healing decode migrations if needed."""
-        album_path = self.album_path(source, source_id)
-        if not album_path.exists():
+        meta = self.load_meta(source, source_id, verify_cache=verify_cache)
+        if meta is None:
             return None
+
+        remote_path = self.remote_path(source, source_id)
+        remote_stamp = self._stat_stamp(remote_path)
+
+        # 无锁快路径：remote_pages 仅随 remote.json 变化失效，不因 album.json 缓存标记变动而反复重读解析
+        if not verify_cache:
+            with self._cache_guard:
+                cached = self._fetched_cache.get((source, source_id))
+                if cached is not None and cached[0] == remote_stamp:
+                    if cached[2] is meta:
+                        return cached[3]
+                    rebound = FetchedComic.model_construct(meta=meta, remote_pages=cached[1])
+                    self._fetched_cache[(source, source_id)] = (remote_stamp, cached[1], meta, rebound)
+                    return rebound
+
         with self._lock_for(source, source_id):
             meta = self.load_meta(source, source_id, verify_cache=verify_cache)
             if meta is None:
                 return None
 
-            remote_path = self.remote_path(source, source_id)
-            try:
-                album_mtime = album_path.stat().st_mtime
-                remote_mtime = remote_path.stat().st_mtime if remote_path.exists() else 0.0
-            except Exception:
-                album_mtime, remote_mtime = 0.0, 0.0
-
+            remote_stamp = self._stat_stamp(remote_path)
             if not verify_cache:
                 with self._cache_guard:
                     cached = self._fetched_cache.get((source, source_id))
-                    if cached is not None and cached[0] == album_mtime and cached[1] == remote_mtime:
-                        return cached[2]
+                    if cached is not None and cached[0] == remote_stamp:
+                        if cached[2] is meta:
+                            return cached[3]
+                        rebound = FetchedComic.model_construct(meta=meta, remote_pages=cached[1])
+                        self._fetched_cache[(source, source_id)] = (remote_stamp, cached[1], meta, rebound)
+                        return rebound
 
             pages: list[RemotePage] = []
             data: dict = {}
-            if remote_path.exists():
+            if remote_stamp is not None:
                 try:
                     data = json.loads(remote_path.read_text(encoding="utf-8"))
                     pages = [RemotePage.model_validate(p) for p in data.get("remote_pages", [])]
@@ -909,22 +938,28 @@ class ComicStoreBase:
             version = int(data.get("decode_version", 1) or 1)
             if version < CURRENT_DECODE_VERSION:
                 self._migrate_decode_v2(meta, pages, remote_path, data)
-                try:
-                    remote_mtime = remote_path.stat().st_mtime
-                except Exception:
-                    pass
+                remote_stamp = self._stat_stamp(remote_path)
 
-            fetched = FetchedComic(meta=meta, remote_pages=pages)
+            fetched = FetchedComic.model_construct(meta=meta, remote_pages=pages)
             with self._cache_guard:
-                self._fetched_cache[(source, source_id)] = (album_mtime, remote_mtime, fetched)
+                self._fetched_cache[(source, source_id)] = (remote_stamp, pages, meta, fetched)
             return fetched
 
     def detail(self, meta: ComicMeta) -> ComicDetail:
         meta_copy = meta.model_copy(deep=True)
         prev_cached = self.cached_page_count(meta_copy)
-        cached = self.reconcile_cached_pages(meta_copy, backfill_dims=False)
-        if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
-            self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
+        from ..jobs import get_job
+
+        active_job = get_job(meta_copy.source, meta_copy.source_id)
+        if active_job is not None and active_job.get("running"):
+            # 后台存档期间 _meta_cache 已按页原地实时推进，免去重复全目录 os.scandir 扫盘
+            cached = prev_cached
+        else:
+            cached = self.reconcile_cached_pages(meta_copy, backfill_dims=False)
+            if cached > prev_cached or any(
+                page.cached and (page.w is None or page.h is None) for page in meta_copy.pages
+            ):
+                self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
         return ComicDetail(
             meta=meta_copy,
             cached_pages=cached,
@@ -946,8 +981,6 @@ class ComicStoreBase:
                 trash = self._new_work_path(".deleted")
                 target.rename(trash)
                 shutil.rmtree(trash, ignore_errors=True)
-            with self._dim_backfill_guard:
-                self._dim_backfill_last_run.pop((source, source_id), None)
             self._invalidate_cache(source, source_id)
             db_purged = False
             try:

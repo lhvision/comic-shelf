@@ -4,6 +4,7 @@ import html as html_lib
 import ipaddress
 import json
 import logging
+import os
 import posixpath
 import re
 import tempfile
@@ -1219,12 +1220,9 @@ class JMProvider(ComicProvider):
         return f"{url}?{marker}"
 
     def download_page(self, comic: FetchedComic, page: RemotePage) -> bytes:
-        # Cap in-flight image requests globally: the detail page asks for many
-        # thumbnails at once and JM's CDN throttles/queues parallel bursts so
-        # every simultaneous request times out. A small steady pool keeps each
-        # download fast while still letting pages download concurrently.
-        with download_gate:
-            return self._do_download(comic, page)
+        # download_gate 仅包裹 _do_download 内的单次远端 HTTP 取图，
+        # 不把重试退避休眠与 Pillow 解密算图计入网络并发占闸时间。
+        return self._do_download(comic, page)
 
     def _do_download(self, comic: FetchedComic, page: RemotePage) -> bytes:
         from jmcomic import JmModuleConfig
@@ -1253,13 +1251,14 @@ class JMProvider(ComicProvider):
             url = target_url if attempt == 0 else self._cache_bust(target_url, attempt)
 
             try:
-                resp = safe_get_with_redirects(
-                    session,
-                    url,
-                    host_validator=_validate_jm_redirect_host,
-                    headers=headers,
-                    timeout=35,
-                )
+                with download_gate:
+                    resp = safe_get_with_redirects(
+                        session,
+                        url,
+                        host_validator=_validate_jm_redirect_host,
+                        headers=headers,
+                        timeout=35,
+                    )
             except Exception as exc:
                 safe_exc = _mask_sensitive(exc)
                 last_err = RuntimeError(
@@ -1286,7 +1285,21 @@ class JMProvider(ComicProvider):
         raise last_err or RuntimeError(f"下载图片失败 {comic.meta.display_id} 第{page.index}页: 未知错误")
 
     @staticmethod
-    def _decode_page(page: RemotePage, raw: bytes) -> bytes:
+    def _resolve_ram_tmp_dir() -> str | None:
+        """Linux 存在可写且余量 ≥16MB 的 /dev/shm 内存盘时优先返回它，避免 JM 解密额外读写物理磁盘。"""
+        shm = "/dev/shm"
+        if not (os.path.isdir(shm) and os.access(shm, os.W_OK | os.X_OK)):
+            return None
+        try:
+            st = os.statvfs(shm)
+            if st.f_bavail * st.f_frsize >= 16 * 1024 * 1024:
+                return shm
+        except OSError:
+            return None
+        return None
+
+    @classmethod
+    def _decode_page(cls, page: RemotePage, raw: bytes) -> bytes:
         """Apply jmcomic's official JM image de-scramble algorithm.
 
         The page is downloaded raw and then decoded with ``JmImageTool``, the
@@ -1306,14 +1319,23 @@ class JMProvider(ComicProvider):
         if num == 0:
             return raw
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_path = Path(tmp_dir) / f"decoded{page.ext or '.webp'}"
-            source = JmImageTool.open_image(raw)
+        def _decode_in_dir(base_dir: str | None) -> bytes:
+            with tempfile.TemporaryDirectory(prefix="pr_jm_", dir=base_dir) as tmp_dir:
+                tmp_path = Path(tmp_dir) / f"decoded{page.ext or '.webp'}"
+                source = JmImageTool.open_image(raw)
+                try:
+                    JmImageTool.decode_and_save(num, source, str(tmp_path))
+                finally:
+                    source.close()
+                return tmp_path.read_bytes()
+
+        ram_dir = cls._resolve_ram_tmp_dir()
+        if ram_dir is not None:
             try:
-                JmImageTool.decode_and_save(num, source, str(tmp_path))
-            finally:
-                source.close()
-            return tmp_path.read_bytes()
+                return _decode_in_dir(ram_dir)
+            except OSError:
+                pass
+        return _decode_in_dir(None)
 
     def format_cover_url(self, source_id: str) -> str:
         """Synthesize canonical remote cover URL for JM album."""

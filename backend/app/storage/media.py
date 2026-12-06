@@ -10,7 +10,8 @@ import shutil
 import struct
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -33,12 +34,23 @@ logger = logging.getLogger(__name__)
 _MAX_IMAGE_DIMENSION = 65535
 _DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
 _DIM_BACKFILL_COOLDOWN_SEC = 60.0
+_BATCH_FLUSH_PAGES = 20
+_BATCH_FLUSH_INTERVAL_SEC = 5.0
 
 
-def read_image_size(path: Path) -> tuple[int | None, int | None]:
-    """Read (width, height) from image header without decoding pixels; accounts for EXIF orientation."""
+def _file_nonempty(path: Path) -> bool:
+    """Single-syscall check that a file exists and has non-zero size."""
     try:
-        with Image.open(path) as img:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def read_image_size(source: Path | bytes) -> tuple[int | None, int | None]:
+    """Read (width, height) from image header without decoding pixels; accepts Path or in-memory bytes."""
+    try:
+        fp: Path | io.BytesIO = io.BytesIO(source) if isinstance(source, bytes) else source
+        with Image.open(fp) as img:
             w, h = int(img.size[0]), int(img.size[1])
             max_pixels = Image.MAX_IMAGE_PIXELS or _DEFAULT_MAX_IMAGE_PIXELS
             if not (1 <= w <= _MAX_IMAGE_DIMENSION and 1 <= h <= _MAX_IMAGE_DIMENSION and w * h <= max_pixels):
@@ -125,44 +137,195 @@ class ComicStoreMediaMixin:
         _write_json_atomic(remote_path, data)
         self._invalidate_cache(meta.source, meta.source_id)
 
-    def update_page_cached(self: Any, meta: ComicMeta, index: int, cached: bool) -> None:
+    def _get_batch_state(self: Any, source: str, source_id: str) -> dict[str, Any] | None:
+        batches: dict[tuple[str, str], dict[str, Any]] | None = getattr(self._batch_local, "batches", None)
+        if not batches:
+            return None
+        return batches.get((source, source_id))
+
+    @contextmanager
+    def _batch_persist_context(self: Any, source: str, source_id: str) -> Generator[None]:
+        """后台批量存档期间合并 album.json 与 SQLite 刷盘（每 20 页 / 5 秒 + 退出兜底），避免每页双 fsync。"""
+        batches: dict[tuple[str, str], dict[str, Any]] | None = getattr(self._batch_local, "batches", None)
+        if batches is None:
+            batches = {}
+            self._batch_local.batches = batches
+        key = (source, source_id)
+        existing = batches.get(key)
+        if existing is not None:
+            existing["depth"] += 1
+            try:
+                yield
+            finally:
+                existing["depth"] -= 1
+            return
+
+        state: dict[str, Any] = {
+            "depth": 1,
+            "dims": {},
+            "cached": set(),
+            "count": 0,
+            "last_flush": time.monotonic(),
+        }
+        batches[key] = state
+        try:
+            yield
+        finally:
+            try:
+                self._flush_batch_persist(source, source_id)
+            finally:
+                batches.pop(key, None)
+
+    def _flush_batch_persist(self: Any, source: str, source_id: str) -> None:
+        """将当前线程累积的已存档页标记与尺寸一次性原子合并写入 album.json 与 SQLite。"""
+        state = self._get_batch_state(source, source_id)
+        if state is None:
+            return
+        dims: dict[tuple[int, str, str], tuple[int, int]] = state["dims"]
+        cached_keys: set[tuple[int, str, str]] = state["cached"]
+        if not dims and not cached_keys:
+            state["count"] = 0
+            state["last_flush"] = time.monotonic()
+            return
+        dims_snapshot = dict(dims)
+        cached_snapshot = set(cached_keys)
+        dims.clear()
+        cached_keys.clear()
+        state["count"] = 0
+        state["last_flush"] = time.monotonic()
+        self._persist_page_dimensions(source, source_id, dims_snapshot, cached_keys=cached_snapshot)
+
+    def _maybe_flush_batch_persist(self: Any, source: str, source_id: str) -> None:
+        state = self._get_batch_state(source, source_id)
+        if state is None:
+            return
+        if (
+            state["count"] >= _BATCH_FLUSH_PAGES
+            or (time.monotonic() - state["last_flush"]) >= _BATCH_FLUSH_INTERVAL_SEC
+        ):
+            self._flush_batch_persist(source, source_id)
+
+    @staticmethod
+    def _copy_meta_with_page_updates(
+        base_meta: ComicMeta,
+        updates_by_key: dict[tuple[int, str, str], tuple[bool, int | None, int | None]],
+    ) -> ComicMeta:
+        """浅拷贝 pages 列表并仅对变动页执行 model_copy，保证既有引用不可变且避免千页深拷贝开销。"""
+        new_pages = list(base_meta.pages)
+        changed = False
+        for i, p in enumerate(new_pages):
+            upd = updates_by_key.get((p.index, p.file, p.chapter))
+            if upd is None:
+                continue
+            cached_flag, w, h = upd
+            patch_fields: dict[str, Any] = {"cached": cached_flag}
+            if not cached_flag:
+                patch_fields["w"] = None
+                patch_fields["h"] = None
+            elif w is not None and h is not None:
+                patch_fields["w"] = w
+                patch_fields["h"] = h
+            new_pages[i] = p.model_copy(update=patch_fields)
+            changed = True
+        if not changed:
+            return base_meta
+        return base_meta.model_copy(update={"pages": new_pages})
+
+    def _is_shared_cached_meta(self: Any, meta: ComicMeta) -> bool:
+        """检查传入的 ComicMeta 是否正是 _meta_cache 中由多请求共享的只读快照。"""
+        with self._cache_guard:
+            cached = self._meta_cache.get((meta.source, meta.source_id))
+            return cached is not None and cached[1] is meta
+
+    def update_page_cached(
+        self: Any,
+        meta: ComicMeta,
+        index: int,
+        cached: bool,
+        *,
+        dims: tuple[int | None, int | None] | None = None,
+    ) -> None:
         """Persist a page flag (and header dimensions) on the latest album without overwriting user edits.
 
-        Updates the caller's snapshot for download progress, then merges only
-        the flag whose page index, filename and chapter still match the album.
+        Updates the caller's private snapshot for download progress (never mutating
+        a shared ``_meta_cache`` instance in place), then merges only the flag whose
+        page index, filename and chapter still match the album. Inside a batch archiving
+        context, defers album.json / SQLite writes and updates in-memory cache immediately
+        to avoid per-page fsync and lock contention.
         """
+        page = next((p for p in meta.pages if p.index == index), None)
+        if page is None:
+            return
+
+        can_mutate_caller = not self._is_shared_cached_meta(meta)
+
+        # 尽量在锁外解析尺寸，避免在作品文件锁内执行 Pillow I/O
+        resolved_dims = dims
+        if cached and resolved_dims is None:
+            resolved_dims = read_image_size(self.page_path(meta, index))
+
+        w, h = resolved_dims if (cached and resolved_dims is not None) else (None, None)
+        batch_state = self._get_batch_state(meta.source, meta.source_id) if cached else None
+        if batch_state is not None:
+            if can_mutate_caller:
+                page.cached = True
+                if w is not None and h is not None:
+                    page.w, page.h = w, h
+            page_key = (page.index, page.file, page.chapter)
+            batch_state["cached"].add(page_key)
+            if w is not None and h is not None:
+                batch_state["dims"][page_key] = (w, h)
+            batch_state["count"] += 1
+            # 原地刷新内存 _meta_cache（沿用当前磁盘 stamp），让进度接口零读盘零加锁实时可见
+            with self._cache_guard:
+                cached_entry = self._meta_cache.get((meta.source, meta.source_id))
+                if cached_entry is not None:
+                    updated_cached = self._copy_meta_with_page_updates(
+                        cached_entry[1],
+                        {page_key: (True, w, h)},
+                    )
+                    self._meta_cache[(meta.source, meta.source_id)] = (cached_entry[0], updated_cached)
+            return
+
+        cached_count_to_sync: int | None = None
         with self._lock_for(meta.source, meta.source_id):
-            page = next((page for page in meta.pages if page.index == index), None)
-            if page is None:
-                return
-            page.cached = cached
+            if can_mutate_caller:
+                page.cached = cached
             latest = self.load_meta(meta.source, meta.source_id)
             if latest is None:
                 return
             current = next((p for p in latest.pages if p.index == index), None)
             if current is None or (current.file, current.chapter) != (page.file, page.chapter):
                 return
-            w, h = read_image_size(self.page_path(latest, index)) if cached else (None, None)
-            if not cached or (w is not None and h is not None):
+            if cached and (w is None or h is None):
+                latest_path = self.page_path(latest, index)
+                if latest_path != self.page_path(meta, index):
+                    w, h = read_image_size(latest_path)
+            if can_mutate_caller and (not cached or (w is not None and h is not None)):
                 page.w, page.h = w, h
-            latest = latest.model_copy(deep=True)
-            target_page = next(p for p in latest.pages if p.index == index)
-            target_page.cached = cached
-            if not cached or (w is not None and h is not None):
-                target_page.w, target_page.h = w, h
+            updated = self._copy_meta_with_page_updates(
+                latest,
+                {(current.index, current.file, current.chapter): (cached, w, h)},
+            )
             album_path = self.album_path(meta.source, meta.source_id)
             try:
-                _write_json_atomic(album_path, latest.model_dump())
+                _write_json_atomic(album_path, updated.model_dump())
             except OSError as exc:
                 logger.warning("Could not persist page cache for %s/%s: %s", meta.source, meta.source_id, exc)
                 return
+            new_stamp = self._stat_stamp(album_path)
             with self._cache_guard:
-                self._meta_cache[(meta.source, meta.source_id)] = (album_path.stat().st_mtime, latest)
-                self._fetched_cache.pop((meta.source, meta.source_id), None)
+                if new_stamp is not None:
+                    self._meta_cache[(meta.source, meta.source_id)] = (new_stamp, updated)
+                else:
+                    self._meta_cache.pop((meta.source, meta.source_id), None)
+            cached_count_to_sync = self.cached_page_count(updated)
+
+        if cached_count_to_sync is not None:
             try:
                 from ..db import update_comic_cached_pages
 
-                update_comic_cached_pages(meta.source, meta.source_id, self.cached_page_count(latest))
+                update_comic_cached_pages(meta.source, meta.source_id, cached_count_to_sync)
             except Exception:
                 pass
 
@@ -192,6 +355,25 @@ class ComicStoreMediaMixin:
         Stale downloads raise FileNotFoundError without modifying the archive.
         """
         meta = fetched.meta
+        # 无锁快路径：基于热缓存 meta 确认该页已标记 cached 且磁盘文件非空，直接返回，免抢文件锁
+        fast_latest = self.load_meta(meta.source, meta.source_id)
+        if fast_latest is not None:
+            fast_current = next((p for p in fast_latest.pages if p.index == index), None)
+            if fast_current is not None and fast_current.cached:
+                fast_target = self._chapter_page_path(fast_latest, fast_current)
+                if _file_nonempty(fast_target):
+                    if not self._is_shared_cached_meta(meta):
+                        for record in meta.pages:
+                            if record.index == index and (record.file, record.chapter) == (
+                                fast_current.file,
+                                fast_current.chapter,
+                            ):
+                                record.cached = True
+                                if fast_current.w is not None and fast_current.h is not None:
+                                    record.w, record.h = fast_current.w, fast_current.h
+                                break
+                    return fast_target
+
         owner = False
         waiter: threading.Event | None = None
         try:
@@ -204,9 +386,20 @@ class ComicStoreMediaMixin:
                     if current is None:
                         raise FileNotFoundError("画页已删除，取消下载")
                     target = self.page_path(latest, index)
-                    if target.exists():
+                    if _file_nonempty(target):
                         if not current.cached:
-                            self.update_page_cached(latest, index, True)
+                            existing_dims = read_image_size(target)
+                            self.update_page_cached(latest, index, True, dims=existing_dims)
+                            if not self._is_shared_cached_meta(meta):
+                                for record in meta.pages:
+                                    if record.index == index and (record.file, record.chapter) == (
+                                        current.file,
+                                        current.chapter,
+                                    ):
+                                        record.cached = True
+                                        if existing_dims[0] is not None and existing_dims[1] is not None:
+                                            record.w, record.h = existing_dims
+                                        break
                         return target
                     page = next((p for p in fetched.remote_pages if p.index == index), None)
                     if page is None:
@@ -235,11 +428,15 @@ class ComicStoreMediaMixin:
                 waiter = None
 
             with self._lock_for_page(meta.source, meta.source_id, index):
-                if target.exists():
+                if _file_nonempty(target):
                     return target
                 from ..providers.registry import get_provider
 
                 data = get_provider(meta.source).download_page(fetched, page)
+
+            # 直接在锁外从内存字节解析尺寸，零额外磁盘重读、零持锁 Pillow 开销
+            in_mem_dims = read_image_size(data)
+            in_batch = self._get_batch_state(meta.source, meta.source_id) is not None
 
             # No page lock may be held here: chapter edits acquire comic then page locks.
             with self._lock_for(meta.source, meta.source_id):
@@ -250,17 +447,24 @@ class ComicStoreMediaMixin:
                 if latest.custom_pages or current is None or (current.file, current.chapter) != page_identity:
                     raise FileNotFoundError("画页已变更，取消旧下载")
                 target = self.page_path(latest, index)
-                if not target.exists():
-                    _write_bytes_atomic(target, data)
-                self.update_page_cached(latest, index, True)
-                # Keep a running job's progress snapshot in sync.
-                for record in meta.pages:
-                    if record.index == index and (record.file, record.chapter) == page_identity:
-                        record.cached = True
-                        if current.w is not None and current.h is not None:
-                            record.w, record.h = current.w, current.h
-                        break
-                return target
+                if not _file_nonempty(target):
+                    # 远端画页可由 remote.json 随时自愈重下，同目录原子替换免逐页 fsync 刷盘屏障
+                    _write_bytes_atomic(target, data, fsync=False)
+                if in_batch:
+                    self.update_page_cached(latest, index, True, dims=in_mem_dims)
+                # Keep a running job's private progress snapshot in sync (never mutate shared _meta_cache).
+                if not self._is_shared_cached_meta(meta):
+                    for record in meta.pages:
+                        if record.index == index and (record.file, record.chapter) == page_identity:
+                            record.cached = True
+                            if in_mem_dims[0] is not None and in_mem_dims[1] is not None:
+                                record.w, record.h = in_mem_dims
+                            break
+            if in_batch:
+                self._maybe_flush_batch_persist(meta.source, meta.source_id)
+            else:
+                self.update_page_cached(latest, index, True, dims=in_mem_dims)
+            return target
         finally:
             if owner and waiter is not None:
                 self._release_page_download(meta.source, meta.source_id, index, waiter)
@@ -277,10 +481,12 @@ class ComicStoreMediaMixin:
     ) -> None:
         """Merge newly discovered page cached flags and dimensions into album.json in a single atomic write."""
         album_path = self.album_path(source, source_id)
-        if not album_path.exists():
+        if self._stat_stamp(album_path) is None:
             return
+        cached_count_to_sync: int | None = None
         with self._lock_for(source, source_id):
-            if not album_path.exists():
+            pre_stamp = self._stat_stamp(album_path)
+            if pre_stamp is None:
                 return
             try:
                 disk_data = json.loads(album_path.read_text(encoding="utf-8"))
@@ -291,20 +497,30 @@ class ComicStoreMediaMixin:
                 return
             changed = False
             cached_flipped = False
+            applied_updates: dict[tuple[int, str, str], tuple[bool, int | None, int | None]] = {}
             for item in pages_data:
                 if not isinstance(item, dict):
                     continue
-                key = (item.get("index"), item.get("file"), item.get("chapter") or "")
+                idx = item.get("index")
+                file_name = item.get("file")
+                if not isinstance(idx, int) or not isinstance(file_name, str):
+                    continue
+                chap = str(item.get("chapter") or "")
+                key = (idx, file_name, chap)
                 dims = dims_by_key.get(key)
                 if dims is not None and (item.get("w") is None or item.get("h") is None):
                     if not item.get("cached"):
                         cached_flipped = True
                     item["cached"] = True
                     item["w"], item["h"] = dims
+                    applied_updates[key] = (True, dims[0], dims[1])
                     changed = True
                 elif cached_keys and key in cached_keys and not item.get("cached"):
                     item["cached"] = True
                     cached_flipped = True
+                    w_val = item.get("w") if isinstance(item.get("w"), int) else None
+                    h_val = item.get("h") if isinstance(item.get("h"), int) else None
+                    applied_updates[key] = (True, w_val, h_val)
                     changed = True
             if not changed:
                 return
@@ -313,22 +529,36 @@ class ComicStoreMediaMixin:
             except OSError as exc:
                 logger.warning("Could not persist page dimensions for %s/%s: %s", source, source_id, exc)
                 return
-            self._invalidate_cache(source, source_id)
+            new_stamp = self._stat_stamp(album_path)
+            # 仅就地推进 _meta_cache，严禁触发 _invalidate_cache 导致重读 album.json、淘汰 _fetched_cache 或重复全量 upsert SQLite
+            with self._cache_guard:
+                cached_entry = self._meta_cache.get((source, source_id))
+                if new_stamp is not None and cached_entry is not None and cached_entry[0] == pre_stamp:
+                    updated_meta = self._copy_meta_with_page_updates(cached_entry[1], applied_updates)
+                    self._meta_cache[(source, source_id)] = (new_stamp, updated_meta)
+                else:
+                    self._meta_cache.pop((source, source_id), None)
             if cached_flipped:
-                try:
-                    from ..db import update_comic_cached_pages
+                cached_count_to_sync = sum(1 for it in pages_data if isinstance(it, dict) and it.get("cached"))
 
-                    cached_count = sum(1 for it in pages_data if isinstance(it, dict) and it.get("cached"))
-                    update_comic_cached_pages(source, source_id, cached_count)
-                except Exception:
-                    pass
+        if cached_count_to_sync is not None:
+            try:
+                from ..db import update_comic_cached_pages
+
+                update_comic_cached_pages(source, source_id, cached_count_to_sync)
+            except Exception:
+                pass
 
     def schedule_dimension_backfill(self: Any, source: str, source_id: str) -> bool:
-        """按书与 album.json 版本去重并带冷却节流地投递异步宽高回填，避免阻塞热路径或对损坏图反复空转。"""
+        """按书去重并带 60s 冷却节流地投递异步宽高回填；后台存档运行中自动避让，避免反复扫盘。"""
+        from ..jobs import get_job
+
+        active_job = get_job(source, source_id)
+        if active_job is not None and active_job.get("running"):
+            return False
+
         album_path = self.album_path(source, source_id)
-        try:
-            current_mtime = album_path.stat().st_mtime
-        except OSError:
+        if self._stat_stamp(album_path) is None:
             return False
 
         key = (source, source_id)
@@ -337,7 +567,8 @@ class ComicStoreMediaMixin:
             if key in self._dim_backfill_inflight:
                 return False
             last = self._dim_backfill_last_run.get(key)
-            if last is not None and last[0] == current_mtime and (now_mono - last[1]) < _DIM_BACKFILL_COOLDOWN_SEC:
+            # 冷却期内直接跳过（结构变动已由 _invalidate_cache 清空 _dim_backfill_last_run，存档刷新 mtime 不再击穿节流）
+            if last is not None and (now_mono - last) < _DIM_BACKFILL_COOLDOWN_SEC:
                 return False
             self._dim_backfill_inflight.add(key)
 
@@ -349,14 +580,11 @@ class ComicStoreMediaMixin:
             except Exception as exc:
                 logger.warning("Background dimension backfill failed for %s/%s: %s", source, source_id, exc)
             finally:
-                try:
-                    final_mtime: float | None = album_path.stat().st_mtime
-                except OSError:
-                    final_mtime = None
+                exists = self._stat_stamp(album_path) is not None
                 with self._dim_backfill_guard:
                     self._dim_backfill_inflight.discard(key)
-                    if final_mtime is not None:
-                        self._dim_backfill_last_run[key] = (final_mtime, time.monotonic())
+                    if exists:
+                        self._dim_backfill_last_run[key] = time.monotonic()
                     else:
                         self._dim_backfill_last_run.pop(key, None)
 
@@ -512,11 +740,11 @@ class ComicStoreMediaMixin:
         """Unified 4-tier cover and thumbnail caching pipeline."""
         ext = "webp" if wants_webp else "jpg"
         target = get_path(ext, width)
-        if target.exists() and target.stat().st_size > 0:
+        if _file_nonempty(target):
             return target
 
         with self._lock_for_page(meta.source, meta.source_id, page_index):
-            if target.exists() and target.stat().st_size > 0:
+            if _file_nonempty(target):
                 return target
 
             if wants_webp:
@@ -639,11 +867,11 @@ class ComicStoreMediaMixin:
         """WebP/JPEG thumbnail used by the detail-page index grid with fast-path migration."""
         clean_ext = "webp" if ext.lower().lstrip(".") == "webp" else "jpg"
         target = self.page_thumb_path(meta, index, ext=clean_ext)
-        if target.exists() and target.stat().st_size > 0:
+        if _file_nonempty(target):
             return target
 
         with self._lock_for_page(meta.source, meta.source_id, index):
-            if target.exists() and target.stat().st_size > 0:
+            if _file_nonempty(target):
                 return target
 
             with self._thumb_semaphore:

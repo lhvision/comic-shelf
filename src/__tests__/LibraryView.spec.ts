@@ -22,6 +22,7 @@ async function mountLibraryView(initialUrl = '/') {
   vi.spyOn(store, 'loadItems').mockResolvedValue()
   vi.spyOn(store, 'loadFacets').mockResolvedValue()
   vi.spyOn(store, 'startPollingIfActive').mockImplementation(() => {})
+  const stopPollingSpy = vi.spyOn(store, 'stopPolling').mockImplementation(() => {})
 
   const router = createRouter({
     history: createMemoryHistory(),
@@ -45,7 +46,7 @@ async function mountLibraryView(initialUrl = '/') {
   })
   await flushPromises()
 
-  return { wrapper, warnHandler, warnings }
+  return { wrapper, warnHandler, warnings, stopPollingSpy }
 }
 
 describe('LibraryView', () => {
@@ -87,5 +88,12 @@ describe('LibraryView', () => {
     expect(input.element.value).toBe('naruto')
 
     wrapper.unmount()
+  })
+
+  it('stops shelf live-cache polling when leaving or unmounting LibraryView', async () => {
+    const { wrapper, stopPollingSpy } = await mountLibraryView('/')
+    expect(stopPollingSpy).not.toHaveBeenCalled()
+    wrapper.unmount()
+    expect(stopPollingSpy).toHaveBeenCalledTimes(1)
   })
 })

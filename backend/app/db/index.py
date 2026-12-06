@@ -417,6 +417,11 @@ def purge_comic_db_records(source: str, source_id: str) -> bool:
         # 语料删不掉不该让删书失败，但必须留警告：孤儿台词行仍会被检索命中，却拼不出书名
         logger.warning("清理台词索引失败 %s/%s: %s", source, source_id, exc)
 
+    if c4 > 0:
+        from .passes import invalidate_direct_pass_cache
+
+        invalidate_direct_pass_cache(source, source_id)
+
     if purged:
         invalidate_facets_cache()
 

@@ -9,7 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, ref } from 'vue'
 import { useLibraryStore } from '@/stores/library'
 import { useComicDetail, type UseComicDetailOptions } from '@/composables/useComicDetail'
-import { api } from '@/api/client'
+import { api, clearApiDetailCache } from '@/api/client'
 import type { ComicDetail, LibrarySummary } from '@/types'
 
 function mountUseComicDetail(options: UseComicDetailOptions) {
@@ -208,5 +208,39 @@ describe('useComicDetail placeholder & error handling', () => {
     expect(onFallback).toHaveBeenCalledWith(offlineCopy)
     expect(toastSpy).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('hydrates synchronously with isPlaceholder=false on frame 1 when hover prefetch already resolved', async () => {
+    clearApiDetailCache()
+    const store = useLibraryStore()
+    store.items = [makeSummary()]
+    const real = makeRealDetail()
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify(real), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    try {
+      // 模拟首页 ComicCard 悬停预取：写入 memoizedDetail 但未写入 store.detailCache
+      await api.detail('jm', '286368')
+      expect(store.getDetail('jm', '286368')).toBeUndefined()
+
+      const { detail, isPlaceholder, unmount } = mountUseComicDetail({
+        source: ref('jm'),
+        sourceId: ref('286368'),
+      })
+
+      expect(isPlaceholder.value).toBe(false)
+      expect(detail.value?.meta.description).toBe('真实简介')
+      expect(detail.value?.meta.chapters?.[0]?.page_count).toBe(2)
+      unmount()
+    } finally {
+      globalThis.fetch = originalFetch
+      clearApiDetailCache()
+    }
   })
 })

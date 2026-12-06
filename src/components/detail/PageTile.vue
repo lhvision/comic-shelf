@@ -105,7 +105,7 @@ function onThumbLoad() {
 }
 
 @starting-style {
-  .page-tile {
+  :not([data-skip-entry='true']) > .page-tile {
     opacity: 0;
     transform: translateY(10px) scale(0.98);
   }

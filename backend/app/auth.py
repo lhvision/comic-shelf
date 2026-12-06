@@ -14,9 +14,12 @@ from .config import (
     TRUST_FORWARDED_HEADERS,
 )
 from .db import (
+    get_cached_device_by_token,
     get_device_by_token,
     get_direct_pass,
     get_guest_pass_by_token,
+    has_cached_curator_session,
+    has_cached_direct_pass,
     touch_device_active,
     verify_and_touch_curator_session,
 )
@@ -208,6 +211,46 @@ def is_authenticated(request: Request) -> bool:
 def can_read(request: Request) -> bool:
     """True if caller is allowed to browse and read comics."""
     return is_authenticated(request)
+
+
+def is_auth_fast_path(request: Request) -> bool:
+    """判断本次请求的鉴权是否可 100% 命中纯内存快路径（零 SQLite I/O，可安全在事件循环直通执行）。"""
+    if not is_auth_required() or hasattr(request.state, "user_context"):
+        return True
+    token = extract_token(request)
+    device_token = extract_device_token(request)
+    x_machine = request.headers.get("x-machine-token", "").strip()
+    if not (token or device_token or x_machine):
+        return True
+    if token:
+        if token.startswith("cs_curator_"):
+            return has_cached_curator_session(token)
+        if AUTH_SECRET and secrets.compare_digest(token, AUTH_SECRET):
+            return True
+    if MACHINE_TOKEN and (
+        (token and secrets.compare_digest(token, MACHINE_TOKEN))
+        or (x_machine and secrets.compare_digest(x_machine, MACHINE_TOKEN))
+    ):
+        return True
+    if device_token:
+        dev = get_cached_device_by_token(device_token)
+        if dev is None:
+            return False
+        now = int(time.time())
+        if not dev["pass_is_active"] or (dev["pass_expires_at"] and now > dev["pass_expires_at"]):
+            return True
+        client_ip = get_client_ip(request)
+        last_active = int(dev.get("last_active_at", 0) or 0)
+        return (now - last_active <= 60) and (not client_ip or dev.get("last_ip") == client_ip)
+    if token and has_cached_direct_pass(token):
+        return True
+    return False
+
+
+def resolve_request_auth(request: Request) -> tuple[str, str, str]:
+    """统一执行凭据防爆破校验并填充 request.state.user_context（供中间件快/慢双轨复用）。"""
+    enforce_credential_attempts(request)
+    return get_user_context(request)
 
 
 def enforce_credential_attempts(request: Request) -> None:

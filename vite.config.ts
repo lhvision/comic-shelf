@@ -242,6 +242,7 @@ export default defineConfig({
           groups: [
             {
               name: 'ort-webgpu-worker',
+              includeDependenciesRecursively: false,
               test: (id: string) =>
                 /[\\/]node_modules[\\/]onnxruntime-web[\\/]/.test(id) && !/\.wasm(?:$|\?)/.test(id),
             },
@@ -263,11 +264,13 @@ export default defineConfig({
             {
               name: 'vue-core',
               priority: 20,
+              includeDependenciesRecursively: false,
               test: /[\\/]node_modules[\\/](?:@vue[\\/]|vue[\\/]|vue-router[\\/]|pinia[\\/]|@vueuse[\\/])/,
             },
             {
               name: 'parallax-runtime',
               priority: 10,
+              includeDependenciesRecursively: false,
               test: /[\\/]node_modules[\\/](?:img-auto-parallax|vgpu|@vgpu[\\/][^\\/]+|onnxruntime-web)[\\/]/,
             },
           ],

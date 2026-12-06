@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
 _locker = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
+_queue: deque[tuple[str, Callable[[dict[str, Any]], None], dict[str, Any]]] = deque()
+_worker_thread: threading.Thread | None = None
 _MAX_JOBS = 100
 _JOB_TTL_SECONDS = 1800  # 30 minutes
 
@@ -43,6 +46,37 @@ def _cleanup_unlocked() -> None:
             _jobs.pop(k, None)
 
 
+def _drain_queue() -> None:
+    """Single-worker FIFO consumer ensuring at most one background archiving job runs at a time."""
+    global _worker_thread
+    while True:
+        with _locker:
+            if not _queue:
+                _worker_thread = None
+                return
+            _key_name, runner, job = _queue.popleft()
+            if job.get("cancelled"):
+                continue
+
+        try:
+            runner(job)
+        except Exception as exc:  # pragma: no cover - defensive
+            with _locker:
+                job["error"] = str(exc)
+        finally:
+            with _locker:
+                job["running"] = False
+                job["done"] = True
+                if job.get("finished_at") is None:
+                    job["finished_at"] = time.time()
+            try:
+                from .db import invalidate_facets_cache
+
+                invalidate_facets_cache()
+            except Exception:
+                pass
+
+
 def start_job(
     source: str,
     source_id: str,
@@ -50,8 +84,10 @@ def start_job(
     *,
     chapter_id: str | None = None,
 ) -> dict[str, Any]:
-    """Start ``runner(job)`` on a daemon thread. Re-uses a running job if present."""
+    """Queue ``runner(job)`` onto the single serial background worker. Re-uses a running/queued job if present."""
+    global _worker_thread
     key = _key(source, source_id)
+    worker_to_start: threading.Thread | None = None
     with _locker:
         _cleanup_unlocked()
         existing = _jobs.get(key)
@@ -72,31 +108,18 @@ def start_job(
             "finished_at": None,
         }
         _jobs[key] = job
+        _queue.append((key, runner, job))
+        if _worker_thread is None:
+            worker_to_start = threading.Thread(
+                target=_drain_queue,
+                name="prefetch-queue-worker",
+                daemon=True,
+            )
+            _worker_thread = worker_to_start
 
-    def _run() -> None:
-        try:
-            runner(job)
-        except Exception as exc:  # pragma: no cover - defensive
-            with _locker:
-                job["error"] = str(exc)
-        finally:
-            with _locker:
-                job["running"] = False
-                job["done"] = True
-                job["finished_at"] = time.time()
-            try:
-                from .db import invalidate_facets_cache
-
-                invalidate_facets_cache()
-            except Exception:
-                pass
-
-    threading.Thread(
-        target=_run,
-        name=f"prefetch-{key}",
-        daemon=True,
-    ).start()
-    return job
+    if worker_to_start is not None:
+        worker_to_start.start()
+    return dict(job)
 
 
 def get_job(source: str, source_id: str) -> dict[str, Any] | None:
@@ -129,3 +152,26 @@ def is_job_cancelled(source: str, source_id: str) -> bool:
     with _locker:
         job = _jobs.get(key)
         return bool(job and job.get("cancelled"))
+
+
+def shutdown_jobs(timeout: float = 5.0) -> None:
+    """停机时取消所有排队及在途后台存档任务，并等待当前任务刷完最后一批 album.json 落盘。"""
+    now = time.time()
+    with _locker:
+        for job in _jobs.values():
+            if job.get("running"):
+                job["cancelled"] = True
+                job["running"] = False
+                job["done"] = True
+                if job.get("finished_at") is None:
+                    job["finished_at"] = now
+        while _queue:
+            _k, _runner, queued_job = _queue.popleft()
+            queued_job["cancelled"] = True
+            queued_job["running"] = False
+            queued_job["done"] = True
+            if queued_job.get("finished_at") is None:
+                queued_job["finished_at"] = now
+        worker = _worker_thread
+    if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+        worker.join(timeout=timeout)

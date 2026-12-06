@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pageFileUrl, resolvePageCacheVersion } from '@/api/client'
 import { useLastRead } from '@/composables/useLastRead'
@@ -20,12 +20,23 @@ import DetailActionBar from '@/components/detail/DetailActionBar.vue'
 import ChapterIndex from '@/components/detail/ChapterIndex.vue'
 import MetadataPanel from '@/components/MetadataPanel.vue'
 import PageIndexGrid from '@/components/detail/PageIndexGrid.vue'
-import EditMetadataModal from '@/components/detail/EditMetadataModal.vue'
-import AppendPagesModal from '@/components/detail/AppendPagesModal.vue'
-import ReplacePagesModal from '@/components/detail/ReplacePagesModal.vue'
-import ChapterGroupsModal from '@/components/detail/ChapterGroupsModal.vue'
-import DirectPassModal from '@/components/detail/DirectPassModal.vue'
 import type { CacheJob, ComicSource } from '@/types'
+
+const EditMetadataModal = defineAsyncComponent(
+  () => import('@/components/detail/EditMetadataModal.vue'),
+)
+const AppendPagesModal = defineAsyncComponent(
+  () => import('@/components/detail/AppendPagesModal.vue'),
+)
+const ReplacePagesModal = defineAsyncComponent(
+  () => import('@/components/detail/ReplacePagesModal.vue'),
+)
+const ChapterGroupsModal = defineAsyncComponent(
+  () => import('@/components/detail/ChapterGroupsModal.vue'),
+)
+const DirectPassModal = defineAsyncComponent(
+  () => import('@/components/detail/DirectPassModal.vue'),
+)
 
 /**
  * 本子详情页 —— 编排封面轮播 / 元数据 / 操作栏 / 章节目录 / 页面索引。
@@ -135,8 +146,47 @@ const {
 })
 
 const isMulti = computed(() => (chapters.value?.length ?? 0) > 1)
+const skeletonCount = computed(() =>
+  isMulti.value
+    ? Math.max(1, Math.min(chapters.value.length, 24))
+    : Math.max(1, Math.min(detail.value?.meta.page_count || 12, 24)),
+)
+const suppressIndexEntry = ref(isPlaceholder.value)
+watch(isPlaceholder, (placeholder, prev) => {
+  if (placeholder) {
+    suppressIndexEntry.value = true
+  } else if (prev) {
+    if (typeof requestAnimationFrame === 'function') {
+      // 双帧释放：确保真实目录卡片首帧绘制在 data-skip-entry='true' 期间完成，再恢复后续“再展开”的入场过渡
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!isPlaceholder.value) {
+            suppressIndexEntry.value = false
+          }
+        })
+      })
+    } else {
+      suppressIndexEntry.value = false
+    }
+  }
+})
 const initialAppendType = ref<'current' | 'new'>('current')
 const directPassOpen = ref(false)
+// 5 个重型管理弹窗仅在首次打开时按需拉取与挂载，随后保留实例以维持关闭过渡动画与焦点归还
+const mountedModals = reactive({
+  edit: false,
+  append: false,
+  replace: false,
+  groups: false,
+  directPass: false,
+})
+watch([editOpen, appendOpen, replaceOpen, groupsOpen, directPassOpen], ([e, a, r, g, d]) => {
+  if (e) mountedModals.edit = true
+  if (a) mountedModals.append = true
+  if (r) mountedModals.replace = true
+  if (g) mountedModals.groups = true
+  if (d) mountedModals.directPass = true
+})
 
 const cachePercent = computed(() => {
   if (!detail.value) return 0
@@ -195,7 +245,8 @@ onMounted(async () => {
         :cache-complete="detail.cache_complete"
         :cached-pages="detail.cached_pages"
         :page-count="detail.meta.page_count"
-        :can-write="canWrite && isOnline && !store.isOffline && !isPlaceholder"
+        :can-write="canWrite && isOnline && !store.isOffline"
+        :loading="isPlaceholder"
         :source="source"
         :custom-pages="detail.meta.custom_pages"
         :has-multiple-groups="hasMultipleGroups"
@@ -236,17 +287,40 @@ onMounted(async () => {
 
       <section
         v-else-if="isPlaceholder"
-        class="detail-index-state surface"
+        class="detail-index-loading"
         aria-live="polite"
         aria-busy="true"
       >
-        <div class="detail-index-state__head">
-          <h2>{{ isMulti ? '章节目录' : '页面索引' }}</h2>
+        <div class="detail-index-loading__head">
+          <div>
+            <h2>{{ isMulti ? '章节目录' : '页面索引' }}</h2>
+          </div>
           <p>{{ isMulti ? '正在载入章节目录与存档进度…' : '正在载入页面索引…' }}</p>
         </div>
-        <div class="detail-index-skeleton-grid" aria-hidden="true">
-          <div v-for="slot in 6" :key="slot" class="skeleton detail-index-skeleton-card" />
+
+        <div v-if="isMulti" class="detail-chapter-skeleton-grid" aria-hidden="true">
+          <div v-for="slot in skeletonCount" :key="slot" class="detail-chapter-skeleton-card">
+            <div class="skeleton detail-chapter-skeleton-cover" />
+            <div class="detail-chapter-skeleton-info">
+              <div class="skeleton detail-chapter-skeleton-line is-eyebrow" />
+              <div class="skeleton detail-chapter-skeleton-line is-title" />
+              <div class="skeleton detail-chapter-skeleton-line is-meta" />
+            </div>
+          </div>
         </div>
+
+        <template v-else>
+          <div class="detail-page-skeleton-meta" aria-hidden="true">
+            <div class="skeleton detail-page-skeleton-note" />
+          </div>
+          <div class="detail-page-skeleton-grid" aria-hidden="true">
+            <div
+              v-for="slot in skeletonCount"
+              :key="slot"
+              class="skeleton detail-page-skeleton-tile"
+            />
+          </div>
+        </template>
       </section>
 
       <ChapterIndex
@@ -260,6 +334,7 @@ onMounted(async () => {
         :initial-visible-chapter="lastReadChapter?.index"
         :can-write="canWrite && isOnline && !store.isOffline"
         :cache-version="resolvePageCacheVersion(detail.meta)"
+        :skip-entry-animation="suppressIndexEntry"
         @cache-chapter="handleCacheChapter"
         @add-chapter="
           () => {
@@ -279,6 +354,7 @@ onMounted(async () => {
         :showing-range="showingRange"
         :can-collapse="canCollapse"
         :cache-version="resolvePageCacheVersion(detail.meta)"
+        :skip-entry-animation="suppressIndexEntry"
         @page-cached="onPageCached"
         @load-more="loadMore"
         @load-all="loadAll"
@@ -286,6 +362,7 @@ onMounted(async () => {
       />
 
       <EditMetadataModal
+        v-if="mountedModals.edit || editOpen"
         :open="editOpen"
         :meta="detail.meta"
         @cancel="editOpen = false"
@@ -298,6 +375,7 @@ onMounted(async () => {
       />
 
       <AppendPagesModal
+        v-if="mountedModals.append || appendOpen"
         :open="appendOpen"
         :meta="detail.meta"
         :initial-append-type="initialAppendType"
@@ -311,6 +389,7 @@ onMounted(async () => {
       />
 
       <ReplacePagesModal
+        v-if="mountedModals.replace || replaceOpen"
         :open="replaceOpen"
         :meta="detail.meta"
         @cancel="replaceOpen = false"
@@ -324,6 +403,7 @@ onMounted(async () => {
       />
 
       <ChapterGroupsModal
+        v-if="mountedModals.groups || groupsOpen"
         :open="groupsOpen"
         :source="source"
         :source-id="sourceId"
@@ -340,6 +420,7 @@ onMounted(async () => {
       />
 
       <DirectPassModal
+        v-if="mountedModals.directPass || directPassOpen"
         v-model:open="directPassOpen"
         :source="source"
         :source-id="sourceId"
@@ -362,6 +443,7 @@ onMounted(async () => {
 .detail-hero,
 .detail-loading,
 .detail-index-state,
+.detail-index-loading,
 :deep(.detail-actions),
 :deep(.chapter-index),
 :deep(.page-section) {
@@ -417,37 +499,117 @@ onMounted(async () => {
   padding: var(--space-5);
 }
 
-.detail-index-state__head {
+.detail-index-loading {
+  margin-top: var(--space-8);
+}
+
+.detail-index-loading__head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: end;
+  gap: var(--space-4);
   padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--line);
 }
 
-.detail-index-state__head h2 {
+.detail-index-loading__head h2 {
+  margin-top: var(--space-1);
   font-size: var(--text-2xl);
-  margin: 0;
 }
 
-.detail-index-state__head p {
+.detail-index-loading__head p {
   margin: 0;
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
 
-.detail-index-skeleton-grid {
+.detail-chapter-skeleton-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
   gap: var(--space-4);
   margin-top: var(--space-5);
 }
 
-.detail-index-skeleton-card {
-  height: 6.25rem;
+.detail-chapter-skeleton-card {
+  display: grid;
+  grid-template-columns: if(
+    media(width <= 480px): minmax(4.2rem, 0.7fr) minmax(0, 1fr); else: minmax(4.6rem, 0.62fr)
+      minmax(0, 1fr)
+  );
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
   border-radius: var(--radius-2);
+  background: var(--paper-0);
+  box-shadow: var(--shadow-1);
+}
+
+.detail-chapter-skeleton-cover {
+  aspect-ratio: 3 / 4.15;
+  border-radius: var(--radius-1);
+}
+
+.detail-chapter-skeleton-info {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.detail-chapter-skeleton-line {
+  border-radius: var(--radius-1);
+}
+
+.detail-chapter-skeleton-line.is-eyebrow {
+  width: 38%;
+  height: 0.7rem;
+}
+
+.detail-chapter-skeleton-line.is-title {
+  width: 84%;
+  height: 0.95rem;
+}
+
+.detail-chapter-skeleton-line.is-meta {
+  width: 54%;
+  height: 0.75rem;
+}
+
+.detail-page-skeleton-meta {
+  display: flex;
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+.detail-page-skeleton-note {
+  width: 10rem;
+  height: 1.15rem;
+  border-radius: var(--radius-1);
+}
+
+.detail-page-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(7.5rem, 30vw), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.detail-page-skeleton-tile {
+  aspect-ratio: 3 / 4.15;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2);
+}
+
+@media (width <= 680px) {
+  .detail-chapter-skeleton-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-index-loading__head {
+    align-items: start;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
 }
 
 .detail-index-state__error {

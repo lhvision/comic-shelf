@@ -997,6 +997,24 @@
   3. `GET detail` 与 `POST /cache` 热路径仅 `os.scandir` 对账（`backfill_dims=False`），缺失 `(w, h)` 或 `cached` 补齐走单线程去重且带版本冷却节流（60s）的异步执行器，并在 `lifespan` 先于写锁排空，防止损坏图反复空转读盘。
   4. `LibrarySummary` 透传 `auto_update_interval_days`；`ComicDetailView` / `ChapterView` 在 `isPlaceholder` 期间展示中性加载态/失败重试态并锁定写操作（严禁对不完整占位态打开「编辑资料」导致清空简介与封面）；`useReaderData` 仅对单话作品允许回退概要占位；`memoizedDetail` 使用 50 条有界 LRU 且共享在途请求严禁绑定单个调用方的 `AbortSignal`；`useComicDetail` 仅存在真实 IndexedDB 离线副本时静默降级，否则显式暴露 `loadError` 与错误提示。
 
+### 192. Rolldown `codeSplitting` 递归吸进 `preload-helper` 与详情占位态过渡撕裂
+
+- **症状**：① 首页点进详情页路由切换变卡，构建产物中 `index.html`、`LibraryView`、`ComicDetailView`、`ReaderView` 全部静态引入 419 KB 的 `parallax-runtime`（含 `onnxruntime-web` / `vgpu`），且该 chunk 又被 Workbox `globIgnores` 排除预缓存；② 哪怕已悬停预取详情，切进 `ComicDetailView` 首帧仍闪现占位态——外包 `.surface` 且高 100px 的骨架与真实 190–245px `ChapterCard` 尺寸错位、「存档全部 / 编辑资料 / 更多」晚出现跳动，View Transition `update` 回调也因 `safeResolve(); await nextTick()` 早于路由提交而抢跑截帧。
+- **根因**：① Rolldown `codeSplitting.groups` 的 `includeDependenciesRecursively` 默认为 `true`，使 `parallax-runtime` 递归捕获了 Vite 共享的 `\0vite/preload-helper.js`；② `ComicCard` 悬停预取只写异步 `memoizedDetail`、`useComicDetail` 首帧无同步窥探入口；`ComicDetailView` 把 `!isPlaceholder` 混入 `:can-write` 触发 `v-if` 卸载，且首帧静态同步挂载 5 个重型管理 Modal；`router/index.ts` 未等待 `afterEach` 提交路由即执行 `nextTick()`。
+- **红线**：
+  1. `vite.config.ts` 所有 Rolldown `codeSplitting.groups` 必须显式设 `includeDependenciesRecursively: false`，构建后核验 `dist/index.html` 与路由 chunk 对 `parallax-runtime` 零静态引入。
+  2. `http.ts` 为 `memoizedDetail` 维护同步已解析快照 `peekCachedDetail()`（零 IndexedDB 写入），`useComicDetail` 首帧优先同步水合；真正未命中时使用无 `.surface`、与 `ChapterCard`/`PageTile` 3:4.15 几何像素对齐的骨架，并抑制切入真卡片的 `@starting-style` 二次弹跳。
+  3. `DetailActionBar` 严格拆分权限可见（`canWrite` → `v-if`）与加载禁用（`loading` → `:disabled`）；详情管理 Modal 统一走 `defineAsyncComponent` + 单向挂载闩；`router/index.ts` View Transition `update` 必须等待 `afterEach` 路由提交后再 `nextTick()`（配超时兜底防死锁）。
+
+### 193. 后台存档期图片加载阻塞：热路径文件锁、每页双 `fsync`、无优先级下载闸门与事件循环同步 SQLite
+
+- **症状**：线上只要触发全本/单话后台存档，前台翻页、缩略图与封面加载立即变得极慢甚至卡死。
+- **根因**：① `load_meta()` 命中 `_meta_cache` 仍先抢含 `fcntl.flock` 的 `_lock_for`；② 后台存档每页持 `_lock_for` 同步写+`fsync` 整本 `album.json`、调 `read_image_size`、写 SQLite 并逐出 `_fetched_cache`（致下一页 100% 重读解析 `remote.json`），还逐页用 `method=4` 压制 `thumbs/` 抢占 `_thumb_semaphore` 且与 `prefetch` 内重复的 `backfill_dims=True` 叠加（`mtime` 持续变化击穿 60s 冷却）；③ 全局 `download_gate(3)` 前后台无优先级且包住 JM 解密与重试/节流休眠，后台线程数无上限；④ `auth_and_security_middleware` 在事件循环同步开 SQLite 验会话，前端离开书架页从未调 `store.stopPolling()` 持续叠加轮询。
+- **红线**：
+  1. `load_meta()` / `load_fetched()` / `ensure_page()` 已缓存页均走单次 `stat()` 无锁快路径，`_fetched_cache` 仅随 `remote.json` 失效，不因 `album.json` 缓存标记变动被淘汰；`read_image_size` 直接消费内存字节且严禁在 `_lock_for` 内执行；禁止原地改写 `_meta_cache` 共享 `ComicMeta` 实例。
+  2. 远端可自愈重下的原图经同目录原子替换落盘（`fsync=False`，配 `_file_nonempty()` 零字节自愈；`album.json` / `remote.json` 与本地自建画页保持 `fsync=True`）；JM 解密在 Linux 优先使用 `/dev/shm` 内存盘免二次物理写读；`album.json` 与 SQLite 进度经 `_batch_persist_context` 每 20 页 / 5 秒合并刷盘（`finally` 与停机 `shutdown_jobs()` 必刷），不逐页预压 `thumbs/`，不重复重下已有封面，全本/单话存档去重 `reconcile_cached_pages` 并跳过已缓存页，后台任务运行中 `detail()` 与 `schedule_dimension_backfill` 自动避让。
+  3. `ConcurrencyGate` 实施前台绝对优先与直通槽预留（`limit >= 2` 时后台上限 `limit - 1`），闸门只包单次远端 HTTP 取图（解密与等待在闸门外），`jobs.start_job` 单 worker 串行 FIFO 排队；单进程鉴权走 30s 有界内存缓存 + 全吊销点同步逐出 + 未命中经 `anyio.to_thread.run_sync` 离事件循环查询；`useLibraryPage` 离页与卸载必调 `store.stopPolling()`。
+
 ---
 
 ## 🚦 交付门禁

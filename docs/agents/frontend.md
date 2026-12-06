@@ -559,7 +559,7 @@ graph TD
 
 - 范围：`@vue/`, `vue`, `pinia`, `vue-router`, `@vueuse/core`；
 - 目标：将业务主入口 `index.js` 压缩至 ~23 kB (gzip)，使业务代码日常迭代时不破坏框架依赖的浏览器持久缓存（`Cache-Control: public, max-age=31536000, immutable`）；
-- 红线：严禁将业务代码或 Store/Composable 强制塞入 `vue-core`，防止模块循环依赖死锁。
+- 红线：严禁将业务代码或 Store/Composable 强制塞入 `vue-core`，防止模块循环依赖死锁；Rolldown `codeSplitting.groups` 必须显式设置 `includeDependenciesRecursively: false`，严防 `parallax-runtime` 递归吸进 `\0vite/preload-helper.js` 导致入口与所有路由静态引入 419 KB 视差/推理运行时（PITFALLS #192）。
 
 ### 15.2 权限视图与重型弹窗异步分流（Async Components）
 
@@ -568,7 +568,8 @@ graph TD
 1. **`GateView.vue`**：全屏门禁视图，在 `App.vue` 中异步挂载（已认证状态与内网免密环境 0 字节）；
 2. **`GuestModal.vue`**：馆长专属访客簿，在 `AppHeader.vue` 中异步挂载并挂载 `v-if="canWrite"`（访客端 0 字节）；
 3. **`ImportPanel.vue`**：作品收录面板，在 `LibraryView.vue` 中异步挂载并挂载 `v-if="canWrite"`（普通读者首屏减负 ~20 kB）；
-4. **体验防御机制**：异步组件仍受 PWA Service Worker 全量预缓存管辖。馆长端点击唤起时秒级命中端侧 Cache Storage，绝对杜绝加载骨架抖动。
+4. **详情页 5 个管理端弹窗**（`EditMetadataModal`、`AppendPagesModal`、`ReplacePagesModal`、`ChapterGroupsModal`、`DirectPassModal`）：在 `ComicDetailView.vue` 中统一走 `defineAsyncComponent` + 单向挂载闩按需加载，常规读图进详情 0 字节、0 滚动锁与上传队列初始化，首次打开后保留实例以维持关闭过渡与焦点归还；
+5. **体验防御机制**：异步组件仍受 PWA Service Worker 全量预缓存管辖。馆长端点击唤起时秒级命中端侧 Cache Storage，绝对杜绝加载骨架抖动；悬停预取通过 `peekCachedDetail()` 支持详情页首帧同步水合（0 占位闪烁、0 悬停 IndexedDB 写），未预取时 `DetailActionBar` 将权限可见（`canWrite`）与占位禁用（`loading`）解耦并展示与 `ChapterCard`/`PageTile` 等比的无外框骨架；`useLibraryPage` 在路由离开与卸载时调用 `store.stopPolling()` 杜绝后台轮询泄漏。
 
 ## 16. 单本沙箱、多图源发现与图源字典规范（Single-Book Sandbox & Multi-Source Discovery）
 

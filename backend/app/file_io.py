@@ -104,8 +104,19 @@ def exclusive_file_lock(path: Path, *, root: Path) -> Generator[None]:
             os.close(fd)
 
 
-def write_bytes_atomic(path: Path, payload: bytes, *, root: Path | None = None, overwrite: bool = True) -> None:
-    """独占创建同目录临时文件、刷盘后发布；overwrite=False 不覆盖已有目标。"""
+def write_bytes_atomic(
+    path: Path,
+    payload: bytes,
+    *,
+    root: Path | None = None,
+    overwrite: bool = True,
+    fsync: bool = True,
+) -> None:
+    """独占创建同目录临时文件、可选刷盘后原子发布；overwrite=False 不覆盖已有目标。
+
+    ``fsync=True``（默认）用于 album.json / remote.json 与本地自建画页等不可再生物；
+    仅对可从 remote.json 自愈重下的远端缓存画页允许传 ``fsync=False`` 以消除逐页刷盘屏障。
+    """
     if root is None:
         path.parent.mkdir(parents=True, exist_ok=True)
     with _parent_fd(path, root) as directory:
@@ -119,7 +130,8 @@ def write_bytes_atomic(path: Path, payload: bytes, *, root: Path | None = None, 
             with file:
                 file.write(payload)
                 file.flush()
-                os.fsync(file.fileno())
+                if fsync:
+                    os.fsync(file.fileno())
             if overwrite:
                 os.replace(temp_path, target, src_dir_fd=directory, dst_dir_fd=directory)
             else:

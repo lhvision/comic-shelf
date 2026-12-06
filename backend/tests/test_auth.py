@@ -789,6 +789,75 @@ def test_machine_token_permission_boundaries():
         config_mod.MACHINE_TOKEN = ""
 
 
+def test_auth_session_memory_cache_hits_and_immediate_invalidation():
+    """验证 30s 鉴权会话内存缓存零 SQLite 命中及登出/停用/踢设备/删书时的同步即时逐出。"""
+    from unittest.mock import patch
+
+    from app.db import (
+        create_curator_session,
+        create_direct_pass,
+        create_guest_pass,
+        delete_curator_session,
+        delete_guest_device,
+        get_device_by_token,
+        get_direct_pass,
+        invalidate_auth_session_cache,
+        purge_comic_db_records,
+        register_guest_device,
+        update_guest_pass,
+        verify_and_touch_curator_session,
+    )
+    from app.db import passes as passes_mod
+
+    invalidate_auth_session_cache()
+    auth_mod.AUTH_SECRET = "cache-test-secret"
+    config_mod.AUTH_SECRET = "cache-test-secret"
+
+    try:
+        # 1. 馆长会话：首次查库，二次纯内存零 SQLite，登出即刻失效
+        curator_tok = create_curator_session(current_secret="cache-test-secret")
+        assert verify_and_touch_curator_session(curator_tok, current_secret="cache-test-secret") is True
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("expected curator cache hit")):
+            assert verify_and_touch_curator_session(curator_tok, current_secret="cache-test-secret") is True
+            assert passes_mod.has_cached_curator_session(curator_tok, current_secret="cache-test-secret") is True
+
+        assert delete_curator_session(curator_tok) is True
+        assert passes_mod.has_cached_curator_session(curator_tok, current_secret="cache-test-secret") is False
+        assert verify_and_touch_curator_session(curator_tok, current_secret="cache-test-secret") is False
+
+        # 2. 访客设备会话：首次查库，二次纯内存零 SQLite，停用通行证/踢设备即刻逐出
+        gp = create_guest_pass("缓存访客", max_devices=2)
+        dev = register_guest_device(gp["id"], user_agent="Chrome", ip="127.0.0.1")
+        dev_tok = dev["device_token"]
+        assert get_device_by_token(dev_tok) is not None
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("expected device cache hit")):
+            cached_dev = get_device_by_token(dev_tok)
+            assert cached_dev is not None and cached_dev["pass_is_active"] == 1
+
+        update_guest_pass(gp["id"], is_active=False)
+        reloaded_dev = get_device_by_token(dev_tok)
+        assert reloaded_dev is not None and reloaded_dev["pass_is_active"] == 0
+
+        delete_guest_device(dev["id"], pass_id=gp["id"])
+        assert get_device_by_token(dev_tok) is None
+
+        # 3. 单本直达票据：首次查库，二次纯内存零 SQLite，删书级联即刻逐出
+        dp = create_direct_pass("jm", "991234", ttl_seconds=3600)
+        dp_tok = dp["token"]
+        assert get_direct_pass(dp_tok) is not None
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("expected direct pass cache hit")):
+            assert get_direct_pass(dp_tok) is not None
+            assert passes_mod.has_cached_direct_pass(dp_tok) is True
+
+        purge_comic_db_records("jm", "991234")
+        assert passes_mod.has_cached_direct_pass(dp_tok) is False
+        assert get_direct_pass(dp_tok) is None
+    finally:
+        invalidate_auth_session_cache()
+        auth_mod.AUTH_SECRET = ""
+        config_mod.AUTH_SECRET = ""
+
+
 if __name__ == "__main__":
     test_auth_logic()
     test_hotlink_protection()
@@ -803,4 +872,5 @@ if __name__ == "__main__":
     test_custom_cookie_names()
     test_is_request_secure_trust_forwarded_headers()
     test_machine_token_permission_boundaries()
+    test_auth_session_memory_cache_hits_and_immediate_invalidation()
     print("All backend auth, middleware & hotlink protection tests passed!")

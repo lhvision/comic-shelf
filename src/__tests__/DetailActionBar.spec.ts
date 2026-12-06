@@ -70,6 +70,33 @@ describe('DetailActionBar', () => {
     expect(cacheBtn?.attributes('disabled')).toBeDefined()
   })
 
+  it('keeps write buttons mounted in place and disabled while loading placeholder state', async () => {
+    const wrapper = mount(DetailActionBar, {
+      props: {
+        ...defaultProps,
+        loading: true,
+      },
+    })
+
+    const buttons = wrapper.findAll('button')
+    const cacheBtn = buttons.find((btn) => btn.text().includes('存档全部'))
+    const editBtn = buttons.find((btn) => btn.text().includes('编辑资料'))
+    const moreBtn = buttons.find((btn) => btn.text().includes('更多'))
+
+    expect(cacheBtn).toBeDefined()
+    expect(editBtn).toBeDefined()
+    expect(moreBtn).toBeDefined()
+    expect(cacheBtn?.attributes('disabled')).toBeDefined()
+    expect(editBtn?.attributes('disabled')).toBeDefined()
+    expect(moreBtn?.attributes('disabled')).toBeDefined()
+
+    const refreshItem = wrapper
+      .findAll('[role="menuitem"]')
+      .find((item) => item.text().includes('刷新资料'))
+    await refreshItem?.trigger('click')
+    expect(wrapper.emitted('refreshMetadata')).toBeUndefined()
+  })
+
   it('emits refreshMetadata when clicking "刷新资料" in 更多 menu', async () => {
     const wrapper = mount(DetailActionBar, {
       props: defaultProps,

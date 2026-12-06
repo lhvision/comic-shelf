@@ -10,6 +10,7 @@ from ..jobs import get_job, start_job
 from ..models import CacheProgress, FetchedComic, JobInfo, PageResponse
 from .common import (
     _client_accepts_webp,
+    _file_nonempty,
     _guess_media_type,
     _image_cache_headers,
     _prefetch_worker,
@@ -47,13 +48,17 @@ def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
     meta_copy = fetched.meta.model_copy(deep=True)
     prev_cached = store.cached_page_count(meta_copy)
     cached = store.reconcile_cached_pages(meta_copy, backfill_dims=False)
-    if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
-        store.schedule_dimension_backfill(source, source_id)
     if cached >= meta_copy.page_count:
+        if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
+            store.schedule_dimension_backfill(source, source_id)
         return CacheProgress(cached=cached, total=meta_copy.page_count, complete=True)
 
-    fetched_copy = FetchedComic(meta=meta_copy, remote_pages=fetched.remote_pages)
-    start_job(source, source_id, lambda job: _prefetch_worker(job, fetched_copy, meta_copy.cover_count, True))
+    fetched_copy = FetchedComic.model_construct(meta=meta_copy, remote_pages=fetched.remote_pages)
+    start_job(
+        source,
+        source_id,
+        lambda job: _prefetch_worker(job, fetched_copy, meta_copy.cover_count, True, reconciled=True),
+    )
 
     return CacheProgress(cached=cached, total=meta_copy.page_count, complete=False)
 
@@ -92,7 +97,7 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
 
     headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest)
     page_path = store.page_path(meta, index)
-    if page_path.exists() and page_path.stat().st_size > 0:
+    if _file_nonempty(page_path):
         return FileResponse(
             page_path,
             media_type=_guess_media_type(page_path.suffix),
@@ -132,7 +137,7 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
 
     headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest, vary_accept=True)
     thumb_path = store.page_thumb_path(meta, index, ext=target_ext)
-    if thumb_path.exists() and thumb_path.stat().st_size > 0:
+    if _file_nonempty(thumb_path):
         return FileResponse(
             thumb_path,
             media_type=media_type,

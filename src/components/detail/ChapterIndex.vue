@@ -36,6 +36,8 @@ const props = withDefaults(
     canWrite?: boolean
     /** 缓存穿透版本标识（重装页或分组调整后附带至章节封面 URL） */
     cacheVersion?: string
+    /** 从占位骨架无缝切入时跳过首屏 @starting-style 入场弹跳 */
+    skipEntryAnimation?: boolean
   }>(),
   {
     chapterCache: () => ({}),
@@ -44,6 +46,7 @@ const props = withDefaults(
     initialVisibleChapter: 1,
     canWrite: false,
     cacheVersion: undefined,
+    skipEntryAnimation: false,
   },
 )
 
@@ -115,7 +118,7 @@ watch(
       </div>
     </div>
 
-    <div class="chapter-grid">
+    <div class="chapter-grid" :data-skip-entry="skipEntryAnimation ? 'true' : undefined">
       <ChapterCard
         v-for="chapter in visibleChapters"
         :key="chapter.id"

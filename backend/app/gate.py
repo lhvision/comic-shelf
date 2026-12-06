@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Self
 
 from .config import DATA_DIR, MAX_CONCURRENT_DOWNLOADS
@@ -23,12 +25,20 @@ _MAX = 16
 
 
 class ConcurrencyGate:
-    """A semaphore whose limit can change while threads are waiting."""
+    """A priority-aware semaphore whose limit can change while threads are waiting.
+
+    Foreground image requests always take priority over background archiving jobs,
+    and when ``limit >= 2`` background jobs are capped at ``limit - 1`` so at least
+    one fast-lane slot remains reserved for interactive reading/covers.
+    """
 
     def __init__(self, limit: int) -> None:
         self._limit = max(_MIN, int(limit))
         self._active = 0
+        self._bg_active = 0
+        self._fg_waiters = 0
         self._cond = threading.Condition()
+        self._local = threading.local()
 
     def set_limit(self, limit: int) -> int:
         with self._cond:
@@ -40,16 +50,50 @@ class ConcurrencyGate:
         with self._cond:
             return self._limit
 
+    @contextmanager
+    def background(self) -> Generator[None]:
+        """Mark downloads inside this block on the current thread as background priority."""
+        depth = int(getattr(self._local, "bg_depth", 0))
+        self._local.bg_depth = depth + 1
+        try:
+            yield
+        finally:
+            self._local.bg_depth = depth
+
+    def _is_background(self) -> bool:
+        return int(getattr(self._local, "bg_depth", 0)) > 0
+
     def _acquire(self) -> None:
+        is_bg = self._is_background()
         with self._cond:
-            while self._active >= self._limit:
-                self._cond.wait()
-            self._active += 1
+            if is_bg:
+                while self._fg_waiters > 0 or self._active >= self._limit or self._bg_active >= max(1, self._limit - 1):
+                    self._cond.wait()
+                self._active += 1
+                self._bg_active += 1
+            else:
+                self._fg_waiters += 1
+                try:
+                    while self._active >= self._limit:
+                        self._cond.wait()
+                    self._active += 1
+                finally:
+                    self._fg_waiters -= 1
+        stack: list[bool] | None = getattr(self._local, "acquired_bg", None)
+        if stack is None:
+            stack = []
+            self._local.acquired_bg = stack
+        stack.append(is_bg)
 
     def _release(self) -> None:
+        stack: list[bool] | None = getattr(self._local, "acquired_bg", None)
+        was_bg = stack.pop() if stack else False
         with self._cond:
             self._active -= 1
-            self._cond.notify()
+            if was_bg:
+                self._bg_active -= 1
+            # Wake all waiters so foreground threads always beat background threads
+            self._cond.notify_all()
 
     def __enter__(self) -> Self:
         self._acquire()

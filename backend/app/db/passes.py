@@ -18,6 +18,95 @@ from ..abuse import (
 )
 from .connection import get_db
 
+# ----------------------------------------------------------------------
+# 单进程有界鉴权会话热路径内存缓存（30s TTL，所有吊销/变更点同步立即逐出）
+# ----------------------------------------------------------------------
+_AUTH_CACHE_TTL_SEC = 30.0
+_AUTH_CACHE_MAX = 512
+_auth_cache_lock = threading.Lock()
+# token -> (cached_mono, secret_hash, expires_at, last_active_at)
+_curator_session_cache: dict[str, tuple[float, str, int, int]] = {}
+# device_token -> (cached_mono, dev_dict)
+_device_token_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+# direct_token -> (cached_mono, dp_dict)
+_direct_pass_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _cache_put_bounded(cache: dict[str, Any], key: str, value: Any) -> None:
+    if key not in cache and len(cache) >= _AUTH_CACHE_MAX:
+        cache.pop(next(iter(cache)), None)
+    cache[key] = value
+
+
+def invalidate_auth_session_cache() -> None:
+    """清空全部鉴权热路径内存缓存（切库、测试隔离或全局吊销时调用）。"""
+    with _auth_cache_lock:
+        _curator_session_cache.clear()
+        _device_token_cache.clear()
+        _direct_pass_cache.clear()
+
+
+def invalidate_direct_pass_cache(source: str | None = None, source_id: str | None = None) -> None:
+    """按作品或全量逐出单本直达票据内存缓存。"""
+    with _auth_cache_lock:
+        if source is None or source_id is None:
+            _direct_pass_cache.clear()
+            return
+        stale = [
+            tok
+            for tok, (_ts, dp) in _direct_pass_cache.items()
+            if dp.get("source") == source and dp.get("source_id") == source_id
+        ]
+        for tok in stale:
+            _direct_pass_cache.pop(tok, None)
+
+
+def has_cached_curator_session(token: str, current_secret: str | None = None) -> bool:
+    """无 SQLite 判定馆长会话令牌是否命中新鲜有效缓存（供异步中间件快速放行）。"""
+    clean = token.strip() if token else ""
+    if not clean.startswith("cs_curator_"):
+        return False
+    now = int(time.time())
+    now_mono = time.monotonic()
+    expected_hash = _get_curator_secret_hash(current_secret)
+    with _auth_cache_lock:
+        entry = _curator_session_cache.get(clean)
+        if entry is None:
+            return False
+        cached_mono, secret_hash, expires_at, last_active_at = entry
+        if (now_mono - cached_mono) >= _AUTH_CACHE_TTL_SEC or expires_at <= now or (now - last_active_at) > 3600:
+            return False
+        if expected_hash and not secrets.compare_digest(secret_hash, expected_hash):
+            return False
+        return True
+
+
+def get_cached_device_by_token(device_token: str) -> dict[str, Any] | None:
+    """无 SQLite 读取新鲜缓存的访客设备会话（未命中返回 None）。"""
+    clean = device_token.strip() if device_token else ""
+    if not clean:
+        return None
+    now_mono = time.monotonic()
+    with _auth_cache_lock:
+        entry = _device_token_cache.get(clean)
+        if entry is None or (now_mono - entry[0]) >= _AUTH_CACHE_TTL_SEC:
+            return None
+        return dict(entry[1])
+
+
+def has_cached_direct_pass(token: str) -> bool:
+    """无 SQLite 判定单本直达票据是否命中新鲜未过期缓存。"""
+    clean = token.strip() if token else ""
+    if not clean:
+        return False
+    now = int(time.time())
+    now_mono = time.monotonic()
+    with _auth_cache_lock:
+        entry = _direct_pass_cache.get(clean)
+        if entry is None or (now_mono - entry[0]) >= _AUTH_CACHE_TTL_SEC:
+            return False
+        return int(entry[1].get("expires_at") or 0) > now
+
 
 def hash_pin(pin: str, salt: str = "") -> tuple[str, str]:
     if not salt:
@@ -220,6 +309,8 @@ def claim_guest_pass(
         if cur.rowcount == 0:
             raise ValueError("该通行证已被认领，请直接输入 PIN 码登入")
 
+    with _auth_cache_lock:
+        _device_token_cache.clear()
     claimed = get_guest_pass_by_id(pass_id)
     if claimed is None:
         # 认领写入后、读回前被馆长并发删除
@@ -363,6 +454,8 @@ def update_guest_pass(
     except sqlite3.IntegrityError:
         raise ValueError("该通行口令已存在，请更换口令")
 
+    with _auth_cache_lock:
+        _device_token_cache.clear()
     return get_guest_pass_by_id(pass_id)
 
 
@@ -376,7 +469,10 @@ def delete_guest_pass(pass_id: int) -> bool:
         conn.execute("DELETE FROM user_reading_progress WHERE user_id = ?", (f"guest:{pass_id}",))
         cur = conn.execute("DELETE FROM guest_passes WHERE id = ?", (pass_id,))
         conn.commit()
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+    with _auth_cache_lock:
+        _device_token_cache.clear()
+    return deleted
 
 
 # ----------------------------------------------------------------------
@@ -434,12 +530,20 @@ def register_guest_device(
             conn.commit()
             dev_id = cur.lastrowid
             row = conn.execute("SELECT * FROM guest_devices WHERE id = ?", (dev_id,)).fetchone()
+            with _auth_cache_lock:
+                _device_token_cache.clear()
             return dict(row)
 
 
 def get_device_by_token(device_token: str) -> dict[str, Any] | None:
     if not device_token or not device_token.strip():
         return None
+    clean = device_token.strip()
+    now_mono = time.monotonic()
+    with _auth_cache_lock:
+        entry = _device_token_cache.get(clean)
+        if entry is not None and (now_mono - entry[0]) < _AUTH_CACHE_TTL_SEC:
+            return dict(entry[1])
     with get_db() as conn:
         row = conn.execute(
             """
@@ -449,9 +553,14 @@ def get_device_by_token(device_token: str) -> dict[str, Any] | None:
             JOIN guest_passes p ON d.pass_id = p.id
             WHERE d.device_token = ?
             """,
-            (device_token.strip(),),
+            (clean,),
         ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        result = dict(row)
+    with _auth_cache_lock:
+        _cache_put_bounded(_device_token_cache, clean, (time.monotonic(), dict(result)))
+    return result
 
 
 def touch_device_active(device_id: int, ip: str = "") -> None:
@@ -468,6 +577,14 @@ def touch_device_active(device_id: int, ip: str = "") -> None:
                 (now, device_id),
             )
         conn.commit()
+    with _auth_cache_lock:
+        for tok, (ts, cached_dev) in list(_device_token_cache.items()):
+            if cached_dev.get("id") == device_id:
+                updated = dict(cached_dev)
+                updated["last_active_at"] = now
+                if ip:
+                    updated["last_ip"] = ip
+                _device_token_cache[tok] = (ts, updated)
 
 
 def delete_guest_device(device_id: int, pass_id: int | None = None) -> bool:
@@ -477,7 +594,10 @@ def delete_guest_device(device_id: int, pass_id: int | None = None) -> bool:
         else:
             cur = conn.execute("DELETE FROM guest_devices WHERE id = ?", (device_id,))
         conn.commit()
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+    with _auth_cache_lock:
+        _device_token_cache.clear()
+    return deleted
 
 
 # ----------------------------------------------------------------------
@@ -524,17 +644,30 @@ def get_direct_pass(token: str) -> dict[str, Any] | None:
     """Retrieves a valid unexpired single-comic direct pass by token."""
     if not token or not token.strip():
         return None
+    clean = token.strip()
     now = int(time.time())
+    now_mono = time.monotonic()
+    with _auth_cache_lock:
+        entry = _direct_pass_cache.get(clean)
+        if entry is not None and (now_mono - entry[0]) < _AUTH_CACHE_TTL_SEC:
+            if int(entry[1]["expires_at"]) > now:
+                cached_res = dict(entry[1])
+                cached_res["expires_in"] = max(1, int(cached_res["expires_at"] - now))
+                return cached_res
+            _direct_pass_cache.pop(clean, None)
+            return None
     with get_db() as conn:
         row = conn.execute(
             "SELECT * FROM direct_passes WHERE token = ? AND expires_at > ?",
-            (token.strip(), now),
+            (clean, now),
         ).fetchone()
         if not row:
             return None
         res = dict(row)
         res["expires_in"] = max(1, int(res["expires_at"] - now))
-        return res
+    with _auth_cache_lock:
+        _cache_put_bounded(_direct_pass_cache, clean, (time.monotonic(), dict(res)))
+    return res
 
 
 def clean_expired_direct_passes() -> int:
@@ -543,7 +676,10 @@ def clean_expired_direct_passes() -> int:
     with get_db() as conn:
         cur = conn.execute("DELETE FROM direct_passes WHERE expires_at <= ?", (now,))
         conn.commit()
-        return cur.rowcount
+        removed = cur.rowcount
+    if removed > 0:
+        invalidate_direct_pass_cache()
+    return removed
 
 
 # ----------------------------------------------------------------------
@@ -602,6 +738,8 @@ def create_curator_session(
             """,
             (token, secret_hash, now, now, expires_at, safe_ip, safe_ua),
         )
+    with _auth_cache_lock:
+        _curator_session_cache.clear()
     return token
 
 
@@ -612,13 +750,24 @@ def verify_and_touch_curator_session(
     """Validates an unexpired curator session token and performs sliding window renewal."""
     if not token or not token.startswith("cs_curator_"):
         return False
+    clean = token.strip()
     now = int(time.time())
+    now_mono = time.monotonic()
     expected_hash = _get_curator_secret_hash(current_secret)
+
+    with _auth_cache_lock:
+        entry = _curator_session_cache.get(clean)
+        if entry is not None and (now_mono - entry[0]) < _AUTH_CACHE_TTL_SEC:
+            _cached_mono, cached_hash, cached_expires, cached_last_active = entry
+            valid_hash = not expected_hash or secrets.compare_digest(cached_hash, expected_hash)
+            if cached_expires > now and valid_hash and (now - cached_last_active) <= 3600:
+                return True
+            _curator_session_cache.pop(clean, None)
 
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, secret_hash, last_active_at FROM curator_sessions WHERE token = ? AND expires_at > ?",
-            (token.strip(), now),
+            "SELECT id, secret_hash, last_active_at, expires_at FROM curator_sessions WHERE token = ? AND expires_at > ?",
+            (clean, now),
         ).fetchone()
         if not row:
             return False
@@ -628,30 +777,46 @@ def verify_and_touch_curator_session(
             conn.execute("DELETE FROM curator_sessions WHERE id = ?", (row["id"],))
             return False
 
+        effective_last_active = int(row["last_active_at"])
+        effective_expires = int(row["expires_at"])
         # Sliding expiration: update at most once every hour to avoid unnecessary write churn
-        if now - row["last_active_at"] > 3600:
-            new_expires = now + CURATOR_SESSION_TTL_SECONDS
+        if now - effective_last_active > 3600:
+            effective_expires = now + CURATOR_SESSION_TTL_SECONDS
+            effective_last_active = now
             conn.execute(
                 "UPDATE curator_sessions SET last_active_at = ?, expires_at = ? WHERE id = ?",
-                (now, new_expires, row["id"]),
+                (effective_last_active, effective_expires, row["id"]),
             )
-        return True
+    with _auth_cache_lock:
+        _cache_put_bounded(
+            _curator_session_cache,
+            clean,
+            (time.monotonic(), str(row["secret_hash"]), effective_expires, effective_last_active),
+        )
+    return True
 
 
 def delete_curator_session(token: str) -> bool:
     """Revokes an active curator session token upon logout."""
     if not token or not token.strip():
         return False
+    clean = token.strip()
     with get_db() as conn:
-        cur = conn.execute("DELETE FROM curator_sessions WHERE token = ?", (token.strip(),))
-        return cur.rowcount > 0
+        cur = conn.execute("DELETE FROM curator_sessions WHERE token = ?", (clean,))
+        deleted = cur.rowcount > 0
+    with _auth_cache_lock:
+        _curator_session_cache.pop(clean, None)
+    return deleted
 
 
 def delete_all_curator_sessions() -> int:
     """Revokes all active curator sessions across all devices."""
     with get_db() as conn:
         cur = conn.execute("DELETE FROM curator_sessions")
-        return cur.rowcount
+        deleted = cur.rowcount
+    with _auth_cache_lock:
+        _curator_session_cache.clear()
+    return deleted
 
 
 def clean_expired_curator_sessions() -> int:
@@ -659,4 +824,8 @@ def clean_expired_curator_sessions() -> int:
     now = int(time.time())
     with get_db() as conn:
         cur = conn.execute("DELETE FROM curator_sessions WHERE expires_at <= ?", (now,))
-        return cur.rowcount
+        removed = cur.rowcount
+    if removed > 0:
+        with _auth_cache_lock:
+            _curator_session_cache.clear()
+    return removed

@@ -5,7 +5,7 @@
  * 收敛来源上下文、图源清单拉取、以图搜图唤起、筛选直达链接复制、收藏同步广播、
  * PWA 会话恢复与 URL 双向恢复生命周期，使 LibraryView 保持视图轻量化（≤150 行脚本）。
  */
-import { computed, nextTick, onMounted, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useClipboard, useEventListener, useFileDialog } from '@vueuse/core'
 import { useLibraryStore } from '@/stores/library'
@@ -174,7 +174,14 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     void router.push(`/comic/${source}/${id}`)
   }
 
-  onBeforeRouteLeave(() => shelf.saveScrollPosition(window.scrollY))
+  onBeforeRouteLeave(() => {
+    shelf.saveScrollPosition(window.scrollY)
+    store.stopPolling()
+  })
+
+  onBeforeUnmount(() => {
+    store.stopPolling()
+  })
 
   let isHydratingSource = false
 

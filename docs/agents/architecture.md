@@ -161,7 +161,13 @@ flowchart TD
   - `POST /api/library/import` 先查 `album.json`；命中且元数据完整则 `from_cache=true`，**不请求远端**；若检测到任一章节 `page_count <= 0`（历史残缺档案），自动绕过缓存短路进入定向补抓自愈。
   - 只有显式 `refresh=true` 才全量刷新元数据；远端源落盘统一经 `save_fetched` 校验 `page_count > 0` 且不存在 `0 页` 章节。
   - 图片按需懒下载；`POST .../cache` 才批量缓存。
-  - **详情读热路径非阻塞与占位态字段对齐**：`GET /api/library/{source}/{source_id}` 与 `POST .../cache` 仅以 `os.scandir` 快速对账（`backfill_dims=False`），严禁在 HTTP 请求路径同步打开数千张已缓存原图回填 `(w, h)`；缺失尺寸交由 `ComicStore.schedule_dimension_backfill` 单线程去重后台执行器异步回填，并在 FastAPI `lifespan` 关停时先于写锁排空；SQLite 书架摘要（`LibrarySummary`）同步透传 `auto_update_interval_days`，避免详情占位态误显「自动追更中 / 0 页」。
+  - **详情读热路径非阻塞、无锁快路径与后台存档低 I/O 契约（PITFALLS #191, #193）**：
+    - `load_meta()` / `load_fetched()` / `ensure_page()` 已缓存页命中内存缓存且磁盘单次 `stat()` 一致/非空时均走无文件锁快路径（免抢 `fcntl.flock`）；`_fetched_cache` 仅随 `remote.json` 变动失效，不因画页 `cached` 标记更新而被淘汰；严禁原地篡改 `_meta_cache` 共享 `ComicMeta` 快照。
+    - `GET /api/library/{source}/{source_id}` 与 `POST .../cache` 仅以 `os.scandir` 快速对账（`backfill_dims=False`），`cache_all` → `_prefetch_worker` → `prefetch()` 全链路去重为单次对账，后台存档运行中 `detail()` 与 `schedule_dimension_backfill` 均自动避让；缺失尺寸由单线程去重、60s 冷却的执行器异步回填（`lifespan` 关停时先经 `shutdown_jobs()` 排空后台存档并落盘，再关闭回填执行器与写锁）。
+    - 后台批量存档（`prefetch` / `prefetch_chapter`）经单 worker FIFO 串行排队执行（`jobs.start_job`），跳过已存在官方封面与已缓存页；可由 `remote.json` 自愈重下的远端原图经同目录原子替换落盘（`fsync=False`，配全链路 `_file_nonempty()` 零字节自愈；`album.json`、`remote.json` 与本地自建/替换画页保持 `fsync=True`），JM 解密在 Linux 优先使用 `/dev/shm` 内存盘避免二次物理写读；`read_image_size` 直接解析内存字节并移出持锁区，`album.json` 与 SQLite 进度按 20 页 / 5 秒合并刷盘（`finally` 与停机必兜底）；后台存档仅预热封面与章节封面，不再逐页预压 `thumbs/` 页面索引缩略图。
+    - `ConcurrencyGate`（`download_gate`）实施前台绝对优先与直通槽预留（`limit >= 2` 时后台最多占 `limit - 1` 槽位），且闸门仅包裹单次远端 HTTP 取图（JM 解密、重试退避与 PicAcg 节流休眠均在闸门外）。
+    - 单进程鉴权热路径（馆长会话、访客设备会话、单本直达票据）使用 30s 有界进程内内存缓存，所有登出/踢设备/停用/删通行证/删书/切库入口同步立即逐出，缓存未命中查库经 `anyio.to_thread.run_sync` 卸载出 asyncio 事件循环。
+    - SQLite 书架摘要（`LibrarySummary`）同步透传 `auto_update_interval_days`，避免详情占位态误显「自动追更中 / 0 页」。
 - **时间契约与时序规范（Timezone & Timestamps）**：
   - **全局绝对时序标准**：全站所有 Provider、本地自建导入（`imported_at`）以及瞬态业务榜单缓存（`DiscoveryFeed.updated_at`）必须统一采用 ISO 8601 UTC 格式（`datetime.now(timezone.utc).isoformat()`），严禁使用带空格的本地时间字符串（如 `%Y-%m-%d %H:%M:%S`），确保 SQLite 文本字典序、缓存失效校验与前端 `Date.parse()` 跨时区计算完全一致。
   - **收录恒定性与防重置**：`imported_at` 初次入库确定后永久保持恒定；增量追更、补页、刷新资料或重新装订均严格继承原有时间戳，绝不发生时序漂移。

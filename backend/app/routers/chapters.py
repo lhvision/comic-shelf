@@ -12,7 +12,7 @@ from ..config import COVER_THUMB_WIDTH
 from ..db import sync_comic_dialogues
 from ..events import broadcast_event
 from ..jobs import cancel_job, start_job
-from ..models import CacheProgress, ChapterUpdateRequest, ComicDetail, UpdateGroupsRequest
+from ..models import CacheProgress, ChapterUpdateRequest, ComicDetail, FetchedComic, UpdateGroupsRequest
 from ..providers import get_provider
 from ..storage.utils import _next_monotonic_timestamp
 from .common import (
@@ -99,12 +99,20 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
     if chapter is None:
         raise HTTPException(status_code=404, detail=f"未找到章节 {chapter_id}")
 
+    # 独立拷贝元数据避免后台任务原地修改 _meta_cache 共享快照
+    meta_copy = fetched.meta.model_copy(deep=True)
+    cached = sum(1 for p in meta_copy.pages if p.chapter == chapter_id and p.cached)
+    if cached >= chapter.page_count:
+        return CacheProgress(cached=cached, total=chapter.page_count, complete=True)
+
+    fetched_copy = FetchedComic.model_construct(meta=meta_copy, remote_pages=fetched.remote_pages)
+
     def _chapter_worker(job: dict) -> None:
         def _on_progress(done: int, total: int) -> None:
             job["prefetched"] = done
             job["total"] = total
 
-        done, warnings = store.prefetch_chapter(fetched, chapter, on_progress=_on_progress)
+        done, warnings = store.prefetch_chapter(fetched_copy, chapter, on_progress=_on_progress)
         job["prefetched"] = done
         job["total"] = chapter.page_count
         job["warnings"] = warnings
@@ -120,11 +128,10 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
         )
 
     start_job(source, source_id, _chapter_worker, chapter_id=chapter_id)
-    cached = sum(1 for p in fetched.meta.pages if p.chapter == chapter_id and p.cached)
     return CacheProgress(
         cached=cached,
         total=chapter.page_count,
-        complete=cached >= chapter.page_count,
+        complete=False,
     )
 
 

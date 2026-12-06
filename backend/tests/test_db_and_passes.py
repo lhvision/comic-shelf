@@ -736,6 +736,8 @@ def test_curator_sessions_and_zero_exposure():
     with db_mod.get_db() as conn:
         conn.execute("UPDATE curator_sessions SET last_active_at = ? WHERE token = ?", (now - 7200, token))
         conn.commit()
+    # 模拟 2 小时流逝（超过 30s 内存缓存窗口），清掉前置热缓存以验证滑动续期写库
+    db_mod.invalidate_auth_session_cache()
 
     assert db_mod.verify_and_touch_curator_session(token) is True
     with db_mod.get_db() as conn:

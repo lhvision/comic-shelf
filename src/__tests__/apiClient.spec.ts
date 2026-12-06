@@ -15,7 +15,7 @@ import {
   resolvePageCacheVersion,
   withWidth,
 } from '@/api/client'
-import { clearApiDetailCache, MAX_MEMOIZED_DETAIL_ENTRIES } from '@/api/core/http'
+import { clearApiDetailCache, MAX_MEMOIZED_DETAIL_ENTRIES, peekCachedDetail } from '@/api/core/http'
 
 function mockJsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -539,5 +539,41 @@ describe('combineSignals and withWidth', () => {
     const thirdResult = await api.detail('jm', '777')
     expect(thirdResult.meta.title).toBe('Fresh Detail')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('exposes synchronous resolved detail via peekCachedDetail and respects cache clearing', async () => {
+    clearApiDetailCache()
+    let resolveFetch!: (res: Response) => void
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        }),
+    )
+
+    const pending = api.detail('jm', '888')
+    expect(peekCachedDetail('jm', '888')).toBeUndefined()
+
+    resolveFetch(
+      mockJsonResponse({
+        meta: {
+          source: 'jm',
+          source_id: '888',
+          display_id: 'JM888',
+          title: 'Prefetched Comic',
+          page_count: 18,
+          pages: [],
+          chapters: [],
+        },
+        cached_pages: 18,
+        cache_complete: true,
+        cover_paths: [],
+      }),
+    )
+    const data = await pending
+    expect(peekCachedDetail('jm', '888')).toBe(data)
+
+    clearApiDetailCache('jm', '888')
+    expect(peekCachedDetail('jm', '888')).toBeUndefined()
   })
 })

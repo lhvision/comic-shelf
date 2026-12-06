@@ -130,7 +130,7 @@ function onCoverError() {
 }
 
 @starting-style {
-  .chapter-card {
+  :not([data-skip-entry='true']) > .chapter-card {
     opacity: 0;
     transform: translateY(12px) scale(0.98);
   }

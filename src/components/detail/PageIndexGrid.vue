@@ -37,6 +37,8 @@ const props = withDefaults(
     canCollapse?: boolean
     /** 缓存穿透版本标识（重装页或分组调整后附带至缩略图 URL） */
     cacheVersion?: string
+    /** 从占位骨架无缝切入时跳过首屏 @starting-style 入场弹跳 */
+    skipEntryAnimation?: boolean
   }>(),
   {
     chapterLabel: '',
@@ -44,6 +46,7 @@ const props = withDefaults(
     chapterId: '',
     canCollapse: false,
     cacheVersion: undefined,
+    skipEntryAnimation: false,
   },
 )
 
@@ -91,7 +94,7 @@ function handleCollapse() {
       </AppChip>
     </div>
 
-    <div class="page-grid">
+    <div class="page-grid" :data-skip-entry="skipEntryAnimation ? 'true' : undefined">
       <PageTile
         v-for="page in pages"
         :key="page.index"

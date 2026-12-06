@@ -39,6 +39,12 @@ def set_db_path(path: Path) -> None:
         invalidate_facets_cache(force=True)
     except ImportError:
         pass
+    try:
+        from .passes import invalidate_auth_session_cache
+
+        invalidate_auth_session_cache()
+    except ImportError:
+        pass
 
 
 def get_db_path() -> Path:

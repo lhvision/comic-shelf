@@ -17,6 +17,7 @@ from ..events import broadcast_event
 from ..models import ComicDetail, ComicMeta, FetchedComic
 from ..providers import provider_list
 from ..storage import ComicStore
+from ..storage.media import _file_nonempty
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def _serve_negotiated_image(
     headers = _image_cache_headers(hidden_from_guest=hidden_from_guest, vary_accept=True)
 
     existing = get_path(ext)
-    if existing.exists() and existing.stat().st_size > 0:
+    if _file_nonempty(existing):
         return FileResponse(
             existing,
             media_type=media_type,
@@ -146,6 +147,8 @@ def _prefetch_worker(
     fetched: FetchedComic,
     cover_count: int,
     prefetch_all: bool,
+    *,
+    reconciled: bool = False,
 ) -> None:
     """Run inside a background thread; keeps job progress fresh for polling."""
     meta = fetched.meta
@@ -155,7 +158,8 @@ def _prefetch_worker(
         job["total"] = meta.page_count
         return
 
-    store.reconcile_cached_pages(meta)
+    if not reconciled:
+        store.reconcile_cached_pages(meta, backfill_dims=False)
     initial_cached = store.cached_page_count(meta)
     job["total"] = meta.page_count
     job["prefetched"] = initial_cached
@@ -171,10 +175,10 @@ def _prefetch_worker(
             cover_count=cover_count,
             prefetch_all=prefetch_all,
             on_progress=_on_progress,
+            reconcile=False,
         )
     finally:
         if not job.get("cancelled"):
-            store.reconcile_cached_pages(meta)
             final_cached = store.cached_page_count(meta)
             job["prefetched"] = final_cached
             job["total"] = meta.page_count

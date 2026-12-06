@@ -196,12 +196,16 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           p.cached = true
         }
       }
-      await store.load()
+      const existingSummary = store.byId?.(source.value, sourceId.value)
+      if (existingSummary) {
+        existingSummary.cached_pages = Math.max(existingSummary.cached_pages, progress.cached)
+      }
       toast(progress.complete ? '已全部存档' : '后台存档进行中，进度会自动更新', 'info')
       if (progress.complete) {
         endTask(taskId)
         pauseProgressPolling()
         caching.value = false
+        void store.load(true)
         if (onRefresh) {
           void onRefresh()
         }
