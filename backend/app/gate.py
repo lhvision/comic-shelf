@@ -73,12 +73,16 @@ class ConcurrencyGate:
                 self._bg_active += 1
             else:
                 self._fg_waiters += 1
+                acquired = False
                 try:
                     while self._active >= self._limit:
                         self._cond.wait()
                     self._active += 1
+                    acquired = True
                 finally:
                     self._fg_waiters -= 1
+                    if not acquired and self._fg_waiters == 0:
+                        self._cond.notify_all()
         stack: list[bool] | None = getattr(self._local, "acquired_bg", None)
         if stack is None:
             stack = []

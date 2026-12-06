@@ -1015,6 +1015,15 @@
   2. 远端可自愈重下的原图经同目录原子替换落盘（`fsync=False`，配 `_file_nonempty()` 零字节自愈；`album.json` / `remote.json` 与本地自建画页保持 `fsync=True`）；JM 解密在 Linux 优先使用 `/dev/shm` 内存盘免二次物理写读；`album.json` 与 SQLite 进度经 `_batch_persist_context` 每 20 页 / 5 秒合并刷盘（`finally` 与停机 `shutdown_jobs()` 必刷），不逐页预压 `thumbs/`，不重复重下已有封面，全本/单话存档去重 `reconcile_cached_pages` 并跳过已缓存页，后台任务运行中 `detail()` 与 `schedule_dimension_backfill` 自动避让。
   3. `ConcurrencyGate` 实施前台绝对优先与直通槽预留（`limit >= 2` 时后台上限 `limit - 1`），闸门只包单次远端 HTTP 取图（解密与等待在闸门外），`jobs.start_job` 单 worker 串行 FIFO 排队；单进程鉴权走 30s 有界内存缓存 + 全吊销点同步逐出 + 未命中经 `anyio.to_thread.run_sync` 离事件循环查询；`useLibraryPage` 离页与卸载必调 `store.stopPolling()`。
 
+### 194. 大规模千页书库的无界缓存/页锁内存膨胀与并发快照/鉴权竞态
+
+- **症状**：线上千页漫画达到 2,000 本规模后，进程内存持续爬升至 5 GB+（`_meta_cache` + `_fetched_cache` 无上限、`_page_locks` 永久累积百万级 `RLock`）；书架滚动加载封面、发现榜与以图搜图反复解析整本千页 `album.json` 冲刷热缓存；重启后已归档或自动巡检过的书因 `comics_index.mtime` 滞后被全量重解析；并发场景下存在吊销后旧读库快照回填鉴权缓存、已退位 `_meta_cache` 快照被原地修改污染共享 `PageRecord`、以及旧任务取消后立即重建同名任务无法中止旧线程等边界隐患。
+- **根因**：① `_meta_cache` / `_fetched_cache` 与 `_page_locks` 无容量上限与回收机制，封面/榜单/搜图端点仅需布尔存在性或 3 个标量却调用全量 `load_meta()`；② 热路径存在 11 处 `next(p for p in ... if p.index == index)` 线性扫描与千页全表浅拷循环；③ 鉴权快/慢路径双份实现缺少失效代数校验，`_meta_cache` 仅用 `is` 对比当前槽位而未追踪已退位的结构共享快照，`update_comic_cached_pages` 与 `record_comic_auto_checked` 改写 `album.json` 后未推进 `comics_index.mtime`。
+- **红线**：
+  1. `_meta_cache`（默认 128）、`_fetched_cache`（默认 32）、`_cover_meta_cache`（默认 4096）统一采用 `OrderedDict` 有界 LRU（支持 `COMIC_SHELF_*_CACHE_MAX` 调节），`_page_locks` 使用 `weakref.WeakValueDictionary` 空闲自动回收。
+  2. 封面（`cover_file`）、发现榜（`discovery_ranking`）与以图搜图过滤（`image_search`）必须走 `load_cover_meta()` 轻量路径（`_cover_meta_cache` → `comics_index` 主键校验精确 `mtime`，零 `album.json` 解析、不污染 `_meta_cache`）；凡改写 `album.json` 的增量路径（`update_page_cached`、`_persist_page_dimensions`、`record_auto_checked`）必须同步 `comics_index.mtime`；热路径页查找与增量快照更新统一走 `_find_page`（O(1)）与 `_copy_meta_with_page_updates`（O(k)）。
+  3. 鉴权三缓存强制带单调失效代数防吊销并发回填，快慢路径收敛至 `_resolve_user_context(..., cache_only=...)` + `resolve_request_auth_async`；`_shared_meta_refs` 追踪所有进入过 `_meta_cache` 的存活快照禁止原地写；后台任务按次传递 `is_cancelled` 回调；SQLite `update_comic_cached_pages` 走 `BEGIN IMMEDIATE` 与 `cached_pages`/`mtime` 双单调保护（显式自愈才传 `allow_decrease=True`）。
+
 ---
 
 ## 🚦 交付门禁

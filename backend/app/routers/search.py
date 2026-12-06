@@ -124,10 +124,9 @@ async def image_search(request: Request, file: UploadFile = File(...)) -> list[I
         filtered: list[ImageSearchItem] = []
         is_cur = is_curator(request)
         for r in results:
-            m = store.load_meta(r.source, r.source_id)
-            if m is not None:
-                if is_cur or not getattr(m, "hidden_from_guest", False):
-                    filtered.append(r)
+            cover_meta = store.load_cover_meta(r.source, r.source_id)
+            if cover_meta is not None and (is_cur or not cover_meta[0]):
+                filtered.append(r)
         return filtered
     finally:
         await file.close()

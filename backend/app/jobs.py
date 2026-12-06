@@ -8,11 +8,14 @@ progress through ``cache_progress`` / ``get_job``, which the UI already polls.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _locker = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
@@ -154,8 +157,11 @@ def is_job_cancelled(source: str, source_id: str) -> bool:
         return bool(job and job.get("cancelled"))
 
 
-def shutdown_jobs(timeout: float = 5.0) -> None:
-    """停机时取消所有排队及在途后台存档任务，并等待当前任务刷完最后一批 album.json 落盘。"""
+def shutdown_jobs(timeout: float = 15.0) -> bool:
+    """停机时取消所有排队及在途后台存档任务，并等待当前任务刷完最后一批 album.json 落盘。
+
+    返回 True 表示后台存档工作线程已彻底退出，False 表示等待超时仍有在途 I/O。
+    """
     now = time.time()
     with _locker:
         for job in _jobs.values():
@@ -175,3 +181,7 @@ def shutdown_jobs(timeout: float = 5.0) -> None:
         worker = _worker_thread
     if worker is not None and worker.is_alive() and worker is not threading.current_thread():
         worker.join(timeout=timeout)
+        if worker.is_alive():
+            logger.warning("后台存档工作线程在停机等待 %.1fs 后仍未退出（可能阻塞在远端下载）", timeout)
+            return False
+    return True

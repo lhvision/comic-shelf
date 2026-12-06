@@ -159,7 +159,7 @@ def _prefetch_worker(
         return
 
     if not reconciled:
-        store.reconcile_cached_pages(meta, backfill_dims=False)
+        store.reconcile_cached_pages(meta, backfill_dims=False, verify_existing=True, persist_cached=True)
     initial_cached = store.cached_page_count(meta)
     job["total"] = meta.page_count
     job["prefetched"] = initial_cached
@@ -176,6 +176,7 @@ def _prefetch_worker(
             prefetch_all=prefetch_all,
             on_progress=_on_progress,
             reconcile=False,
+            is_cancelled=lambda: bool(job.get("cancelled")),
         )
     finally:
         if not job.get("cancelled"):
@@ -183,6 +184,8 @@ def _prefetch_worker(
             job["prefetched"] = final_cached
             job["total"] = meta.page_count
             job["warnings"] = warnings
+            if any(page.cached and (page.w is None or page.h is None) for page in meta.pages):
+                store.schedule_dimension_backfill(fetched.meta.source, fetched.meta.source_id, ignore_active_job=True)
             is_complete = final_cached >= meta.page_count
             broadcast_event(
                 "library_changed",

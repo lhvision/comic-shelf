@@ -7,7 +7,7 @@
  * 承载单本漫画的作品概览、章节目录切片、画页重订与元数据维护。
  */
 
-import { computed, nextTick, ref, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useToast } from '@/composables/useToast'
@@ -24,6 +24,8 @@ import { isCopymangaComic } from '@/utils/is'
 import type { Chapter, ComicDetail, ComicGroupSummary, ComicSource } from '@/types'
 
 const UNKNOWN_REMOTE_DATE = '0'
+
+export type DetailModalKey = 'edit' | 'append' | 'replace' | 'groups' | 'directPass'
 
 export interface UseComicDetailActionsOptions {
   /** 渠道来源标识 */
@@ -48,6 +50,8 @@ export interface UseComicDetailActionsOptions {
   cacheAll?: () => Promise<void>
   /** 单章缓存回调（可选，用于声明式 WebMCP 交互） */
   cacheChapter?: (chapterId: string) => Promise<void>
+  /** 当前详情是否处于占位态（用于双帧抑制骨架切换入场弹跳） */
+  isPlaceholder?: Ref<boolean>
 }
 
 export function useComicDetailActions(options: UseComicDetailActionsOptions) {
@@ -81,12 +85,84 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
     })
   }
 
-  // 弹窗状态
+  // 弹窗状态与按需单向挂载闩（首次打开才加载对应异步弹窗，随后保活维持关闭过渡与焦点归还）
   const editOpen = ref(false)
   const appendOpen = ref(false)
   const replaceOpen = ref(false)
   const groupsOpen = ref(false)
+  const directPassOpen = ref(false)
   const refreshing = ref(false)
+
+  const mountedModals = reactive<Record<DetailModalKey, boolean>>({
+    edit: false,
+    append: false,
+    replace: false,
+    groups: false,
+    directPass: false,
+  })
+  const modalOpenRefs: Record<DetailModalKey, Ref<boolean>> = {
+    edit: editOpen,
+    append: appendOpen,
+    replace: replaceOpen,
+    groups: groupsOpen,
+    directPass: directPassOpen,
+  }
+  watch([editOpen, appendOpen, replaceOpen, groupsOpen, directPassOpen], ([e, a, r, g, d]) => {
+    if (e) mountedModals.edit = true
+    if (a) mountedModals.append = true
+    if (r) mountedModals.replace = true
+    if (g) mountedModals.groups = true
+    if (d) mountedModals.directPass = true
+  })
+
+  function onModalLoadError(key: DetailModalKey) {
+    modalOpenRefs[key].value = false
+    mountedModals[key] = false
+    toast('弹窗模块加载失败，请检查网络或刷新后重试', 'error')
+  }
+
+  // 占位骨架切换至真实目录期间双帧抑制 @starting-style 入场弹跳；切书或卸载时清理挂起帧回调防误触
+  const placeholderRef = options.isPlaceholder ?? ref(false)
+  const suppressIndexEntry = ref(placeholderRef.value)
+  let entryRafOuter: number | null = null
+  let entryRafInner: number | null = null
+
+  function cancelPendingEntryRaf() {
+    if (typeof cancelAnimationFrame !== 'function') return
+    if (entryRafOuter !== null) {
+      cancelAnimationFrame(entryRafOuter)
+      entryRafOuter = null
+    }
+    if (entryRafInner !== null) {
+      cancelAnimationFrame(entryRafInner)
+      entryRafInner = null
+    }
+  }
+
+  watch(placeholderRef, (placeholder, prev) => {
+    cancelPendingEntryRaf()
+    if (placeholder) {
+      suppressIndexEntry.value = true
+    } else if (prev) {
+      if (typeof requestAnimationFrame === 'function') {
+        entryRafOuter = requestAnimationFrame(() => {
+          entryRafOuter = null
+          entryRafInner = requestAnimationFrame(() => {
+            entryRafInner = null
+            if (!placeholderRef.value) {
+              suppressIndexEntry.value = false
+            }
+          })
+        })
+      } else {
+        suppressIndexEntry.value = false
+      }
+    }
+  })
+
+  onBeforeUnmount(() => {
+    cancelPendingEntryRaf()
+  })
 
   const availableGroups = computed<ComicGroupSummary[]>(() => {
     const raw = detail.value?.meta?.raw
@@ -200,6 +276,10 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
     appendOpen,
     replaceOpen,
     groupsOpen,
+    directPassOpen,
+    mountedModals,
+    suppressIndexEntry,
+    onModalLoadError,
     hasMultipleGroups,
     availableGroups,
     selectedGroups,

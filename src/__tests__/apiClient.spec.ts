@@ -576,4 +576,38 @@ describe('combineSignals and withWidth', () => {
     clearApiDetailCache('jm', '888')
     expect(peekCachedDetail('jm', '888')).toBeUndefined()
   })
+
+  it('keeps detailMemoStore LRU aligned when peeking a cached detail', async () => {
+    clearApiDetailCache()
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const id = url.split('/').pop() ?? '0'
+      return mockJsonResponse({
+        meta: {
+          source: 'jm',
+          source_id: id,
+          display_id: `JM${id}`,
+          title: `Comic ${id}`,
+          page_count: 1,
+          pages: [],
+          chapters: [],
+        },
+        cached_pages: 1,
+        cache_complete: true,
+        cover_paths: [],
+      })
+    })
+
+    // 填满 50 条 LRU，其中 id=1 是最早写入的条目
+    for (let i = 1; i <= MAX_MEMOIZED_DETAIL_ENTRIES; i++) {
+      await api.detail('jm', String(i))
+    }
+    // 仅通过 peekCachedDetail 触碰 id=1，应同步刷新 detailMemoStore 序位，使其不再是待淘汰最旧项
+    expect(peekCachedDetail('jm', '1')?.meta.source_id).toBe('1')
+
+    // 写入第 51 条：被淘汰的应是 id=2，而非刚被 peek 过的 id=1
+    await api.detail('jm', String(MAX_MEMOIZED_DETAIL_ENTRIES + 1))
+    expect(peekCachedDetail('jm', '1')).toBeDefined()
+    expect(peekCachedDetail('jm', '2')).toBeUndefined()
+  })
 })

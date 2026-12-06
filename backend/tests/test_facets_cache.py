@@ -179,10 +179,35 @@ def test_facets_incremental_updates_and_scopes():
     assert tags_after["new_tag"] == 1
     assert tags_after["shared_tag"] == 1
 
-    # 7. 单页缓存推进
+    # 7. 单页缓存推进与单调递增防乱序倒退
     db_mod.update_comic_cached_pages("jm", "jm1", 20)
     admin_after_cache = db_mod.get_library_facets(is_curator=True)
     assert admin_after_cache["stats"]["cached_pages"] == 50
+
+    # 乱序较小计数值默认忽略，不得把分面与索引计数倒退
+    db_mod.update_comic_cached_pages("jm", "jm1", 15)
+    assert db_mod.get_library_facets(is_curator=True)["stats"]["cached_pages"] == 50
+
+    # 显式 allow_decrease=True 时允许回退（用于断电 0 字节残页自愈）
+    db_mod.update_comic_cached_pages("jm", "jm1", 18, allow_decrease=True)
+    assert db_mod.get_library_facets(is_curator=True)["stats"]["cached_pages"] == 48
+    db_mod.update_comic_cached_pages("jm", "jm1", 20, mtime=1700000100.5)
+    assert db_mod.get_library_facets(is_curator=True)["stats"]["cached_pages"] == 50
+    cover_row = db_mod.get_comic_cover_index_row("jm", "jm1")
+    assert cover_row is not None
+    assert cover_row["mtime"] == 1700000100.5
+    assert cover_row["page_count"] == 25
+
+    # 乱序较小 mtime 不得覆盖较新 mtime；仅 mtime 前进（宽高回填）时推进 mtime 且不刷分面缓存
+    db_mod.update_comic_cached_pages("jm", "jm1", 20, mtime=1700000050.0)
+    cover_row_after_stale = db_mod.get_comic_cover_index_row("jm", "jm1")
+    assert cover_row_after_stale is not None
+    assert cover_row_after_stale["mtime"] == 1700000100.5
+
+    db_mod.update_comic_cached_pages("jm", "jm1", 20, mtime=1700000200.25)
+    cover_row_after_backfill = db_mod.get_comic_cover_index_row("jm", "jm1")
+    assert cover_row_after_backfill is not None
+    assert cover_row_after_backfill["mtime"] == 1700000200.25
 
     # 8. 访客可见性切换：将哔咔漫画设为公开
     pic_comic_unhide = dict(pic_comic)

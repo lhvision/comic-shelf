@@ -2,6 +2,7 @@ import secrets
 import time
 from urllib.parse import urlparse
 
+import anyio
 from fastapi import HTTPException, Request, Response
 
 from .abuse import is_ip_login_locked, record_ip_login_failure_and_check_lock
@@ -15,14 +16,20 @@ from .config import (
 )
 from .db import (
     get_cached_device_by_token,
+    get_cached_direct_pass,
     get_device_by_token,
     get_direct_pass,
     get_guest_pass_by_token,
     has_cached_curator_session,
-    has_cached_direct_pass,
     touch_device_active,
     verify_and_touch_curator_session,
 )
+
+_DEVICE_TOUCH_THROTTLE_SEC = 60
+
+
+class _AuthCacheMiss(Exception):
+    """内部哨兵：纯内存鉴权快路径未命中或需写库，交由线程池慢路径处理。"""
 
 
 def is_auth_required() -> bool:
@@ -83,8 +90,8 @@ def extract_device_token(request: Request) -> str:
     return ""
 
 
-def get_user_context(request: Request) -> tuple[str, str, str]:
-    """Returns (user_id, username, role) where role is 'admin' | 'guest' | 'unauthorized' | 'expired'."""
+def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tuple[str, str, str]:
+    """单一鉴权判定树；cache_only=True 时严格零 SQLite I/O，未命中抛出 _AuthCacheMiss。"""
     if hasattr(request.state, "user_context"):
         return request.state.user_context
 
@@ -102,10 +109,17 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
     # 1. Curator or Machine token check
     x_machine = request.headers.get("x-machine-token", "").strip()
     if token:
-        if token.startswith("cs_curator_") and verify_and_touch_curator_session(token):
-            ctx = ("curator", "馆长", "admin")
-            request.state.user_context = ctx
-            return ctx
+        if token.startswith("cs_curator_"):
+            if cache_only:
+                if has_cached_curator_session(token):
+                    ctx = ("curator", "馆长", "admin")
+                    request.state.user_context = ctx
+                    return ctx
+                raise _AuthCacheMiss()
+            if verify_and_touch_curator_session(token):
+                ctx = ("curator", "馆长", "admin")
+                request.state.user_context = ctx
+                return ctx
         if AUTH_SECRET and secrets.compare_digest(token, AUTH_SECRET):
             ctx = ("curator", "馆长", "admin")
             request.state.user_context = ctx
@@ -125,26 +139,10 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
 
     # 2. Device token check (fast path for established device sessions)
     if device_token:
-        dev = get_device_by_token(device_token)
-        if dev is not None:
-            if token and not secrets.compare_digest(token, dev.get("pass_token") or ""):
-                request.state.bad_credential = True
-            now = int(time.time())
-            if not dev["pass_is_active"]:
-                ctx = ("anonymous", "已停用", "unauthorized")
-            elif dev["pass_expires_at"] and now > dev["pass_expires_at"]:
-                ctx = ("anonymous", "已过期", "expired")
-            else:
-                client_ip = get_client_ip(request)
-                # Throttle database write: touch device active only if > 60s elapsed or IP changed
-                last_active = int(dev.get("last_active_at", 0) or 0)
-                if (now - last_active > 60) or (client_ip and dev.get("last_ip") != client_ip):
-                    touch_device_active(dev["id"], client_ip)
-                ctx = (f"guest:{dev['pass_id']}", dev["username"], "guest")
-                request.state.device_id = dev["id"]
-            request.state.user_context = ctx
-            return ctx
-        else:
+        dev = get_cached_device_by_token(device_token) if cache_only else get_device_by_token(device_token)
+        if dev is None:
+            if cache_only:
+                raise _AuthCacheMiss()
             # Device token was provided but evicted or deleted
             if token and get_direct_pass(token) is None and get_guest_pass_by_token(token) is None:
                 request.state.bad_credential = True
@@ -152,13 +150,35 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
             request.state.user_context = ctx
             return ctx
 
+        if token and not secrets.compare_digest(token, dev.get("pass_token") or ""):
+            request.state.bad_credential = True
+        now = int(time.time())
+        if not dev["pass_is_active"]:
+            ctx = ("anonymous", "已停用", "unauthorized")
+        elif dev["pass_expires_at"] and now > dev["pass_expires_at"]:
+            ctx = ("anonymous", "已过期", "expired")
+        else:
+            client_ip = get_client_ip(request)
+            # Throttle database write: touch device active only if > 60s elapsed or IP changed
+            last_active = int(dev.get("last_active_at", 0) or 0)
+            if (now - last_active > _DEVICE_TOUCH_THROTTLE_SEC) or (client_ip and dev.get("last_ip") != client_ip):
+                if cache_only:
+                    raise _AuthCacheMiss()
+                touch_device_active(dev["id"], client_ip)
+            ctx = (f"guest:{dev['pass_id']}", dev["username"], "guest")
+            request.state.device_id = dev["id"]
+        request.state.user_context = ctx
+        return ctx
+
     # 3. Direct pass token check (Single-Book Sandbox)
     if token:
-        dp = get_direct_pass(token)
+        dp = get_cached_direct_pass(token) if cache_only else get_direct_pass(token)
         if dp is not None:
             ctx = (f"direct:{dp['source']}:{dp['source_id']}", "临时单本读者", "guest")
             request.state.user_context = ctx
             return ctx
+        if cache_only:
+            raise _AuthCacheMiss()
 
     # 4. Pass token check
     # Under ADR 0008, all guest access to protected endpoints MUST be authenticated via an active
@@ -182,6 +202,11 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
     ctx = ("anonymous", "未授权", "unauthorized")
     request.state.user_context = ctx
     return ctx
+
+
+def get_user_context(request: Request) -> tuple[str, str, str]:
+    """Returns (user_id, username, role) where role is 'admin' | 'guest' | 'unauthorized' | 'expired'."""
+    return _resolve_user_context(request, cache_only=False)
 
 
 def get_current_user_id(request: Request) -> str:
@@ -213,54 +238,7 @@ def can_read(request: Request) -> bool:
     return is_authenticated(request)
 
 
-def is_auth_fast_path(request: Request) -> bool:
-    """判断本次请求的鉴权是否可 100% 命中纯内存快路径（零 SQLite I/O，可安全在事件循环直通执行）。"""
-    if not is_auth_required() or hasattr(request.state, "user_context"):
-        return True
-    token = extract_token(request)
-    device_token = extract_device_token(request)
-    x_machine = request.headers.get("x-machine-token", "").strip()
-    if not (token or device_token or x_machine):
-        return True
-    if token:
-        if token.startswith("cs_curator_"):
-            return has_cached_curator_session(token)
-        if AUTH_SECRET and secrets.compare_digest(token, AUTH_SECRET):
-            return True
-    if MACHINE_TOKEN and (
-        (token and secrets.compare_digest(token, MACHINE_TOKEN))
-        or (x_machine and secrets.compare_digest(x_machine, MACHINE_TOKEN))
-    ):
-        return True
-    if device_token:
-        dev = get_cached_device_by_token(device_token)
-        if dev is None:
-            return False
-        now = int(time.time())
-        if not dev["pass_is_active"] or (dev["pass_expires_at"] and now > dev["pass_expires_at"]):
-            return True
-        client_ip = get_client_ip(request)
-        last_active = int(dev.get("last_active_at", 0) or 0)
-        return (now - last_active <= 60) and (not client_ip or dev.get("last_ip") == client_ip)
-    if token and has_cached_direct_pass(token):
-        return True
-    return False
-
-
-def resolve_request_auth(request: Request) -> tuple[str, str, str]:
-    """统一执行凭据防爆破校验并填充 request.state.user_context（供中间件快/慢双轨复用）。"""
-    enforce_credential_attempts(request)
-    return get_user_context(request)
-
-
-def enforce_credential_attempts(request: Request) -> None:
-    """对带凭据的请求执行与 `/api/auth/login` 同一套 IP 锁（同一个计数键）。
-
-    已锁定的 IP 带任何凭据都回 429，连正确口令也不例外（否则锁期内照样能继续试）。
-    凭据对不上任何身份（馆长口令、机器密钥、直达票据、访客证都不是）记一次失败；
-    同一个错误凭据在窗口内只计一次，改口令后旧 Cookie 反复重放不会锁 IP。
-    只带设备令牌的访客请求不在此列：设备令牌是随机长串，不是爆破目标。
-    """
+def _enforce_credential_attempts(request: Request, *, cache_only: bool = False) -> None:
     if not is_auth_required():
         return
     # Cookie 也要计数：请求头可以伪造，放过它等于开了爆破旁路
@@ -271,7 +249,7 @@ def enforce_credential_attempts(request: Request) -> None:
     ip = get_client_ip(request)
     locked = is_ip_login_locked(ip)
     if not locked:
-        get_user_context(request)
+        _resolve_user_context(request, cache_only=cache_only)
         locked = getattr(request.state, "bad_credential", False) and record_ip_login_failure_and_check_lock(
             ip, f"{token}\0{x_machine}"
         )
@@ -281,6 +259,32 @@ def enforce_credential_attempts(request: Request) -> None:
             detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
             headers={"Retry-After": "300"},
         )
+
+
+def resolve_request_auth(request: Request) -> tuple[str, str, str]:
+    """统一执行凭据防爆破校验并填充 request.state.user_context（供同步/线程池慢路径复用）。"""
+    _enforce_credential_attempts(request, cache_only=False)
+    return _resolve_user_context(request, cache_only=False)
+
+
+async def resolve_request_auth_async(request: Request) -> tuple[str, str, str]:
+    """事件循环直通零 SQLite 快路径；仅在缓存未命中或需写库时卸载至线程池。"""
+    try:
+        _enforce_credential_attempts(request, cache_only=True)
+        return _resolve_user_context(request, cache_only=True)
+    except _AuthCacheMiss:
+        return await anyio.to_thread.run_sync(resolve_request_auth, request)
+
+
+def enforce_credential_attempts(request: Request) -> None:
+    """对带凭据的请求执行与 `/api/auth/login` 同一套 IP 锁（同一个计数键）。
+
+    已锁定的 IP 带任何凭据都回 429，连正确口令也不例外（否则锁期内照样能继续试）。
+    凭据对不上任何身份（馆长口令、机器密钥、直达票据、访客证都不是）记一次失败；
+    同一个错误凭据在窗口内只计一次，改口令后旧 Cookie 反复重放不会锁 IP。
+    只带设备令牌的访客请求不在此列：设备令牌是随机长串，不是爆破目标。
+    """
+    _enforce_credential_attempts(request, cache_only=False)
 
 
 def require_curator(request: Request) -> None:

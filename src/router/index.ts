@@ -166,7 +166,9 @@ router.beforeResolve(async (to, from) => {
 
   let updateExecuted = false
   const performUpdate = async () => {
-    if (updateExecuted) return
+    // 若 350ms 护栏超时或过渡被抢占已先放行路由（resolved=true），afterEach 早已触发；
+    // 立即退出，避免补设 hasPreScrolled 泄漏至下一次导航或空等 200ms 超时。
+    if (updateExecuted || resolved) return
     updateExecuted = true
     clearTimeout(timeoutId)
 

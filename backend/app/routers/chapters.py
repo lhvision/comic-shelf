@@ -18,6 +18,7 @@ from ..storage.utils import _next_monotonic_timestamp
 from .common import (
     _client_accepts_webp,
     _detail_for_reader,
+    _file_nonempty,
     _require_known_source,
     _require_meta,
     _serve_negotiated_image,
@@ -99,10 +100,37 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
     if chapter is None:
         raise HTTPException(status_code=404, detail=f"未找到章节 {chapter_id}")
 
-    # 独立拷贝元数据避免后台任务原地修改 _meta_cache 共享快照
+    # 独立拷贝元数据避免后台任务原地修改 _meta_cache 共享快照；同时核验本话磁盘文件以自愈 0 字节/缺失残页
     meta_copy = fetched.meta.model_copy(deep=True)
+    flipped_keys: set[tuple[int, str, str]] = set()
+    cleared_keys: set[tuple[int, str, str]] = set()
+    for p in meta_copy.pages:
+        if p.chapter != chapter_id:
+            continue
+        nonempty = _file_nonempty(store._chapter_page_path(meta_copy, p))
+        if nonempty and not p.cached:
+            p.cached = True
+            flipped_keys.add((p.index, p.file, p.chapter))
+        elif not nonempty and p.cached:
+            p.cached = False
+            p.w = None
+            p.h = None
+            cleared_keys.add((p.index, p.file, p.chapter))
+    if flipped_keys or cleared_keys:
+        store._persist_page_dimensions(
+            source,
+            source_id,
+            {},
+            cached_keys=flipped_keys,
+            cleared_cached_keys=cleared_keys,
+        )
+
     cached = sum(1 for p in meta_copy.pages if p.chapter == chapter_id and p.cached)
     if cached >= chapter.page_count:
+        if flipped_keys or any(
+            p.chapter == chapter_id and p.cached and (p.w is None or p.h is None) for p in meta_copy.pages
+        ):
+            store.schedule_dimension_backfill(source, source_id)
         return CacheProgress(cached=cached, total=chapter.page_count, complete=True)
 
     fetched_copy = FetchedComic.model_construct(meta=meta_copy, remote_pages=fetched.remote_pages)
@@ -112,10 +140,19 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
             job["prefetched"] = done
             job["total"] = total
 
-        done, warnings = store.prefetch_chapter(fetched_copy, chapter, on_progress=_on_progress)
+        done, warnings = store.prefetch_chapter(
+            fetched_copy,
+            chapter,
+            on_progress=_on_progress,
+            is_cancelled=lambda: bool(job.get("cancelled")),
+        )
         job["prefetched"] = done
         job["total"] = chapter.page_count
         job["warnings"] = warnings
+        if not job.get("cancelled") and any(
+            p.chapter == chapter_id and p.cached and (p.w is None or p.h is None) for p in meta_copy.pages
+        ):
+            store.schedule_dimension_backfill(source, source_id, ignore_active_job=True)
         broadcast_event(
             "library_changed",
             {

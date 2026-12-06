@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from ..auth import is_curator
 from ..config import COVER_THUMB_WIDTH
 from ..jobs import get_job, start_job
 from ..models import CacheProgress, FetchedComic, JobInfo, PageResponse
+from ..storage.utils import _find_page
 from .common import (
     _client_accepts_webp,
     _file_nonempty,
     _guess_media_type,
     _image_cache_headers,
     _prefetch_worker,
+    _require_known_source,
     _require_meta,
     _serve_negotiated_image,
     store,
@@ -47,7 +52,8 @@ def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
 
     meta_copy = fetched.meta.model_copy(deep=True)
     prev_cached = store.cached_page_count(meta_copy)
-    cached = store.reconcile_cached_pages(meta_copy, backfill_dims=False)
+    # 显式存档触发时双向核验并单次落盘：既把历史磁盘已有页记入 album.json/SQLite，又自愈断电遗留的 0 字节残页
+    cached = store.reconcile_cached_pages(meta_copy, backfill_dims=False, verify_existing=True, persist_cached=True)
     if cached >= meta_copy.page_count:
         if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
             store.schedule_dimension_backfill(source, source_id)
@@ -79,7 +85,7 @@ def page_info(source: str, source_id: str, index: int, request: Request) -> Page
     meta = _require_meta(source, source_id, request)
     if index < 1 or index > meta.page_count:
         raise HTTPException(status_code=404, detail=f"页 {index} 不存在")
-    page = next((p for p in meta.pages if p.index == index), None)
+    page = _find_page(meta.pages, index)
     return PageResponse(
         index=index,
         url=f"/api/library/{source}/{source_id}/pages/{index}/file",
@@ -175,24 +181,33 @@ def cover_file(
     w: int | None = None,
 ) -> FileResponse:
     """Streams comic cover thumbnail with WebP/JPEG negotiation and width adaptation."""
-    meta = _require_meta(source, source_id, request)
-    max_covers = len(meta.cover_indices) if meta.cover_indices else meta.cover_count
-    if index < 1 or index > max_covers or index > meta.page_count:
+    _require_known_source(source)
+    cover_meta = store.load_cover_meta(source, source_id)
+    if cover_meta is None:
+        raise HTTPException(status_code=404, detail="本子还没有导入本地书库")
+    hidden_from_guest, page_count, max_covers = cover_meta
+    if not is_curator(request) and hidden_from_guest:
+        raise HTTPException(status_code=404, detail="本子还没有导入本地书库")
+    if index < 1 or index > max_covers or index > page_count:
         raise HTTPException(status_code=404, detail=f"封面 {index} 不存在")
 
     target_width = COVER_THUMB_WIDTH if (w is not None and w == COVER_THUMB_WIDTH) else None
     wants_webp = _client_accepts_webp(request, ext)
 
+    def _generate_cover(fetched: FetchedComic | None, target_ext: str) -> Path:
+        meta = fetched.meta if fetched is not None else store.load_meta(source, source_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="本子还没有导入本地书库")
+        if target_ext == "webp":
+            return store.ensure_webp_cover(meta, fetched, index, target_width)
+        return store.ensure_cover(meta, fetched, index, target_width)
+
     return _serve_negotiated_image(
         source=source,
         source_id=source_id,
         wants_webp=wants_webp,
-        get_path=lambda target_ext: store.cover_path(meta, index, target_width, ext=target_ext),
-        generate_image=lambda fetched, target_ext: (
-            store.ensure_webp_cover(meta, fetched, index, target_width)
-            if target_ext == "webp"
-            else store.ensure_cover(meta, fetched, index, target_width)
-        ),
+        get_path=lambda target_ext: store.cover_file_path(source, source_id, index, target_width, ext=target_ext),
+        generate_image=_generate_cover,
         error_subject=f"封面 {index}",
-        hidden_from_guest=meta.hidden_from_guest,
+        hidden_from_guest=hidden_from_guest,
     )

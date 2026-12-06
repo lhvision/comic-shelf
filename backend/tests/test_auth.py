@@ -847,11 +847,116 @@ def test_auth_session_memory_cache_hits_and_immediate_invalidation():
         assert get_direct_pass(dp_tok) is not None
         with patch.object(passes_mod, "get_db", side_effect=AssertionError("expected direct pass cache hit")):
             assert get_direct_pass(dp_tok) is not None
-            assert passes_mod.has_cached_direct_pass(dp_tok) is True
+            assert passes_mod.get_cached_direct_pass(dp_tok) is not None
 
         purge_comic_db_records("jm", "991234")
-        assert passes_mod.has_cached_direct_pass(dp_tok) is False
+        assert passes_mod.get_cached_direct_pass(dp_tok) is None
         assert get_direct_pass(dp_tok) is None
+    finally:
+        invalidate_auth_session_cache()
+        auth_mod.AUTH_SECRET = ""
+        config_mod.AUTH_SECRET = ""
+
+
+def test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_revoke():
+    """验证读库期间并发吊销（登出/踢设备/删书）不会把旧库快照重新回填进内存缓存，并验证单树异步快路径。"""
+    from contextlib import contextmanager
+    from unittest.mock import patch
+
+    from app.db import (
+        create_curator_session,
+        create_direct_pass,
+        create_guest_pass,
+        delete_curator_session,
+        delete_guest_device,
+        get_cached_device_by_token,
+        get_cached_direct_pass,
+        get_device_by_token,
+        get_direct_pass,
+        has_cached_curator_session,
+        invalidate_auth_session_cache,
+        purge_comic_db_records,
+        register_guest_device,
+        verify_and_touch_curator_session,
+    )
+    from app.db import passes as passes_mod
+
+    invalidate_auth_session_cache()
+    auth_mod.AUTH_SECRET = "gen-test-secret"
+    config_mod.AUTH_SECRET = "gen-test-secret"
+    orig_get_db = passes_mod.get_db
+
+    try:
+        # 1. 馆长会话：读库刚退出、尚未回填缓存前发生并发登出 -> 禁止旧结果写回缓存
+        curator_tok = create_curator_session(current_secret="gen-test-secret")
+        revoked_during_read = False
+
+        @contextmanager
+        def get_db_revoke_curator():
+            nonlocal revoked_during_read
+            with orig_get_db() as conn:
+                yield conn
+            if not revoked_during_read:
+                revoked_during_read = True
+                delete_curator_session(curator_tok)
+
+        with patch.object(passes_mod, "get_db", side_effect=get_db_revoke_curator):
+            assert verify_and_touch_curator_session(f"  {curator_tok}  ", current_secret="gen-test-secret") is True
+        assert has_cached_curator_session(curator_tok, current_secret="gen-test-secret") is False
+        assert verify_and_touch_curator_session(curator_tok, current_secret="gen-test-secret") is False
+
+        # 2. 访客设备：读库期间被并发踢下线 -> 禁止回填缓存
+        gp = create_guest_pass("并发访客", max_devices=2)
+        dev = register_guest_device(gp["id"], user_agent="Chrome", ip="127.0.0.1")
+        dev_tok = dev["device_token"]
+        kicked_during_read = False
+
+        @contextmanager
+        def get_db_kick_device():
+            nonlocal kicked_during_read
+            with orig_get_db() as conn:
+                yield conn
+            if not kicked_during_read:
+                kicked_during_read = True
+                delete_guest_device(dev["id"], pass_id=gp["id"])
+
+        with patch.object(passes_mod, "get_db", side_effect=get_db_kick_device):
+            assert get_device_by_token(dev_tok) is not None
+        assert get_cached_device_by_token(dev_tok) is None
+        assert get_device_by_token(dev_tok) is None
+
+        # 3. 单本直达票据：读库期间作品被删除 -> 禁止回填缓存
+        dp = create_direct_pass("jm", "991235", ttl_seconds=3600)
+        dp_tok = dp["token"]
+        purged_during_read = False
+
+        @contextmanager
+        def get_db_purge_direct():
+            nonlocal purged_during_read
+            with orig_get_db() as conn:
+                yield conn
+            if not purged_during_read:
+                purged_during_read = True
+                purge_comic_db_records("jm", "991235")
+
+        with patch.object(passes_mod, "get_db", side_effect=get_db_purge_direct):
+            assert get_direct_pass(dp_tok) is not None
+        assert get_cached_direct_pass(dp_tok) is None
+        assert get_direct_pass(dp_tok) is None
+
+        # 4. 单一判定树 resolve_request_auth_async：命中缓存零 SQLite，未命中平滑走线程池
+        fresh_tok = create_curator_session(current_secret="gen-test-secret")
+        assert verify_and_touch_curator_session(fresh_tok, current_secret="gen-test-secret") is True
+
+        req_hit = make_mock_request(headers={"authorization": f"Bearer {fresh_tok}"})
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("expected zero SQLite on fast path")):
+            ctx = asyncio.run(auth_mod.resolve_request_auth_async(req_hit))
+        assert ctx[2] == "admin"
+
+        invalidate_auth_session_cache()
+        req_miss = make_mock_request(headers={"authorization": f"Bearer {fresh_tok}"})
+        ctx_miss = asyncio.run(auth_mod.resolve_request_auth_async(req_miss))
+        assert ctx_miss[2] == "admin"
     finally:
         invalidate_auth_session_cache()
         auth_mod.AUTH_SECRET = ""
@@ -873,4 +978,5 @@ if __name__ == "__main__":
     test_is_request_secure_trust_forwarded_headers()
     test_machine_token_permission_boundaries()
     test_auth_session_memory_cache_hits_and_immediate_invalidation()
+    test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_revoke()
     print("All backend auth, middleware & hotlink protection tests passed!")

@@ -252,8 +252,7 @@ def discovery_ranking(
     cur_is_curator = is_curator(request)
     missing_items: list[tuple[str, str, str]] = []
     for item in feed.items:
-        meta = store.load_meta(item.source, item.source_id)
-        item.in_library = meta is not None
+        item.in_library = store.load_cover_meta(item.source, item.source_id) is not None
         if not item.in_library:
             missing_items.append((item.source, item.source_id, item.title))
 

@@ -6,7 +6,9 @@ import datetime
 import logging
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Protocol
 
 from .. import file_io
 from ..config import DATA_DIR, LIBRARY_DIR, TMP_DIR
@@ -24,6 +26,22 @@ IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp
 # jmcomic's official JmImageTool algorithm. Existing v1 caches are migrated
 # locally, without re-downloading anything from the remote site.
 CURRENT_DECODE_VERSION = 2
+
+
+class _IndexedPage(Protocol):
+    index: int
+
+
+def _find_page[T: _IndexedPage](pages: Sequence[T], index: int) -> T | None:
+    """O(1) lookup for contiguous 1-based page lists with linear fallback."""
+    if 1 <= index <= len(pages):
+        candidate = pages[index - 1]
+        if candidate.index == index:
+            return candidate
+    for page in pages:
+        if page.index == index:
+            return page
+    return None
 
 
 def acquire_library_writer_lock(library_dir: Path) -> int:

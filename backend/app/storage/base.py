@@ -9,6 +9,8 @@ import os
 import shutil
 import threading
 import uuid
+import weakref
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -31,10 +33,11 @@ from ..models import (
     PageRecord,
     RemotePage,
 )
-from .media import read_image_size
+from .media import _file_nonempty, read_image_size
 from .utils import (
     _SAFE,
     CURRENT_DECODE_VERSION,
+    _find_page,
     _next_monotonic_timestamp,
     _write_json_atomic,
 )
@@ -42,19 +45,40 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 
+def _env_int(name: str, default: int, minimum: int) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return max(minimum, default)
+
+
+_META_CACHE_MAX = _env_int("COMIC_SHELF_META_CACHE_MAX", 128, 16)
+_FETCHED_CACHE_MAX = _env_int("COMIC_SHELF_FETCHED_CACHE_MAX", 32, 8)
+_COVER_META_CACHE_MAX = _env_int("COMIC_SHELF_COVER_META_CACHE_MAX", 4096, 256)
+
+
 class ComicStoreBase:
     """Base repository managing filesystem directory structures, thread locks, and album metadata."""
 
     def __init__(self, root: Path = LIBRARY_DIR) -> None:
         self.root = root
-        self._page_locks: dict[tuple[str, str, int] | tuple[str, str], threading.RLock] = {}
+        self._page_locks: weakref.WeakValueDictionary[tuple[str, str, int] | tuple[str, str], threading.RLock] = (
+            weakref.WeakValueDictionary()
+        )
         self._locks_guard = threading.Lock()
         self._thumb_semaphore = threading.BoundedSemaphore(int(os.getenv("COMIC_SHELF_THUMB_CONCURRENCY", "4")))
-        self._meta_cache: dict[tuple[str, str], tuple[tuple[int, int, int], ComicMeta]] = {}
-        self._fetched_cache: dict[
+        self._meta_cache_max = _META_CACHE_MAX
+        self._fetched_cache_max = _FETCHED_CACHE_MAX
+        self._cover_meta_cache_max = _COVER_META_CACHE_MAX
+        self._meta_cache: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], ComicMeta]] = OrderedDict()
+        self._cover_meta_cache: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], tuple[bool, int, int]]] = (
+            OrderedDict()
+        )
+        self._shared_meta_refs: dict[int, weakref.ref[ComicMeta]] = {}
+        self._fetched_cache: OrderedDict[
             tuple[str, str], tuple[tuple[int, int, int] | None, list[RemotePage], ComicMeta, FetchedComic]
-        ] = {}
-        self._cache_guard = threading.Lock()
+        ] = OrderedDict()
+        self._cache_guard = threading.RLock()
         self._batch_local = threading.local()
         self._cover_executor = ThreadPoolExecutor(
             max_workers=int(os.getenv("COMIC_SHELF_COVER_CONCURRENCY", "2")),
@@ -96,7 +120,7 @@ class ComicStoreBase:
         return self.comic_dir(source, source_id) / "covers"
 
     def page_path(self, meta: ComicMeta, index: int) -> Path:
-        page = next((p for p in meta.pages if p.index == index), None)
+        page = _find_page(meta.pages, index)
         if page is not None:
             return self._chapter_page_path(meta, page)
         return self.pages_dir(meta.source, meta.source_id) / f"{index:05d}.webp"
@@ -110,18 +134,23 @@ class ComicStoreBase:
             return base / self._safe(page.chapter) / filename
         return base / filename
 
-    def cover_path(self, meta: ComicMeta, index: int, width: int | None = None, ext: str = "jpg") -> Path:
+    def cover_file_path(
+        self, source: str, source_id: str, index: int, width: int | None = None, ext: str = "jpg"
+    ) -> Path:
         clean_ext = "webp" if ext.lower().lstrip(".") == "webp" else "jpg"
         suffix = f".{clean_ext}"
         if width and 0 < width <= COVER_THUMB_WIDTH:
-            return self.covers_dir(meta.source, meta.source_id) / f"{index:03d}_{width}{suffix}"
-        return self.covers_dir(meta.source, meta.source_id) / f"{index:03d}{suffix}"
+            return self.covers_dir(source, source_id) / f"{index:03d}_{width}{suffix}"
+        return self.covers_dir(source, source_id) / f"{index:03d}{suffix}"
+
+    def cover_path(self, meta: ComicMeta, index: int, width: int | None = None, ext: str = "jpg") -> Path:
+        return self.cover_file_path(meta.source, meta.source_id, index, width, ext=ext)
 
     def thumbs_dir(self, source: str, source_id: str) -> Path:
         return self.comic_dir(source, source_id) / "thumbs"
 
     def page_thumb_path(self, meta: ComicMeta, index: int, ext: str = "webp") -> Path:
-        page = next((p for p in meta.pages if p.index == index), None)
+        page = _find_page(meta.pages, index)
         if page is not None:
             return self._chapter_thumb_path(meta, page, ext=ext)
         clean_ext = "webp" if ext.lower().lstrip(".") == "webp" else "jpg"
@@ -243,14 +272,23 @@ class ComicStoreBase:
         """保留线程重入锁，并与本机 OCR 索引提交共用书籍文件锁。"""
         from ..ocr.assets import comic_asset_lock
 
+        key = (source, source_id)
         with self._locks_guard:
-            lock = self._page_locks.setdefault((source, source_id), threading.RLock())
+            lock = self._page_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._page_locks[key] = lock
         with lock, comic_asset_lock(self.root, self._safe(source), self._safe(source_id)):
             yield
 
     def _lock_for_page(self, source: str, source_id: str, index: int) -> threading.RLock:
+        key = (source, source_id, index)
         with self._locks_guard:
-            return self._page_locks.setdefault((source, source_id, index), threading.RLock())
+            lock = self._page_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._page_locks[key] = lock
+            return lock
 
     def _claim_page_download(self, source: str, source_id: str, index: int) -> tuple[threading.Event, bool]:
         key = (source, source_id, index)
@@ -340,6 +378,7 @@ class ComicStoreBase:
     ) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
+            self._cover_meta_cache.pop((source, source_id), None)
             self._fetched_cache.pop((source, source_id), None)
         for original, destination in reversed(moved or []):
             destination.replace(original)
@@ -505,17 +544,141 @@ class ComicStoreBase:
         )
 
     @staticmethod
-    def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
-        """Single-syscall file identity stamp (inode, mtime_ns, size) for lock-free cache validation."""
+    def _stat_stamp_and_mtime(path: Path) -> tuple[tuple[int, int, int], float] | None:
+        """Single-syscall file identity stamp (inode, mtime_ns, size) and float mtime."""
         try:
             st = path.stat()
-            return (st.st_ino, st.st_mtime_ns, st.st_size)
+            return ((st.st_ino, st.st_mtime_ns, st.st_size), st.st_mtime)
         except OSError:
             return None
+
+    @staticmethod
+    def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
+        """Single-syscall file identity stamp (inode, mtime_ns, size) for lock-free cache validation."""
+        res = ComicStoreBase._stat_stamp_and_mtime(path)
+        return res[0] if res is not None else None
+
+    @staticmethod
+    def _cover_meta_from_meta(meta: ComicMeta) -> tuple[bool, int, int]:
+        max_covers = len(meta.cover_indices) if meta.cover_indices else meta.cover_count
+        return (bool(getattr(meta, "hidden_from_guest", False)), int(meta.page_count), int(max_covers))
+
+    def _cache_cover_meta_unlocked(
+        self,
+        source: str,
+        source_id: str,
+        stamp: tuple[int, int, int],
+        cover_meta: tuple[bool, int, int],
+    ) -> None:
+        """写入有界封面轻量元数据缓存（调用方需持有 _cache_guard）。"""
+        key = (source, source_id)
+        self._cover_meta_cache[key] = (stamp, cover_meta)
+        self._cover_meta_cache.move_to_end(key)
+        while len(self._cover_meta_cache) > self._cover_meta_cache_max:
+            self._cover_meta_cache.popitem(last=False)
+
+    def _cache_meta_unlocked(self, source: str, source_id: str, stamp: tuple[int, int, int], meta: ComicMeta) -> None:
+        """登记共享只读快照并写入有界 LRU _meta_cache（调用方需持有 _cache_guard）。
+
+        历史快照与当前快照通过 _copy_meta_with_page_updates 结构共享未变动页的 PageRecord，
+        因此凡进入过 _meta_cache 的实例在其存活期内一律视为不可原地修改的共享快照。
+        """
+        meta_id = id(meta)
+        existing_ref = self._shared_meta_refs.get(meta_id)
+        if existing_ref is None or existing_ref() is not meta:
+
+            def _evict_ref(ref: weakref.ref[ComicMeta], key: int = meta_id) -> None:
+                with self._cache_guard:
+                    if self._shared_meta_refs.get(key) is ref:
+                        self._shared_meta_refs.pop(key, None)
+
+            self._shared_meta_refs[meta_id] = weakref.ref(meta, _evict_ref)
+        key = (source, source_id)
+        self._meta_cache[key] = (stamp, meta)
+        self._meta_cache.move_to_end(key)
+        while len(self._meta_cache) > self._meta_cache_max:
+            self._meta_cache.popitem(last=False)
+        self._cache_cover_meta_unlocked(source, source_id, stamp, self._cover_meta_from_meta(meta))
+
+    def _cache_fetched_unlocked(
+        self,
+        source: str,
+        source_id: str,
+        remote_stamp: tuple[int, int, int] | None,
+        pages: list[RemotePage],
+        meta: ComicMeta,
+        fetched: FetchedComic,
+    ) -> None:
+        """写入有界 LRU _fetched_cache（调用方需持有 _cache_guard）。"""
+        key = (source, source_id)
+        self._fetched_cache[key] = (remote_stamp, pages, meta, fetched)
+        self._fetched_cache.move_to_end(key)
+        while len(self._fetched_cache) > self._fetched_cache_max:
+            self._fetched_cache.popitem(last=False)
+
+    def load_cover_meta(self, source: str, source_id: str) -> tuple[bool, int, int] | None:
+        """轻量读取封面校验所需的 (hidden_from_guest, page_count, max_covers)。
+
+        优先命中轻量内存缓存与 SQLite 影子索引，避免书架滚动加载数千本千页漫画封面时
+        反复解析完整 album.json 或冲刷 _meta_cache。
+        """
+        path = self.album_path(source, source_id)
+        stat_res = self._stat_stamp_and_mtime(path)
+        key = (source, source_id)
+        if stat_res is None:
+            with self._cache_guard:
+                self._cover_meta_cache.pop(key, None)
+            return None
+        stamp, album_mtime = stat_res
+
+        with self._cache_guard:
+            cached_cover = self._cover_meta_cache.get(key)
+            if cached_cover is not None and cached_cover[0] == stamp:
+                self._cover_meta_cache.move_to_end(key)
+                return cached_cover[1]
+            cached_meta = self._meta_cache.get(key)
+            if cached_meta is not None and cached_meta[0] == stamp:
+                cover_meta = self._cover_meta_from_meta(cached_meta[1])
+                self._cache_cover_meta_unlocked(source, source_id, stamp, cover_meta)
+                return cover_meta
+
+        try:
+            from ..db import get_comic_cover_index_row
+
+            row = get_comic_cover_index_row(source, source_id)
+        except Exception:
+            row = None
+
+        if row is not None:
+            row_mtime = float(row.get("mtime") or 0.0)
+            if row_mtime > 0.0 and row_mtime == album_mtime:
+                cover_indices: list[Any] = []
+                raw_indices = row.get("cover_indices_json")
+                if raw_indices:
+                    try:
+                        parsed = json.loads(raw_indices)
+                        if isinstance(parsed, list):
+                            cover_indices = parsed
+                    except ValueError:
+                        pass
+                cover_count = int(row.get("cover_count") or 0)
+                max_covers = len(cover_indices) if cover_indices else cover_count
+                cover_meta = (bool(row.get("hidden_from_guest")), int(row.get("page_count") or 0), max_covers)
+                with self._cache_guard:
+                    existing = self._cover_meta_cache.get(key)
+                    if existing is None or existing[0] == stamp or self._stat_stamp(path) == stamp:
+                        self._cache_cover_meta_unlocked(source, source_id, stamp, cover_meta)
+                return cover_meta
+
+        meta = self.load_meta(source, source_id)
+        if meta is None:
+            return None
+        return self._cover_meta_from_meta(meta)
 
     def _invalidate_cache(self, source: str, source_id: str) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
+            self._cover_meta_cache.pop((source, source_id), None)
             self._fetched_cache.pop((source, source_id), None)
         with self._dim_backfill_guard:
             self._dim_backfill_last_run.pop((source, source_id), None)
@@ -645,7 +808,7 @@ class ComicStoreBase:
                             existing_dims[(key_chapter, Path(old_page.file).name)] = (old_page.w, old_page.h)
                     for page in meta.pages:
                         target = self._chapter_page_path(meta, page)
-                        page.cached = target.exists() and target.stat().st_size > 0
+                        page.cached = _file_nonempty(target)
                         if page.cached and (page.w is None or page.h is None):
                             dims = existing_dims.get((page.chapter, Path(page.file).name))
                             if dims is not None:
@@ -696,6 +859,7 @@ class ComicStoreBase:
                 mtime = None
             with self._cache_guard:
                 self._meta_cache.pop((source, source_id), None)
+                self._cover_meta_cache.pop((source, source_id), None)
                 self._fetched_cache.pop((source, source_id), None)
             with self._dim_backfill_guard:
                 self._dim_backfill_last_run.pop((source, source_id), None)
@@ -706,22 +870,25 @@ class ComicStoreBase:
 
     def record_auto_checked(self, source: str, source_id: str, checked_at: str) -> None:
         """Atomically updates last_auto_checked_at in album.json, cache, and DB index under lock."""
+        new_mtime: float | None = None
         with self._lock_for(source, source_id):
             meta = self.load_meta(source, source_id)
             if meta is not None:
-                meta_copy = meta.model_copy(deep=True)
-                meta_copy.last_auto_checked_at = checked_at
+                meta_copy = meta.model_copy(update={"last_auto_checked_at": checked_at})
                 p = self.album_path(source, source_id)
                 _write_json_atomic(p, meta_copy.model_dump())
-                stamp = self._stat_stamp(p)
+                stat_res = self._stat_stamp_and_mtime(p)
+                stamp = stat_res[0] if stat_res is not None else None
+                new_mtime = stat_res[1] if stat_res is not None else None
                 with self._cache_guard:
                     if stamp is not None:
-                        self._meta_cache[(source, source_id)] = (stamp, meta_copy)
+                        self._cache_meta_unlocked(source, source_id, stamp, meta_copy)
                     else:
                         self._meta_cache.pop((source, source_id), None)
+                        self._cover_meta_cache.pop((source, source_id), None)
         from ..db import record_comic_auto_checked
 
-        record_comic_auto_checked(source, source_id, checked_at)
+        record_comic_auto_checked(source, source_id, checked_at, mtime=new_mtime)
 
     def save_auto_update(self, fetched: FetchedComic, checked_at: str) -> ComicMeta | None:
         """巡检发现新章节时写盘：只换章节与画页，其余资料以锁内重读的最新版为准。
@@ -767,10 +934,12 @@ class ComicStoreBase:
         stamp = self._stat_stamp(path)
         if stamp is None:
             return None
+        key = (source, source_id)
         if not verify_cache:
             with self._cache_guard:
-                cached = self._meta_cache.get((source, source_id))
+                cached = self._meta_cache.get(key)
                 if cached is not None and cached[0] == stamp:
+                    self._meta_cache.move_to_end(key)
                     return cached[1]
         with self._lock_for(source, source_id):
             stamp = self._stat_stamp(path)
@@ -779,8 +948,9 @@ class ComicStoreBase:
 
             if not verify_cache:
                 with self._cache_guard:
-                    cached = self._meta_cache.get((source, source_id))
+                    cached = self._meta_cache.get(key)
                     if cached is not None and cached[0] == stamp:
+                        self._meta_cache.move_to_end(key)
                         return cached[1]
 
             try:
@@ -879,7 +1049,7 @@ class ComicStoreBase:
                     )
 
             with self._cache_guard:
-                self._meta_cache[(source, source_id)] = (stamp, meta)
+                self._cache_meta_unlocked(source, source_id, stamp, meta)
             return meta
 
     def load_fetched(self, source: str, source_id: str, verify_cache: bool = False) -> FetchedComic | None:
@@ -891,15 +1061,24 @@ class ComicStoreBase:
         remote_path = self.remote_path(source, source_id)
         remote_stamp = self._stat_stamp(remote_path)
 
-        # 无锁快路径：remote_pages 仅随 remote.json 变化失效，不因 album.json 缓存标记变动而反复重读解析
+        key = (source, source_id)
+        # 无锁快路径：remote_pages 仅随 remote.json 变化失效，不因 album.json 缓存标记变动而反复重读解析；
+        # 重绑前必须在 _cache_guard 内核对 meta 仍是最新 _meta_cache 快照，防并发 refresh 拼出旧 meta + 新 remote_pages。
         if not verify_cache:
             with self._cache_guard:
-                cached = self._fetched_cache.get((source, source_id))
-                if cached is not None and cached[0] == remote_stamp:
+                meta_entry = self._meta_cache.get(key)
+                cached = self._fetched_cache.get(key)
+                if (
+                    cached is not None
+                    and cached[0] == remote_stamp
+                    and meta_entry is not None
+                    and meta_entry[1] is meta
+                ):
                     if cached[2] is meta:
+                        self._fetched_cache.move_to_end(key)
                         return cached[3]
                     rebound = FetchedComic.model_construct(meta=meta, remote_pages=cached[1])
-                    self._fetched_cache[(source, source_id)] = (remote_stamp, cached[1], meta, rebound)
+                    self._cache_fetched_unlocked(source, source_id, remote_stamp, cached[1], meta, rebound)
                     return rebound
 
         with self._lock_for(source, source_id):
@@ -910,12 +1089,13 @@ class ComicStoreBase:
             remote_stamp = self._stat_stamp(remote_path)
             if not verify_cache:
                 with self._cache_guard:
-                    cached = self._fetched_cache.get((source, source_id))
+                    cached = self._fetched_cache.get(key)
                     if cached is not None and cached[0] == remote_stamp:
                         if cached[2] is meta:
+                            self._fetched_cache.move_to_end(key)
                             return cached[3]
                         rebound = FetchedComic.model_construct(meta=meta, remote_pages=cached[1])
-                        self._fetched_cache[(source, source_id)] = (remote_stamp, cached[1], meta, rebound)
+                        self._cache_fetched_unlocked(source, source_id, remote_stamp, cached[1], meta, rebound)
                         return rebound
 
             pages: list[RemotePage] = []
@@ -942,7 +1122,7 @@ class ComicStoreBase:
 
             fetched = FetchedComic.model_construct(meta=meta, remote_pages=pages)
             with self._cache_guard:
-                self._fetched_cache[(source, source_id)] = (remote_stamp, pages, meta, fetched)
+                self._cache_fetched_unlocked(source, source_id, remote_stamp, pages, meta, fetched)
             return fetched
 
     def detail(self, meta: ComicMeta) -> ComicDetail:

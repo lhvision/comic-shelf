@@ -279,6 +279,11 @@ export function peekCachedDetail(source: string, sourceId: string): ComicDetail 
   if (entry !== undefined) {
     resolvedDetailStore.delete(key)
     resolvedDetailStore.set(key, entry)
+    const memo = detailMemoStore.get(key)
+    if (memo !== undefined) {
+      detailMemoStore.delete(key)
+      detailMemoStore.set(key, memo)
+    }
   }
   return entry
 }

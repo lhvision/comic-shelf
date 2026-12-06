@@ -454,44 +454,82 @@ def get_comic_index_count() -> int:
         return int(row["cnt"]) if row else 0
 
 
-def update_comic_cached_pages(source: str, source_id: str, cached_pages: int) -> None:
-    """当后台单页缓存推进时，快速更新影子索引与分面快照中的 cached_pages 计数值。"""
+def get_comic_cover_index_row(source: str, source_id: str) -> dict[str, Any] | None:
+    """按主键轻量查询封面校验所需的影子索引列，避免加载完整 album.json。"""
     with get_db() as conn:
         row = conn.execute(
-            "SELECT cached_pages, hidden_from_guest FROM comics_index WHERE source = ? AND source_id = ?",
+            """
+            SELECT hidden_from_guest, page_count, cover_count, cover_indices_json, mtime
+            FROM comics_index
+            WHERE source = ? AND source_id = ?
+            """,
+            (source, source_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_comic_cached_pages(
+    source: str,
+    source_id: str,
+    cached_pages: int,
+    *,
+    allow_decrease: bool = False,
+    mtime: float | None = None,
+) -> None:
+    """当后台单页缓存推进时，快速更新影子索引与分面快照中的 cached_pages 计数值及 album.json mtime。
+
+    默认 ``allow_decrease=False``（单调递增保护），防止锁外并发前台/批刷盘 SQLite 写乱序倒退计数或 mtime；
+    仅在断电自愈或显式清除缓存标记时传 ``allow_decrease=True``。
+    """
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT cached_pages, hidden_from_guest, mtime FROM comics_index WHERE source = ? AND source_id = ?",
             (source, source_id),
         ).fetchone()
         if not row:
             return
         old_cached = int(row["cached_pages"] or 0)
-        hidden = int(row["hidden_from_guest"] or 0)
-        d_cached = cached_pages - old_cached
-        if d_cached == 0:
+        old_mtime = float(row["mtime"] or 0.0)
+        new_cached = cached_pages if (allow_decrease or cached_pages > old_cached) else old_cached
+        d_cached = new_cached - old_cached
+        should_update_mtime = mtime is not None and (mtime > old_mtime if not allow_decrease else mtime != old_mtime)
+        if d_cached == 0 and not should_update_mtime:
             return
 
-        conn.execute(
-            "UPDATE comics_index SET cached_pages = ? WHERE source = ? AND source_id = ?",
-            (cached_pages, source, source_id),
-        )
-        admin_scopes = ["admin:all"]
-        guest_scopes = ["guest:all"]
-        if source:
-            admin_scopes.append(f"admin:{source}")
-            guest_scopes.append(f"guest:{source}")
-        now_ts = time.time()
-        for sc in admin_scopes:
+        if should_update_mtime:
             conn.execute(
-                "UPDATE library_stats_snapshot SET cached_pages = MAX(0, cached_pages + ?), updated_at = ? WHERE scope = ?",
-                (d_cached, now_ts, sc),
+                "UPDATE comics_index SET cached_pages = ?, mtime = ? WHERE source = ? AND source_id = ?",
+                (new_cached, mtime, source, source_id),
             )
-        if hidden == 0:
-            for sc in guest_scopes:
+        else:
+            conn.execute(
+                "UPDATE comics_index SET cached_pages = ? WHERE source = ? AND source_id = ?",
+                (new_cached, source, source_id),
+            )
+
+        if d_cached != 0:
+            hidden = int(row["hidden_from_guest"] or 0)
+            admin_scopes = ["admin:all"]
+            guest_scopes = ["guest:all"]
+            if source:
+                admin_scopes.append(f"admin:{source}")
+                guest_scopes.append(f"guest:{source}")
+            now_ts = time.time()
+            for sc in admin_scopes:
                 conn.execute(
                     "UPDATE library_stats_snapshot SET cached_pages = MAX(0, cached_pages + ?), updated_at = ? WHERE scope = ?",
                     (d_cached, now_ts, sc),
                 )
+            if hidden == 0:
+                for sc in guest_scopes:
+                    conn.execute(
+                        "UPDATE library_stats_snapshot SET cached_pages = MAX(0, cached_pages + ?), updated_at = ? WHERE scope = ?",
+                        (d_cached, now_ts, sc),
+                    )
         conn.commit()
-    invalidate_facets_cache()
+    if d_cached != 0:
+        invalidate_facets_cache()
 
 
 def _parse_candidate_date(candidate_date: Any) -> float:
@@ -657,13 +695,19 @@ def get_comics_due_for_auto_update(max_count: int = 10, store: Any | None = None
     return candidates
 
 
-def record_comic_auto_checked(source: str, source_id: str, checked_at: str) -> None:
-    """更新指定漫画在影子索引中的上次自动巡检时间戳。"""
+def record_comic_auto_checked(source: str, source_id: str, checked_at: str, mtime: float | None = None) -> None:
+    """更新指定漫画在影子索引中的上次自动巡检时间戳，并可选同步最新 album.json mtime。"""
     with get_db() as conn:
-        conn.execute(
-            "UPDATE comics_index SET last_auto_checked_at = ? WHERE source = ? AND source_id = ?",
-            (checked_at, source, source_id),
-        )
+        if mtime is not None:
+            conn.execute(
+                "UPDATE comics_index SET last_auto_checked_at = ?, mtime = ? WHERE source = ? AND source_id = ?",
+                (checked_at, mtime, source, source_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE comics_index SET last_auto_checked_at = ? WHERE source = ? AND source_id = ?",
+                (checked_at, source, source_id),
+            )
         conn.commit()
 
 

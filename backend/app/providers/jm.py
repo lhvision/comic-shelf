@@ -1331,8 +1331,12 @@ class JMProvider(ComicProvider):
 
         ram_dir = cls._resolve_ram_tmp_dir()
         if ram_dir is not None:
+            from PIL import UnidentifiedImageError
+
             try:
                 return _decode_in_dir(ram_dir)
+            except UnidentifiedImageError:
+                raise
             except OSError:
                 pass
         return _decode_in_dir(None)

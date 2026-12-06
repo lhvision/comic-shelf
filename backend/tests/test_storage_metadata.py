@@ -997,7 +997,8 @@ class TestStorageMetadata(unittest.TestCase):
         with patch("app.db.update_comic_cached_pages") as sync_cached_spy:
             detail_res = self.store.detail(cached_ref)
             self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
-            sync_cached_spy.assert_called_once_with("jm", "99887", 1)
+            expected_mtime = self.store.album_path("jm", "99887").stat().st_mtime
+            sync_cached_spy.assert_called_once_with("jm", "99887", 1, mtime=expected_mtime)
 
         # Caller's / _meta_cache's original ComicMeta instance was NOT mutated unlocked in-place
         self.assertFalse(cached_ref.pages[0].cached)
@@ -1046,7 +1047,10 @@ class TestStorageMetadata(unittest.TestCase):
         ):
             progress = media_router.cache_all("jm", "99888", req)
             self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
-            sync_cached_spy.assert_called_once_with("jm", "99888", 1)
+            expected_mtime = self.store.album_path("jm", "99888").stat().st_mtime
+            self.assertGreaterEqual(sync_cached_spy.call_count, 1)
+            self.assertEqual(sync_cached_spy.call_args.args, ("jm", "99888", 1))
+            self.assertEqual(sync_cached_spy.call_args.kwargs, {"mtime": expected_mtime})
 
         self.assertTrue(progress.complete)
         self.assertEqual(progress.cached, 1)
@@ -1240,7 +1244,8 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertEqual(warnings, [])
         # 5 页未达 20 页阈值，仅在结束 finally 合并落盘 1 次 album.json 与 1 次 SQLite 更新
         self.assertEqual(album_write_spy.call_count, 1)
-        db_sync_spy.assert_called_once_with("jm", "88002", 5)
+        expected_mtime = self.store.album_path("jm", "88002").stat().st_mtime
+        db_sync_spy.assert_called_once_with("jm", "88002", 5, mtime=expected_mtime)
         # 后台存档绝不逐页预压页面索引 thumbs/
         thumb_spy.assert_not_called()
         # 5 次尺寸探测全部直接消费内存 bytes，零磁盘重读
@@ -1476,6 +1481,502 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertFalse(second_ran.is_set())
         self.assertTrue(jobs_mod.is_job_cancelled("jm", "shutdown-1"))
         self.assertTrue(jobs_mod.is_job_cancelled("jm", "shutdown-2"))
+
+    def test_concurrent_ensure_page_isolates_superseded_shared_meta_records(self):
+        """验证历史 _meta_cache 快照与活跃快照结构共享 PageRecord 时，并发 ensure_page 绝不原地污染。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="88005",
+            display_id="JM88005",
+            title="Shared Snapshot Isolation",
+            page_count=2,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 3)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 3)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        # 两个并发读请求同时拿到同一份 M0
+        shared_a = self.store.load_fetched("jm", "88005")
+        shared_b = self.store.load_fetched("jm", "88005")
+        assert shared_a is not None and shared_b is not None
+        self.assertIs(shared_a.meta, shared_b.meta)
+
+        sample_bytes = create_sample_image(size=(320, 480))
+        mock_provider = MagicMock()
+        mock_provider.download_page.return_value = sample_bytes
+
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch("app.db.update_comic_cached_pages"),
+        ):
+            # 请求 B 先完成第 2 页：_meta_cache 推进为 M1，但 M1.pages[0] 仍与 M0.pages[0] 共享同一对象
+            self.store.ensure_page(shared_b, 2)
+            m1_snapshot = self.store.load_meta("jm", "88005")
+            assert m1_snapshot is not None
+            self.assertFalse(m1_snapshot.pages[0].cached)
+            self.assertIs(m1_snapshot.pages[0], shared_a.meta.pages[0])
+
+            # 请求 A 持已退位的 M0 完成第 1 页：严禁原地改写 M0.pages[0] 从而连带污染 M1.pages[0]
+            self.store.ensure_page(shared_a, 1)
+
+        self.assertFalse(shared_a.meta.pages[0].cached)
+        self.assertFalse(m1_snapshot.pages[0].cached)
+        m2_latest = self.store.load_meta("jm", "88005")
+        assert m2_latest is not None
+        self.assertTrue(m2_latest.pages[0].cached)
+        self.assertTrue(m2_latest.pages[1].cached)
+
+    def test_partial_preexisting_pages_persist_and_zero_byte_pages_self_heal_on_archive(self):
+        """验证已有未记账磁盘页在部分存档后必落盘，且断电遗留的 0 字节残页可被显式存档核验修复。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="88006",
+            display_id="JM88006",
+            title="Reconcile Persist & Self Heal",
+            page_count=3,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 4)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 4)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        sample_bytes = create_sample_image(size=(280, 420))
+        # 第 1 页已在磁盘但 album.json 标为 cached=False
+        p1 = self.store.page_path(meta, 1)
+        p1.parent.mkdir(parents=True, exist_ok=True)
+        p1.write_bytes(sample_bytes)
+
+        mock_provider = MagicMock()
+        mock_provider.download_page.return_value = sample_bytes
+        del mock_provider.download_cover
+
+        meta_copy = meta.model_copy(deep=True)
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch.object(self.store, "ensure_webp_cover"),
+            patch("app.db.update_comic_cached_pages") as db_sync_spy,
+        ):
+            reconciled = self.store.reconcile_cached_pages(
+                meta_copy, backfill_dims=False, verify_existing=True, persist_cached=True
+            )
+            self.assertEqual(reconciled, 1)
+            fetched_copy = FetchedComic.model_construct(meta=meta_copy, remote_pages=fetched.remote_pages)
+            done, warnings = self.store.prefetch(fetched_copy, cover_count=1, prefetch_all=True, reconcile=False)
+
+        self.assertEqual(done, 2)
+        self.assertEqual(warnings, [])
+        self.assertEqual(mock_provider.download_page.call_count, 2)
+        self.assertGreaterEqual(db_sync_spy.call_count, 1)
+
+        # 磁盘 album.json 与内存缓存必须全量一致达到 3/3，而非停留在 2/3
+        reloaded = self.store.load_meta("jm", "88006")
+        assert reloaded is not None
+        self.assertEqual(self.store.cached_page_count(reloaded), 3)
+
+        # 模拟断电导致第 2 页变为 0 字节残文件但 album.json 仍为 cached=True
+        p2 = self.store.page_path(reloaded, 2)
+        p2.write_bytes(b"")
+        mock_provider.download_page.reset_mock()
+        repair_copy = reloaded.model_copy(deep=True)
+        with (
+            patch("app.providers.registry.get_provider", return_value=mock_provider),
+            patch.object(self.store, "ensure_webp_cover"),
+            patch("app.db.update_comic_cached_pages"),
+        ):
+            after_verify = self.store.reconcile_cached_pages(
+                repair_copy, backfill_dims=False, verify_existing=True, persist_cached=True
+            )
+            self.assertEqual(after_verify, 2)
+            self.assertFalse(repair_copy.pages[1].cached)
+            repair_fetched = FetchedComic.model_construct(meta=repair_copy, remote_pages=fetched.remote_pages)
+            repaired_done, _ = self.store.prefetch(repair_fetched, cover_count=1, prefetch_all=True, reconcile=False)
+
+        self.assertEqual(repaired_done, 1)
+        self.assertEqual(p2.read_bytes(), sample_bytes)
+
+    def test_batch_flush_retries_transient_error_and_load_fetched_guards_stale_rebind(self):
+        """验证批刷盘遇瞬态 OSError 保留缓冲待重试，且 load_fetched 绝不把旧 meta 重绑至新 remote_pages。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="88007",
+            display_id="JM88007",
+            title="Batch Retry & Rebind Guard",
+            page_count=2,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 3)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 3)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        # 1. 首次批刷盘遭遇瞬态 OSError，不应丢弃缓冲；第二次刷盘 / finally 必补写成功
+        fail_once = {"failed": False}
+
+        def flaky_write(path, data, **kwargs):
+            if not fail_once["failed"]:
+                fail_once["failed"] = True
+                raise OSError("transient disk error")
+            return _write_json_atomic(path, data, **kwargs)
+
+        with (
+            patch("app.storage.media._write_json_atomic", side_effect=flaky_write),
+            patch("app.db.update_comic_cached_pages"),
+        ):
+            with self.store._batch_persist_context("jm", "88007"):
+                self.store.update_page_cached(meta.model_copy(deep=True), 1, True, dims=(200, 300))
+                # 手动触发一次失败刷盘
+                self.store._flush_batch_persist("jm", "88007")
+                state = self.store._get_batch_state("jm", "88007")
+                assert state is not None
+                self.assertEqual(len(state["cached"]), 1)
+            # 退出 context 时 finally 自动重试刷盘成功
+
+        reloaded = self.store.load_meta("jm", "88007")
+        assert reloaded is not None
+        self.assertTrue(reloaded.pages[0].cached)
+        self.assertEqual((reloaded.pages[0].w, reloaded.pages[0].h), (200, 300))
+
+        # 2. load_fetched 绝不将旧 meta 重绑至新 remote_pages 并覆盖 _fetched_cache
+        stale_meta = reloaded.model_copy(deep=True)
+        fresh_fetched = self.store.load_fetched("jm", "88007")
+        assert fresh_fetched is not None
+        fresh_meta = fresh_fetched.meta
+        with patch.object(self.store, "load_meta", side_effect=[stale_meta, fresh_meta]):
+            result = self.store.load_fetched("jm", "88007")
+        assert result is not None
+        self.assertIs(result.meta, fresh_meta)
+
+    def test_cancel_and_restart_job_still_aborts_previous_inflight_prefetch(self):
+        """验证 cancel_job 后立刻 start_job 覆盖 _jobs[key] 时，在途旧任务仍按自身句柄即时中止。"""
+        from app import jobs as jobs_mod
+
+        meta = ComicMeta(
+            source="jm",
+            source_id="88008",
+            display_id="JM88008",
+            title="Per-Job Cancel Handle",
+            page_count=3,
+            cover_count=1,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 4)],
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(index=i, url=f"https://example.com/{i}.webp", file=f"{i:05d}.webp", ext=".webp")
+                for i in range(1, 4)
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        page1_entered = threading.Event()
+        release_page1 = threading.Event()
+        job2_finished = threading.Event()
+        job1_pages: list[int] = []
+        sample_bytes = create_sample_image(size=(200, 300))
+
+        def slow_ensure_page(_f, idx):
+            job1_pages.append(idx)
+            if idx == 1:
+                page1_entered.set()
+                release_page1.wait(timeout=3.0)
+            p = self.store.page_path(meta, idx)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(sample_bytes)
+            return p
+
+        def job1_runner(job):
+            self.store.prefetch(
+                fetched.model_copy(deep=True),
+                cover_count=1,
+                prefetch_all=True,
+                reconcile=False,
+                is_cancelled=lambda: bool(job.get("cancelled")),
+            )
+
+        with (
+            patch.object(self.store, "ensure_page", side_effect=slow_ensure_page),
+            patch.object(self.store, "ensure_webp_cover"),
+        ):
+            jobs_mod.start_job("jm", "88008", job1_runner)
+            self.assertTrue(page1_entered.wait(timeout=2.0))
+            jobs_mod.cancel_job("jm", "88008")
+            # 立刻重建同名任务覆盖 _jobs["jm/88008"]
+            jobs_mod.start_job("jm", "88008", lambda _j: job2_finished.set())
+            release_page1.set()
+            self.assertTrue(job2_finished.wait(timeout=3.0))
+
+        # 旧任务必须在第 1 页后立即中止，不得继续跑第 2/3 页
+        self.assertEqual(job1_pages, [1])
+        jobs_mod.shutdown_jobs(timeout=2.0)
+
+    def test_lru_bounds_for_meta_fetched_and_cover_caches(self) -> None:
+        """验证 _meta_cache / _fetched_cache / _cover_meta_cache 严格遵守 LRU 上限并保留热条目。"""
+        self.store._meta_cache_max = 3
+        self.store._fetched_cache_max = 2
+        self.store._cover_meta_cache_max = 4
+        self.store._meta_cache.clear()
+        self.store._fetched_cache.clear()
+        self.store._cover_meta_cache.clear()
+
+        with patch("app.db.upsert_comic_index"):
+            for i in range(1, 6):
+                sid = f"lru-{i}"
+                meta = ComicMeta(
+                    source="jm",
+                    source_id=sid,
+                    display_id=f"JM{i}",
+                    title=f"LRU {i}",
+                    page_count=2,
+                    pages=[
+                        PageRecord(index=1, file="00001.webp", ext=".webp", cached=False),
+                        PageRecord(index=2, file="00002.webp", ext=".webp", cached=False),
+                    ],
+                )
+                fetched = FetchedComic(
+                    meta=meta,
+                    remote_pages=[
+                        RemotePage(index=1, url=f"https://example.com/{i}/1.webp", file="00001.webp", ext=".webp"),
+                        RemotePage(index=2, url=f"https://example.com/{i}/2.webp", file="00002.webp", ext=".webp"),
+                    ],
+                )
+                self.store.save_fetched(fetched, refresh=False)
+
+        self.store._meta_cache.clear()
+        self.store._fetched_cache.clear()
+        self.store._cover_meta_cache.clear()
+
+        # 依次加载 lru-1, lru-2, lru-3，然后重新访问 lru-1 将其提升为最近使用，再加载 lru-4 应淘汰 lru-2
+        for sid in ("lru-1", "lru-2", "lru-3"):
+            self.assertIsNotNone(self.store.load_meta("jm", sid))
+        self.assertIsNotNone(self.store.load_meta("jm", "lru-1"))
+        self.assertIsNotNone(self.store.load_meta("jm", "lru-4"))
+        self.assertEqual(list(self.store._meta_cache.keys()), [("jm", "lru-3"), ("jm", "lru-1"), ("jm", "lru-4")])
+
+        # _fetched_cache 上限为 2
+        for sid in ("lru-1", "lru-2", "lru-3"):
+            self.assertIsNotNone(self.store.load_fetched("jm", sid))
+        self.assertEqual(len(self.store._fetched_cache), 2)
+        self.assertEqual(list(self.store._fetched_cache.keys()), [("jm", "lru-2"), ("jm", "lru-3")])
+
+        # _cover_meta_cache 上限为 4
+        for i in range(1, 6):
+            self.assertIsNotNone(self.store.load_meta("jm", f"lru-{i}"))
+        self.assertEqual(len(self.store._cover_meta_cache), 4)
+        self.assertNotIn(("jm", "lru-1"), self.store._cover_meta_cache)
+        self.assertIn(("jm", "lru-5"), self.store._cover_meta_cache)
+
+    def test_page_locks_weakref_shared_while_held_and_reclaimed_when_idle(self) -> None:
+        """验证 _page_locks 弱引用池：持锁期间多方共享同一把 RLock，空闲后自动回收不累积。"""
+        import gc
+
+        lock_a = self.store._lock_for_page("jm", "weak-1", 42)
+        lock_b = self.store._lock_for_page("jm", "weak-1", 42)
+        self.assertIs(lock_a, lock_b)
+        self.assertIn(("jm", "weak-1", 42), self.store._page_locks)
+
+        del lock_a, lock_b
+        gc.collect()
+        self.assertNotIn(("jm", "weak-1", 42), self.store._page_locks)
+
+        with self.store._lock_for("jm", "weak-1"):
+            self.assertIn(("jm", "weak-1"), self.store._page_locks)
+        gc.collect()
+        self.assertNotIn(("jm", "weak-1"), self.store._page_locks)
+
+    def test_cover_file_lightweight_path_avoids_load_meta_and_enforces_guest_privacy(self) -> None:
+        """验证封面快路径走轻量缓存/SQLite 索引，零 load_meta 调用且严守访客隐藏与删除失效语义。"""
+        from fastapi import HTTPException
+        from starlette.requests import Request
+
+        import app.auth as auth_mod
+        from app.routers import common as common_router
+        from app.routers import media as media_router
+
+        meta = ComicMeta(
+            source="jm",
+            source_id="cover-fast-1",
+            display_id="JMcover1",
+            title="Lightweight Cover",
+            page_count=10,
+            cover_count=2,
+            cover_indices=[1, 5],
+            hidden_from_guest=False,
+            pages=[PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 11)],
+        )
+        fetched = FetchedComic(meta=meta, remote_pages=[])
+        self.store.save_fetched(fetched, refresh=False)
+
+        cover_path = self.store.cover_file_path("jm", "cover-fast-1", 1, 360, ext="webp")
+        cover_path.parent.mkdir(parents=True, exist_ok=True)
+        cover_path.write_bytes(create_sample_image(size=(360, 500)))
+
+        # 清空所有内存缓存，模拟重启后首次书架滚动
+        self.store._meta_cache.clear()
+        self.store._cover_meta_cache.clear()
+        self.store._fetched_cache.clear()
+
+        req_guest = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/library/jm/cover-fast-1/covers/1/file.webp",
+                "query_string": b"",
+                "headers": [(b"accept", b"image/webp")],
+            }
+        )
+        with (
+            patch.object(media_router, "store", self.store),
+            patch.object(common_router, "store", self.store),
+            patch.object(
+                self.store, "load_meta", side_effect=AssertionError("cover hot path must not parse album.json")
+            ),
+        ):
+            resp = media_router.cover_file("jm", "cover-fast-1", 1, req_guest, ext="webp", w=360)
+            self.assertEqual(resp.media_type, "image/webp")
+            self.assertEqual(Path(resp.path), cover_path)
+            self.assertEqual(len(self.store._meta_cache), 0)
+            self.assertIn(("jm", "cover-fast-1"), self.store._cover_meta_cache)
+
+            # 越界封面仍须返回 404（max_covers = len([1, 5]) = 2）
+            with self.assertRaises(HTTPException) as oob_ctx:
+                media_router.cover_file("jm", "cover-fast-1", 3, req_guest, ext="webp", w=360)
+            self.assertEqual(oob_ctx.exception.status_code, 404)
+
+        # 切换为对访客隐藏后，访客必须 404，馆长正常拿到 private 缓存头
+        self.store.update_metadata("jm", "cover-fast-1", {"hidden_from_guest": True})
+        self.store._meta_cache.clear()
+        self.store._cover_meta_cache.clear()
+
+        old_secret = auth_mod.AUTH_SECRET
+        try:
+            auth_mod.AUTH_SECRET = "cover-test-secret"
+            req_guest_authed = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/library/jm/cover-fast-1/covers/1/file.webp",
+                    "query_string": b"",
+                    "headers": [(b"accept", b"image/webp")],
+                }
+            )
+            req_curator = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/library/jm/cover-fast-1/covers/1/file.webp",
+                    "query_string": b"",
+                    "headers": [(b"accept", b"image/webp"), (b"authorization", b"Bearer cover-test-secret")],
+                }
+            )
+            with (
+                patch.object(media_router, "store", self.store),
+                patch.object(common_router, "store", self.store),
+                patch.object(
+                    self.store, "load_meta", side_effect=AssertionError("must stay on lightweight cover path")
+                ),
+            ):
+                with self.assertRaises(HTTPException) as hidden_ctx:
+                    media_router.cover_file("jm", "cover-fast-1", 1, req_guest_authed, ext="webp", w=360)
+                self.assertEqual(hidden_ctx.exception.status_code, 404)
+
+                resp_priv = media_router.cover_file("jm", "cover-fast-1", 1, req_curator, ext="webp", w=360)
+                self.assertTrue(resp_priv.headers.get("Cache-Control", "").startswith("private, "))
+
+                # 外部删掉 album.json 后，即使 _cover_meta_cache 热缓存存在也必须立刻失效返回 404
+                self.store.album_path("jm", "cover-fast-1").unlink()
+                with self.assertRaises(HTTPException) as deleted_ctx:
+                    media_router.cover_file("jm", "cover-fast-1", 1, req_curator, ext="webp", w=360)
+                self.assertEqual(deleted_ctx.exception.status_code, 404)
+                self.assertNotIn(("jm", "cover-fast-1"), self.store._cover_meta_cache)
+        finally:
+            auth_mod.AUTH_SECRET = old_secret
+            from app.db import purge_comic_db_records
+
+            purge_comic_db_records("jm", "cover-fast-1")
+
+    def test_find_page_and_copy_meta_updates_handle_contiguous_and_non_contiguous_pages(self) -> None:
+        """验证 _find_page 与 _copy_meta_with_page_updates 同时兼容连续 1-based 与非连续页序号。"""
+        from app.storage.utils import _find_page
+
+        contiguous = [PageRecord(index=i, file=f"{i:05d}.webp", ext=".webp", cached=False) for i in range(1, 5)]
+        self.assertIs(_find_page(contiguous, 3), contiguous[2])
+        self.assertIsNone(_find_page(contiguous, 9))
+
+        sparse = [
+            PageRecord(index=2, file="00002.webp", ext=".webp", cached=False),
+            PageRecord(index=5, file="00005.webp", ext=".webp", cached=False),
+        ]
+        self.assertIs(_find_page(sparse, 5), sparse[1])
+        self.assertIsNone(_find_page(sparse, 1))
+
+        base_meta = ComicMeta(
+            source="jm",
+            source_id="sparse-1",
+            display_id="JMsparse",
+            title="Sparse",
+            page_count=2,
+            pages=sparse,
+        )
+        updated = self.store._copy_meta_with_page_updates(
+            base_meta,
+            {(5, "00005.webp", ""): (True, 600, 900)},
+        )
+        self.assertIsNot(updated, base_meta)
+        self.assertFalse(base_meta.pages[1].cached)
+        self.assertTrue(updated.pages[1].cached)
+        self.assertEqual((updated.pages[1].w, updated.pages[1].h), (600, 900))
+        # 未变动页保持结构共享
+        self.assertIs(updated.pages[0], base_meta.pages[0])
+
+    def test_record_auto_checked_syncs_mtime_without_deep_copying_pages(self) -> None:
+        """验证 record_auto_checked 浅拷贝推进快照并将新 mtime 同步给 record_comic_auto_checked。"""
+        meta = ComicMeta(
+            source="jm",
+            source_id="auto-mtime-1",
+            display_id="JMauto1",
+            title="Auto Mtime Sync",
+            page_count=2,
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=True),
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(FetchedComic(meta=meta, remote_pages=[]), refresh=False)
+        before = self.store.load_meta("jm", "auto-mtime-1")
+        assert before is not None
+
+        with patch("app.db.record_comic_auto_checked") as rec_spy:
+            self.store.record_auto_checked("jm", "auto-mtime-1", "2026-12-06T12:00:00+00:00")
+            expected_mtime = self.store.album_path("jm", "auto-mtime-1").stat().st_mtime
+            rec_spy.assert_called_once_with("jm", "auto-mtime-1", "2026-12-06T12:00:00+00:00", mtime=expected_mtime)
+
+        after = self.store.load_meta("jm", "auto-mtime-1")
+        assert after is not None
+        self.assertEqual(after.last_auto_checked_at, "2026-12-06T12:00:00+00:00")
+        self.assertIs(after.pages[0], before.pages[0])
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ class ComicStorePrefetchMixin:
         prefetch_all: bool,
         on_progress: Callable[[int, int], None] | None = None,
         reconcile: bool = True,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[int, list[str]]:
         """Download cover pages eagerly; optionally cache the whole book."""
         meta = fetched.meta
@@ -39,7 +40,7 @@ class ComicStorePrefetchMixin:
         indexes: list[int]
         if prefetch_all:
             if reconcile:
-                self.reconcile_cached_pages(meta, backfill_dims=False)
+                self.reconcile_cached_pages(meta, backfill_dims=False, verify_existing=True, persist_cached=True)
             if meta.pages:
                 uncached = [p.index for p in meta.pages if not p.cached]
             else:
@@ -57,35 +58,46 @@ class ComicStorePrefetchMixin:
         total = len(indexes)
         chapter_by_start = {chapter.start: chapter for chapter in meta.chapters}
 
-        with download_gate.background(), self._batch_persist_context(meta.source, meta.source_id):
-            # 仅在官方封面或缩略图尚未落盘时拉取并生成，避免每次续存重复下载与双写 WebP
-            try:
-                base_cover = self.cover_path(meta, 1, ext="webp")
-                thumb_cover = self.cover_path(meta, 1, COVER_THUMB_WIDTH, ext="webp")
-                need_base = not _file_nonempty(base_cover)
-                need_thumb = not _file_nonempty(thumb_cover)
-                if need_base or need_thumb:
-                    from ..providers.registry import get_provider
+        def _is_aborted() -> bool:
+            if is_cancelled is not None and is_cancelled():
+                return True
+            from ..jobs import is_job_cancelled
 
-                    prov = get_provider(meta.source)
-                    if hasattr(prov, "download_cover"):
-                        official_cover_bytes = prov.download_cover(fetched)
-                        if official_cover_bytes:
-                            if need_base:
-                                self._save_cover(official_cover_bytes, base_cover, target_width=COVER_WIDTH, fmt="WEBP")
-                            if need_thumb:
-                                self._save_cover(
-                                    official_cover_bytes, thumb_cover, target_width=COVER_THUMB_WIDTH, fmt="WEBP"
-                                )
-            except Exception as exc:
-                logger.warning("预热官方封面异常，降级使用画页第一页: %s", exc)
+            return not self.album_path(meta.source, meta.source_id).exists() or is_job_cancelled(
+                meta.source, meta.source_id
+            )
+
+        with download_gate.background(), self._batch_persist_context(meta.source, meta.source_id):
+            # 仅在官方封面或缩略图尚未落盘时生成：已有大图仅缺缩略图时本地缩放，免重下远端原图
+            if not _is_aborted():
+                try:
+                    base_cover = self.cover_path(meta, 1, ext="webp")
+                    thumb_cover = self.cover_path(meta, 1, COVER_THUMB_WIDTH, ext="webp")
+                    need_base = not _file_nonempty(base_cover)
+                    need_thumb = not _file_nonempty(thumb_cover)
+                    if not need_base and need_thumb:
+                        self.scale_cover(base_cover, thumb_cover, target_width=COVER_THUMB_WIDTH, fmt="WEBP")
+                        need_thumb = False
+                    if need_base or need_thumb:
+                        from ..providers.registry import get_provider
+
+                        prov = get_provider(meta.source)
+                        if hasattr(prov, "download_cover"):
+                            official_cover_bytes = prov.download_cover(fetched)
+                            if official_cover_bytes:
+                                if need_base:
+                                    self._save_cover(
+                                        official_cover_bytes, base_cover, target_width=COVER_WIDTH, fmt="WEBP"
+                                    )
+                                if need_thumb:
+                                    self._save_cover(
+                                        official_cover_bytes, thumb_cover, target_width=COVER_THUMB_WIDTH, fmt="WEBP"
+                                    )
+                except Exception as exc:
+                    logger.warning("预热官方封面异常，降级使用画页第一页: %s", exc)
 
             for index in indexes:
-                from ..jobs import is_job_cancelled
-
-                if not self.album_path(meta.source, meta.source_id).exists() or is_job_cancelled(
-                    meta.source, meta.source_id
-                ):
+                if _is_aborted():
                     logger.info("Prefetch aborted for deleted/cancelled comic %s/%s", meta.source, meta.source_id)
                     break
                 success = False
@@ -122,6 +134,7 @@ class ComicStorePrefetchMixin:
         chapter: Chapter,
         *,
         on_progress: Callable[[int, int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[int, list[str]]:
         """Download all uncached pages of a specific chapter eagerly."""
         meta = fetched.meta
@@ -143,16 +156,23 @@ class ComicStorePrefetchMixin:
         if done > 0 and on_progress is not None:
             on_progress(done, total)
 
+        def _is_aborted() -> bool:
+            if is_cancelled is not None and is_cancelled():
+                return True
+            from ..jobs import is_job_cancelled
+
+            return not self.album_path(meta.source, meta.source_id).exists() or is_job_cancelled(
+                meta.source, meta.source_id
+            )
+
+        aborted = False
         with download_gate.background(), self._batch_persist_context(meta.source, meta.source_id):
             for index in indexes:
-                from ..jobs import is_job_cancelled
-
-                if not self.album_path(meta.source, meta.source_id).exists() or is_job_cancelled(
-                    meta.source, meta.source_id
-                ):
+                if _is_aborted():
                     logger.info(
                         "Prefetch chapter aborted for deleted/cancelled comic %s/%s", meta.source, meta.source_id
                     )
+                    aborted = True
                     break
                 success = False
                 last_exc = None
@@ -171,10 +191,11 @@ class ComicStorePrefetchMixin:
                 if on_progress is not None:
                     on_progress(done, total)
 
-            try:
-                self.ensure_webp_chapter_cover(meta, fetched, chapter)
-                self.ensure_webp_chapter_cover(meta, fetched, chapter, COVER_THUMB_WIDTH)
-            except Exception:
-                pass
+            if not aborted and not _is_aborted():
+                try:
+                    self.ensure_webp_chapter_cover(meta, fetched, chapter)
+                    self.ensure_webp_chapter_cover(meta, fetched, chapter, COVER_THUMB_WIDTH)
+                except Exception:
+                    pass
 
         return done, warnings

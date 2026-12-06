@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  ref,
+  type AsyncComponentLoader,
+  type Component,
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pageFileUrl, resolvePageCacheVersion } from '@/api/client'
 import { useLastRead } from '@/composables/useLastRead'
@@ -11,7 +18,7 @@ import { useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useChapterCache } from '@/composables/useChapterCache'
 import { useComicDetail } from '@/composables/useComicDetail'
-import { useComicDetailActions } from '@/composables/useComicDetailActions'
+import { useComicDetailActions, type DetailModalKey } from '@/composables/useComicDetailActions'
 import CoverCarousel from '@/components/CoverCarousel.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -21,22 +28,6 @@ import ChapterIndex from '@/components/detail/ChapterIndex.vue'
 import MetadataPanel from '@/components/MetadataPanel.vue'
 import PageIndexGrid from '@/components/detail/PageIndexGrid.vue'
 import type { CacheJob, ComicSource } from '@/types'
-
-const EditMetadataModal = defineAsyncComponent(
-  () => import('@/components/detail/EditMetadataModal.vue'),
-)
-const AppendPagesModal = defineAsyncComponent(
-  () => import('@/components/detail/AppendPagesModal.vue'),
-)
-const ReplacePagesModal = defineAsyncComponent(
-  () => import('@/components/detail/ReplacePagesModal.vue'),
-)
-const ChapterGroupsModal = defineAsyncComponent(
-  () => import('@/components/detail/ChapterGroupsModal.vue'),
-)
-const DirectPassModal = defineAsyncComponent(
-  () => import('@/components/detail/DirectPassModal.vue'),
-)
 
 /**
  * 本子详情页 —— 编排封面轮播 / 元数据 / 操作栏 / 章节目录 / 页面索引。
@@ -124,6 +115,10 @@ const {
   appendOpen,
   replaceOpen,
   groupsOpen,
+  directPassOpen,
+  mountedModals,
+  suppressIndexEntry,
+  onModalLoadError,
   hasMultipleGroups,
   availableGroups,
   selectedGroups,
@@ -143,7 +138,39 @@ const {
   lastRead,
   cacheAll,
   cacheChapter: handleCacheChapter,
+  isPlaceholder,
 })
+
+function lazyModal<T extends Component>(loader: AsyncComponentLoader<T>, key: DetailModalKey) {
+  return defineAsyncComponent<T>({
+    loader,
+    onError(_err, _retry, fail) {
+      onModalLoadError(key)
+      fail()
+    },
+  })
+}
+
+const EditMetadataModal = lazyModal(
+  () => import('@/components/detail/EditMetadataModal.vue'),
+  'edit',
+)
+const AppendPagesModal = lazyModal(
+  () => import('@/components/detail/AppendPagesModal.vue'),
+  'append',
+)
+const ReplacePagesModal = lazyModal(
+  () => import('@/components/detail/ReplacePagesModal.vue'),
+  'replace',
+)
+const ChapterGroupsModal = lazyModal(
+  () => import('@/components/detail/ChapterGroupsModal.vue'),
+  'groups',
+)
+const DirectPassModal = lazyModal(
+  () => import('@/components/detail/DirectPassModal.vue'),
+  'directPass',
+)
 
 const isMulti = computed(() => (chapters.value?.length ?? 0) > 1)
 const skeletonCount = computed(() =>
@@ -151,42 +178,7 @@ const skeletonCount = computed(() =>
     ? Math.max(1, Math.min(chapters.value.length, 24))
     : Math.max(1, Math.min(detail.value?.meta.page_count || 12, 24)),
 )
-const suppressIndexEntry = ref(isPlaceholder.value)
-watch(isPlaceholder, (placeholder, prev) => {
-  if (placeholder) {
-    suppressIndexEntry.value = true
-  } else if (prev) {
-    if (typeof requestAnimationFrame === 'function') {
-      // 双帧释放：确保真实目录卡片首帧绘制在 data-skip-entry='true' 期间完成，再恢复后续“再展开”的入场过渡
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (!isPlaceholder.value) {
-            suppressIndexEntry.value = false
-          }
-        })
-      })
-    } else {
-      suppressIndexEntry.value = false
-    }
-  }
-})
 const initialAppendType = ref<'current' | 'new'>('current')
-const directPassOpen = ref(false)
-// 5 个重型管理弹窗仅在首次打开时按需拉取与挂载，随后保留实例以维持关闭过渡动画与焦点归还
-const mountedModals = reactive({
-  edit: false,
-  append: false,
-  replace: false,
-  groups: false,
-  directPass: false,
-})
-watch([editOpen, appendOpen, replaceOpen, groupsOpen, directPassOpen], ([e, a, r, g, d]) => {
-  if (e) mountedModals.edit = true
-  if (a) mountedModals.append = true
-  if (r) mountedModals.replace = true
-  if (g) mountedModals.groups = true
-  if (d) mountedModals.directPass = true
-})
 
 const cachePercent = computed(() => {
   if (!detail.value) return 0
