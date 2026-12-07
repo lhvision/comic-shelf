@@ -21,7 +21,11 @@ def create_test_spa_app(dist_dir: Path) -> FastAPI:
     return app
 
 
-async def run_request_with_headers(app: FastAPI, path: str):
+async def run_request_with_headers(
+    app: FastAPI,
+    path: str,
+    req_headers: list[tuple[bytes, bytes]] | None = None,
+):
     status_code = 0
     headers = {}
     body = b""
@@ -42,7 +46,7 @@ async def run_request_with_headers(app: FastAPI, path: str):
         "type": "http",
         "method": "GET",
         "path": path,
-        "headers": [],
+        "headers": req_headers or [],
         "query_string": b"",
     }
     await app(scope, receive, send)
@@ -96,6 +100,19 @@ async def test_spa_fallback():
             and "no-store" in headers.get("cache-control", "")
         ), f"Root / cache-control missing: {headers.get('cache-control')}"
 
+        etag = headers.get("etag")
+        assert etag, "Root / response should include ETag for conditional request check"
+        code_304, headers_304, _ = await run_request_with_headers(
+            test_app,
+            "/",
+            req_headers=[(b"if-none-match", etag.encode())],
+        )
+        assert (
+            code_304 == 304
+            and "no-cache" in headers_304.get("cache-control", "")
+            and "no-store" in headers_304.get("cache-control", "")
+        ), f"Root / 304 cache-control missing: {headers_304.get('cache-control')}"
+
         code, headers, _ = await run_request_with_headers(test_app, "/index.html")
         assert (
             code == 200
@@ -120,9 +137,9 @@ async def test_spa_fallback():
     # When dist/ exists in workspace, verify main_app directly
     code_root, headers_root, _ = await run_request_with_headers(main_app, "/")
     assert code_root == 200, f"main_app root / failed with status {code_root}"
-    assert "no-cache" in headers_root.get("cache-control", ""), (
-        f"main_app root / missing no-cache header: {headers_root.get('cache-control')}"
-    )
+    assert "no-cache" in headers_root.get("cache-control", "") and "no-store" in headers_root.get(
+        "cache-control", ""
+    ), f"main_app root / missing no-cache/no-store header: {headers_root.get('cache-control')}"
 
     code, headers, body = await run_request_with_headers(main_app, "/comic/jm/547901")
     assert code == 200, f"main_app direct route refresh failed with status {code}"
