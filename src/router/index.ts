@@ -5,6 +5,7 @@ import { prefersReducedMotion } from '@/utils/is'
 
 import { useShelfState } from '@/composables/useShelfState'
 import { useAuth } from '@/composables/useAuth'
+import { isChunkLoadError, recoverFromChunkError } from '@/utils/chunkRecovery'
 
 const VIEW_TRANSITION_GUARD_TIMEOUT_MS = 350
 const VIEW_TRANSITION_COMMIT_TIMEOUT_MS = 200
@@ -238,10 +239,13 @@ router.afterEach((to) => {
   }, COVER_TRANSITION_CLEANUP_DELAY_MS)
 })
 
-router.onError(() => {
+router.onError((err) => {
   flushPendingNavigationCommit()
   hasPreScrolled = false
   isPopStateNavigation = false
+  if (isChunkLoadError(err)) {
+    recoverFromChunkError()
+  }
 })
 
 export default router

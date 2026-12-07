@@ -89,6 +89,20 @@ async def test_spa_fallback():
         (dist / "sw.js").write_text("/* sw */")
         (dist / "manifest.webmanifest").write_text("{}")
 
+        code, headers, _ = await run_request_with_headers(test_app, "/")
+        assert (
+            code == 200
+            and "no-cache" in headers.get("cache-control", "")
+            and "no-store" in headers.get("cache-control", "")
+        ), f"Root / cache-control missing: {headers.get('cache-control')}"
+
+        code, headers, _ = await run_request_with_headers(test_app, "/index.html")
+        assert (
+            code == 200
+            and "no-cache" in headers.get("cache-control", "")
+            and "no-store" in headers.get("cache-control", "")
+        ), f"/index.html cache-control missing: {headers.get('cache-control')}"
+
         code, headers, _ = await run_request_with_headers(test_app, "/sw.js")
         assert code == 200 and "no-cache" in headers.get("cache-control", ""), "sw.js cache-control failed"
 
@@ -104,6 +118,12 @@ async def test_spa_fallback():
 
     # --- Part 2: End-to-end test directly on main_app ---
     # When dist/ exists in workspace, verify main_app directly
+    code_root, headers_root, _ = await run_request_with_headers(main_app, "/")
+    assert code_root == 200, f"main_app root / failed with status {code_root}"
+    assert "no-cache" in headers_root.get("cache-control", ""), (
+        f"main_app root / missing no-cache header: {headers_root.get('cache-control')}"
+    )
+
     code, headers, body = await run_request_with_headers(main_app, "/comic/jm/547901")
     assert code == 200, f"main_app direct route refresh failed with status {code}"
     assert "text/html" in headers.get("content-type", ""), "main_app should return text/html for SPA route"

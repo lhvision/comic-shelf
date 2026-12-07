@@ -1059,6 +1059,14 @@
 - **根因**：`errorRecovery: true` 会将致命解析错误降级为可忽略 `warnings` 并直接剪除故障规则，Vite 构建默认不因 LightningCSS 警告失败。
 - **红线**：启用 `css.lightningcss.errorRecovery: true` 必须配套单测守卫 `src/__tests__/LightningCssGuard.spec.ts`，以同构建目标全量编译扫描 `src/styles/*.css` 与全部 `.vue` SFC `<style>` 块，仅对已知上游缺口白名单（`@container anchored`、`@function`、`@position-try`、`::scroll-marker`、`::details-content`、`container-type: anchored`、`flex-wrap: balance`、`anchor-center`）放行，任何白名单外警告立即阻断测试。
 
+### 200. Starlette `StaticFiles` 将根路径 `/` 规范化为 `"."` 导致 `GET /` 漏发 `Cache-Control` 引发新部署 404 白屏
+
+- **症状**：线上重新部署替换 `dist/` 后，通过 Chrome 扩展图标（`chrome.tabs.create({ url: serverUrl })`）等新建标签页直达首页 `/` 时，页面仅渲染出无样式的 `<AppHeader>`，控制台连续报 `index-*.css` 及 `LibraryView` / `SegmentedTabs` / `AppTextClamp` 等旧 hash 资源 404，主内容空白；而在浏览器地址栏直接回车刷新或访问子路由却正常。
+- **根因**：① Starlette `StaticFiles.get_path()` 使用 `os.path.normpath(os.path.join(*route_path.split("/")))`，对根路径 `GET /` 传入的 `path` 为 `"."` 而非 `""`，`SPAStaticFiles` 仅匹配 `("", "index.html", ...)` 导致 `GET /` 缺失 `Cache-Control` 头（实测为 `None`），浏览器按 RFC 9111 `Last-Modified` 启发式缓存旧 `index.html`；② 前端 `router.onError()` 静默吞掉懒加载分片错误且缺少 `vite:preloadError` 兜底，遇到旧 HTML 或长开标签页跨发版切路由即永久卡死。
+- **红线**：
+  1. `SPAStaticFiles.get_response` 必须先归一化路径分隔符并将 `"."` 纳入防缓存集合（`clean_path in ("", ".", "index.html", "sw.js", "registerSW.js", "manifest.webmanifest")`），并在 `backend/tests/test_spa_fallback.py` 显式断言 `GET /` 与 `/index.html` 携带 `no-cache` / `no-store`。
+  2. 前端启动期通过 `src/utils/chunkRecovery.ts` 注册 `vite:preloadError` 与 `router.onError` 自愈（遵循 Vite 官方实践），在线状态下配合内存防重入锁、15s `sessionStorage` 冷却窗（时钟回拨与受限环境 fail-closed）及等待态 SW `SKIP_WAITING` 交接后再重载，离线或冷却期内保留原始异常不死循环。
+
 ---
 
 ## 🚦 交付门禁

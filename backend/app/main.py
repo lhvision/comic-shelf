@@ -466,8 +466,10 @@ class SPAStaticFiles(StaticFiles):
                     return response
             raise
 
-        clean_path = path.strip("/")
-        if clean_path in ("", "index.html", "sw.js", "registerSW.js", "manifest.webmanifest"):
+        clean_path = path.replace("\\", "/").strip("/")
+        # Starlette StaticFiles.get_path() 经 os.path.normpath 会把根路径 "/" 规范化为 "."，
+        # 若漏判 "." 将导致 GET / 缺失 Cache-Control 而被浏览器按 Last-Modified 启发式缓存旧 index.html
+        if clean_path in ("", ".", "index.html", "sw.js", "registerSW.js", "manifest.webmanifest"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         elif clean_path.startswith(("assets/", "workbox-")):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
