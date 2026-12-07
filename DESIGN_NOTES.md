@@ -78,7 +78,7 @@
 
 ### 2.6 现代 CSS 架构与浏览器基线
 
-- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`@container anchored`、`popover="hint"`）及基线内低版本仅部分支持特性（`popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
+- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`interpolate-size`、`@container anchored`、`popover="hint"`；`::scroll-marker` 实践已归档）及基线内低版本仅部分支持特性（`popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
 - **级联与洁净契约（ADR 0021）**：`src/styles/main.css` 确立 `@layer reset, base, components, utilities;`（具体共享类名以 `main.css` 为准，保持零死类且不引入原子拼接类）；除 `tokens.css` 外全站 0 Hex、0 `var(--x, #fallback)` 虚假兜底；SFC 嵌套 ≤3 层；严禁 `<style scoped>` 覆写 `@layer components` 共享类名；纯色用 `transition: background-color`、渐变用 `@property` 插值（禁 `transition: all/background`）；通用 `@keyframes` 收敛至 `main.css`。
 
 ---

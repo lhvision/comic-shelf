@@ -17,6 +17,12 @@ import {
   type QueryParams,
   type RequestOptions,
 } from '../core/http'
+import {
+  decodeCompactDetail,
+  decodeCompactImportResult,
+  type CompactComicDetailWire,
+  type CompactImportResultWire,
+} from '@/utils/compactDetail'
 import type {
   ComicDetail,
   ImportRequest,
@@ -129,7 +135,7 @@ export async function importComic(
   options?: RequestOptions,
 ): Promise<ImportResult> {
   memoizedDetail.clear()
-  return request<ImportResult>(
+  return request<CompactImportResultWire | ImportResult>(
     '/library/import',
     {
       method: 'POST',
@@ -137,7 +143,7 @@ export async function importComic(
       signal: options?.signal,
     },
     { timeoutMs: 180000, ...options },
-  )
+  ).then(decodeCompactImportResult)
 }
 
 /**
@@ -188,10 +194,10 @@ export async function updateMetadata(
   payload: MetadataUpdatePayload,
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(`/library/${source}/${sourceId}/metadata`, {
+  return request<CompactComicDetailWire | ComicDetail>(`/library/${source}/${sourceId}/metadata`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
-  })
+  }).then(decodeCompactDetail)
 }
 
 /**
@@ -208,8 +214,8 @@ export async function updateComicGroups(
   selectedGroups: string[],
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(`/library/${source}/${sourceId}/groups`, {
+  return request<CompactComicDetailWire | ComicDetail>(`/library/${source}/${sourceId}/groups`, {
     method: 'POST',
     body: JSON.stringify({ selected_groups: selectedGroups }),
-  })
+  }).then(decodeCompactDetail)
 }

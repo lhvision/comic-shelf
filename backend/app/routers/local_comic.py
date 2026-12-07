@@ -17,8 +17,8 @@ from ..db import sync_comic_dialogues
 from ..events import broadcast_event
 from ..models import (
     ComicAppendRequest,
-    ComicDetail,
     ComicMeta,
+    CompactComicDetail,
     CreateFromStagedPdfRequest,
     LocalComicCreateRequest,
     LocalPathImportRequest,
@@ -56,19 +56,19 @@ async def _read_uploaded_files(files: list[UploadFile]) -> list[tuple[str, bytes
             await f.close()
 
 
-def _finish_pages_update(source: str, source_id: str, meta: ComicMeta, request: Request) -> ComicDetail:
-    """Syncs OCR dialogues, broadcasts library change event, and returns serialized ComicDetail."""
+def _finish_pages_update(source: str, source_id: str, meta: ComicMeta, request: Request) -> CompactComicDetail:
+    """Syncs OCR dialogues, broadcasts library change event, and returns wire-compact ComicDetail."""
     sync_comic_dialogues(source, source_id)
     broadcast_event(
         "library_changed",
         {"action": "update_pages", "source": source, "source_id": source_id, "timestamp": time.time()},
         curator_only=bool(meta.hidden_from_guest),
     )
-    return _detail_for_reader(store.detail(meta), request)
+    return _detail_for_reader(store.compact_detail(meta), request)
 
 
-@router.post("/api/library/local/create", response_model=ComicDetail)
-def create_local_comic(req: LocalComicCreateRequest) -> ComicDetail:
+@router.post("/api/library/local/create", response_model=CompactComicDetail, response_model_exclude_none=True)
+def create_local_comic(req: LocalComicCreateRequest) -> CompactComicDetail:
     """Creates a new empty local comic entry in the library."""
     meta = store.create_local_comic(req)
     broadcast_event(
@@ -76,11 +76,11 @@ def create_local_comic(req: LocalComicCreateRequest) -> ComicDetail:
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
         curator_only=bool(meta.hidden_from_guest),
     )
-    return store.detail(meta)
+    return store.compact_detail(meta)
 
 
-@router.post("/api/library/local/import-path", response_model=ComicDetail)
-def import_local_path(req: LocalPathImportRequest) -> ComicDetail:
+@router.post("/api/library/local/import-path", response_model=CompactComicDetail, response_model_exclude_none=True)
+def import_local_path(req: LocalPathImportRequest) -> CompactComicDetail:
     """Imports an existing server-side image folder or archive into the local library."""
     meta = store.import_local_path(req)
     broadcast_event(
@@ -88,7 +88,7 @@ def import_local_path(req: LocalPathImportRequest) -> ComicDetail:
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
         curator_only=bool(meta.hidden_from_guest),
     )
-    return store.detail(meta)
+    return store.compact_detail(meta)
 
 
 @router.post("/api/library/local/inspect-pdf", response_model=PdfInspectResponse)
@@ -130,8 +130,12 @@ def delete_staged_pdf(staging_token: str) -> dict[str, bool]:
     return {"ok": success}
 
 
-@router.post("/api/library/local/create-from-staged-pdf", response_model=ComicDetail)
-def create_from_staged_pdf(req: CreateFromStagedPdfRequest) -> ComicDetail:
+@router.post(
+    "/api/library/local/create-from-staged-pdf",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
+def create_from_staged_pdf(req: CreateFromStagedPdfRequest) -> CompactComicDetail:
     """Creates a local comic from staged PDF pages using confirmed chapters."""
     meta = store.create_from_staged_pdf(req)
     broadcast_event(
@@ -139,10 +143,14 @@ def create_from_staged_pdf(req: CreateFromStagedPdfRequest) -> ComicDetail:
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
         curator_only=bool(meta.hidden_from_guest),
     )
-    return store.detail(meta)
+    return store.compact_detail(meta)
 
 
-@router.post("/api/library/{source}/{source_id}/upload-pages", response_model=ComicDetail)
+@router.post(
+    "/api/library/{source}/{source_id}/upload-pages",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 async def upload_comic_pages(
     source: str,
     source_id: str,
@@ -150,7 +158,7 @@ async def upload_comic_pages(
     chapter_id: str = Query(default="", description="目标章节 id"),
     new_chapter_title: str = Query(default="", description="若创建新章节，传入新章节标题"),
     files: list[UploadFile] = File(...),
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Uploads and appends image files to an existing chapter or a newly created chapter."""
     if is_machine(request) and source != "local":
         raise HTTPException(status_code=403, detail="机器凭证仅限修改本地自建作品（local）的画页")
@@ -167,13 +175,17 @@ async def upload_comic_pages(
     return _finish_pages_update(source, source_id, meta, request)
 
 
-@router.post("/api/library/{source}/{source_id}/append", response_model=ComicDetail)
+@router.post(
+    "/api/library/{source}/{source_id}/append",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 def append_comic(
     source: str,
     source_id: str,
     req: ComicAppendRequest,
     request: Request,
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Appends pages from a server-side directory to an existing or new chapter."""
     _require_known_source(source)
     if not (req.server_path or "").strip():
@@ -188,14 +200,18 @@ def append_comic(
     return _finish_pages_update(source, source_id, meta, request)
 
 
-@router.post("/api/library/{source}/{source_id}/replace-pages", response_model=ComicDetail)
+@router.post(
+    "/api/library/{source}/{source_id}/replace-pages",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 async def replace_comic_pages(
     source: str,
     source_id: str,
     request: Request,
     chapter_id: str = Query(default="", description="目标章节 id（多章节漫画可选）"),
     files: list[UploadFile] = File(...),
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Replaces comic or chapter pages with newly uploaded image files, purging prior OCR dialogues upon success."""
     if is_machine(request) and source != "local":
         raise HTTPException(status_code=403, detail="机器凭证仅限修改本地自建作品（local）的画页")
@@ -211,13 +227,17 @@ async def replace_comic_pages(
     return _finish_pages_update(source, source_id, meta, request)
 
 
-@router.post("/api/library/{source}/{source_id}/replace-path", response_model=ComicDetail)
+@router.post(
+    "/api/library/{source}/{source_id}/replace-path",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 def replace_comic_pages_from_path(
     source: str,
     source_id: str,
     req: ReplacePathRequest,
     request: Request,
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Replaces comic or chapter pages with images from a server-side directory, purging prior OCR dialogues upon success."""
     _require_known_source(source)
     if not (req.server_path or "").strip():

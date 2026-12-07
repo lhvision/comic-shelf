@@ -145,8 +145,225 @@ class DuplicateCheckMatch(BaseModel):
     page_count: int = 0
 
 
+_CLIENT_RAW_KEYS = ("available_groups", "selected_groups", "groups_revision")
+
+
+def _append_dim_run(out: list[Any], w: int | None, h: int | None, count: int) -> None:
+    if w is None and h is None:
+        out.append(count)
+    elif count == 1:
+        out.append([w, h])
+    else:
+        out.append([w, h, count])
+
+
+class CompactPages(BaseModel):
+    """Lossless run-length encoded page descriptor for HTTP detail/import wire responses."""
+
+    n: int = 0
+    ext: list[tuple[str, int]] = Field(default_factory=list)
+    cached: list[tuple[int, int]] = Field(default_factory=list)
+    dims: list[Any] = Field(default_factory=list)
+    indices: list[int] | None = None
+    chapter_rle: list[tuple[str, int]] | None = None
+
+
+class CompactComicMeta(BaseModel):
+    """Wire-compact projection of ``ComicMeta`` keeping scalar fields at identical paths."""
+
+    source: str
+    source_id: str
+    display_id: str
+    title: str
+    authors: list[str] = Field(default_factory=list)
+    works: list[str] = Field(default_factory=list)
+    actors: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    description: str = ""
+    uploader: str | None = None
+    page_count: int = 0
+    published_at: str = ""
+    updated_at: str = ""
+    views: str = ""
+    likes: str = ""
+    comment_count: int = 0
+    favorite: bool = False
+    hidden_from_guest: bool = False
+    cover_count: int = 4
+    cover_indices: list[int] = Field(default_factory=list)
+    custom_pages: bool = False
+    source_url: str = ""
+    imported_at: str = ""
+    last_checked_at: str = ""
+    raw: dict[str, Any] = Field(default_factory=dict)
+    chapters_compact: list[list[Any]] = Field(default_factory=list)
+    pages_compact: CompactPages = Field(default_factory=CompactPages)
+    auto_update_interval_days: int = 15
+    last_auto_checked_at: str = ""
+
+
+class CompactComicDetail(BaseModel):
+    """Wire-compact ``ComicDetail`` response model."""
+
+    meta: CompactComicMeta
+    cached_pages: int
+    cache_complete: bool
+    cover_paths: list[str]
+    mirrors: list[DuplicateCheckMatch] = Field(default_factory=list)
+
+
+def encode_compact_meta(meta: ComicMeta) -> tuple[CompactComicMeta, int, bool]:
+    """Encode ``ComicMeta`` into wire-compact ``CompactComicMeta`` in a single O(N) pass.
+
+    Returns ``(compact_meta, cached_count, needs_dim_backfill)`` without mutating ``meta``.
+    """
+    pages = meta.pages
+    chapters = meta.chapters
+    n = len(pages)
+
+    ext_rle: list[tuple[str, int]] = []
+    cached_ranges: list[tuple[int, int]] = []
+    dims_rle: list[Any] = []
+    chapter_rle: list[tuple[str, int]] = []
+
+    cur_ext: str | None = None
+    cur_ext_count = 0
+    cached_start: int | None = None
+    cached_count = 0
+    needs_dim_backfill = False
+
+    cur_dim: tuple[int | None, int | None] | None = None
+    cur_dim_count = 0
+
+    cur_chap: str | None = None
+    cur_chap_count = 0
+
+    indices_canonical = True
+    chapter_matches = True
+    chap_len = len(chapters)
+    chap_idx = 0
+
+    for pos, page in enumerate(pages):
+        expected_index = pos + 1
+        if page.index != expected_index:
+            indices_canonical = False
+
+        if chapter_matches:
+            if chap_len == 0:
+                if page.chapter:
+                    chapter_matches = False
+            else:
+                while (
+                    chap_idx < chap_len and expected_index >= chapters[chap_idx].start + chapters[chap_idx].page_count
+                ):
+                    chap_idx += 1
+                if chap_idx < chap_len and chapters[chap_idx].start <= expected_index:
+                    if page.chapter != chapters[chap_idx].id:
+                        chapter_matches = False
+                elif page.chapter:
+                    chapter_matches = False
+
+        ext = page.ext
+        if ext == cur_ext:
+            cur_ext_count += 1
+        else:
+            if cur_ext is not None:
+                ext_rle.append((cur_ext, cur_ext_count))
+            cur_ext = ext
+            cur_ext_count = 1
+
+        ch = page.chapter
+        if ch == cur_chap:
+            cur_chap_count += 1
+        else:
+            if cur_chap is not None:
+                chapter_rle.append((cur_chap, cur_chap_count))
+            cur_chap = ch
+            cur_chap_count = 1
+
+        if page.cached:
+            cached_count += 1
+            if cached_start is None:
+                cached_start = pos
+            if page.w is None or page.h is None:
+                needs_dim_backfill = True
+        elif cached_start is not None:
+            cached_ranges.append((cached_start, pos - 1))
+            cached_start = None
+
+        dim_key = (page.w, page.h)
+        if dim_key == cur_dim:
+            cur_dim_count += 1
+        else:
+            if cur_dim is not None:
+                _append_dim_run(dims_rle, cur_dim[0], cur_dim[1], cur_dim_count)
+            cur_dim = dim_key
+            cur_dim_count = 1
+
+    if cur_ext is not None:
+        ext_rle.append((cur_ext, cur_ext_count))
+    if cur_chap is not None:
+        chapter_rle.append((cur_chap, cur_chap_count))
+    if cached_start is not None:
+        cached_ranges.append((cached_start, n - 1))
+    if cur_dim is not None:
+        _append_dim_run(dims_rle, cur_dim[0], cur_dim[1], cur_dim_count)
+
+    pages_compact = CompactPages.model_construct(
+        n=n,
+        ext=ext_rle,
+        cached=cached_ranges,
+        dims=dims_rle,
+        indices=[p.index for p in pages] if not indices_canonical else None,
+        chapter_rle=chapter_rle if (not chapter_matches or not indices_canonical) else None,
+    )
+
+    chapters_compact = [
+        [c.id, c.index, c.title, c.page_count, c.start, c.group]
+        if c.group is not None
+        else [c.id, c.index, c.title, c.page_count, c.start]
+        for c in chapters
+    ]
+
+    raw_src = meta.raw
+    raw_trimmed = {k: raw_src[k] for k in _CLIENT_RAW_KEYS if k in raw_src} if raw_src else {}
+
+    compact_meta = CompactComicMeta.model_construct(
+        source=meta.source,
+        source_id=meta.source_id,
+        display_id=meta.display_id,
+        title=meta.title,
+        authors=list(meta.authors),
+        works=list(meta.works),
+        actors=list(meta.actors),
+        tags=list(meta.tags),
+        description=meta.description,
+        uploader=meta.uploader,
+        page_count=meta.page_count,
+        published_at=meta.published_at,
+        updated_at=meta.updated_at,
+        views=meta.views,
+        likes=meta.likes,
+        comment_count=meta.comment_count,
+        favorite=meta.favorite,
+        hidden_from_guest=meta.hidden_from_guest,
+        cover_count=meta.cover_count,
+        cover_indices=list(meta.cover_indices),
+        custom_pages=meta.custom_pages,
+        source_url=meta.source_url,
+        imported_at=meta.imported_at,
+        last_checked_at=meta.last_checked_at,
+        raw=raw_trimmed,
+        chapters_compact=chapters_compact,
+        pages_compact=pages_compact,
+        auto_update_interval_days=meta.auto_update_interval_days,
+        last_auto_checked_at=meta.last_auto_checked_at,
+    )
+    return compact_meta, cached_count, needs_dim_backfill
+
+
 class ImportResult(BaseModel):
-    meta: ComicMeta
+    meta: CompactComicMeta
     from_cache: bool
     prefetched: int = 0
     warnings: list[str] = Field(default_factory=list)
@@ -231,14 +448,6 @@ class LibraryStats(BaseModel):
 class LibraryFacetsResponse(BaseModel):
     stats: LibraryStats
     top_tags: list[tuple[str, int]]
-
-
-class ComicDetail(BaseModel):
-    meta: ComicMeta
-    cached_pages: int
-    cache_complete: bool
-    cover_paths: list[str]
-    mirrors: list[DuplicateCheckMatch] = Field(default_factory=list)
 
 
 class PageResponse(BaseModel):

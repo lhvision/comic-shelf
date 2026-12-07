@@ -17,8 +17,8 @@ from ..models import (
     CacheProgress,
     Chapter,
     ChapterUpdateRequest,
-    ComicDetail,
     ComicMeta,
+    CompactComicDetail,
     FetchedComic,
     PageRecord,
     UpdateGroupsRequest,
@@ -49,14 +49,18 @@ def _chapter_pages_slice(meta: ComicMeta, chapter: Chapter) -> list[PageRecord]:
     return [p for p in meta.pages if p.chapter == chapter.id]
 
 
-@router.patch("/api/library/{source}/{source_id}/chapters/{chapter_id}", response_model=ComicDetail)
+@router.patch(
+    "/api/library/{source}/{source_id}/chapters/{chapter_id}",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 def update_chapter_title(
     source: str,
     source_id: str,
     chapter_id: str,
     req: ChapterUpdateRequest,
     request: Request,
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Updates the title of a specific chapter within a comic."""
     _require_known_source(source)
     meta = store.update_chapter_title(source, source_id, chapter_id, req.title)
@@ -71,11 +75,15 @@ def update_chapter_title(
         },
         curator_only=bool(meta.hidden_from_guest),
     )
-    return _detail_for_reader(store.detail(meta), request)
+    return _detail_for_reader(store.compact_detail(meta), request)
 
 
-@router.delete("/api/library/{source}/{source_id}/chapters/{chapter_id}", response_model=ComicDetail)
-def delete_chapter(source: str, source_id: str, chapter_id: str, request: Request) -> ComicDetail:
+@router.delete(
+    "/api/library/{source}/{source_id}/chapters/{chapter_id}",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
+def delete_chapter(source: str, source_id: str, chapter_id: str, request: Request) -> CompactComicDetail:
     """Deletes a specific chapter from a comic, purging its page files and re-indexing remaining pages."""
     _require_known_source(source)
     meta = store.delete_chapter(source, source_id, chapter_id)
@@ -91,7 +99,7 @@ def delete_chapter(source: str, source_id: str, chapter_id: str, request: Reques
         },
         curator_only=bool(meta.hidden_from_guest),
     )
-    return _detail_for_reader(store.detail(meta), request)
+    return _detail_for_reader(store.compact_detail(meta), request)
 
 
 @router.get("/api/library/{source}/{source_id}/chapters/{chapter_id}/cache", response_model=CacheProgress)
@@ -241,13 +249,17 @@ def chapter_cover(
     )
 
 
-@router.post("/api/library/{source}/{source_id}/groups", response_model=ComicDetail)
+@router.post(
+    "/api/library/{source}/{source_id}/groups",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
 def update_comic_groups(
     source: str,
     source_id: str,
     req: UpdateGroupsRequest,
     request: Request,
-) -> ComicDetail:
+) -> CompactComicDetail:
     """Updates the selected chapter groups for a comic (e.g. including or excluding tankobon)."""
     _require_known_source(source)
     provider = get_provider(source)
@@ -334,4 +346,4 @@ def update_comic_groups(
         },
         curator_only=bool(meta.hidden_from_guest),
     )
-    return _detail_for_reader(store.detail(meta), request)
+    return _detail_for_reader(store.compact_detail(meta), request)

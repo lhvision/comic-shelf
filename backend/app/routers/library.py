@@ -30,7 +30,7 @@ from ..events import broadcast_event
 from ..gate import get_guest_hide_new_comics
 from ..jobs import start_job
 from ..models import (
-    ComicDetail,
+    CompactComicDetail,
     DeleteResponse,
     DiscoveryFeed,
     DuplicateCheckMatch,
@@ -404,7 +404,7 @@ def discovery_cover(
             event.set()
 
 
-@router.post("/api/library/import", response_model=ImportResult)
+@router.post("/api/library/import", response_model=ImportResult, response_model_exclude_none=True)
 def import_comic(req: ImportRequest) -> ImportResult:
     """Imports remote comic metadata into local library and initiates background page caching."""
     t_start = time.perf_counter()
@@ -431,7 +431,7 @@ def import_comic(req: ImportRequest) -> ImportResult:
             mirrors = find_comic_mirrors(req.source, source_id, title=cached.meta.title, is_curator=True)
             cross_matches = [DuplicateCheckMatch(**m) for m in mirrors]
             return ImportResult(
-                meta=cached.meta,
+                meta=store.compact_meta(cached.meta),
                 from_cache=True,
                 prefetched=0,
                 warnings=[],
@@ -485,6 +485,7 @@ def import_comic(req: ImportRequest) -> ImportResult:
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     fetched.meta = meta
+    compact_meta = store.compact_meta(meta)
     save_ms = int((time.perf_counter() - t_save) * 1000)
     log_import_diag("IMPORT-SAVE-SUCCESS", f"source={req.source} id={source_id} save_ms={save_ms}")
 
@@ -503,11 +504,11 @@ def import_comic(req: ImportRequest) -> ImportResult:
         f"source={req.source} id={source_id} total_ms={total_ms} fetch_ms={fetch_ms} save_ms={save_ms}",
     )
 
-    mirrors = find_comic_mirrors(req.source, source_id, title=fetched.meta.title, is_curator=True)
+    mirrors = find_comic_mirrors(req.source, source_id, title=compact_meta.title, is_curator=True)
     cross_matches = [DuplicateCheckMatch(**m) for m in mirrors]
 
     return ImportResult(
-        meta=fetched.meta,
+        meta=compact_meta,
         from_cache=False,
         prefetched=0,
         warnings=[],
@@ -516,11 +517,11 @@ def import_comic(req: ImportRequest) -> ImportResult:
     )
 
 
-@router.get("/api/library/{source}/{source_id}", response_model=ComicDetail)
-def comic_detail(source: str, source_id: str, request: Request) -> ComicDetail:
-    """Returns comprehensive comic details, chapter index, page list, and user favorite status."""
+@router.get("/api/library/{source}/{source_id}", response_model=CompactComicDetail, response_model_exclude_none=True)
+def comic_detail(source: str, source_id: str, request: Request) -> CompactComicDetail:
+    """Returns wire-compact comic details, chapter index, RLE page descriptor, and user favorite status."""
     meta = _require_meta(source, source_id, request)
-    detail = _detail_for_reader(store.detail(meta), request)
+    detail = _detail_for_reader(store.compact_detail(meta), request)
     if get_current_user_id(request).startswith("direct:"):
         detail.mirrors = []
     else:
@@ -546,8 +547,14 @@ def delete_comic(source: str, source_id: str) -> DeleteResponse:
     return DeleteResponse(ok=ok, source=source, source_id=source_id)
 
 
-@router.patch("/api/library/{source}/{source_id}/metadata", response_model=ComicDetail)
-def update_comic_metadata(source: str, source_id: str, req: MetadataUpdateRequest, request: Request) -> ComicDetail:
+@router.patch(
+    "/api/library/{source}/{source_id}/metadata",
+    response_model=CompactComicDetail,
+    response_model_exclude_none=True,
+)
+def update_comic_metadata(
+    source: str, source_id: str, req: MetadataUpdateRequest, request: Request
+) -> CompactComicDetail:
     """Updates editable metadata fields (title, authors, tags, works, actors) of a comic."""
     _require_known_source(source)
     cover_meta = store.load_cover_meta(source, source_id)
@@ -559,7 +566,7 @@ def update_comic_metadata(source: str, source_id: str, req: MetadataUpdateReques
         {"action": "update_metadata", "source": source, "source_id": source_id, "timestamp": time.time()},
         curator_only=was_hidden and bool(meta.hidden_from_guest),
     )
-    return _detail_for_reader(store.detail(meta), request)
+    return _detail_for_reader(store.compact_detail(meta), request)
 
 
 @router.patch("/api/library/{source}/{source_id}/favorite", response_model=FavoriteResponse)

@@ -134,15 +134,16 @@ class TestStorageMetadata(unittest.TestCase):
             write.assert_not_called()
         self.assertEqual(self.path.read_bytes(), original)
 
-    def test_detail_cache_reconciliation_does_not_write_a_stale_album(self) -> None:
+    def test_detail_hot_path_skips_disk_scan_and_does_not_write_a_stale_album(self) -> None:
         stale = self._write_pages()
         edited = stale.model_copy(update={"title": "Edited", "hidden_from_guest": True})
         self.path.write_text(edited.model_dump_json())
         with (
             patch("app.storage.media._write_json_atomic", side_effect=PermissionError) as write,
+            patch.object(self.store, "reconcile_cached_pages", side_effect=AssertionError("must not scandir on read")),
             patch.object(self.store, "schedule_dimension_backfill"),
         ):
-            self.assertEqual(self.store.detail(stale).cached_pages, 2)
+            self.assertEqual(self.store.compact_detail(stale).cached_pages, 0)
             write.assert_not_called()
         saved = ComicMeta.model_validate_json(self.path.read_text())
         self.assertEqual(saved.title, "Edited")
@@ -920,10 +921,10 @@ class TestStorageMetadata(unittest.TestCase):
             patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy,
             patch("app.storage.media.read_image_size", wraps=read_image_size) as size_spy,
         ):
-            # Hold backfill queue until after verifying detail() did zero synchronous image opens/writes
+            # Hold backfill queue until after verifying compact_detail() did zero synchronous image opens/writes
             gate = threading.Event()
             self.store._dim_backfill_executor.submit(gate.wait, 5.0)
-            detail1 = self.store.detail(stale)
+            detail1 = self.store.compact_detail(stale)
             self.assertEqual(detail1.cached_pages, 3)
             write_spy.assert_not_called()
             size_spy.assert_not_called()
@@ -940,14 +941,14 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertIsNone(saved["pages"][2]["w"])
         self.assertEqual(self.store.remote_path("jm", "12345").read_bytes(), remote_before)
 
-        # Second detail() within cooldown skips redundant disk reads & writes when page 3 is still corrupt.
+        # Second compact_detail() within cooldown skips redundant disk reads & writes when page 3 is still corrupt.
         reloaded = self.store.load_meta("jm", "12345")
         assert reloaded is not None
         with (
             patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy2,
             patch("app.storage.media.read_image_size", wraps=read_image_size) as size_spy2,
         ):
-            self.store.detail(reloaded)
+            self.store.compact_detail(reloaded)
             self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             write_spy2.assert_not_called()
             size_spy2.assert_not_called()
@@ -956,7 +957,7 @@ class TestStorageMetadata(unittest.TestCase):
         p3.write_bytes(create_sample_image(size=(400, 500)))
         self.store._dim_backfill_last_run.clear()
         with patch("app.storage.media._write_json_atomic", wraps=_write_json_atomic) as write_spy3:
-            self.store.detail(reloaded)
+            self.store.compact_detail(reloaded)
             self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
             self.assertEqual(write_spy3.call_count, 1)
 
@@ -967,12 +968,12 @@ class TestStorageMetadata(unittest.TestCase):
             patch("app.storage.media.read_image_size") as size_spy4,
             patch.object(self.store, "schedule_dimension_backfill") as schedule_spy,
         ):
-            self.store.detail(fully_filled)
+            self.store.compact_detail(fully_filled)
             write_spy4.assert_not_called()
             size_spy4.assert_not_called()
             schedule_spy.assert_not_called()
 
-    def test_detail_does_not_mutate_cached_meta_in_place_and_syncs_db_cached_pages(self):
+    def test_detail_does_not_mutate_cached_meta_or_scan_disk_and_explicit_reconcile_syncs_db(self):
         meta = ComicMeta(
             source="jm",
             source_id="99887",
@@ -997,22 +998,127 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertFalse(cached_ref.pages[0].cached)
         self.assertIsNone(cached_ref.pages[0].w)
 
+        # Hot-path compact_detail() trusts in-memory album.json without scanning disk or mutating cache
+        with patch.object(self.store, "reconcile_cached_pages", side_effect=AssertionError("must not scandir on read")):
+            compact_res = self.store.compact_detail(cached_ref)
+        self.assertEqual(compact_res.cached_pages, 0)
+        self.assertFalse(cached_ref.pages[0].cached)
+        self.assertIsNone(cached_ref.pages[0].w)
+
+        # Explicit reconciliation (e.g. cache_all / backfill trigger) self-heals disk files, syncs DB & persists (w, h)
         with patch("app.db.update_comic_cached_pages") as sync_cached_spy:
-            detail_res = self.store.detail(cached_ref)
-            self.store._dim_backfill_executor.submit(lambda: None).result(timeout=5.0)
+            reconciled = self.store.reconcile_cached_pages(
+                cached_ref.model_copy(deep=True),
+                backfill_dims=True,
+                persist_cached=True,
+            )
             expected_mtime = self.store.album_path("jm", "99887").stat().st_mtime
             sync_cached_spy.assert_called_once_with("jm", "99887", 1, mtime=expected_mtime)
 
-        # Caller's / _meta_cache's original ComicMeta instance was NOT mutated unlocked in-place
+        self.assertEqual(reconciled, 1)
+        # Caller's / previous _meta_cache snapshot was NOT mutated in-place
         self.assertFalse(cached_ref.pages[0].cached)
         self.assertIsNone(cached_ref.pages[0].w)
-        # Returned detail reflects reconciled cached state immediately, and persisted album.json gains (w, h)
-        self.assertEqual(detail_res.cached_pages, 1)
-        self.assertTrue(detail_res.meta.pages[0].cached)
         reloaded = self.store.load_meta("jm", "99887")
         assert reloaded is not None
         self.assertTrue(reloaded.pages[0].cached)
         self.assertEqual((reloaded.pages[0].w, reloaded.pages[0].h), (320, 480))
+
+    def test_compact_detail_lossless_encoding_cache_hit_and_isolation(self) -> None:
+        from app.models import Chapter
+
+        meta = ComicMeta(
+            source="copymanga",
+            source_id="compact-demo",
+            display_id="COPY:compact-demo",
+            title="Compact Wire Demo",
+            page_count=5,
+            chapters=[
+                Chapter(id="ch-a", index=1, title="第 1 话", page_count=3, start=1, group="default"),
+                Chapter(id="ch-b", index=2, title="第 2 话", page_count=2, start=4),
+            ],
+            pages=[
+                PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="ch-a", w=800, h=1200),
+                PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="ch-a", w=800, h=1200),
+                PageRecord(index=3, file="00003.jpg", ext=".jpg", cached=True, chapter="ch-a", w=800, h=1945),
+                PageRecord(index=4, file="00001.webp", ext=".webp", cached=False, chapter="ch-b"),
+                PageRecord(index=5, file="00002.webp", ext=".webp", cached=True, chapter="ch-b"),
+            ],
+            raw={
+                "available_groups": {"default": "默认"},
+                "selected_groups": ["default"],
+                "groups_revision": "2026-12-08T00:00:00+00:00",
+                "image_domain": "secret-internal.example",
+                "chapters": [{"dup": True}],
+            },
+        )
+        fetched = FetchedComic(
+            meta=meta,
+            remote_pages=[
+                RemotePage(
+                    index=p.index,
+                    url=f"https://example.com/{p.index}{p.ext}",
+                    file=p.file,
+                    ext=p.ext,
+                    chapter=p.chapter,
+                )
+                for p in meta.pages
+            ],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        cached_meta = self.store.load_meta("copymanga", "compact-demo")
+        assert cached_meta is not None
+
+        with (
+            patch.object(self.store, "schedule_dimension_backfill") as backfill_spy,
+            patch(
+                "app.storage.base.encode_compact_meta",
+                wraps=__import__("app.models", fromlist=["encode_compact_meta"]).encode_compact_meta,
+            ) as encode_spy,
+        ):
+            first = self.store.compact_detail(cached_meta)
+            second = self.store.compact_detail(cached_meta)
+            # Second call hits _compact_detail_cache without re-encoding all pages
+            self.assertEqual(encode_spy.call_count, 1)
+            # Page 5 is cached without dims -> async backfill still scheduled
+            self.assertEqual(backfill_spy.call_count, 2)
+
+        self.assertEqual(first.cached_pages, 4)
+        self.assertFalse(first.cache_complete)
+        self.assertEqual(
+            first.meta.raw,
+            {
+                "available_groups": {"default": "默认"},
+                "selected_groups": ["default"],
+                "groups_revision": "2026-12-08T00:00:00+00:00",
+            },
+        )
+        self.assertEqual(
+            first.meta.chapters_compact,
+            [
+                ["ch-a", 1, "第 1 话", 3, 1, "default"],
+                ["ch-b", 2, "第 2 话", 2, 4],
+            ],
+        )
+        pc = first.meta.pages_compact
+        self.assertEqual(pc.n, 5)
+        self.assertEqual(pc.ext, [(".webp", 2), (".jpg", 1), (".webp", 2)])
+        self.assertEqual(pc.cached, [(0, 2), (4, 4)])
+        self.assertEqual(pc.dims, [[800, 1200, 2], [800, 1945], 2])
+        self.assertIsNone(pc.indices)
+        self.assertIsNone(pc.chapter_rle)
+
+        # Caller mutations on returned CompactComicDetail/CompactComicMeta do not leak into _compact_detail_cache
+        first.meta.favorite = True
+        first.meta.tags.append("mutated-by-caller")
+        first.meta.raw["poison"] = "bad"
+        self.assertFalse(second.meta.favorite)
+        third = self.store.compact_detail(cached_meta)
+        self.assertFalse(third.meta.favorite)
+        self.assertNotIn("mutated-by-caller", third.meta.tags)
+        self.assertNotIn("poison", third.meta.raw)
 
     def test_cache_all_does_not_mutate_shared_meta_and_schedules_backfill_and_delete_clears_cooldown(self):
         from starlette.requests import Request
@@ -2027,10 +2133,10 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertEqual(read_image_size(png_with_post_idat_exif), (200, 100))
 
     def test_detail_returns_isolated_copy_of_cached_meta(self) -> None:
-        """Verify store.detail() isolates callers from _meta_cache so caller mutations cannot poison cache."""
+        """Verify store.compact_detail() isolates callers from _meta_cache so caller mutations cannot poison cache."""
         cached_meta = self.store.load_meta("jm", "12345")
         assert cached_meta is not None
-        detail = self.store.detail(cached_meta)
+        detail = self.store.compact_detail(cached_meta)
         self.assertIsNot(detail.meta, cached_meta)
         detail.meta.favorite = True
         detail.meta.tags.append("mutated-by-caller")

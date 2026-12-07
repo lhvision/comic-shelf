@@ -359,46 +359,4 @@ function onSlideClick(index: number) {
     filter: brightness(0.55);
   }
 }
-
-/* 原生 CSS Carousel (Chrome 135+ / CSS Overflow 5) 渐进增强：
-   在支持的现代浏览器中，由内核直接生成无 JS 纸印指示标记 */
-@supports (scroll-marker-group: after) {
-  .cover-track {
-    scroll-marker-group: after;
-  }
-
-  .cover-slide::scroll-marker {
-    content: '';
-    display: inline-block;
-    width: 0.5rem;
-    height: 0.5rem;
-    padding: if(media(pointer: coarse): 0.625rem; else: 0);
-    background-clip: content-box;
-    border-radius: var(--radius-pill);
-    background-color: var(--line-strong);
-    cursor: pointer;
-    transition: if(
-      media(prefers-reduced-motion: reduce): background-color var(--duration-1) var(--ease-out);
-        else: background-color var(--duration-2) var(--ease-out),
-      transform var(--duration-2) var(--ease-out)
-    );
-  }
-
-  .cover-slide::scroll-marker:target-current {
-    background-color: var(--accent);
-    transform: if(media(prefers-reduced-motion: reduce): none; else: scale(1.25));
-  }
-
-  .cover-slide::scroll-marker:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  ::scroll-marker-group {
-    display: flex;
-    justify-content: center;
-    gap: if(media(pointer: coarse): var(--space-1); else: var(--space-2));
-    margin-top: var(--space-3);
-  }
-}
 </style>

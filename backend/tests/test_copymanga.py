@@ -621,7 +621,7 @@ class TestCopyMangaProvider(unittest.TestCase):
                 # 2. Add tankobon group via endpoint
                 req_add = UpdateGroupsRequest(selected_groups=["default", "tankobon"])
                 detail1 = update_comic_groups("copymanga", "test_slug", req_add, request)
-                self.assertEqual(len(detail1.meta.chapters), 3)
+                self.assertEqual(len(detail1.meta.chapters_compact), 3)
                 self.assertEqual(detail1.meta.raw.get("selected_groups"), ["default", "tankobon"])
 
                 # Create file in vol1 dir
@@ -633,7 +633,7 @@ class TestCopyMangaProvider(unittest.TestCase):
                 # 3. Remove tankobon group via endpoint
                 req_remove = UpdateGroupsRequest(selected_groups=["default"])
                 detail2 = update_comic_groups("copymanga", "test_slug", req_remove, request)
-                self.assertEqual(len(detail2.meta.chapters), 2)
+                self.assertEqual(len(detail2.meta.chapters_compact), 2)
                 self.assertEqual(detail2.meta.raw.get("selected_groups"), ["default"])
                 # Confirm vol1 directory was physically deleted
                 self.assertFalse(vol1_dir.exists())
@@ -650,8 +650,8 @@ class TestCopyMangaProvider(unittest.TestCase):
                 (vol1_dir / "00003.jpg").write_bytes(b"data_vol")
                 req_single = UpdateGroupsRequest(selected_groups=["tankobon"])
                 detail3 = update_comic_groups("copymanga", "test_slug", req_single, request)
-                self.assertEqual(len(detail3.meta.chapters), 1)
-                self.assertEqual(detail3.meta.chapters[0].id, "vol1")
+                self.assertEqual(len(detail3.meta.chapters_compact), 1)
+                self.assertEqual(detail3.meta.chapters_compact[0][0], "vol1")
                 # vol1 file still intact and not wiped!
                 self.assertTrue(vol1_dir.exists())
                 self.assertTrue((vol1_dir / "00003.jpg").exists())

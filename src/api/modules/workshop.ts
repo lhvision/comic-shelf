@@ -10,6 +10,7 @@
  */
 
 import { memoizedDetail, request, type RequestOptions } from '../core/http'
+import { decodeCompactDetail, type CompactComicDetailWire } from '@/utils/compactDetail'
 import type {
   ComicAppendPayload,
   ComicDetail,
@@ -31,7 +32,7 @@ export async function createLocalComic(
   options?: RequestOptions,
 ): Promise<ComicDetail> {
   memoizedDetail.clear()
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     '/library/local/create',
     {
       method: 'POST',
@@ -39,7 +40,7 @@ export async function createLocalComic(
       signal: options?.signal,
     },
     { timeoutMs: 60000, ...options },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -54,7 +55,7 @@ export async function importLocalPath(
   options?: RequestOptions,
 ): Promise<ComicDetail> {
   memoizedDetail.clear()
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     '/library/local/import-path',
     {
       method: 'POST',
@@ -62,7 +63,7 @@ export async function importLocalPath(
       signal: options?.signal,
     },
     { timeoutMs: 120000, ...options },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -120,7 +121,7 @@ export async function createFromStagedPdf(
   options?: RequestOptions,
 ): Promise<ComicDetail> {
   memoizedDetail.clear()
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     '/library/local/create-from-staged-pdf',
     {
       method: 'POST',
@@ -128,7 +129,7 @@ export async function createFromStagedPdf(
       signal: options?.signal,
     },
     { timeoutMs: 120000, ...options },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -155,7 +156,7 @@ export async function uploadPages(
   for (const file of files) {
     formData.append('files', file)
   }
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/upload-pages`,
     {
       method: 'POST',
@@ -170,7 +171,7 @@ export async function uploadPages(
         new_chapter_title: newChapterTitle || undefined,
       },
     },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -195,7 +196,7 @@ export async function replaceComicPages(
   for (const file of files) {
     formData.append('files', file)
   }
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/replace-pages`,
     {
       method: 'POST',
@@ -209,7 +210,7 @@ export async function replaceComicPages(
         chapter_id: chapterId || undefined,
       },
     },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -230,7 +231,7 @@ export async function replaceComicPagesFromPath(
   options?: RequestOptions,
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/replace-path`,
     {
       method: 'POST',
@@ -241,7 +242,7 @@ export async function replaceComicPagesFromPath(
       signal: options?.signal,
     },
     { timeoutMs: 120000, ...options },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -260,7 +261,7 @@ export async function appendPages(
   options?: RequestOptions,
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/append`,
     {
       method: 'POST',
@@ -268,7 +269,7 @@ export async function appendPages(
       signal: options?.signal,
     },
     { timeoutMs: 120000, ...options },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -287,13 +288,13 @@ export async function updateChapter(
   title: string,
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/chapters/${encodeURIComponent(chapterId)}`,
     {
       method: 'PATCH',
       body: JSON.stringify({ title }),
     },
-  )
+  ).then(decodeCompactDetail)
 }
 
 /**
@@ -310,10 +311,10 @@ export async function deleteChapter(
   chapterId: string,
 ): Promise<ComicDetail> {
   memoizedDetail.delete(source, sourceId)
-  return request<ComicDetail>(
+  return request<CompactComicDetailWire | ComicDetail>(
     `/library/${source}/${sourceId}/chapters/${encodeURIComponent(chapterId)}`,
     {
       method: 'DELETE',
     },
-  )
+  ).then(decodeCompactDetail)
 }

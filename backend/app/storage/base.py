@@ -27,12 +27,14 @@ from ..config import (
 from ..formatting import format_count, is_comic_completed
 from ..models import (
     Chapter,
-    ComicDetail,
     ComicMeta,
+    CompactComicDetail,
+    CompactComicMeta,
     DiscoveryFeed,
     FetchedComic,
     PageRecord,
     RemotePage,
+    encode_compact_meta,
 )
 from .media import read_image_size
 from .utils import (
@@ -79,6 +81,9 @@ class ComicStoreBase:
         self._fetched_cache_max = _FETCHED_CACHE_MAX
         self._cover_meta_cache_max = _COVER_META_CACHE_MAX
         self._meta_cache: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], ComicMeta]] = OrderedDict()
+        self._compact_detail_cache: OrderedDict[
+            tuple[str, str], tuple[ComicMeta, CompactComicMeta, int, bool, list[str]]
+        ] = OrderedDict()
         self._cover_meta_cache: OrderedDict[tuple[str, str], tuple[tuple[int, int, int], tuple[bool, int, int]]] = (
             OrderedDict()
         )
@@ -401,6 +406,7 @@ class ComicStoreBase:
     ) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
+            self._compact_detail_cache.pop((source, source_id), None)
             self._cover_meta_cache.pop((source, source_id), None)
             self._fetched_cache.pop((source, source_id), None)
         for original, destination in reversed(moved or []):
@@ -618,9 +624,11 @@ class ComicStoreBase:
             self._shared_meta_refs[meta_id] = weakref.ref(meta, _evict_ref)
         key = (source, source_id)
         self._meta_cache[key] = (stamp, meta)
+        self._compact_detail_cache.pop(key, None)
         self._meta_cache.move_to_end(key)
         while len(self._meta_cache) > self._meta_cache_max:
-            self._meta_cache.popitem(last=False)
+            evicted_key, _ = self._meta_cache.popitem(last=False)
+            self._compact_detail_cache.pop(evicted_key, None)
         self._cache_cover_meta_unlocked(source, source_id, stamp, self._cover_meta_from_meta(meta))
 
     def _cache_fetched_unlocked(
@@ -749,6 +757,7 @@ class ComicStoreBase:
     def _invalidate_cache(self, source: str, source_id: str) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
+            self._compact_detail_cache.pop((source, source_id), None)
             self._cover_meta_cache.pop((source, source_id), None)
             self._fetched_cache.pop((source, source_id), None)
         with self._dim_backfill_guard:
@@ -1223,30 +1232,73 @@ class ComicStoreBase:
                     self._cache_fetched_unlocked(source, source_id, remote_stamp, pages, meta, fetched)
             return fetched
 
-    def detail(self, meta: ComicMeta) -> ComicDetail:
-        meta_copy = meta.model_copy(deep=True)
-        prev_cached = self.cached_page_count(meta_copy)
-        from ..jobs import get_job
+    def _get_or_build_compact_bundle(self, meta: ComicMeta) -> tuple[CompactComicMeta, int, bool, list[str]]:
+        """Return cached or freshly encoded compact wire metadata for an immutable ``ComicMeta`` snapshot."""
+        key = (meta.source, meta.source_id)
+        with self._cache_guard:
+            ref = self._shared_meta_refs.get(id(meta))
+            cur = self._meta_cache.get(key)
+            is_shared = (ref is not None and ref() is meta) or (cur is not None and cur[1] is meta)
+            if is_shared:
+                cached_bundle = self._compact_detail_cache.get(key)
+                if cached_bundle is not None and cached_bundle[0] is meta:
+                    self._compact_detail_cache.move_to_end(key)
+                    return cached_bundle[1], cached_bundle[2], cached_bundle[3], cached_bundle[4]
 
-        active_job = get_job(meta_copy.source, meta_copy.source_id)
-        should_backfill = False
-        if active_job is not None and active_job.get("running"):
-            # 后台存档期间 _meta_cache 已按页原地实时推进，免去重复全目录 os.scandir 扫盘
-            cached = prev_cached
-        else:
-            cached = self.reconcile_cached_pages(meta_copy, backfill_dims=False)
-            should_backfill = cached > prev_cached or any(
-                page.cached and (page.w is None or page.h is None) for page in meta_copy.pages
-            )
-        result = ComicDetail(
-            meta=meta_copy,
-            cached_pages=cached,
-            cache_complete=cached >= meta_copy.page_count,
-            cover_paths=meta_copy.cover_paths(),
+        compact_meta, cached_count, needs_dim_backfill = encode_compact_meta(meta)
+        cover_paths = meta.cover_paths()
+
+        if is_shared:
+            with self._cache_guard:
+                cur = self._meta_cache.get(key)
+                if cur is not None and cur[1] is meta:
+                    self._compact_detail_cache[key] = (
+                        meta,
+                        compact_meta,
+                        cached_count,
+                        needs_dim_backfill,
+                        cover_paths,
+                    )
+                    self._compact_detail_cache.move_to_end(key)
+                    while len(self._compact_detail_cache) > self._meta_cache_max:
+                        self._compact_detail_cache.popitem(last=False)
+
+        return compact_meta, cached_count, needs_dim_backfill, cover_paths
+
+    @staticmethod
+    def _clone_compact_meta_isolated(compact_meta: CompactComicMeta) -> CompactComicMeta:
+        return compact_meta.model_copy(
+            update={
+                "authors": list(compact_meta.authors),
+                "works": list(compact_meta.works),
+                "actors": list(compact_meta.actors),
+                "tags": list(compact_meta.tags),
+                "cover_indices": list(compact_meta.cover_indices),
+                "raw": dict(compact_meta.raw),
+            }
         )
-        if should_backfill:
-            self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
-        return result
+
+    def compact_meta(self, meta: ComicMeta) -> CompactComicMeta:
+        """Return an isolated wire-compact ``CompactComicMeta`` without scanning disk or copying pages."""
+        compact_meta, _, _, _ = self._get_or_build_compact_bundle(meta)
+        return self._clone_compact_meta_isolated(compact_meta)
+
+    def compact_detail(self, meta: ComicMeta) -> CompactComicDetail:
+        """Build wire-compact ``CompactComicDetail`` directly from in-memory metadata (zero deep-copy / scandir)."""
+        compact_meta, cached, needs_dim_backfill, cover_paths = self._get_or_build_compact_bundle(meta)
+        if needs_dim_backfill:
+            from ..jobs import get_job
+
+            active_job = get_job(meta.source, meta.source_id)
+            if active_job is None or not active_job.get("running"):
+                self.schedule_dimension_backfill(meta.source, meta.source_id)
+        return CompactComicDetail.model_construct(
+            meta=self._clone_compact_meta_isolated(compact_meta),
+            cached_pages=cached,
+            cache_complete=cached >= meta.page_count,
+            cover_paths=list(cover_paths),
+            mirrors=[],
+        )
 
     def delete(self, source: str, source_id: str) -> bool:
         try:

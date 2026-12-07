@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, Response
 from ..auth import get_current_user_id, is_auth_required, is_curator
 from ..db import is_user_favorite
 from ..events import broadcast_event
-from ..models import ComicDetail, ComicMeta, FetchedComic
+from ..models import ComicMeta, CompactComicDetail, FetchedComic
 from ..providers.registry import PROVIDERS
 from ..storage import ComicStore
 
@@ -198,10 +198,10 @@ def _require_meta(source: str, source_id: str, request: Request | None = None) -
     return meta
 
 
-def _detail_for_reader(detail: ComicDetail, request: Request) -> ComicDetail:
+def _detail_for_reader(detail: CompactComicDetail, request: Request) -> CompactComicDetail:
     """把详情响应里的喜欢状态换成当前读者自己的；返回已有本子详情的接口（查看、改资料、改章节、增删画页）都经过这里。
 
-    detail.meta 是全体读者共享的缓存对象：喜欢属于读者个人，只能设在副本上，否则会随下一次元数据保存落进 album.json（PITFALLS #181）。
+    detail.meta 可能源自共享紧凑缓存对象：喜欢属于读者个人，只能设在副本上，否则会跨读者串写或污染缓存（PITFALLS #181）。
     """
     meta = detail.meta
     favorite = is_user_favorite(get_current_user_id(request), meta.source, meta.source_id)

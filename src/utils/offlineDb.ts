@@ -11,6 +11,11 @@
  */
 
 import { normalizeStorageUserKey } from '@/composables/useAuth'
+import {
+  decodeCompactDetail,
+  encodeCompactDetail,
+  type CompactComicDetailWire,
+} from '@/utils/compactDetail'
 import type { ComicDetail, LibraryFacetsResponse, LibrarySummary, ProviderInfo } from '@/types'
 
 const DB_NAME = 'comic-shelf-meta'
@@ -35,7 +40,7 @@ export interface CachedComicDetailRecord {
   key: string
   source: string
   sourceId: string
-  detail: ComicDetail
+  detail: ComicDetail | CompactComicDetailWire
   timestamp: number
 }
 
@@ -281,7 +286,7 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
     key,
     source: detail.meta.source,
     sourceId: detail.meta.source_id,
-    detail,
+    detail: encodeCompactDetail(detail),
     timestamp: Date.now(),
   }
 
@@ -323,7 +328,11 @@ function touchDetailLruInBackground(db: IDBDatabase, record: CachedComicDetailRe
   if (now - (record.timestamp || 0) < DETAIL_LRU_TOUCH_INTERVAL_MS) return
   try {
     const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
-    tx.objectStore(STORE_DETAILS).put({ ...record, timestamp: now })
+    tx.objectStore(STORE_DETAILS).put({
+      ...record,
+      detail: encodeCompactDetail(record.detail),
+      timestamp: now,
+    })
   } catch {
     // 后台刷新 LRU 失败不影响读取结果
   }
@@ -362,7 +371,7 @@ export async function getComicDetail(
           resolve(null)
           return
         }
-        resolve(res.detail)
+        resolve(decodeCompactDetail(res.detail))
         touchDetailLruInBackground(db, res)
         return
       }
@@ -386,7 +395,7 @@ export async function getComicDetail(
           }
         }
         if (match?.detail) {
-          resolve(match.detail)
+          resolve(decodeCompactDetail(match.detail))
           touchDetailLruInBackground(db, match)
         } else {
           resolve(null)
@@ -422,11 +431,11 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
       const records = (req.result as CachedComicDetailRecord[]) || []
       const matched = records.filter((r) => r.key.startsWith(`${userKey}/`))
       const target = matched.length > 0 || !allowCuratorAccess ? matched : records
-      let details = target.map((r) => r.detail).filter(Boolean)
+      let rawDetails = target.map((r) => r.detail).filter(Boolean)
       if (!allowCuratorAccess) {
-        details = details.filter((d) => !d.meta?.hidden_from_guest)
+        rawDetails = rawDetails.filter((d) => !d.meta?.hidden_from_guest)
       }
-      resolve(details)
+      resolve(rawDetails.map(decodeCompactDetail))
     }
     req.onerror = () => resolve([])
     tx.onerror = () => resolve([])

@@ -73,7 +73,7 @@ function collectFiles(dir: string, suffix: string): string[] {
  * - `@container anchored(...)`（#1176：`Unexpected token Function("anchored")`）
  * - `@function`（`Unknown at rule: @function`）
  * - `@position-try`（`Unknown at rule: @position-try`）
- * - `::scroll-marker` / `::scroll-marker-group` / `:target-current` / `::details-content`
+ * - `::details-content`
  * - `container-type: anchored` / `flex-wrap: balance` / `anchor-center`
  * 其余任何拼写错误、缺分号、非法声明或语法错误均视为意外告警并阻断测试，防止 `errorRecovery: true` 静默吞错。
  */
@@ -81,13 +81,10 @@ function isAllowedUpstreamWarning(warning: LightningCssWarning, cssLines: string
   const msg = warning.message
   if (msg.includes('Function("anchored")')) return true
   if (msg.includes('@function') || msg.includes('@position-try')) return true
-  if (/scroll-marker|target-current|details-content/.test(msg)) return true
+  if (msg.includes('details-content')) return true
   const lineNum = warning.loc?.line
   const sourceLine = typeof lineNum === 'number' ? (cssLines[lineNum - 1] ?? '') : ''
-  if (
-    /(?:::scroll-marker(?:-group)?|:target-current|::details-content)/.test(sourceLine) &&
-    /pseudo|selector|unexpected/i.test(msg)
-  ) {
+  if (sourceLine.includes('::details-content') && /pseudo|selector|unexpected/i.test(msg)) {
     return true
   }
   if (

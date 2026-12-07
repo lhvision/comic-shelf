@@ -12,6 +12,7 @@
  */
 
 import { useMemoize, type UseMemoizeCache } from '@vueuse/core'
+import { decodeCompactDetail, type CompactComicDetailWire } from '@/utils/compactDetail'
 import type { ComicDetail, ProviderInfo } from '@/types'
 
 export const BASE = '/api'
@@ -351,11 +352,11 @@ export const memoizedDetail = useMemoize(
     const reqOptions: RequestOptions = {}
     if (options?.timeoutMs !== undefined) reqOptions.timeoutMs = options.timeoutMs
     if (options?.priority) reqOptions.priority = options.priority
-    const pending = request<ComicDetail>(
+    const pending = request<CompactComicDetailWire | ComicDetail>(
       `/library/${source}/${sourceId}`,
       undefined,
       reqOptions.timeoutMs !== undefined || reqOptions.priority ? reqOptions : undefined,
-    )
+    ).then(decodeCompactDetail)
     void pending.then(
       (data) => {
         if (detailMemoStore.get(key) === pending) {

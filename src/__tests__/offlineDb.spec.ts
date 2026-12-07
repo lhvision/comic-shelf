@@ -627,4 +627,42 @@ describe('offlineDb utils', () => {
       ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = prevIdb
     }
   })
+
+  it('persists compact ComicDetail records in IndexedDB while remaining backward-compatible with legacy full records', async () => {
+    const detail = makeMockDetail('compact-99')
+    detail.meta.chapters = [{ id: 'c1', index: 1, title: '第 1 话', page_count: 2, start: 1 }]
+    detail.meta.pages = [
+      { index: 1, file: '00001.webp', ext: '.webp', cached: true, chapter: 'c1', w: 800, h: 1450 },
+      { index: 2, file: '00002.webp', ext: '.webp', cached: false, chapter: 'c1' },
+    ]
+    detail.meta.page_count = 2
+
+    await saveComicDetail('curator', detail)
+
+    const rawStore = mockDatabases.get('comic-shelf-meta')?.stores.get('comic_details')
+    const stored = rawStore?.data.get('curator/jm/compact-99') as
+      | { detail: { meta: Record<string, unknown> } }
+      | undefined
+    expect(stored?.detail.meta.pages).toBeUndefined()
+    expect(stored?.detail.meta.pages_compact).toBeDefined()
+
+    const restored = await getComicDetail('curator', 'jm', 'compact-99')
+    expect(restored?.meta.pages).toEqual([
+      { index: 1, file: '', ext: '.webp', cached: true, chapter: 'c1', w: 800, h: 1450 },
+      { index: 2, file: '', ext: '.webp', cached: false, chapter: 'c1' },
+    ])
+
+    // Legacy uncompacted record already persisted before ADR 0043 still reads cleanly
+    const legacyDetail = makeMockDetail('legacy-88')
+    rawStore?.data.set('curator/jm/legacy-88', {
+      key: 'curator/jm/legacy-88',
+      source: 'jm',
+      sourceId: 'legacy-88',
+      detail: legacyDetail,
+      timestamp: Date.now(),
+    })
+    const legacyRestored = await getComicDetail('curator', 'jm', 'legacy-88')
+    expect(legacyRestored?.meta.source_id).toBe('legacy-88')
+    expect(legacyRestored?.meta.pages).toEqual(legacyDetail.meta.pages)
+  })
 })

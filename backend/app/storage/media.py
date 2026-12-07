@@ -239,6 +239,7 @@ class ComicStoreMediaMixin:
                     if invalidate_stale:
                         with self._cache_guard:
                             self._meta_cache.pop(key, None)
+                            self._compact_detail_cache.pop(key, None)
                             self._cover_meta_cache.pop(key, None)
                             self._fetched_cache.pop(key, None)
 
@@ -455,6 +456,7 @@ class ComicStoreMediaMixin:
                     self._cache_meta_unlocked(meta.source, meta.source_id, new_stamp, updated)
                 else:
                     self._meta_cache.pop((meta.source, meta.source_id), None)
+                    self._compact_detail_cache.pop((meta.source, meta.source_id), None)
                     self._cover_meta_cache.pop((meta.source, meta.source_id), None)
             cached_count_to_sync = self.cached_page_count(updated)
 
@@ -687,6 +689,7 @@ class ComicStoreMediaMixin:
                     self._cache_meta_unlocked(source, source_id, new_stamp, updated_meta)
                 else:
                     self._meta_cache.pop((source, source_id), None)
+                    self._compact_detail_cache.pop((source, source_id), None)
                     self._cover_meta_cache.pop((source, source_id), None)
             cached_count_to_sync = sum(1 for it in pages_data if isinstance(it, dict) and it.get("cached"))
 

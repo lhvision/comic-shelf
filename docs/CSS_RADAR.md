@@ -78,7 +78,7 @@
 | **Standard Scrollbars (`scrollbar-width/color`)**      |              121+               |               64+                |                 17.2+                 |                   ✅ Baseline 2024                   |                                                     ✅ 已落地（`main.css` / 跨端标准墨色纸本滚动条）                                                     |
 | **HTML Popover (`auto`/`manual`)**                     |              114+               |               125+               |                  17+                  |                   ✅ Baseline 2024                   |                                               ✅ 已落地（`AppPopover` / `AppDropdown` / `StoragePopover`）                                               |
 | **HTML Popover (`hint`)**                              |   151+<br>_(133–150 partial)_   |               153+               |                  ⏳                   |               🔶 Limited Availability                |  ✅ 渐进增强（`AppTooltip.vue`；Safari/iOS 27.3 未支持且 Chrome/Android 139–150 仅部分支持，保留 `Escape` 守卫并在 Toggletip 降级为 `popover="auto"`）   |
-| **CSS Carousel (`::scroll-marker/button`)**            |              135+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2025                |                                 ✅ 渐进增强（`CoverCarousel.vue` 零 JS 标记与切换，构建时 LightningCSS 提示非致命告警）                                  |
+| **CSS Carousel (`::scroll-marker/button`)**            |              135+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2025                |            📦 已实证并主动退场（存档：曾在 `CoverCarousel.vue` 落地零 JS 指示点，后因与下方工具栏热区重叠易误触且与左右按钮/滑动冗余而移除）             |
 | **CSS Gap Decorations (`row-rule` / `column-rule`)**   |              149+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2026                |                                                    ✅ 渐进增强（`MetadataPanel.vue` 双列网格装饰线）                                                     |
 | **`flex-wrap: balance`**                               |              150+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                                          ✅ 渐进增强（`main.css` `.cluster` / `TagFilterBar.vue` 标签平衡换行）                                          |
 | **HTML5 `<dialog>` (Top Layer)**                       |               37+               |               98+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                                          ✅ 已落地（`Modal.vue` 核心弹窗基建）                                                           |
@@ -1309,7 +1309,7 @@ details[open]::details-content {
 **规范**：[CSS Overflow Module Level 5 (CSS Carousels)](https://drafts.csswg.org/css-overflow-5/#carousel)  
 **可用**：Chrome 135+ (2025-04 正式支持) · Safari (WebKit Bug #274944 跟踪中) · Firefox (规划中)  
 **参考**：[张鑫旭 CSS ::scroll-button ::scroll-marker伪元素又是干嘛用的？](https://www.zhangxinxu.com/wordpress/2025/06/css-scroll-button-marker/)  
-**本项目落地状态**：✅ **渐进增强落地（`CoverCarousel.vue` 零 JS 纸印指示点与 `:focus-visible` 原生焦点环；当前 Vite+ 底层 LightningCSS 1.33 因旧草案 AST 存在非致命 minify 警告，不影响浏览器内核真实解析执行）**
+**本项目落地状态**：📦 **已实证并主动退场（存档）**（曾在 `CoverCarousel.vue` 落地零 JS 纸印指示点与 `:focus-visible` 原生焦点环，验证了 Chrome 135+ 内核级联能力；2026-12 经交互复盘主动移除页面渲染并保留此实践档案）
 
 #### 核心机制解构
 
@@ -1336,9 +1336,9 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 4. **与 CSS Anchor Positioning 的天作之合**：
    - 借助 `anchor-name: --carousel` 与 `position-anchor: --carousel`，`::scroll-button` 可完全脱离传统 `translate(-50%, -50%)` 胶水代码，通过 `align-self: anchor-center` 与 `right: calc(anchor(left) - 45px)` 实现纯 CSS 优雅锚定。
 
-#### 纸间落地双轨架构（Dual-Track Progressive Enhancement）
+#### 纸间实践存档（Historical Implementation Snapshot）
 
-为了兼顾全平台读者（如 Safari、移动端 WebKit 等尚未支持原生 CSS Carousel 的环境）与 Chrome 135+ 的极致前沿质感，纸间在 `CoverCarousel.vue` 采用**双轨融合架构**：
+纸间曾在 `CoverCarousel.vue` 中采用**双轨渐进增强架构**验证该规范，保留核心样式范例供未来纯画廊场景参考：
 
 ```css
 /* 现代轨（Chrome 135+ / CSS Overflow 5 渐进增强） */
@@ -1384,7 +1384,8 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 2. **拒绝多头冗余**：阅读器右下角已有成熟精美的浮动 HUD 胶囊（包含页码指示与前后切页）；屏幕额外堆砌方块属于典型的“为用技术而用技术”的过度工程；
 3. **章节条流线纯粹性**：章节切换条依靠滚轮与拖拽已具备极佳横向流线，在「下一话」按钮狭缝中硬塞伪元素按钮严重破坏排版均衡；
 4. **移动端阅读器严禁嵌套横向手势轮播**：在 `ReaderEndCard.vue` 实测复盘中，阅读器本身即为全屏手势容器。在卷末推荐区域硬塞横向轮播会导致严重父子手势冲突（左右滑动误翻页跳回前话）、卡片被物理截断断裂、且滑动时极易误触点击进书。移动端尾页坚决采用紧凑垂直列表与并排退出按钮，以首屏 380px 完整居中呈现所有推荐与出口；
-5. **结论与 PC 横向滚轮归因**：CSS Carousels 严格收敛于画卷封面轮播（`CoverCarousel.vue`）等独立的独立展示型场景，核心阅读链路保持沉浸、通透与零手势冲突。PC 端横向阅读器滚动受阻的本质并非缺乏 CSS 原生轮播按钮，而是鼠标单向纵向滚轮（`deltaY`）与 `scroll-snap: x mandatory` 的阈值回弹冲突；纸间通过「离散滚轮步进与双轴分流」机制由真实的物理 `scrollTo` 驱动翻页，既赋予 PC 滚轮丝滑翻页体验，又 100% 维持了合成线程 `scroll-timeline` 进度条与动画的原生联动。
+5. **封面轮播退场复盘（2026-12 存档）**：在 `CoverCarousel.vue` 实际长期使用中发现，底部 4 枚 `::scroll-marker` 指示点虽然零 JS 且动效顺滑，但（a）与紧邻其下的「立体鉴赏」操作按钮桌面端仅隔 `4px`，触屏端因按钮 `.touch-target--y` 与指示点 padding 甚至存在 `4px` 物理热区重叠，极易在点击「立体鉴赏」时误触切图；（b）单封面作品在无额外条件守卫下还会额外渲染 1 枚无意义圆点；（c）封面流本身已具备左右箭头按钮、侧露卡片直接点击、原生横向滑动及键盘切换四种成熟交互，且 Safari 27.3+ 原本即不渲染该伪元素。综合交互简洁度与误触风险，2026-12 从 `CoverCarousel.vue` 移除 `::scroll-marker` 页面显示，将完整实践与复盘归档于本节，后续仅在「无显式翻页按钮且下方无紧凑工具条」的纯展示场景按需重新启用。
+6. **PC 横向滚轮归因**：PC 端横向阅读器滚动受阻的本质并非缺乏 CSS 原生轮播按钮，而是鼠标单向纵向滚轮（`deltaY`）与 `scroll-snap: x mandatory` 的阈值回弹冲突；纸间通过「离散滚轮步进与双轴分流」机制由真实的物理 `scrollTo` 驱动翻页，既赋予 PC 滚轮丝滑翻页体验，又 100% 维持了合成线程 `scroll-timeline` 进度条与动画的原生联动。
 
 ---
 
