@@ -11,10 +11,9 @@
  * 5. 抛出滚动、滚轮、鼠标移动与视图点击等高频视口交互事件。
  */
 
-import { computed, defineAsyncComponent, useTemplateRef, type CSSProperties } from 'vue'
-import { pageFileUrl } from '@/api/client'
-import ComicPageImage from '@/components/ComicPageImage.vue'
-import ReaderBubbleOverlay, { type TargetBubble } from '@/components/ReaderBubbleOverlay.vue'
+import { computed, useTemplateRef, watch, type CSSProperties } from 'vue'
+import type { TargetBubble } from '@/components/ReaderBubbleOverlay.vue'
+import ReaderSpread from '@/components/reader/ReaderSpread.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -23,10 +22,6 @@ import type { ReaderSettings } from '@/composables/useReaderSettings'
 import type { ClarityLevel } from '@/composables/useZoomClarity'
 import type { ZoomSettledViewport } from '@/composables/usePageZoom'
 import type { LibrarySummary, Chapter, PageRecord } from '@/types'
-
-const ZoomClarityCanvas = defineAsyncComponent(
-  () => import('@/components/reader/ZoomClarityCanvas.vue'),
-)
 
 export type { OrderedGroup }
 
@@ -141,42 +136,81 @@ const { isGroupHydrated, getPageRatio, onPageImageReady } = useReaderHydration({
   currentGroupIndex: computed(() => props.currentGroupIndex),
   comicKey,
   targetBubble: computed(() => props.targetBubble),
+  pagesPerView: computed(() => props.settings.pagesPerView),
 })
 
-function getPageSrc(page: number): string {
-  const rec = props.pageRecords?.get(page)
-  return pageFileUrl(props.source, props.sourceId, page, {
-    ext: rec?.ext,
-    v: props.pageCacheVersion,
-  })
-}
+const showPageFooter = computed(
+  () => !props.settings.seamless || props.settings.mode !== 'vertical-continuous',
+)
 
-function getFrameStyle(page: number): CSSProperties | undefined {
-  // 仅向下传递 --quiescent-ratio CSS 变量供静默占位 (.quiescent-paper) 与加载/错误态 (.comic-page-image) 继承，
-  // 绝不在 .page-frame 上写死 aspect-ratio，既保证异构比例加载后自由撑开，又实现批量解码零父级 VDOM 重算
-  const rec = props.pageRecords?.get(page)
-  const ratio =
-    rec?.w && rec?.h && rec.w > 0 && rec.h > 0 ? `${rec.w} / ${rec.h}` : getPageRatio(page)
-  return ratio ? ({ '--quiescent-ratio': ratio } as CSSProperties) : undefined
-}
+const zoomedGroupIndex = computed<number | null>(() => {
+  const zp = props.zoomedPage
+  if (zp == null) return null
+  const target = props.orderedGroups.find((g) => g.pages.includes(zp))
+  return target ? target.index : null
+})
 
-function getPagePriority(
-  groupIndex: number,
-  pageIndexInGroup: number,
-): 'high' | 'default' | undefined {
-  if (groupIndex === activeGroupIndex.value) {
-    // 仅当前视口活跃屏最多前 2 页享有 fetchpriority="high"，避免多图争抢 LCP 带宽
-    return pageIndexInGroup < 2 ? 'high' : 'default'
-  }
-  if (groupIndex === activeGroupIndex.value + 1) {
-    return 'default'
-  }
-  return undefined
-}
+const activeZoomStyle = computed<CSSProperties | undefined>(() =>
+  props.zoomedPage != null ? props.getPageZoomStyle?.(props.zoomedPage) : undefined,
+)
+
+const targetBubbleGroupIndex = computed<number | null>(() => {
+  const bubble = props.targetBubble
+  if (!bubble) return null
+  const target = props.orderedGroups.find((g) => g.pages.includes(bubble.page))
+  return target ? target.index : null
+})
+
+// 仅在放大态或横向翻页模式需要 preventDefault() 拦截默认滚动；
+// 纵向非放大态恒定使用 passive: true，彻底解除合成线程滚动阻塞且无需随滚动中途反复拆装监听。
+const wheelNeedsPreventDefault = computed(
+  () => Boolean(props.isZoomed) || props.settings.mode === 'horizontal',
+)
+
+watch(
+  [scrollEl, wheelNeedsPreventDefault],
+  ([el, nonPassive], _prev, onCleanup) => {
+    if (!el) return
+    const onWheel = (event: WheelEvent) => emit('wheel', event)
+    if (nonPassive) {
+      el.addEventListener('wheel', onWheel, { passive: false })
+    } else {
+      el.addEventListener('wheel', onWheel, { passive: true })
+    }
+    onCleanup(() => {
+      el.removeEventListener('wheel', onWheel)
+    })
+  },
+  { immediate: true },
+)
 
 function handlePageImageReady(page: number, ratio?: string | null) {
   onPageImageReady(page, ratio)
   emit('pageReady', page)
+}
+
+function handlePageDblClick(page: number, event: MouseEvent) {
+  emit('pageDblClick', page, event)
+}
+
+function handlePagePointerDown(page: number, event: PointerEvent) {
+  emit('pagePointerDown', page, event)
+}
+
+function handlePagePointerMove(page: number, event: PointerEvent) {
+  emit('pagePointerMove', page, event)
+}
+
+function handlePagePointerUp(page: number, event: PointerEvent) {
+  emit('pagePointerUp', page, event)
+}
+
+function handlePagePointerCancel(page: number, event: PointerEvent) {
+  emit('pagePointerCancel', page, event)
+}
+
+function handlePageLostPointerCapture(page: number, event: PointerEvent) {
+  emit('pageLostPointerCapture', page, event)
 }
 
 defineExpose({
@@ -200,7 +234,6 @@ defineExpose({
     tabindex="0"
     @scroll.passive="$emit('scroll', $event)"
     @scrollend.passive="$emit('scrollend', $event)"
-    @wheel="$emit('wheel', $event)"
     @touchstart.passive="
       $emit('userInteract');
       $emit('touchStart', $event)
@@ -225,73 +258,40 @@ defineExpose({
       @completed="$emit('completed')"
     />
 
-    <section
+    <ReaderSpread
       v-for="group in orderedGroups"
       :key="`${scopeId || 'all'}-${group.index}`"
-      class="reader-spread"
-      :data-group-index="group.index"
-    >
-      <article
-        v-for="(page, pageIdx) in group.pages"
-        :key="page"
-        class="reader-page"
-        :class="{ 'is-hydrated': isGroupHydrated(group.index) }"
-        :data-page="page"
-        :id="`page-${page}`"
-      >
-        <div
-          class="page-frame"
-          :data-fit="settings.fit"
-          :data-zoomed="zoomedPage === page ? 'true' : undefined"
-          :style="[getFrameStyle(page), getPageZoomStyle?.(page)]"
-          @dblclick="$emit('pageDblClick', page, $event)"
-          @pointerdown="$emit('pagePointerDown', page, $event)"
-          @pointermove="$emit('pagePointerMove', page, $event)"
-          @pointerup="$emit('pagePointerUp', page, $event)"
-          @pointercancel="$emit('pagePointerCancel', page, $event)"
-          @lostpointercapture="$emit('pageLostPointerCapture', page, $event)"
-        >
-          <ComicPageImage
-            v-if="isGroupHydrated(group.index)"
-            :src="getPageSrc(page)"
-            :alt="`第 ${toLocalPage(page)} 页`"
-            :priority="getPagePriority(group.index, pageIdx)"
-            :width="pageRecords?.get(page)?.w"
-            :height="pageRecords?.get(page)?.h"
-            :loading-variant="loadingVariant"
-            @ready="handlePageImageReady(page, $event)"
-            v-slot="{ ready: imageReady }"
-          >
-            <ZoomClarityCanvas
-              v-if="zoomedPage === page && clarityLevel && clarityLevel !== 'off'"
-              :clarity-level="clarityLevel"
-              :active="zoomedPage === page"
-              :page-index="page"
-              :settled-viewport="settledViewport"
-              :image-ready="imageReady"
-            />
-            <ReaderBubbleOverlay
-              v-if="targetBubble && targetBubble.page === page"
-              :page-index="page"
-              :target-bubble="targetBubble"
-              :image-ready="imageReady"
-            />
-          </ComicPageImage>
-          <div v-else class="quiescent-paper" aria-hidden="true">
-            <span class="quiescent-page-num">{{ String(toLocalPage(page)).padStart(3, '0') }}</span>
-          </div>
-        </div>
-        <footer
-          v-if="
-            isGroupHydrated(group.index) &&
-            (!settings.seamless || settings.mode !== 'vertical-continuous')
-          "
-          class="page-footer"
-        >
-          <span>{{ String(toLocalPage(page)).padStart(3, '0') }}</span>
-        </footer>
-      </article>
-    </section>
+      :group="group"
+      :hydrated="isGroupHydrated(group.index)"
+      :priority-mode="
+        group.index === activeGroupIndex
+          ? 'active'
+          : group.index === activeGroupIndex + 1
+            ? 'next'
+            : undefined
+      "
+      :fit="settings.fit"
+      :show-footer="showPageFooter"
+      :source="source"
+      :source-id="sourceId"
+      :loading-variant="loadingVariant"
+      :page-cache-version="pageCacheVersion"
+      :page-records="pageRecords"
+      :to-local-page="toLocalPage"
+      :get-page-ratio="getPageRatio"
+      :zoomed-page="group.index === zoomedGroupIndex ? (zoomedPage ?? null) : null"
+      :zoom-style="group.index === zoomedGroupIndex ? activeZoomStyle : undefined"
+      :settled-viewport="group.index === zoomedGroupIndex ? (settledViewport ?? null) : null"
+      :clarity-level="group.index === zoomedGroupIndex ? clarityLevel : undefined"
+      :target-bubble="group.index === targetBubbleGroupIndex ? (targetBubble ?? null) : null"
+      @page-ready="handlePageImageReady"
+      @page-dbl-click="handlePageDblClick"
+      @page-pointer-down="handlePagePointerDown"
+      @page-pointer-move="handlePagePointerMove"
+      @page-pointer-up="handlePagePointerUp"
+      @page-pointer-cancel="handlePagePointerCancel"
+      @page-lost-pointer-capture="handlePageLostPointerCapture"
+    />
 
     <!-- 竖向连续条漫模式：流式行内章末过渡卡片（In-flow Chapter Transition） -->
     <div
@@ -342,7 +342,8 @@ defineExpose({
 
 <style scoped>
 .reader-scroll {
-  --pages-per-view: v-bind('settings.pagesPerView');
+  --pages-per-view: 1;
+  --page-footer-h: 1.3125rem;
   position: relative;
   height: 100dvh;
   overflow-y: auto;
@@ -353,6 +354,18 @@ defineExpose({
   overscroll-behavior: contain;
   scroll-timeline-name: --reader-scroll;
   scroll-timeline-axis: block;
+}
+
+.reader-scroll[data-pages='1'] {
+  --pages-per-view: 1;
+}
+
+.reader-scroll[data-pages='2'] {
+  --pages-per-view: 2;
+}
+
+.reader-scroll[data-pages='4'] {
+  --pages-per-view: 4;
 }
 
 .reader-scroll.is-zoom-locked {
@@ -367,11 +380,12 @@ defineExpose({
   overflow: visible !important;
 }
 
-.reader-scroll.is-zoom-locked .reader-page:has(.page-frame[data-zoomed='true']) {
+.reader-scroll.is-zoom-locked :deep(.reader-page:has(.page-frame[data-zoomed='true'])) {
   overflow: visible !important;
   animation: none !important;
 }
 
+.reader-scroll.is-zoom-locked :deep(.page-frame:not([data-zoomed='true'])),
 .reader-scroll.is-zoom-locked .reader-webtoon-chapter-end,
 .reader-scroll.is-zoom-locked :deep(.reader-end-card) {
   opacity: 0.35;
@@ -391,104 +405,7 @@ defineExpose({
   contain: layout style;
 }
 
-/* ------------------------------ 页面与图片 ------------------------------ */
-.reader-page {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.page-frame {
-  position: relative;
-  width: 100%;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  touch-action: manipulation;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-/* ---------------- 画页放大动静分相高清栅格化 (ADR 0038) ---------------- */
-.page-frame[data-zoomed='true'] {
-  z-index: 20;
-  touch-action: none;
-}
-
-.page-frame[data-zoomed='true'] :deep(.comic-page-image) {
-  min-height: inherit;
-  contain: none;
-}
-
-.page-frame[data-zoomed='true'] :deep(.comic-page-img-frame) {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--zoomed-width) !important;
-  height: var(--zoomed-height) !important;
-  max-width: none !important;
-  max-height: none !important;
-  transform: translate(-50%, -50%);
-  animation: if(
-    media(prefers-reduced-motion: reduce): none; else: zoom-supersampled-enter var(--duration-2)
-      var(--ease-out) forwards
-  );
-}
-
-@keyframes zoom-supersampled-enter {
-  from {
-    transform: translate(-50%, -50%) scale(calc(1 / var(--zoom-scale, 2.5)));
-  }
-  to {
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-.page-frame[data-zoomed='true'] :deep(.comic-page-img) {
-  width: 100% !important;
-  height: 100% !important;
-  max-width: none !important;
-  max-height: none !important;
-  object-fit: contain;
-}
-
-.page-frame :deep(.comic-page-img) {
-  min-height: 40px;
-  background: var(--reader-page-bg);
-  box-shadow: var(--shadow-3);
-}
-
-.quiescent-paper {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  aspect-ratio: var(--quiescent-ratio, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: --mix(var(--paper-0), 4%, var(--reader-page-bg));
-  border: 1px dashed --mix(var(--line), 18%);
-  border-radius: var(--radius-1);
-  box-shadow: var(--shadow-2);
-  user-select: none;
-  pointer-events: none;
-  contain: layout style;
-  box-sizing: border-box;
-}
-
-.quiescent-page-num {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: --mix(var(--reader-muted), 55%);
-  letter-spacing: 0.12em;
-}
-
-.reader-scroll[data-mode='vertical-continuous'][data-seamless='true'] .quiescent-paper {
+.reader-scroll[data-mode='vertical-continuous'][data-seamless='true'] :deep(.quiescent-paper) {
   border: none;
   box-shadow: none;
   border-radius: 0;
@@ -528,6 +445,12 @@ defineExpose({
   padding-bottom: max(var(--space-6), env(safe-area-inset-bottom, 0px));
 }
 
+/* 非无缝连续模式未注水页：以 padding-bottom 精确预留页脚空间（--space-2 + --page-footer-h = 29px），消除注水/脱水 CLS */
+.reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true'])
+  :deep(.reader-page:not(.is-hydrated)) {
+  padding-bottom: calc(var(--space-2) + var(--page-footer-h));
+}
+
 /* ---------------- 条漫无缝长卷模式（Webtoon Seamless） ---------------- */
 .reader-scroll[data-mode='vertical-continuous'][data-seamless='true'] .reader-spread {
   gap: 0;
@@ -542,42 +465,37 @@ defineExpose({
 }
 
 .reader-scroll[data-mode='vertical-continuous'][data-seamless='true']
-  .page-frame
-  :deep(.comic-page-img) {
+  :deep(.page-frame .comic-page-img) {
   box-shadow: none;
   background: transparent;
   vertical-align: bottom;
 }
 
 .reader-scroll[data-mode='vertical-continuous'][data-seamless='true']
-  .page-frame
-  :deep(.comic-page-image) {
+  :deep(.page-frame .comic-page-image) {
   vertical-align: bottom;
 }
 
-.reader-scroll[data-mode='vertical-continuous'] .reader-page {
+.reader-scroll[data-mode='vertical-continuous'] :deep(.reader-page) {
   width: 100%;
   height: auto;
 }
 
-.reader-scroll[data-mode='vertical-continuous'] .page-frame {
+.reader-scroll[data-mode='vertical-continuous'] :deep(.page-frame) {
   height: auto;
 }
 
 /* 连续模式 适应宽度：全宽纵向下流 */
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='width']
-  :deep(.comic-page-image),
+  :deep(.page-frame[data-fit='width'] .comic-page-image),
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='width']
-  :deep(.comic-page-img-frame) {
+  :deep(.page-frame[data-fit='width'] .comic-page-img-frame) {
   width: 100%;
   height: auto;
 }
 
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='width']
-  :deep(.comic-page-img) {
+  :deep(.page-frame[data-fit='width'] .comic-page-img) {
   width: 100%;
   height: auto;
   max-width: 100%;
@@ -587,38 +505,40 @@ defineExpose({
 
 /* 连续模式 适应高度：高度受限，保持整页入目 */
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='height']
-  :deep(.comic-page-image) {
+  :deep(.page-frame[data-fit='height'] .comic-page-image) {
   width: 100%;
   height: auto;
   display: flex;
   justify-content: center;
 }
 
-.reader-scroll[data-mode='vertical-continuous'] .page-frame[data-fit='height'] .quiescent-paper,
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='height']
-  :deep(.comic-page-image[data-state='loading']),
+  :deep(.page-frame[data-fit='height'] .quiescent-paper),
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='height']
-  :deep(.comic-page-image[data-state='error']) {
+  :deep(.page-frame[data-fit='height'] .comic-page-image[data-state='loading']),
+.reader-scroll[data-mode='vertical-continuous']
+  :deep(.page-frame[data-fit='height'] .comic-page-image[data-state='error']) {
   height: auto;
   min-height: 0;
   max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
 }
 
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='height']
-  :deep(.comic-page-img-frame) {
-  width: auto;
+  :deep(.page-frame[data-fit='height'] .comic-page-img-frame) {
+  --_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
+  /* 已知宽高比时在 T=0 即锁定与就绪态 100% 相同的精确盒宽，消除加载期 auto/100% 环状依赖导致的 71×40 塌陷与 CLS；无比例时经 IACVT 回落 width: auto */
+  width: min(
+    100%,
+    var(--page-w, 100%),
+    calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))
+  );
   height: auto;
   max-width: 100%;
-  max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
+  max-height: var(--_fit-max-h);
 }
 
 .reader-scroll[data-mode='vertical-continuous']
-  .page-frame[data-fit='height']
-  :deep(.comic-page-img) {
+  :deep(.page-frame[data-fit='height'] .comic-page-img) {
   width: 100%;
   height: 100%;
   max-width: 100%;
@@ -677,26 +597,27 @@ defineExpose({
   direction: rtl;
 }
 
-.reader-scroll[data-mode='horizontal'][data-direction='rtl'] .reader-spread .reader-page,
-.reader-scroll[data-mode='vertical-paged'][data-direction='rtl'] .reader-spread .reader-page {
+.reader-scroll[data-mode='horizontal'][data-direction='rtl'] .reader-spread :deep(.reader-page),
+.reader-scroll[data-mode='vertical-paged'][data-direction='rtl']
+  .reader-spread
+  :deep(.reader-page) {
   direction: ltr;
 }
 
-.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) .reader-page {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) :deep(.reader-page) {
   height: 100%;
   max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
   width: 100%;
   justify-content: center;
 }
 
-.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) .page-frame {
+.reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal']) :deep(.page-frame) {
   flex: 1;
   height: 100%;
 }
 
 .reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
-  .page-frame
-  :deep(.comic-page-image) {
+  :deep(.page-frame .comic-page-image) {
   width: 100%;
   height: 100%;
   display: flex;
@@ -705,32 +626,28 @@ defineExpose({
 }
 
 .reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
-  .page-frame
-  :deep(.comic-page-img-frame) {
-  width: auto;
+  :deep(.page-frame .comic-page-img-frame) {
+  --_paged-max-h: calc(
+    100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v) - var(--space-2) -
+      var(--page-footer-h)
+  );
+  width: min(
+    100%,
+    var(--page-w, 100%),
+    calc(var(--_paged-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))
+  );
   height: auto;
   max-width: 100%;
   max-height: 100%;
 }
 
 .reader-scroll:is([data-mode='vertical-paged'], [data-mode='horizontal'])
-  .page-frame
-  :deep(.comic-page-img) {
+  :deep(.page-frame .comic-page-img) {
   width: 100%;
   height: 100%;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-}
-
-.page-footer {
-  display: flex;
-  justify-content: center;
-  margin-top: var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--reader-muted);
-  letter-spacing: 0.16em;
 }
 
 /* ---------------- 连续模式页面进场（原生 view-timeline 驱动） ----------------
@@ -739,7 +656,7 @@ defineExpose({
    并在 prefers-reduced-motion: reduce 下静默禁用。 */
 @media (prefers-reduced-motion: no-preference) {
   .reader-scroll[data-mode='vertical-continuous']:not([data-seamless='true']):not(.is-zoom-locked)
-    .reader-page.is-hydrated {
+    :deep(.reader-page.is-hydrated) {
     animation-name: reader-page-appear;
     animation-duration: auto;
     animation-timing-function: var(--ease-out);

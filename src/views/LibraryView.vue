@@ -1,21 +1,34 @@
 <script setup lang="ts">
-import { defineAsyncComponent, useTemplateRef } from 'vue'
+import { useTemplateRef } from 'vue'
 import LibraryHero from '@/components/library/LibraryHero.vue'
 import TagFilterBar from '@/components/library/TagFilterBar.vue'
 import ComicGrid from '@/components/library/ComicGrid.vue'
 import ImageSearchChip from '@/components/library/ImageSearchChip.vue'
-import DialogueSearchPopover from '@/components/library/DialogueSearchPopover.vue'
 import SearchCommandChip from '@/components/library/SearchCommandChip.vue'
 import SearchCommandMenu from '@/components/library/SearchCommandMenu.vue'
 import SearchHistoryMenu from '@/components/library/SearchHistoryMenu.vue'
 import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useLibraryPage } from '@/composables/useLibraryPage'
 import { AVAILABLE_COMMANDS } from '@/composables/useSearchCommands'
+import { useToast } from '@/composables/useToast'
 import type { SortKey } from '@/types'
 
-const ImportPanel = defineAsyncComponent(() => import('@/components/ImportPanel.vue'))
+const { toast } = useToast()
+
+const ImportPanel = defineLazyModal(
+  () => import('@/components/ImportPanel.vue'),
+  () => toast(MODAL_LOAD_ERROR_MESSAGE, 'error'),
+)
+const DialogueSearchPopover = defineLazyModal(
+  () => import('@/components/library/DialogueSearchPopover.vue'),
+  () => {
+    closeDialogueSearch()
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  },
+)
 
 const sortOptions: DropdownOption<SortKey>[] = [
   { key: 'recent', label: '最近收录（未读优先）' },

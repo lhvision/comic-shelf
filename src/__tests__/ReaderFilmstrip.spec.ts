@@ -268,10 +268,16 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
 
     const rail = wrapper.find('.filmstrip-rail')
     const railEl = rail.element as HTMLElement
+    // Flush initial-open active-tile centering before simulating user drag scroll position
+    await wrapper.vm.$nextTick()
     Object.defineProperty(railEl, 'scrollWidth', { value: 6000, configurable: true })
     Object.defineProperty(railEl, 'clientWidth', { value: 600, configurable: true })
     // Scroll to ~76% of maxScroll (5400 * 45/59 ≈ 4118)
-    Object.defineProperty(railEl, 'scrollLeft', { value: 4118, configurable: true })
+    Object.defineProperty(railEl, 'scrollLeft', {
+      value: 4118,
+      writable: true,
+      configurable: true,
+    })
 
     await rail.trigger('scrollend')
 
@@ -409,5 +415,62 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     expect(rtlWrapper.find('.filmstrip-group[data-group-index="38"] img.tile-thumb').exists()).toBe(
       true,
     )
+  })
+
+  it('centers the active tile on initial mount when open starts as true', async () => {
+    const groups = Array.from({ length: 10 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        open: true,
+        orderedGroups: groups,
+        currentGroupIndex: 7,
+        currentPage: 8,
+        total: 10,
+        pagesPerView: 1,
+      },
+    })
+
+    const rail = wrapper.find('.filmstrip-rail').element as HTMLElement
+    const scrollToSpy = vi.fn<(options?: ScrollToOptions) => void>()
+    rail.scrollTo = scrollToSpy as unknown as typeof rail.scrollTo
+
+    await wrapper.vm.$nextTick()
+    expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }))
+  })
+
+  it('omits redundant quiescent paper DOM nodes on unhydrated tiles and keeps data-hydrated state accurate', () => {
+    const largeGroups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: largeGroups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 60,
+        pagesPerView: 1,
+      },
+    })
+
+    expect(wrapper.find('.tile-quiescent-paper').exists()).toBe(false)
+    expect(wrapper.find('.quiescent-page-mark').exists()).toBe(false)
+
+    // Hydrated group 0 tile marks data-hydrated="true" and renders img + badge
+    const tile1 = wrapper.find('.filmstrip-tile[data-page="1"]')
+    expect(tile1.attributes('data-hydrated')).toBe('true')
+    expect(tile1.find('img.tile-thumb').exists()).toBe(true)
+    expect(tile1.find('.tile-badge').text()).toBe('1')
+
+    // Distant unhydrated group 50 omits img & redundant inner paper wrapper while keeping badge
+    const tile51 = wrapper.find('.filmstrip-tile[data-page="51"]')
+    expect(tile51.attributes('data-hydrated')).toBeUndefined()
+    expect(tile51.find('img.tile-thumb').exists()).toBe(false)
+    expect(tile51.find('.tile-badge').text()).toBe('51')
   })
 })

@@ -5,12 +5,13 @@
  * 核心契约：
  * 1. 监听 activeSource, search, activeTags, favoritesOnly, readingStatus, sortBy, imageSearchResults 变化；
  * 2. 内存单例驱动，零路由污染，杜绝滥用路由 replace 导致顶栏导航被中断取消；
- * 3. 250ms 防抖请求 /api/library 服务端分页并联动刷新 /api/library/facets 全貌统计；
- * 4. 监听跨标签/跨设备 SSE 事件（import, delete, reconcile, metadata_changed）自动同步。
+ * 3. 首屏加载与离散筛选点击（来源、标签、喜欢、阅读状态、排序、以图搜图）0ms 立即请求，仅对文本搜索输入做防抖；
+ * 4. `/api/library` 与 `/api/library/facets` 并行请求，且仅在来源变化、尚未拉取或数据变更时刷新 facets；
+ * 5. 监听跨标签/跨设备 SSE 事件（import, delete, reconcile, metadata_changed）自动同步。
  */
 
 import { watch, type Ref } from 'vue'
-import { useDebounceFn } from '@vueuse/core'
+import { tryOnScopeDispose } from '@vueuse/core'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { useLibraryStore } from '@/stores/library'
 import { useSystemEvents } from '@/composables/useSystemEvents'
@@ -37,7 +38,7 @@ export interface UseLibrarySyncOptions {
   imageSearchResults?: Ref<ImageSearchResultItem[] | null>
   /** 分页拉取单页大小（默认 24） */
   pageSize?: number
-  /** 防抖毫秒数（默认 250ms） */
+  /** 文本搜索防抖毫秒数（默认 250ms） */
   debounceMs?: number
 }
 
@@ -45,6 +46,8 @@ export interface UseLibrarySyncReturn {
   /** 手动触发服务端书架拉取（reset=true 重置回第 1 页；keepLoadedCount=true 在返回视图时按已加载数量刷新） */
   fetchLibrary: (reset?: boolean, keepLoadedCount?: boolean) => Promise<void>
 }
+
+const UNFETCHED_SOURCE = Symbol('unfetched-facets-source')
 
 export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncReturn {
   const store = useLibraryStore()
@@ -62,7 +65,18 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     debounceMs = 250,
   } = options
 
-  const fetchLibrary = useDebounceFn(async (reset = true, keepLoadedCount = false) => {
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  let lastFetchedFacetsSource: string | undefined | typeof UNFETCHED_SOURCE = UNFETCHED_SOURCE
+  let lastFetchedFilterKey = ''
+
+  function clearSearchDebounce(): void {
+    if (searchDebounceTimer !== null) {
+      clearTimeout(searchDebounceTimer)
+      searchDebounceTimer = null
+    }
+  }
+
+  function buildQuerySnapshot(reset: boolean, keepLoadedCount: boolean) {
     const hasImageSearch = Boolean(imageSearchResults?.value && imageSearchResults.value.length > 0)
     const targetIds = hasImageSearch
       ? [...new Set(imageSearchResults!.value!.map((r) => `${r.source}:${r.source_id}`))].join(',')
@@ -79,35 +93,103 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
       .filter(Boolean)
       .slice(0, MAX_LIBRARY_FILTER_TAGS)
       .join(',')
-    await store.loadItems(false, false, {
-      source: activeSource.value || undefined,
-      q: hasImageSearch ? undefined : search.value.trim() || undefined,
-      scope: hasImageSearch ? undefined : searchScope?.value,
-      tags: tagsParam || undefined,
-      favorite: favoritesOnly.value ? true : undefined,
-      status: readingStatus.value,
-      sort: sortBy.value,
-      page: reset ? 1 : undefined,
-      page_size: effectivePageSize,
-      ids: targetIds,
-    })
-    await store.loadFacets(activeSource.value || undefined)
-  }, debounceMs)
 
-  const watchSources = searchScope
-    ? [activeSource, search, searchScope, activeTags, favoritesOnly, readingStatus, sortBy]
-    : [activeSource, search, activeTags, favoritesOnly, readingStatus, sortBy]
+    const source = activeSource.value || undefined
+    const q = hasImageSearch ? undefined : search.value.trim() || undefined
+    const scope = hasImageSearch ? undefined : searchScope?.value
+    const favorite = favoritesOnly.value ? true : undefined
+    const status = readingStatus.value
+    const sort = sortBy.value
+
+    const filterKey = JSON.stringify([
+      source ?? '',
+      q ?? '',
+      scope ?? '',
+      tagsParam,
+      favorite ? 1 : 0,
+      status,
+      sort,
+      targetIds ?? '',
+    ])
+
+    return {
+      source,
+      filterKey,
+      params: {
+        source,
+        q,
+        scope,
+        tags: tagsParam || undefined,
+        favorite,
+        status,
+        sort,
+        page: reset ? 1 : undefined,
+        page_size: effectivePageSize,
+        ids: targetIds,
+      },
+    }
+  }
+
+  async function executeFetch(
+    reset = true,
+    keepLoadedCount = false,
+    forceFacets = false,
+  ): Promise<void> {
+    clearSearchDebounce()
+    const { source, filterKey, params } = buildQuerySnapshot(reset, keepLoadedCount)
+    lastFetchedFilterKey = filterKey
+
+    const shouldLoadFacets =
+      forceFacets || store.facets === null || source !== lastFetchedFacetsSource
+    if (shouldLoadFacets) {
+      lastFetchedFacetsSource = source
+    }
+
+    if (shouldLoadFacets) {
+      await Promise.all([store.loadItems(false, false, params), store.loadFacets(source)])
+    } else {
+      await store.loadItems(false, false, params)
+    }
+  }
+
+  function fetchLibrary(reset = true, keepLoadedCount = false): Promise<void> {
+    return executeFetch(reset, keepLoadedCount, true)
+  }
+
+  function scheduleSearchFetch(): void {
+    clearSearchDebounce()
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null
+      const { filterKey } = buildQuerySnapshot(true, false)
+      if (filterKey === lastFetchedFilterKey) return
+      void executeFetch(true, false, false)
+    }, debounceMs)
+  }
+
+  // 离散筛选变更（来源、标签、喜欢、阅读状态、排序）：0ms 立即拉取，消除 250ms 人工延迟
   watch(
-    watchSources,
+    [activeSource, activeTags, favoritesOnly, readingStatus, sortBy],
     () => {
-      void fetchLibrary(true)
+      const { filterKey } = buildQuerySnapshot(true, false)
+      if (filterKey === lastFetchedFilterKey) return
+      void executeFetch(true, false, false)
     },
     { deep: true },
   )
 
+  // 文本关键词与范围切换：仅文本搜索保持防抖，避免高频击键击穿后端
+  const searchWatchSources = searchScope ? [search, searchScope] : [search]
+  watch(searchWatchSources, () => {
+    const { filterKey } = buildQuerySnapshot(true, false)
+    if (filterKey === lastFetchedFilterKey) return
+    scheduleSearchFetch()
+  })
+
   if (imageSearchResults) {
     watch(imageSearchResults, () => {
-      void fetchLibrary(true)
+      const { filterKey } = buildQuerySnapshot(true, false)
+      if (filterKey === lastFetchedFilterKey) return
+      void executeFetch(true, false, false)
     })
   }
 
@@ -119,9 +201,11 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
       event.action === 'reconcile' ||
       event.action === 'metadata_changed'
     ) {
-      void fetchLibrary(true)
+      void executeFetch(true, true, true)
     }
   })
+
+  tryOnScopeDispose(clearSearchDebounce)
 
   return {
     fetchLibrary,

@@ -8,13 +8,15 @@
  */
 
 import { onBeforeUnmount, watch, type Ref } from 'vue'
-import { useDebounceFn } from '@vueuse/core'
+import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
+import { useReadingSession } from '@/composables/useReadingSession'
 import type { ComicDetail } from '@/types'
 
 const READ_PROGRESS_BROADCAST_DEBOUNCE_MS = 800
+const SESSION_RECORD_DEBOUNCE_MS = 500
 
 export interface UseReaderSyncOptions {
   /** 漫画渠道标识 */
@@ -50,35 +52,103 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   const libraryStore = useLibraryStore()
   const { broadcastLocalChange } = useSystemEvents()
   const { userId } = useAuth()
+  const { recordSession, deactivateSession: rawDeactivateSession } = useReadingSession()
 
-  const broadcastReadingProgress = useDebounceFn((page: number) => {
-    if (page > 0 && source.value && sourceId.value) {
+  let pendingProgress: { source: string; sourceId: string; page: number } | null = null
+  let pendingSession: {
+    source: string
+    sourceId: string
+    page: number
+    totalPages: number
+  } | null = null
+  let lastSessionComicKey = ''
+  let sessionDeactivated = false
+
+  function flushReadingProgressSync() {
+    if (!pendingProgress) return
+    const target = pendingProgress
+    pendingProgress = null
+    if (target.page > 0 && target.source && target.sourceId) {
+      libraryStore.setReadingProgressLocal(
+        target.source,
+        target.sourceId,
+        target.page,
+        userId.value,
+      )
       broadcastLocalChange({
         action: 'reading_progress_changed',
-        source: source.value,
-        source_id: sourceId.value,
-        last_page: page,
+        source: target.source,
+        source_id: target.sourceId,
+        last_page: target.page,
         timestamp: Date.now(),
       })
     }
-  }, READ_PROGRESS_BROADCAST_DEBOUNCE_MS)
+  }
+
+  function flushSessionSync() {
+    if (sessionDeactivated || !pendingSession) return
+    const target = pendingSession
+    pendingSession = null
+    recordSession(target)
+  }
+
+  const debouncedSyncReadingProgress = useDebounceFn(
+    flushReadingProgressSync,
+    READ_PROGRESS_BROADCAST_DEBOUNCE_MS,
+  )
+
+  const debouncedSyncSession = useDebounceFn(flushSessionSync, SESSION_RECORD_DEBOUNCE_MS)
+
+  function deactivateSession() {
+    sessionDeactivated = true
+    pendingSession = null
+    rawDeactivateSession()
+  }
+
+  watch([source, sourceId], () => {
+    flushReadingProgressSync()
+    clearActiveComic()
+  })
 
   watch(
     currentPage,
     (page) => {
       lastRead.value = page
       if (page > 0 && source.value && sourceId.value) {
-        libraryStore.setReadingProgressLocal(source.value, sourceId.value, page, userId.value)
-        void broadcastReadingProgress(page)
+        if (
+          pendingProgress &&
+          (pendingProgress.source !== source.value || pendingProgress.sourceId !== sourceId.value)
+        ) {
+          flushReadingProgressSync()
+        }
+        pendingProgress = { source: source.value, sourceId: sourceId.value, page }
+        void debouncedSyncReadingProgress()
       }
       preloadAround(page)
     },
     { immediate: true },
   )
 
-  watch([source, sourceId], () => {
-    clearActiveComic()
-  })
+  watch(
+    [source, sourceId, currentPage, () => detail.value?.meta.page_count],
+    ([s, sid, p, fullPages]) => {
+      if (!s || !sid || p <= 0 || sessionDeactivated) return
+      const comicKey = `${s}/${sid}`
+      pendingSession = {
+        source: s,
+        sourceId: sid,
+        page: p,
+        totalPages: fullPages ?? 0,
+      }
+      if (comicKey !== lastSessionComicKey) {
+        lastSessionComicKey = comicKey
+        flushSessionSync()
+      } else {
+        void debouncedSyncSession()
+      }
+    },
+    { immediate: true },
+  )
 
   watch(
     () => detail.value,
@@ -90,17 +160,37 @@ export function useReaderSync(options: UseReaderSyncOptions) {
     { immediate: true },
   )
 
+  const flushAllOnHide = () => {
+    flushReadingProgressSync()
+    flushSessionSync()
+  }
+
+  if (typeof window !== 'undefined') {
+    useEventListener(window, 'pagehide', flushAllOnHide)
+  }
+  if (typeof document !== 'undefined') {
+    useEventListener(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushAllOnHide()
+      }
+    })
+  }
+
   onBeforeUnmount(() => {
     clearActiveComic()
     lastRead.value = currentPage.value
     if (currentPage.value > 0 && source.value && sourceId.value) {
-      broadcastLocalChange({
-        action: 'reading_progress_changed',
+      pendingProgress = {
         source: source.value,
-        source_id: sourceId.value,
-        last_page: currentPage.value,
-        timestamp: Date.now(),
-      })
+        sourceId: sourceId.value,
+        page: currentPage.value,
+      }
     }
+    flushReadingProgressSync()
+    flushSessionSync()
   })
+
+  return {
+    deactivateSession,
+  }
 }

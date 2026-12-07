@@ -22,7 +22,7 @@ import {
   type ShallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '@/api/client'
+import { api, peekCachedDetail } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
@@ -80,6 +80,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   const sourceId = computed(() => String(route.params.sourceId ?? ''))
   const lastRead = useLastRead(source, sourceId)
 
+  const store = useLibraryStore()
+  const { userId } = useAuth()
+
   const detail = shallowRef<ComicDetail | null>(null)
   const loading = ref(true)
 
@@ -108,9 +111,6 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   function backToDetail() {
     void router.replace(backTarget.value)
   }
-
-  const store = useLibraryStore()
-  const { userId } = useAuth()
 
   /* ---------------- 数据加载与生命周期 ---------------- */
   let readerAbortController: AbortController | null = null
@@ -152,8 +152,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     const controller = new AbortController()
     readerAbortController = controller
 
-    // 内存缓存秒级直出：若上一页（详情页/书架）已拉取过详情，直接秒开避免白屏与 loading 撕裂
-    const cached = store.getDetail(source.value, sourceId.value)
+    // 内存缓存秒级直出：同时覆盖 Pinia Store 与 HTTP 层 peekCachedDetail 缓存（PITFALLS #192），
+    // 在 onMounted 同帧内与 onLoaded(initReaderView) 原子落地，避免多章节/续读首帧误挂错误页码
+    const cached =
+      store.getDetail(source.value, sourceId.value) ??
+      peekCachedDetail(source.value, sourceId.value)
     if (cached) {
       detail.value = cached
       canonicalizeChapterScope(cached)

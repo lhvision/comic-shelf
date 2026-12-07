@@ -53,7 +53,11 @@ const { detail, loading, isPlaceholder, loadError, load } = useComicDetail({
     const pageCount = data.meta.page_count ?? 0
     if (pageCount > 0) {
       const targetPage = lastReadPage.value || 1
-      const targetRecord = data.meta.pages?.find((p) => p.index === targetPage)
+      const directRecord = data.meta.pages?.[targetPage - 1]
+      const targetRecord =
+        directRecord?.index === targetPage
+          ? directRecord
+          : data.meta.pages?.find((p) => p.index === targetPage)
       const preloadImg = new Image()
       preloadImg.decoding = 'async'
       preloadImg.fetchPriority = 'low'

@@ -1,12 +1,15 @@
 import { ref, shallowRef } from 'vue'
 import { createGlobalState, tryOnMounted, tryOnScopeDispose } from '@vueuse/core'
-import { api } from '@/api/client'
+import { api, onAuthSuccess, onSessionReset } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 import type { ImageSearchResultItem } from '@/types'
 
 const MAX_AUTO_RETRIES = 3
 const RETRY_INTERVAL_MS = 6000
 
 export const useImageSearch = createGlobalState(() => {
+  const { isDirectPass, authRequired, authenticated } = useAuth()
   const isAvailable = ref(false)
   const isChecking = ref(false)
   const isSearching = ref(false)
@@ -15,16 +18,22 @@ export const useImageSearch = createGlobalState(() => {
   const searchImagePreviewUrl = ref('')
   const searchResults = shallowRef<ImageSearchResultItem[] | null>(null)
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let cancelInitialProbe: (() => void) | null = null
   let searchAbortController: AbortController | null = null
   let autoRetryCount = 0
   let inFlightCheck: Promise<boolean> | null = null
   let isDisposed = false
   let isManualRequested = false
+  let stateEpoch = 0
 
   const clearRetryTimer = () => {
     if (retryTimer) {
       clearTimeout(retryTimer)
       retryTimer = null
+    }
+    if (cancelInitialProbe) {
+      cancelInitialProbe()
+      cancelInitialProbe = null
     }
   }
 
@@ -46,10 +55,12 @@ export const useImageSearch = createGlobalState(() => {
     }
     if (inFlightCheck) return inFlightCheck
 
+    const epoch = stateEpoch
     isChecking.value = true
     inFlightCheck = (async () => {
       try {
         const data = await api.imageSearchStatus()
+        if (epoch !== stateEpoch) return false
         isAvailable.value = Boolean(data.available)
         if (isAvailable.value) {
           autoRetryCount = 0
@@ -59,20 +70,43 @@ export const useImageSearch = createGlobalState(() => {
         }
         return isAvailable.value
       } catch {
+        if (epoch !== stateEpoch) return false
         isAvailable.value = false
         scheduleRetry()
         return false
       } finally {
-        isChecking.value = false
-        inFlightCheck = null
+        if (epoch === stateEpoch) {
+          isChecking.value = false
+          inFlightCheck = null
+        }
       }
     })()
     return inFlightCheck
   }
 
-  tryOnMounted(() => {
-    void checkStatus()
-  })
+  const scheduleProbe = () => {
+    if (isDisposed || isManualRequested || isAvailable.value) return
+    if (isDirectPass.value || (authRequired.value && !authenticated.value)) return
+    clearRetryTimer()
+    // 识图服务探测延后至首屏之后低优先级执行，不与首屏 /api/library 竞争连接池
+    cancelInitialProbe = scheduleBackgroundTask(
+      () => {
+        cancelInitialProbe = null
+        if (
+          !isDisposed &&
+          !isManualRequested &&
+          !isAvailable.value &&
+          !isDirectPass.value &&
+          !(authRequired.value && !authenticated.value)
+        ) {
+          void checkStatus()
+        }
+      },
+      { delay: 800, timeout: 2500 },
+    )
+  }
+
+  tryOnMounted(scheduleProbe)
 
   const clearImage = () => {
     if (searchAbortController) {
@@ -158,6 +192,7 @@ export const useImageSearch = createGlobalState(() => {
   }
 
   const resetState = () => {
+    stateEpoch++
     clearRetryTimer()
     if (searchAbortController) {
       searchAbortController.abort()
@@ -172,6 +207,14 @@ export const useImageSearch = createGlobalState(() => {
     isDisposed = false
     isManualRequested = false
   }
+
+  onSessionReset(resetState)
+  // 登出/401/身份切换触发 resetState 后，新会话认证就绪且非单本沙箱时重新安排状态探测
+  onAuthSuccess(() => {
+    if (!isDirectPass.value) {
+      scheduleProbe()
+    }
+  })
 
   return {
     isAvailable,

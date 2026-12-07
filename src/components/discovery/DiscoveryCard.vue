@@ -93,7 +93,9 @@ function retryCover() {
             :alt="item.title"
             class="cover-img"
             :class="{ 'is-loaded': !coverLoading && !coverError }"
-            loading="lazy"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
             @load="onCoverLoaded"
             @error="onCoverError"
           />
@@ -104,7 +106,9 @@ function retryCover() {
             :alt="item.title"
             class="cover-img"
             :class="{ 'is-loaded': !coverLoading && !coverError }"
-            loading="lazy"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
             @load="onCoverLoaded"
             @error="onCoverError"
           />

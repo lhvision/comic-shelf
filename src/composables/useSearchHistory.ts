@@ -3,14 +3,17 @@
  * @description 书架搜索历史沉淀与快捷复用组合式函数。
  *
  * 核心特性：
- * 1. 端侧持久化：基于 VueUse useLocalStorage 将搜索历史持久化于 localStorage('comic-shelf:search-history:v1')；
+ * 1. 按用户命名空间端侧持久化：缺省/单人模式沿用 localStorage('comic-shelf:search-history:v1')，
+ *    多租户/鉴权身份按 `:userId` 隔离存储并在身份切换/登出/401 时立即重载或清空内存态，杜绝馆长检索词泄漏给访客；
  * 2. LRU 淘汰与防重复：最多保留 8 条记录，重复检索自动置顶，超出自动淘汰最旧项；
  * 3. 快捷指令多态支持：支持沉淀带参快捷指令（如 /台词、/作者、/车号），排除无参即时动作（/随机）；
  * 4. 纯净管理能力：提供 addHistory、removeHistory、clearHistory 规范方法。
  */
 
-import { watch, type Ref } from 'vue'
-import { createGlobalState, useLocalStorage } from '@vueuse/core'
+import { computed, ref, watch, type Ref } from 'vue'
+import { createGlobalState, useEventListener } from '@vueuse/core'
+import { onAuthSuccess, onSessionReset } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
 
 export const SEARCH_HISTORY_KEY = 'comic-shelf:search-history:v1'
@@ -35,6 +38,23 @@ export interface UseSearchHistoryReturn {
   clearHistory: () => void
 }
 
+/**
+ * 按归一化后的用户身份生成隔离的 localStorage 键名。
+ * 缺省/无鉴权单人模式保留原键 `comic-shelf:search-history:v1` 向后兼容，
+ * 已命名身份（`curator` / `guest:*` / `direct:*`）与匿名访客各自独立存储。
+ */
+export function getSearchHistoryStorageKey(
+  userId?: string | null,
+  role?: 'admin' | 'guest' | 'unauthorized',
+): string {
+  const uid = (userId || '').trim()
+  if (!uid || uid === 'default') {
+    if (role === 'guest') return `${SEARCH_HISTORY_KEY}:guest:anon`
+    return SEARCH_HISTORY_KEY
+  }
+  return `${SEARCH_HISTORY_KEY}:${uid}`
+}
+
 export function isValidHistoryItem(item: unknown): item is SearchHistoryItem {
   if (!item || typeof item !== 'object') return false
   const candidate = item as Partial<SearchHistoryItem>
@@ -55,26 +75,99 @@ export function isValidHistoryItem(item: unknown): item is SearchHistoryItem {
   )
 }
 
-export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => {
-  const history = useLocalStorage<SearchHistoryItem[]>(SEARCH_HISTORY_KEY, [])
+function readHistoryFromStorage(key: string): SearchHistoryItem[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(isValidHistoryItem).slice(0, MAX_SEARCH_HISTORY)
+  } catch {
+    return []
+  }
+}
 
-  // 启动与运行时防脏监听：首帧与多标签页联动清洗外部非法写入
+function writeHistoryToStorage(key: string, items: SearchHistoryItem[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items))
+  } catch {
+    // 忽略私密模式或存储配额异常
+  }
+}
+
+export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => {
+  const { userId, role, authenticated } = useAuth()
+  const storageKey = computed<string | null>(() => {
+    if (!authenticated.value || role.value === 'unauthorized') return null
+    return getSearchHistoryStorageKey(userId.value, role.value)
+  })
+
+  const history = ref<SearchHistoryItem[]>(
+    storageKey.value ? readHistoryFromStorage(storageKey.value) : [],
+  )
+  let suppressPersist = false
+
+  function loadFromActiveKey(): void {
+    const key = storageKey.value
+    suppressPersist = true
+    try {
+      history.value = key ? readHistoryFromStorage(key) : []
+    } finally {
+      suppressPersist = false
+    }
+  }
+
+  // 用户身份或认证态切换时同步切换命名空间，绝不把前一用户的内存态写回新键
+  watch(storageKey, loadFromActiveKey, { flush: 'sync' })
+
+  // 登出、401 或同标签页身份切换时立刻清空内存态（不破坏原用户已持久化记录）
+  onSessionReset(() => {
+    suppressPersist = true
+    try {
+      history.value = []
+    } finally {
+      suppressPersist = false
+    }
+  })
+
+  // 登录/重认证成功后按当前命名空间重新载入本人历史
+  onAuthSuccess(loadFromActiveKey)
+
+  // 运行时防脏监听：清洗外部非法写入并同步落盘至当前用户命名空间
   watch(
     history,
     (val) => {
+      if (suppressPersist) return
+      const key = storageKey.value
       if (!Array.isArray(val)) {
         history.value = []
-      } else {
-        const valid = val.filter(isValidHistoryItem)
-        if (valid.length !== val.length) {
-          history.value = valid
-        }
+        return
+      }
+      const valid = val.filter(isValidHistoryItem)
+      if (valid.length !== val.length) {
+        history.value = valid
+        return
+      }
+      if (key) {
+        writeHistoryToStorage(key, valid)
       }
     },
-    { immediate: true, deep: true },
+    { deep: true, flush: 'sync' },
   )
 
+  // 多标签页联动：仅响应当前用户命名空间键的 storage 变更
+  if (typeof window !== 'undefined') {
+    useEventListener(window, 'storage', (event: StorageEvent) => {
+      if (event.key === null || event.key === storageKey.value) {
+        loadFromActiveKey()
+      }
+    })
+  }
+
   function addHistory(query: string, command?: SearchCommandType | null): void {
+    if (!storageKey.value) return
     const trimmed = query.trim().slice(0, MAX_QUERY_LENGTH)
     if (!trimmed) {
       return

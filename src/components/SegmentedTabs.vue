@@ -31,7 +31,8 @@ const emit = defineEmits<{
 }>()
 
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
-const activeAnchorName = computed(() => `--tab-active-${uid}`)
+const activeAnchorName = `--tab-active-${uid}`
+const tabsStyle = { '--_tab-anchor': activeAnchorName }
 const tablistEl = useTemplateRef<HTMLElement>('tablistEl')
 
 function normalizeItem(item: TabItem<T> | string): TabItem<T> {
@@ -40,6 +41,8 @@ function normalizeItem(item: TabItem<T> | string): TabItem<T> {
   }
   return item
 }
+
+const normalizedItems = computed(() => props.items.map(normalizeItem))
 
 function onSelect(key: T) {
   if (props.disabled || modelValue.value === key) return
@@ -68,7 +71,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   if (!nav) return
 
   event.preventDefault()
-  const normItems = props.items.map(normalizeItem)
+  const normItems = normalizedItems.value
   const targetIdx = findEnabledIndex(normItems, nav[0], nav[1])
   const targetItem = targetIdx >= 0 ? normItems[targetIdx] : undefined
   if (targetItem) {
@@ -92,28 +95,27 @@ function onKeydown(event: KeyboardEvent, index: number) {
         'is-disabled': disabled,
       },
     ]"
+    :style="tabsStyle"
     role="tablist"
     :aria-label="ariaLabel"
   >
     <button
-      v-for="(rawItem, idx) in items"
-      :key="String(normalizeItem(rawItem).key)"
+      v-for="(item, idx) in normalizedItems"
+      :key="String(item.key)"
       type="button"
       role="tab"
-      :aria-selected="modelValue === normalizeItem(rawItem).key"
-      :tabindex="modelValue === normalizeItem(rawItem).key ? 0 : -1"
+      :aria-selected="modelValue === item.key"
+      :tabindex="modelValue === item.key ? 0 : -1"
       class="segmented-tab touch-target--y-after"
-      :class="{ 'is-active': modelValue === normalizeItem(rawItem).key }"
-      :style="
-        modelValue === normalizeItem(rawItem).key ? { anchorName: activeAnchorName } : undefined
-      "
-      :disabled="disabled || normalizeItem(rawItem).disabled"
-      @click="onSelect(normalizeItem(rawItem).key)"
+      :class="{ 'is-active': modelValue === item.key }"
+      :style="modelValue === item.key ? { anchorName: activeAnchorName } : undefined"
+      :disabled="disabled || item.disabled"
+      @click="onSelect(item.key)"
       @keydown="(e) => onKeydown(e, idx)"
     >
-      <span class="tab-label">{{ normalizeItem(rawItem).label }}</span>
-      <span v-if="normalizeItem(rawItem).sub" class="tab-sub">
-        {{ normalizeItem(rawItem).sub }}
+      <span class="tab-label">{{ item.label }}</span>
+      <span v-if="item.sub" class="tab-sub">
+        {{ item.sub }}
       </span>
     </button>
   </div>
@@ -139,7 +141,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
 .segmented-tabs::before {
   content: '';
   position: absolute;
-  position-anchor: v-bind(activeAnchorName);
+  position-anchor: var(--_tab-anchor);
   left: anchor(left);
   top: anchor(top);
   width: anchor-size(width);

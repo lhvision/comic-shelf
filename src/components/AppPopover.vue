@@ -61,10 +61,10 @@ const emit = defineEmits<{
 }>()
 
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
-const anchorName = computed(() => `--popover-${uid}`)
+const anchorName = `--popover-${uid}`
 const popoverId = `popover-${uid}`
 
-const areaMap: Record<string, string> = {
+const AREA_MAP: Record<string, string> = {
   'top start': 'top span-right',
   'top center': 'top',
   'top end': 'top span-left',
@@ -79,20 +79,31 @@ const areaMap: Record<string, string> = {
   'right end': 'right span-top',
 }
 
-const positionArea = computed(() => areaMap[`${props.side} ${props.align}`] ?? 'bottom span-right')
+const triggerStyle = { '--_pop-anchor': anchorName }
 
-const justifySelf = computed(() => {
-  if (props.side === 'left' || props.side === 'right') return undefined
-  if (props.align === 'start') return 'start'
-  if (props.align === 'end') return 'end'
-  return 'anchor-center'
-})
-
-const alignSelf = computed(() => {
-  if (props.side === 'top' || props.side === 'bottom') return undefined
-  if (props.align === 'start') return 'start'
-  if (props.align === 'end') return 'end'
-  return 'anchor-center'
+const panelStyle = computed(() => {
+  const isVertical = props.side === 'top' || props.side === 'bottom'
+  const justifySelf = isVertical
+    ? props.align === 'start'
+      ? 'start'
+      : props.align === 'end'
+        ? 'end'
+        : 'anchor-center'
+    : 'auto'
+  const alignSelf = !isVertical
+    ? props.align === 'start'
+      ? 'start'
+      : props.align === 'end'
+        ? 'end'
+        : 'anchor-center'
+    : 'auto'
+  return {
+    '--_pop-anchor': anchorName,
+    '--_pop-width': props.width || 'max-content',
+    '--_pop-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'bottom span-right',
+    '--_pop-justify': justifySelf,
+    '--_pop-align': alignSelf,
+  }
 })
 
 const popoverEl = useTemplateRef<HTMLElement>('popoverEl')
@@ -199,15 +210,31 @@ function onNativeToggle(e: Event) {
   }
 }
 
-// 响应 open 变化，统一由单一真理源驱动 DOM 弹出层并挂载窗口监听器（休眠期 0 监听器）
+// 响应 open 变化，统一由单一真理源驱动 DOM 弹出层并挂载 rAF 节流窗口监听器（休眠期 0 监听器）
 watch(open, (val) => {
   syncDomPopover(val)
   if (val) {
-    const stopScroll = useEventListener(window, 'scroll', updateActualSide, { passive: true })
-    const stopResize = useEventListener(window, 'resize', updateActualSide, { passive: true })
+    let rafId: number | null = null
+    const scheduleUpdate = () => {
+      if (rafId !== null) return
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          if (open.value) updateActualSide()
+        })
+      } else if (open.value) {
+        updateActualSide()
+      }
+    }
+    const stopScroll = useEventListener(window, 'scroll', scheduleUpdate, { passive: true })
+    const stopResize = useEventListener(window, 'resize', scheduleUpdate, { passive: true })
     onWatcherCleanup(() => {
       stopScroll()
       stopResize()
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
     })
   }
 })
@@ -274,7 +301,7 @@ defineExpose({
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
   >
-    <div ref="triggerEl" class="app-popover-trigger" @click="onTriggerClick">
+    <div ref="triggerEl" class="app-popover-trigger" :style="triggerStyle" @click="onTriggerClick">
       <slot
         :open="open"
         :toggle="toggle"
@@ -298,6 +325,7 @@ defineExpose({
         [`side-${actualSide}`]: true,
         [`align-${align}`]: true,
       }"
+      :style="panelStyle"
       :data-side="actualSide"
     >
       <slot name="content" :close="closePopover" />
@@ -314,7 +342,7 @@ defineExpose({
 
 .app-popover-trigger {
   display: inline-flex;
-  anchor-name: v-bind(anchorName);
+  anchor-name: var(--_pop-anchor);
 }
 
 .app-popover-panel {
@@ -329,7 +357,7 @@ defineExpose({
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
   line-height: var(--leading-body);
-  width: v-bind('props.width ? props.width : "max-content"');
+  width: var(--_pop-width, max-content);
   max-width: min(calc(100vw - 2rem), 32rem);
   max-height: min(80dvh, 36rem);
   overflow-y: auto;
@@ -338,10 +366,10 @@ defineExpose({
 
   /* CSS Anchor 定位与顶层 */
   position: fixed;
-  position-anchor: v-bind(anchorName);
-  position-area: v-bind(positionArea);
-  justify-self: v-bind(justifySelf);
-  align-self: v-bind(alignSelf);
+  position-anchor: var(--_pop-anchor);
+  position-area: var(--_pop-area, bottom span-right);
+  justify-self: var(--_pop-justify, start);
+  align-self: var(--_pop-align, auto);
   position-try-fallbacks:
     flip-block,
     flip-inline,

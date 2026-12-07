@@ -49,6 +49,7 @@ const zhCollator = new Intl.Collator('zh-CN', { numeric: true })
 
 const itemSearchTextCache = new WeakMap<LibrarySummary, string>()
 const itemTagSetCache = new WeakMap<LibrarySummary, Set<string>>()
+const itemImportedTimeCache = new WeakMap<LibrarySummary, { raw: string; time: number }>()
 
 function getItemTagSet(item: LibrarySummary): Set<string> {
   let cached = itemTagSetCache.get(item)
@@ -56,6 +57,19 @@ function getItemTagSet(item: LibrarySummary): Set<string> {
   cached = new Set(Array.isArray(item.tags) ? item.tags : [])
   itemTagSetCache.set(item, cached)
   return cached
+}
+
+/**
+ * 解析并缓存单本漫画的入库时间戳（毫秒），避免热路径重复调用 Date.parse。
+ */
+export function getImportedTimestamp(item: LibrarySummary): number {
+  const raw = item.imported_at || ''
+  if (!raw) return 0
+  const cached = itemImportedTimeCache.get(item)
+  if (cached !== undefined && cached.raw === raw) return cached.time
+  const time = Date.parse(raw) || 0
+  itemImportedTimeCache.set(item, { raw, time })
+  return time
 }
 
 export function getSearchText(item: LibrarySummary): string {
@@ -72,7 +86,7 @@ export function getSearchText(item: LibrarySummary): string {
     ...(item.tags || []),
     ...(item.chapter_titles || []),
   ]
-  cached = parts.join('\n').toLocaleLowerCase()
+  cached = parts.join('\n').toLowerCase()
   itemSearchTextCache.set(item, cached)
   return cached
 }
@@ -108,6 +122,19 @@ export interface FilterParams {
   imageSearchMatches?: Record<string, number>
 }
 
+function matchesReadingStatus(item: LibrarySummary, status: ReadingStatus): boolean {
+  switch (status) {
+    case 'all':
+      return true
+    case 'reading':
+      return isInProgressComic(item)
+    case 'completed':
+      return isCompletedComic(item)
+    default:
+      return (item.last_page ?? 0) === 0
+  }
+}
+
 function getRelevanceTier(item: LibrarySummary, needle: string): number {
   const title = (item.title || '').toLowerCase()
   const displayId = (item.display_id || '').toLowerCase()
@@ -129,11 +156,21 @@ function getRelevanceTier(item: LibrarySummary, needle: string): number {
   return RELEVANCE_TIER.otherMatch
 }
 
+function getRecentSortTier(
+  item: LibrarySummary,
+  mostRecentReadingItem: LibrarySummary | null,
+): number {
+  if (hasNewChapters(item)) return RECENT_SORT_TIER.newChapters
+  if (item === mostRecentReadingItem) return RECENT_SORT_TIER.lastRead
+  if (isCompletedComic(item)) return RECENT_SORT_TIER.completed
+  return RECENT_SORT_TIER.other
+}
+
 export function filterAndSortLibrary(
   items: LibrarySummary[],
   params: FilterParams,
 ): LibrarySummary[] {
-  const needle = params.search.trim().toLocaleLowerCase()
+  const needle = params.search.trim().toLowerCase()
   const activeSource = params.activeSource
   const rawTags = params.activeTags ?? []
   const activeTags = rawTags
@@ -154,35 +191,25 @@ export function filterAndSortLibrary(
         : SEARCH_SCOPE_MATCHERS.all
       : null
 
-  let list = Array.isArray(items) ? items.filter(Boolean) : []
-  if (activeSource) {
-    list = list.filter((item) => item && item.source === activeSource)
-  }
-
-  list = list.filter((item) => {
-    if (!item) return false
-
-    const matchSearch = searchMatcher === null || searchMatcher(item, needle)
-
-    const matchTag = activeTagSet === null || activeTagSet.isSubsetOf(getItemTagSet(item))
-    const matchFavorite = !favoritesOnly || item.favorite
-    const matchStatus =
-      readingStatus === 'all'
-        ? true
-        : readingStatus === 'reading'
-          ? isInProgressComic(item)
-          : readingStatus === 'completed'
-            ? isCompletedComic(item)
-            : (item.last_page ?? 0) === 0
-
-    let matchImageSearch = true
-    if (imageSearchMatches) {
-      const key = `${item.source}_${item.source_id}`
-      matchImageSearch = key in imageSearchMatches
+  // 廉价谓词前置短路，避免对不命中来源/收藏/状态/以图搜图/标签的条目执行全文字符串扫描
+  const list: LibrarySummary[] = []
+  if (Array.isArray(items)) {
+    for (const item of items) {
+      if (!item) continue
+      if (activeSource && item.source !== activeSource) continue
+      if (favoritesOnly && !item.favorite) continue
+      if (!matchesReadingStatus(item, readingStatus)) continue
+      if (
+        imageSearchMatches &&
+        !Object.hasOwn(imageSearchMatches, `${item.source}_${item.source_id}`)
+      ) {
+        continue
+      }
+      if (activeTagSet !== null && !activeTagSet.isSubsetOf(getItemTagSet(item))) continue
+      if (searchMatcher !== null && !searchMatcher(item, needle)) continue
+      list.push(item)
     }
-
-    return matchSearch && matchTag && matchFavorite && matchStatus && matchImageSearch
-  })
+  }
 
   if (imageSearchMatches) {
     list.sort((a, b) => {
@@ -193,26 +220,22 @@ export function filterAndSortLibrary(
     return list
   }
 
-  const timeMap = new Map<LibrarySummary, number>()
   let mostRecentReadingItem: LibrarySummary | null = null
   let maxReadUpdatedAt = 0
 
-  if (sortBy === 'recent' || (needle.length > 0 && searchScope === 'all')) {
+  if (sortBy === 'recent') {
     for (const item of list) {
-      const itemTime = item.imported_at ? Date.parse(item.imported_at) || 0 : 0
-      timeMap.set(item, itemTime)
-      if (sortBy === 'recent' && isInProgressComic(item)) {
-        const t = item.read_updated_at ?? 0
-        if (
-          t > maxReadUpdatedAt ||
-          (t === maxReadUpdatedAt &&
-            t > 0 &&
-            mostRecentReadingItem &&
-            itemTime > (timeMap.get(mostRecentReadingItem) ?? 0))
-        ) {
-          maxReadUpdatedAt = t
-          mostRecentReadingItem = item
-        }
+      if (!isInProgressComic(item)) continue
+      const t = item.read_updated_at ?? 0
+      if (
+        t > maxReadUpdatedAt ||
+        (t === maxReadUpdatedAt &&
+          t > 0 &&
+          mostRecentReadingItem &&
+          getImportedTimestamp(item) > getImportedTimestamp(mostRecentReadingItem))
+      ) {
+        maxReadUpdatedAt = t
+        mostRecentReadingItem = item
       }
     }
   }
@@ -228,24 +251,12 @@ export function filterAndSortLibrary(
           b.cached_pages / Math.max(b.page_count, 1) - a.cached_pages / Math.max(a.page_count, 1)
         )
       default: {
-        const aTier = hasNewChapters(a)
-          ? RECENT_SORT_TIER.newChapters
-          : a === mostRecentReadingItem
-            ? RECENT_SORT_TIER.lastRead
-            : isCompletedComic(a)
-              ? RECENT_SORT_TIER.completed
-              : RECENT_SORT_TIER.other
-        const bTier = hasNewChapters(b)
-          ? RECENT_SORT_TIER.newChapters
-          : b === mostRecentReadingItem
-            ? RECENT_SORT_TIER.lastRead
-            : isCompletedComic(b)
-              ? RECENT_SORT_TIER.completed
-              : RECENT_SORT_TIER.other
+        const aTier = getRecentSortTier(a, mostRecentReadingItem)
+        const bTier = getRecentSortTier(b, mostRecentReadingItem)
         if (aTier !== bTier) {
           return aTier - bTier
         }
-        return (timeMap.get(b) ?? 0) - (timeMap.get(a) ?? 0)
+        return getImportedTimestamp(b) - getImportedTimestamp(a)
       }
     }
   }

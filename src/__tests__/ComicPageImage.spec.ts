@@ -118,7 +118,10 @@ describe('ComicPageImage.vue', () => {
     expect(activeImg.attributes('fetchpriority')).toBe('high')
     expect(activeImg.attributes('width')).toBe('800')
     expect(activeImg.attributes('height')).toBe('1200')
+    expect(activeWrapper.attributes('data-has-ratio')).toBe('true')
     expect(activeWrapper.attributes('style')).toContain('--page-ratio: 800 / 1200')
+    expect(activeWrapper.attributes('style')).toContain('--page-ratio-num: 0.666667')
+    expect(activeWrapper.attributes('style')).toContain('--page-w: 800px')
     expect(activeWrapper.attributes('style')).not.toContain('aspect-ratio')
     expect(activeWrapper.find('.comic-page-img-frame').attributes('style')).toContain(
       'aspect-ratio: 800 / 1200',
@@ -131,6 +134,7 @@ describe('ComicPageImage.vue', () => {
         priority: 'default',
       },
     })
+    expect(nextWrapper.attributes('data-has-ratio')).toBeUndefined()
     const nextImg = nextWrapper.find('img')
     expect(nextImg.attributes('loading')).toBe('eager')
     expect(nextImg.attributes('fetchpriority')).toBeUndefined()

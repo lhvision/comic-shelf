@@ -6,7 +6,7 @@
  * 1. 动态自适应视窗（Adaptive Hydration Window）：
  *    - 借助 VueUse useDevicePixelRatio 与 useNetwork 感知设备与网络环境；
  *    - 弱网（2G/3G/saveData）时收敛前向预取；移动端或高 DPR 屏幕收敛显存预算；
- *    - 桌面高速宽带环境下维持充裕注水缓冲（前向 15 屏 + 后向 30 屏）；
+ *    - 桌面高速宽带环境下维持充裕注水缓冲（单页前向 15 屏 + 后向 30 屏），并按 `pagesPerView` 等比缩放屏数且保底，防止 2/4 页拼屏显存翻倍；
  * 2. 宽高比定盘（Ratio Latching）：
  *    - 维护物理宽高比字典（pageRatios Map），避免批量图片解码就绪时高频触发全卷模板级联重算；
  *    - 挂载 defaultComicRatio 响应式 Ref 驱动未就绪纸本骨架（quiescent-paper）真实比例撑高；
@@ -23,10 +23,10 @@ import { useComicRatioPool } from '@/composables/useComicRatioPool'
 
 const HIGH_DEVICE_PIXEL_RATIO = 2.5
 const HYDRATION_BUFFERS = {
-  reducedData: { forward: 5, backward: 10 },
-  constrainedViewport: { forward: 8, backward: 15 },
-  standard: { forward: 15, backward: 30 },
-}
+  reducedData: { forward: 5, backward: 10, minForward: 3, minBackward: 4 },
+  constrainedViewport: { forward: 8, backward: 15, minForward: 3, minBackward: 4 },
+  standard: { forward: 15, backward: 30, minForward: 5, minBackward: 8 },
+} as const
 
 /**
  * 分屏页码分组定义
@@ -62,6 +62,8 @@ export interface UseReaderHydrationOptions {
   targetBubble?: Ref<TargetBubble | null | undefined>
   /** 手动覆盖缓冲区大小（可选） */
   bufferOverride?: HydrationBufferConfig
+  /** 每屏页数（默认 1；用于按页数预算缩放屏数窗口，不覆盖显式 bufferOverride） */
+  pagesPerView?: Ref<number>
 }
 
 /**
@@ -70,39 +72,42 @@ export interface UseReaderHydrationOptions {
  * @returns 注水状态判定、样式生成、图片就绪回调与自适应缓冲大小
  */
 export function useReaderHydration(options: UseReaderHydrationOptions) {
-  const { orderedGroups, currentGroupIndex, comicKey, targetBubble, bufferOverride } = options
+  const { orderedGroups, currentGroupIndex, comicKey, targetBubble, bufferOverride, pagesPerView } =
+    options
 
   // 1. 设备与网络环境自适应感知（VueUse 标准能力集成）
   const { pixelRatio } = useDevicePixelRatio()
   const { effectiveType, saveData } = useNetwork()
   const isCompactViewport = useMediaQuery('(max-width: 680px)')
 
-  const forwardBuffer = computed(() => {
-    if (bufferOverride?.forward != null) return bufferOverride.forward
+  const normalizedPagesPerView = computed(() => {
+    const raw = pagesPerView?.value
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1
+  })
+
+  const activeTier = computed(() => {
     // 弱网或开启省流模式
     if (saveData.value || effectiveType.value === '2g' || effectiveType.value === '3g') {
-      return HYDRATION_BUFFERS.reducedData.forward
+      return HYDRATION_BUFFERS.reducedData
     }
     // 窄视口或超高 DPR 屏幕（缩减前向避免显存紧张）
     if (isCompactViewport.value || pixelRatio.value >= HIGH_DEVICE_PIXEL_RATIO) {
-      return HYDRATION_BUFFERS.constrainedViewport.forward
+      return HYDRATION_BUFFERS.constrainedViewport
     }
-    // 桌面宽带环境默认 15 屏
-    return HYDRATION_BUFFERS.standard.forward
+    // 桌面宽带环境默认单页 15/30 屏
+    return HYDRATION_BUFFERS.standard
+  })
+
+  const forwardBuffer = computed(() => {
+    if (bufferOverride?.forward != null) return bufferOverride.forward
+    const tier = activeTier.value
+    return Math.max(tier.minForward, Math.ceil(tier.forward / normalizedPagesPerView.value))
   })
 
   const backwardBuffer = computed(() => {
     if (bufferOverride?.backward != null) return bufferOverride.backward
-    // 弱网或省流模式
-    if (saveData.value || effectiveType.value === '2g' || effectiveType.value === '3g') {
-      return HYDRATION_BUFFERS.reducedData.backward
-    }
-    // 窄视口或超高 DPR 屏幕（缩减前向避免显存紧张）
-    if (isCompactViewport.value || pixelRatio.value >= HIGH_DEVICE_PIXEL_RATIO) {
-      return HYDRATION_BUFFERS.constrainedViewport.backward
-    }
-    // 桌面宽带环境默认 30 屏
-    return HYDRATION_BUFFERS.standard.backward
+    const tier = activeTier.value
+    return Math.max(tier.minBackward, Math.ceil(tier.backward / normalizedPagesPerView.value))
   })
 
   const fullHydrationThreshold = computed(() => forwardBuffer.value + backwardBuffer.value)

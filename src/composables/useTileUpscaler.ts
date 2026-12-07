@@ -16,6 +16,11 @@
 
 import { normalizeUvRect, type NormalizedUvRect } from '@/utils/canvasBackingGuard'
 import {
+  registerZoomRuntimeCleanup,
+  resetWebGpuF16SupportCache,
+  supportsWebGpuF16,
+} from '@/utils/rcasLifecycle'
+import {
   mapSubRectToCoverage,
   planSrSourceCrop,
   shouldSkipSrForHighRes,
@@ -23,6 +28,8 @@ import {
   type SrSourceCropPlan,
 } from '@/utils/tileSrMath'
 import type { TileSrWorkerRequest, TileSrWorkerResponse } from '@/workers/tileSrWorker'
+
+export { resetWebGpuF16SupportCache, supportsWebGpuF16 }
 
 /** 单次视口/整页 Tile SR 超分请求 */
 export interface TileUpscaleRequest {
@@ -93,47 +100,6 @@ const SR_DEFAULT_JOB_TIMEOUT_MS = 30_000
 
 /** `releaseSession()` 后空闲 Worker 自动终止超时（毫秒） */
 export const IDLE_WORKER_TERMINATE_MS = 30_000
-
-let f16SupportPromise: Promise<boolean> | null = null
-
-/**
- * 探测当前浏览器是否满足纯 3A 端侧 Tile 超分的全部硬件与运行时前提：
- * `navigator.gpu.requestAdapter()` 可用、适配器具备 `shader-f16`、且支持 `Worker` / `OffscreenCanvas` / `createImageBitmap`。
- * 结果在当前会话内缓存，绝不在探测阶段启动 Worker 或拉取模型。
- */
-export function supportsWebGpuF16(): Promise<boolean> {
-  if (f16SupportPromise) return f16SupportPromise
-
-  f16SupportPromise = (async () => {
-    if (
-      typeof navigator === 'undefined' ||
-      typeof Worker === 'undefined' ||
-      typeof OffscreenCanvas === 'undefined' ||
-      typeof createImageBitmap !== 'function'
-    ) {
-      return false
-    }
-    const gpu = (navigator as Navigator & { gpu?: GPU }).gpu
-    if (!gpu?.requestAdapter) {
-      return false
-    }
-    try {
-      const adapter = await gpu.requestAdapter()
-      return Boolean(adapter?.features?.has('shader-f16'))
-    } catch {
-      return false
-    }
-  })()
-
-  return f16SupportPromise
-}
-
-/**
- * 重置 `supportsWebGpuF16()` 会话缓存（供单测隔离或设备丢失后重新探测使用）。
- */
-export function resetWebGpuF16SupportCache(): void {
-  f16SupportPromise = null
-}
 
 /**
  * 判断当前设备主指针是否为粗指针（移动端触屏，用于收紧整页与视口瓦片预算）。
@@ -536,6 +502,7 @@ let sharedUpscalerSingleton: SharedTileUpscaler | null = null
 export function getSharedTileUpscaler(): SharedTileUpscaler {
   if (!sharedUpscalerSingleton) {
     sharedUpscalerSingleton = createTileUpscaler()
+    registerZoomRuntimeCleanup(destroySharedTileUpscaler)
   }
   return sharedUpscalerSingleton
 }

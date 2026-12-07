@@ -9,8 +9,15 @@ import AppIcon from '@/components/AppIcon.vue'
 import ReaderPipBookItem from '@/components/reader/pip/ReaderPipBookItem.vue'
 import type { Chapter, LibrarySummary } from '@/types'
 import { isCompletedComic, isInProgressComic } from '@/utils/is'
+import { getImportedTimestamp } from '@/utils/libraryFilterCore'
 
 const MAX_SWITCHER_ITEMS = 30
+
+function getStatusRank(item: LibrarySummary): number {
+  if (isInProgressComic(item)) return 0
+  if (!isCompletedComic(item)) return 1
+  return 2
+}
 
 const props = defineProps<{
   mode: 'chapters' | 'books'
@@ -34,32 +41,23 @@ const searchQuery = ref('')
 const searchInputEl = useTemplateRef<HTMLInputElement>('searchInputEl')
 
 const quickSwitchBooks = computed<LibrarySummary[]>(() => {
-  if (!props.canSwitchBooks) return []
-  const query = searchQuery.value.trim().toLocaleLowerCase()
+  if (!props.canSwitchBooks || props.mode !== 'books') return []
+  const query = searchQuery.value.trim().toLowerCase()
   const filtered = props.libraryItems.filter((item) => {
+    if (!item) return false
     if (item.source === props.currentSource && item.source_id === props.currentSourceId) {
       return false
     }
     if (!query) return true
-    const haystack = [item.title, item.display_id, ...(item.authors ?? [])]
-      .join('\n')
-      .toLocaleLowerCase()
+    const haystack = [item.title, item.display_id, ...(item.authors ?? [])].join('\n').toLowerCase()
     return haystack.includes(query)
   })
 
-  const statusRank = (item: LibrarySummary) => {
-    if (isInProgressComic(item)) return 0
-    if (!isCompletedComic(item)) return 1
-    return 2
-  }
-
   return filtered
     .toSorted((a, b) => {
-      const rankDiff = statusRank(a) - statusRank(b)
+      const rankDiff = getStatusRank(a) - getStatusRank(b)
       if (rankDiff !== 0) return rankDiff
-      const timeA = a.imported_at ? Date.parse(a.imported_at) || 0 : 0
-      const timeB = b.imported_at ? Date.parse(b.imported_at) || 0 : 0
-      return timeB - timeA
+      return getImportedTimestamp(b) - getImportedTimestamp(a)
     })
     .slice(0, MAX_SWITCHER_ITEMS)
 })

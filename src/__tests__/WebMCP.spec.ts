@@ -6,6 +6,7 @@ import {
   shallowRef,
   effectScope,
   nextTick,
+  onScopeDispose,
   type Ref,
   type ComputedRef,
 } from 'vue'
@@ -13,6 +14,7 @@ import { useReaderWebMCP } from '@/composables/useReaderWebMCP'
 import { useShelfWebMCP } from '@/composables/useShelfWebMCP'
 import { useComicDetailWebMCP } from '@/composables/useComicDetailWebMCP'
 import { useDiscoveryWebMCP } from '@/composables/useDiscoveryWebMCP'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useShelfState } from '@/composables/useShelfState'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
 import { createPinia, setActivePinia } from 'pinia'
@@ -1300,6 +1302,88 @@ describe('WebMCP Composables', () => {
         auth.role.value = prevRole
         auth.authenticated.value = prevAuth
         auth.userId.value = prevUserId
+        // @ts-expect-error restore
+        window.document.modelContext = originalModelContext
+      }
+    })
+
+    it('useLazyWebMCP waits for auth check, stays dormant for direct-pass, and remounts reactively on role/permission change', async () => {
+      const { useAuth } = await import('@/composables/useAuth')
+      const auth = useAuth()
+      const prevAuthRequired = auth.authRequired.value
+      const prevRole = auth.role.value
+      const prevAuth = auth.authenticated.value
+      const prevUserId = auth.userId.value
+      const prevChecking = auth.checking.value
+
+      // @ts-expect-error mock document.modelContext
+      const originalModelContext = window.document.modelContext
+      // @ts-expect-error mock document.modelContext
+      window.document.modelContext = { registerTool: vi.fn<() => void>() }
+
+      const mountedCanWriteHistory: boolean[] = []
+      let disposedCount = 0
+      const loader = vi.fn<() => Promise<{ tag: string }>>().mockResolvedValue({ tag: 'ok' })
+
+      try {
+        // Start in checking state (cold-start auth check in flight)
+        auth.authRequired.value = true
+        auth.authenticated.value = true
+        auth.role.value = 'admin'
+        auth.userId.value = ''
+        auth.checking.value = true
+
+        const scope = effectScope()
+        scope.run(() => {
+          useLazyWebMCP(loader, () => {
+            mountedCanWriteHistory.push(auth.canWrite.value)
+            onScopeDispose(() => {
+              disposedCount += 1
+            })
+          })
+        })
+
+        // While checking=true, loader MUST NOT even be called
+        await nextTick()
+        expect(loader).not.toHaveBeenCalled()
+
+        // Cold-start resolves as direct-pass -> MUST remain dormant
+        auth.role.value = 'guest'
+        auth.userId.value = 'direct:jm:123'
+        auth.checking.value = false
+        await nextTick()
+        expect(loader).not.toHaveBeenCalled()
+        expect(mountedCanWriteHistory).toEqual([])
+
+        // Switch to regular guest -> loads once and mounts with canWrite=false
+        auth.userId.value = 'guest:7'
+        await nextTick()
+        await Promise.resolve()
+        await nextTick()
+        expect(loader).toHaveBeenCalledTimes(1)
+        expect(mountedCanWriteHistory).toEqual([false])
+
+        // Upgrade to curator (canWrite: false -> true) -> tears down previous scope & remounts
+        auth.role.value = 'admin'
+        auth.userId.value = 'curator'
+        await nextTick()
+        expect(disposedCount).toBe(1)
+        expect(mountedCanWriteHistory).toEqual([false, true])
+
+        // Downgrade to direct-pass -> immediately disposes active scope without remounting
+        auth.role.value = 'guest'
+        auth.userId.value = 'direct:jm:999'
+        await nextTick()
+        expect(disposedCount).toBe(2)
+        expect(mountedCanWriteHistory).toEqual([false, true])
+
+        scope.stop()
+      } finally {
+        auth.authRequired.value = prevAuthRequired
+        auth.role.value = prevRole
+        auth.authenticated.value = prevAuth
+        auth.userId.value = prevUserId
+        auth.checking.value = prevChecking
         // @ts-expect-error restore
         window.document.modelContext = originalModelContext
       }

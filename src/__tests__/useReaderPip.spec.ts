@@ -209,6 +209,105 @@ describe('useReaderPip', () => {
     expect(mockWin2.document.title).toContain('第二本漫画')
     scope2.stop()
   })
+
+  it('synchronously copies document.styleSheets via DocumentFragment with protocol safety, link attributes, and lossless style textContent', async () => {
+    const mockWin = createMockPipWindow()
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
+    Object.defineProperty(window, 'documentPictureInPicture', {
+      configurable: true,
+      value: {
+        window: null,
+        requestWindow: vi.fn<() => Promise<Window>>().mockResolvedValue(mockWin),
+      },
+    })
+
+    const validLink = document.createElement('link')
+    validLink.rel = 'stylesheet'
+    validLink.setAttribute('media', 'screen')
+    validLink.setAttribute('crossorigin', '')
+    validLink.setAttribute('integrity', 'sha384-test')
+    validLink.setAttribute('referrerpolicy', 'no-referrer')
+
+    const disabledLink = document.createElement('link')
+    disabledLink.rel = 'stylesheet'
+
+    const unsafeLink = document.createElement('link')
+    unsafeLink.rel = 'stylesheet'
+
+    const inlineStyle = document.createElement('style')
+    inlineStyle.textContent = '@starting-style { .pip-reader { opacity: 0; } }'
+
+    const mockSheets = [
+      {
+        disabled: false,
+        href: 'https://example.com/assets/index-test.css',
+        ownerNode: validLink,
+        media: { mediaText: 'screen' },
+        cssRules: [],
+      },
+      {
+        disabled: true,
+        href: 'https://example.com/assets/disabled.css',
+        ownerNode: disabledLink,
+        media: { mediaText: '' },
+        cssRules: [],
+      },
+      {
+        disabled: false,
+        href: 'javascript:alert(1)',
+        ownerNode: unsafeLink,
+        media: { mediaText: '' },
+        cssRules: [],
+      },
+      {
+        disabled: false,
+        href: null,
+        ownerNode: inlineStyle,
+        media: { mediaText: '' },
+        cssRules: [],
+      },
+      {
+        disabled: false,
+        href: null,
+        ownerNode: null,
+        media: { mediaText: 'all' },
+        cssRules: [{ cssText: '.cssom-fallback { display: grid; }' }],
+      },
+    ] as unknown as StyleSheetList
+
+    const sheetsSpy = vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(mockSheets)
+    const appendSpy = vi.spyOn(mockWin.document.head, 'appendChild')
+
+    try {
+      await scope.run(async () => {
+        const { openPip } = useReaderPip()
+        expect(await openPip('同步样式迁移')).toBe(true)
+
+        // Batched via a single DocumentFragment append
+        expect(appendSpy).toHaveBeenCalledTimes(1)
+
+        const targetLinks = Array.from(mockWin.document.head.querySelectorAll('link'))
+        expect(targetLinks).toHaveLength(1)
+        expect(targetLinks[0]?.getAttribute('href')).toBe(
+          'https://example.com/assets/index-test.css',
+        )
+        expect(targetLinks[0]?.getAttribute('media')).toBe('screen')
+        expect(targetLinks[0]?.getAttribute('crossorigin')).toBe('')
+        expect(targetLinks[0]?.getAttribute('integrity')).toBe('sha384-test')
+        expect(targetLinks[0]?.getAttribute('referrerpolicy')).toBe('no-referrer')
+
+        const targetStyles = Array.from(mockWin.document.head.querySelectorAll('style'))
+        expect(targetStyles).toHaveLength(3)
+        expect(targetStyles[0]?.textContent).toBe('@starting-style { .pip-reader { opacity: 0; } }')
+        expect(targetStyles[1]?.textContent).toBe('.cssom-fallback { display: grid; }')
+        expect(targetStyles[1]?.getAttribute('media')).toBe('all')
+        // Base style stays last so html/body darkroom overrides remain intact
+        expect(targetStyles[2]?.textContent).toContain('--reader-bg')
+      })
+    } finally {
+      sheetsSpy.mockRestore()
+    }
+  })
 })
 
 describe('ReaderPipWindow', () => {

@@ -1,8 +1,10 @@
 import { computed, ref, watch } from 'vue'
 import { registerSW } from 'virtual:pwa-register'
 import { createGlobalState, useDocumentVisibility, useNetwork } from '@vueuse/core'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 
 const FALLBACK_RELOAD_DELAY_MS = 1200
+const SW_UPDATE_THROTTLE_MS = 5 * 60_000
 
 /**
  * 适配不同宿主环境（浏览器 / jsdom 单测 / SSR）的安全页面重载执行器
@@ -31,29 +33,45 @@ export const usePwaUpdate = createGlobalState(() => {
   const { isOnline } = useNetwork()
 
   let updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null
+  let lastUpdateCheckAt = 0
 
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-    updateSWFn = registerSW({
-      immediate: true,
-      onNeedRefresh() {
-        needRefresh.value = true
-        // 若之前 dismiss 过，新一轮更新再次浮现
-        hasDismissedPrompt.value = false
-      },
-      onOfflineReady() {
-        offlineReady.value = true
-      },
-      onRegisteredSW(_swUrl, r) {
-        if (r) {
-          registration.value = r
-        }
-      },
-    })
+    const startRegistration = () => {
+      if (updateSWFn) return
+      updateSWFn = registerSW({
+        immediate: true,
+        onNeedRefresh() {
+          needRefresh.value = true
+          // 若之前 dismiss 过，新一轮更新再次浮现
+          hasDismissedPrompt.value = false
+        },
+        onOfflineReady() {
+          offlineReady.value = true
+        },
+        onRegisteredSW(_swUrl, r) {
+          if (r) {
+            registration.value = r
+          }
+        },
+      })
+    }
 
-    // 1. 当页面从后台唤醒重新可见时，静默探测一次 Service Worker 变更 (0 业务接口请求)
+    // 将 SW 注册与 Workbox 预缓存错峰到 window load 之后低优先级队列，避免首次访问阻塞 LCP
+    const scheduleRegistration = () => {
+      scheduleBackgroundTask(startRegistration, { delay: 1200, timeout: 4000 })
+    }
+    if (document.readyState === 'complete') {
+      scheduleRegistration()
+    } else {
+      window.addEventListener('load', scheduleRegistration, { once: true })
+    }
+
+    // 1. 当页面从后台唤醒重新可见时，按 5 分钟节流静默探测 Service Worker 变更 (0 业务接口请求)
     watch(visibility, (current) => {
       if (current === 'visible' && isOnline.value && registration.value) {
-        void checkForUpdate()
+        if (Date.now() - lastUpdateCheckAt >= SW_UPDATE_THROTTLE_MS) {
+          void checkForUpdate()
+        }
       }
     })
 
@@ -70,6 +88,7 @@ export const usePwaUpdate = createGlobalState(() => {
    */
   async function checkForUpdate(): Promise<void> {
     if (!registration.value || registration.value.installing) return
+    lastUpdateCheckAt = Date.now()
     try {
       await registration.value.update()
     } catch {

@@ -401,10 +401,10 @@ function onMouseEnterItem(index: number) {
 
 @keyframes bar-pulse {
   0% {
-    left: -40%;
+    translate: -100% 0;
   }
   100% {
-    left: 100%;
+    translate: 250% 0;
   }
 }
 

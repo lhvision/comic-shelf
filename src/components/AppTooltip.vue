@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onWatcherCleanup, ref, useId, useTemplateRef, watch } from 'vue'
-import { useEventListener, useTimeoutFn } from '@vueuse/core'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onWatcherCleanup,
+  ref,
+  useId,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import { useEventListener } from '@vueuse/core'
 
 /**
  * 现代轻量气泡提示组件（Modern AppTooltip）。
@@ -8,7 +17,7 @@ import { useEventListener, useTimeoutFn } from '@vueuse/core'
  * - 智能检测视口碰撞自适应纠正实际展示方位（actualSide）与箭头指向
  * - 支持 top / right / bottom / left 与 start / center / end 对齐
  * - 支持 hover / focus-within 唤起与无障碍 aria-describedby
- * - 非现代浏览器优雅降级为绝对定位与 Vue 状态控制
+ * - 零空闲开销架构：无 CSS `v-bind`（零 `useCssVars`）、惰性注册 `anchor-name`、仅展开时挂载 rAF 节流窗口监听
  */
 const props = withDefaults(
   defineProps<{
@@ -46,11 +55,7 @@ const props = withDefaults(
   },
 )
 
-const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
-const anchorName = computed(() => `--tip-${uid}`)
-const tipId = `tip-${uid}`
-
-const areaMap: Record<string, string> = {
+const AREA_MAP: Record<string, string> = {
   'top start': 'top span-right',
   'top center': 'top',
   'top end': 'top span-left',
@@ -65,41 +70,52 @@ const areaMap: Record<string, string> = {
   'right end': 'right span-top',
 }
 
-const positionArea = computed(() => areaMap[`${props.side} ${props.align}`] ?? 'top')
-
-const justifySelf = computed(() => {
-  if (props.side === 'left' || props.side === 'right') return undefined
-  if (props.align === 'start') return 'start'
-  if (props.align === 'end') return 'end'
-  return 'anchor-center'
-})
-
-const alignSelf = computed(() => {
-  if (props.side === 'top' || props.side === 'bottom') return undefined
-  if (props.align === 'start') return 'start'
-  if (props.align === 'end') return 'end'
-  return 'anchor-center'
-})
+const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
+const anchorName = `--tip-${uid}`
+const tipId = `tip-${uid}`
 
 const isVisible = ref(false)
 const tipElement = useTemplateRef<HTMLElement>('tipElement')
 const triggerElement = useTemplateRef<HTMLElement>('triggerElement')
-const actualSide = ref<'top' | 'right' | 'bottom' | 'left'>(props.side)
-const actualAlign = ref<'start' | 'center' | 'end'>(props.align)
+const sideOverride = ref<'top' | 'right' | 'bottom' | 'left' | null>(null)
+const alignOverride = ref<'start' | 'center' | 'end' | null>(null)
 
-watch(
-  () => props.side,
-  (val) => {
-    actualSide.value = val
-  },
+const actualSide = computed(() => sideOverride.value ?? props.side)
+const actualAlign = computed(() => alignOverride.value ?? props.align)
+
+/** 仅在气泡实际挂载或显式非懒加载时绑定 anchor-name 与几何变量，消除大量空闲卡片的 CSS 锚点表膨胀 */
+const isTipMounted = computed(() => !props.lazy || isVisible.value)
+
+const triggerStyle = computed(() =>
+  isTipMounted.value ? { '--_tip-anchor': anchorName } : undefined,
 )
 
-watch(
-  () => props.align,
-  (val) => {
-    actualAlign.value = val
-  },
-)
+const tipStyle = computed(() => {
+  const isVertical = props.side === 'top' || props.side === 'bottom'
+  const justifySelf = isVertical
+    ? props.align === 'start'
+      ? 'start'
+      : props.align === 'end'
+        ? 'end'
+        : 'anchor-center'
+    : 'auto'
+  const alignSelf = !isVertical
+    ? props.align === 'start'
+      ? 'start'
+      : props.align === 'end'
+        ? 'end'
+        : 'anchor-center'
+    : 'auto'
+
+  return {
+    '--_tip-anchor': anchorName,
+    '--_tip-width': props.width,
+    '--_tip-max-height': props.maxHeight,
+    '--_tip-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'top',
+    '--_tip-justify': justifySelf,
+    '--_tip-align': alignSelf,
+  }
+})
 
 function updateActualSide() {
   const trigger = triggerElement.value
@@ -111,11 +127,7 @@ function updateActualSide() {
   if (tipRect.width === 0 && tipRect.height === 0) return
 
   if (props.side === 'top' || props.side === 'bottom') {
-    if (tipRect.top >= triggerRect.top) {
-      actualSide.value = 'bottom'
-    } else {
-      actualSide.value = 'top'
-    }
+    sideOverride.value = tipRect.top >= triggerRect.top ? 'bottom' : 'top'
 
     // 横向对齐碰撞自适应：当浮层在视口边缘发生水平翻转（flip-inline）时，
     // 动态调整箭头方位（start/end），确保指示小三角始终精准对齐触发源！
@@ -124,18 +136,14 @@ function updateActualSide() {
     const threshold = Math.max(16, tipRect.width * 0.15)
 
     if (triggerMidX > tipMidX + threshold) {
-      actualAlign.value = 'end'
+      alignOverride.value = 'end'
     } else if (triggerMidX < tipMidX - threshold) {
-      actualAlign.value = 'start'
+      alignOverride.value = 'start'
     } else {
-      actualAlign.value = 'center'
+      alignOverride.value = 'center'
     }
   } else if (props.side === 'left' || props.side === 'right') {
-    if (tipRect.left >= triggerRect.left) {
-      actualSide.value = 'right'
-    } else {
-      actualSide.value = 'left'
-    }
+    sideOverride.value = tipRect.left >= triggerRect.left ? 'right' : 'left'
   }
 }
 
@@ -169,6 +177,8 @@ function executeShow() {
 
 function executeHide() {
   isVisible.value = false
+  sideOverride.value = null
+  alignOverride.value = null
   try {
     if (tipElement.value && typeof tipElement.value.hidePopover === 'function') {
       if (tipElement.value.matches(':popover-open')) {
@@ -180,16 +190,30 @@ function executeHide() {
   }
 }
 
-const { start: scheduleShow, stop: cancelShow } = useTimeoutFn(executeShow, () => props.delay, {
-  immediate: false,
-})
-const { start: scheduleHide, stop: cancelHide } = useTimeoutFn(executeHide, () => props.hideDelay, {
-  immediate: false,
-})
+let showTimer: ReturnType<typeof setTimeout> | null = null
+let hideTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelShow() {
+  if (showTimer !== null) {
+    clearTimeout(showTimer)
+    showTimer = null
+  }
+}
+
+function cancelHide() {
+  if (hideTimer !== null) {
+    clearTimeout(hideTimer)
+    hideTimer = null
+  }
+}
 
 function show() {
   cancelHide()
-  scheduleShow()
+  cancelShow()
+  showTimer = setTimeout(() => {
+    showTimer = null
+    executeShow()
+  }, props.delay)
 }
 
 function onTipEnter() {
@@ -203,31 +227,42 @@ function onTipLeave() {
 
 function hide() {
   cancelShow()
-  scheduleHide()
+  cancelHide()
+  hideTimer = setTimeout(() => {
+    hideTimer = null
+    executeHide()
+  }, props.hideDelay)
 }
 
-/* 性能铁律：仅在气泡真正可见时动态挂载 window 监听器，气泡休眠时由 onWatcherCleanup 保证 0 监听器开销 */
+onBeforeUnmount(() => {
+  cancelShow()
+  cancelHide()
+})
+
+/* 性能铁律：仅在气泡真正可见时动态挂载 rAF 节流窗口监听器，休眠时 0 监听器开销 */
 watch(isVisible, (val) => {
   if (!val) return
-  const stopScroll = useEventListener(
-    window,
-    'scroll',
-    () => {
-      if (isVisible.value) updateActualSide()
-    },
-    { passive: true },
-  )
-  const stopResize = useEventListener(
-    window,
-    'resize',
-    () => {
-      if (isVisible.value) updateActualSide()
-    },
-    { passive: true },
-  )
+  let rafId: number | null = null
+  const scheduleUpdate = () => {
+    if (rafId !== null) return
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        if (isVisible.value) updateActualSide()
+      })
+    } else if (isVisible.value) {
+      updateActualSide()
+    }
+  }
+  const stopScroll = useEventListener(window, 'scroll', scheduleUpdate, { passive: true })
+  const stopResize = useEventListener(window, 'resize', scheduleUpdate, { passive: true })
   onWatcherCleanup(() => {
     stopScroll()
     stopResize()
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
   })
 })
 
@@ -249,6 +284,7 @@ defineExpose({
     <span
       ref="triggerElement"
       class="tooltip__trigger"
+      :style="triggerStyle"
       :aria-describedby="disabled ? undefined : tipId"
       :interestfor="disabled ? undefined : tipId"
     >
@@ -256,7 +292,7 @@ defineExpose({
     </span>
 
     <span
-      v-if="!lazy || isVisible"
+      v-if="isTipMounted"
       :id="tipId"
       ref="tipElement"
       popover="hint"
@@ -268,6 +304,7 @@ defineExpose({
         [`side-${actualSide}`]: true,
         [`align-${actualAlign}`]: true,
       }"
+      :style="tipStyle"
       :data-side="actualSide"
       :data-align="actualAlign"
       @mouseenter="onTipEnter"
@@ -293,7 +330,7 @@ defineExpose({
 .tooltip__trigger {
   display: inline-flex;
   align-items: center;
-  anchor-name: v-bind(anchorName);
+  anchor-name: var(--_tip-anchor, none);
   interest-delay: 100ms 150ms;
 }
 
@@ -322,14 +359,14 @@ defineExpose({
   user-select: text;
   cursor: default;
   width: max-content;
-  max-width: min(calc(100vw - 2rem), v-bind('props.width'));
+  max-width: min(calc(100vw - 2rem), var(--_tip-width, 15rem));
 
   /* CSS Anchor 定位与顶层 */
   position: fixed;
-  position-anchor: v-bind(anchorName);
-  position-area: v-bind(positionArea);
-  justify-self: v-bind(justifySelf);
-  align-self: v-bind(alignSelf);
+  position-anchor: var(--_tip-anchor);
+  position-area: var(--_tip-area, top);
+  justify-self: var(--_tip-justify, anchor-center);
+  align-self: var(--_tip-align, auto);
   position-try-fallbacks: flip-block, flip-inline;
   container-type: anchored;
 
@@ -348,7 +385,7 @@ defineExpose({
 .tooltip__content {
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  max-height: v-bind('props.maxHeight');
+  max-height: var(--_tip-max-height, 16rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: calc(var(--radius-2) - 1px);

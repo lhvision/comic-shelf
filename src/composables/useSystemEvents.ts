@@ -6,7 +6,7 @@ import {
   useNetwork,
   useTimeoutFn,
 } from '@vueuse/core'
-import { api, clearApiDetailCache } from '@/api/client'
+import { api, clearApiDetailCache, onSessionReset } from '@/api/client'
 import { usePwaUpdate } from '@/composables/usePwaUpdate'
 import router from '@/router'
 import { useLibraryStore } from '@/stores/library'
@@ -79,7 +79,9 @@ export const useSystemEvents = createGlobalState(() => {
   let retryAttempts = 0
   let hasConnectedOnce = false
   let lastReconcileTime = 0
+  let hiddenSince: number | null = null
   const RECONCILE_THROTTLE_MS = 3000
+  const DETAIL_CACHE_CLEAR_AWAY_MS = 30_000
 
   // 本地多标签页零网络通信管道（同源标签页直连）
   const {
@@ -213,7 +215,16 @@ export const useSystemEvents = createGlobalState(() => {
         clearApiDetailCache()
       }
       lastLibraryEvent.value = data
-      void libraryStore.load(true)
+      // 在书架页时由 useLibrarySync 携带当前筛选条件接管刷新，避免与 libraryStore.load 双重并发请求
+      const handledByShelfSync =
+        router.currentRoute.value?.name === 'library' &&
+        (data.action === 'import' ||
+          data.action === 'delete' ||
+          data.action === 'reconcile' ||
+          data.action === 'metadata_changed')
+      if (!handledByShelfSync) {
+        void libraryStore.load(true)
+      }
     } catch {
       // 静默容错
     }
@@ -283,7 +294,7 @@ export const useSystemEvents = createGlobalState(() => {
   /**
    * 休眠或重连建立成功后，执行静默对齐补齐期间可能遗漏的事件（3s 防抖节流）
    */
-  async function reconcileState(): Promise<void> {
+  async function reconcileState(options: { clearDetailCache?: boolean } = {}): Promise<void> {
     const now = Date.now()
     if (now - lastReconcileTime < RECONCILE_THROTTLE_MS) {
       return
@@ -291,11 +302,23 @@ export const useSystemEvents = createGlobalState(() => {
     lastReconcileTime = now
 
     try {
-      clearApiDetailCache()
       await reconcileActiveTasks()
+
+      // 沉浸阅读路由内切回标签页仅清理僵尸任务，不清空详情缓存也不发起书架全量请求，避免干扰翻页
+      if (isReaderRoute.value) {
+        return
+      }
+
+      if (options.clearDetailCache !== false) {
+        clearApiDetailCache()
+      }
       lastLibraryEvent.value = { action: 'reconcile', timestamp: now }
-      const libraryStore = useLibraryStore()
-      await libraryStore.load(true)
+
+      // 在书架页时由 useLibrarySync 统一响应 lastLibraryEvent 刷新，消除双重 /api/library 并发请求
+      if (router.currentRoute.value?.name !== 'library') {
+        const libraryStore = useLibraryStore()
+        await libraryStore.load(true)
+      }
 
       // 若对齐后仍应连接但此前由于离线/重试耗尽处于断开状态，自愈拉起
       if (shouldBeConnected.value && !eventSource && !reconnectTimer) {
@@ -307,10 +330,19 @@ export const useSystemEvents = createGlobalState(() => {
     }
   }
 
-  // 视口激活回源校验：当从其他应用/标签页切回纸间且处于活跃前台时，静默对齐书架与活跃任务（受 3s 节流保护）
+  // 视口激活回源校验：遵循 3s 节流即时同步书架（确保扩展/手机端刚导入的漫画切回立即可见）；
+  // 短时切出（<30s 且无后台任务）保留 50 项详情内存 LRU，长时切出或有活跃任务时一并清空详情缓存。
   watch(visibility, (state) => {
+    if (state === 'hidden') {
+      hiddenSince = Date.now()
+      return
+    }
     if (state === 'visible' && isOnline.value) {
-      void reconcileState()
+      const awayMs = hiddenSince !== null ? Date.now() - hiddenSince : 0
+      hiddenSince = null
+      void reconcileState({
+        clearDetailCache: hasActiveTasks.value || awayMs >= DETAIL_CACHE_CLEAR_AWAY_MS,
+      })
     }
   })
 
@@ -392,14 +424,17 @@ export const useSystemEvents = createGlobalState(() => {
   }
 
   /**
-   * 显式注销并切断系统事件流（重置活跃任务与冷却定时器）
+   * 显式注销并切断系统事件流（重置活跃任务、冷却定时器与末次事件快照）
    */
   function disconnect(): void {
     clearTeardownCooldown()
     activeTasks.value = new Set()
+    lastLibraryEvent.value = null
     retryAttempts = 0
     teardownEventSource(false)
   }
+
+  onSessionReset(disconnect)
 
   // 监听动态连接意图：在条件变更时自适应连接或优雅挂起
   watch(

@@ -9,7 +9,7 @@
  * 4. 跨视图逻辑统一：收敛 ComicDetailView 与 ChapterView 中重复的进度轮询与状态机，降低视图胶水代码量。
  */
 
-import { ref, type Ref } from 'vue'
+import { ref, triggerRef, type Ref } from 'vue'
 import { useIntervalFn, tryOnScopeDispose } from '@vueuse/core'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
@@ -42,6 +42,47 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   const runningChapterId = ref<string | null>(null)
 
   let isPollingProgress = false
+  let pendingTriggerScheduled = false
+
+  /** 将同帧内批量涌入的缩略图 @load 事件合并为单次 shallowRef 通知，避免 O(N²) 计算风暴 */
+  function scheduleDetailTrigger(): void {
+    if (pendingTriggerScheduled) return
+    pendingTriggerScheduled = true
+    queueMicrotask(() => {
+      pendingTriggerScheduled = false
+      triggerRef(detail)
+    })
+  }
+
+  /**
+   * 遍历指定章节对应的画页集合：优先按全书拍平下标 O(chapter.page_count) 切片直访，
+   * 仅在稀疏测试数组或页号不连续时回退全表扫描。
+   */
+  function forEachChapterPage(
+    pages: NonNullable<ComicDetail['meta']['pages']>,
+    chapter: Chapter,
+    visitor: (page: NonNullable<ComicDetail['meta']['pages']>[number]) => void,
+  ): void {
+    const startIdx = chapter.start - 1
+    const endIdx = startIdx + chapter.page_count
+    const isDenseSlice =
+      startIdx >= 0 &&
+      endIdx <= pages.length &&
+      pages[startIdx]?.index === chapter.start &&
+      pages[endIdx - 1]?.index === chapter.start + chapter.page_count - 1
+
+    if (isDenseSlice) {
+      for (let i = startIdx; i < endIdx; i++) {
+        const p = pages[i]
+        if (p) visitor(p)
+      }
+      return
+    }
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i]
+      if (p && p.chapter === chapter.id) visitor(p)
+    }
+  }
 
   /**
    * 精准就地标记已完成的页码状态
@@ -53,35 +94,59 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   ): void {
     if (!detail.value?.meta?.pages) return
     const pages = detail.value.meta.pages
+    let mutated = false
 
     if (job.chapter_id) {
       const ch = chapters.value.find((c) => c.id === job.chapter_id)
       if (ch) {
         const maxPage = ch.start + job.prefetched - 1
-        for (const p of pages) {
-          if (p.chapter === ch.id && (!job.running || p.index <= maxPage)) {
+        forEachChapterPage(pages, ch, (p) => {
+          if (!p.cached && (!job.running || p.index <= maxPage)) {
             p.cached = true
+            mutated = true
           }
-        }
+        })
       }
     } else if (isComplete) {
-      for (const p of pages) {
-        p.cached = true
+      for (let i = 0; i < pages.length; i++) {
+        const p = pages[i]
+        if (p && !p.cached) {
+          p.cached = true
+          mutated = true
+        }
       }
     } else if (job.running && !job.chapter_id) {
-      for (const p of pages) {
-        if (p.index <= job.prefetched) {
+      for (let i = 0; i < pages.length; i++) {
+        const p = pages[i]
+        if (p && p.index <= job.prefetched && !p.cached) {
           p.cached = true
+          mutated = true
         }
       }
     }
 
     if (targetChapterId && isComplete) {
-      for (const p of pages) {
-        if (p.chapter === targetChapterId) {
-          p.cached = true
+      const targetCh = chapters.value.find((c) => c.id === targetChapterId)
+      if (targetCh) {
+        forEachChapterPage(pages, targetCh, (p) => {
+          if (!p.cached) {
+            p.cached = true
+            mutated = true
+          }
+        })
+      } else {
+        for (let i = 0; i < pages.length; i++) {
+          const p = pages[i]
+          if (p && p.chapter === targetChapterId && !p.cached) {
+            p.cached = true
+            mutated = true
+          }
         }
       }
+    }
+
+    if (mutated) {
+      triggerRef(detail)
     }
   }
 
@@ -106,6 +171,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           if (!currentChapterId) {
             detail.value.cached_pages = Math.max(detail.value.cached_pages, progress.cached)
             detail.value.cache_complete = progress.complete
+            triggerRef(detail)
           }
           markPagesCached(job, progress.complete, currentChapterId)
         }
@@ -196,6 +262,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           p.cached = true
         }
       }
+      triggerRef(detail)
       const existingSummary = store.byId?.(source.value, sourceId.value)
       if (existingSummary) {
         existingSummary.cached_pages = Math.max(existingSummary.cached_pages, progress.cached)
@@ -234,11 +301,10 @@ export function useChapterCache(options: UseChapterCacheOptions) {
       const progress = await api.cacheChapter(source.value, sourceId.value, chapterId)
       const ch = chapters.value.find((c) => c.id === chapterId)
       if (ch && detail.value.meta?.pages && progress.complete) {
-        for (const p of detail.value.meta.pages) {
-          if (p.chapter === chapterId) {
-            p.cached = true
-          }
-        }
+        forEachChapterPage(detail.value.meta.pages, ch, (p) => {
+          p.cached = true
+        })
+        triggerRef(detail)
       }
       const label = ch?.title || (ch?.index !== undefined ? `第 ${ch.index} 話` : '章节')
       toast(
@@ -264,16 +330,23 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   }
 
   /**
-   * 单页缓存状态的原地标记回调，供 PageList / VirtualGrid @page-cached 统一消费
+   * 单页缓存状态的原地标记回调，供 PageList / VirtualGrid @page-cached 统一消费。
+   * 采用下标 O(1) 直访 + O(1) 计数累加 + 微任务合并 triggerRef，根治 7000 页漫画缩略图加载时的 O(N²) 卡顿。
    */
   function onPageCached(pageIndex: number): void {
-    if (!detail.value?.meta?.pages) return
-    const page = detail.value.meta.pages.find((p) => p.index === pageIndex)
+    const pages = detail.value?.meta?.pages
+    if (!pages || !detail.value) return
+    const direct = pages[pageIndex - 1]
+    const page =
+      direct && direct.index === pageIndex ? direct : pages.find((p) => p.index === pageIndex)
     if (page && !page.cached) {
       page.cached = true
-      const currentCachedCount = detail.value.meta.pages.filter((p) => p.cached).length
-      detail.value.cached_pages = Math.max(detail.value.cached_pages, currentCachedCount)
+      detail.value.cached_pages = Math.min(
+        detail.value.meta.page_count,
+        detail.value.cached_pages + 1,
+      )
       detail.value.cache_complete = detail.value.cached_pages >= detail.value.meta.page_count
+      scheduleDetailTrigger()
     }
   }
 

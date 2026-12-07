@@ -12,12 +12,14 @@ import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
 import { useReaderKeyboard } from '@/composables/useReaderKeyboard'
 import { useReaderSync } from '@/composables/useReaderSync'
-import { useReaderWebMCP } from '@/composables/useReaderWebMCP'
 import { usePageZoom } from '@/composables/usePageZoom'
 import { makeClarityComicKey, useZoomClarity } from '@/composables/useZoomClarity'
-import { destroySharedTileUpscaler } from '@/composables/useTileUpscaler'
-import { destroySharedRcasRuntime } from '@/utils/rcasRuntime'
+import { destroyRegisteredZoomRuntimes } from '@/utils/rcasLifecycle'
 import { useReaderPip } from '@/composables/useReaderPip'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
+import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useToast } from '@/composables/useToast'
 import { isFiniteNumber } from '@/utils/is'
 import type { useReaderSettings } from '@/composables/useReaderSettings'
 import type { useReaderPaging } from '@/composables/useReaderPaging'
@@ -126,7 +128,32 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     refreshAiUpscaleCapability,
   } = useZoomClarity()
 
-  void refreshAiUpscaleCapability()
+  // 延迟探测 WebGPU shader-f16 能力至空闲或首次放大/打开设置，避免首屏挂载即发起 GPU Adapter IPC 争抢首张画页 LCP
+  let capabilityProbed = false
+  let cancelCapabilityProbeTask: (() => void) | null = null
+
+  function cancelDeferredCapabilityProbe() {
+    cancelCapabilityProbeTask?.()
+    cancelCapabilityProbeTask = null
+  }
+
+  function triggerCapabilityProbe() {
+    if (capabilityProbed) return
+    capabilityProbed = true
+    cancelDeferredCapabilityProbe()
+    void refreshAiUpscaleCapability()
+  }
+
+  watch([isZoomed, settingsOpen], ([zoomed, open]) => {
+    if (zoomed || open) {
+      triggerCapabilityProbe()
+    }
+  })
+
+  cancelCapabilityProbeTask = scheduleBackgroundTask(() => triggerCapabilityProbe(), {
+    delay: 1500,
+    timeout: 1500,
+  })
 
   watch(
     [source, sourceId],
@@ -379,12 +406,25 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     options.navigation.onScrollEnd?.()
   }
 
+  const { toast } = useToast()
+  const settingsEverOpened = ref(false)
+
+  watch(settingsOpen, (open) => {
+    if (open) settingsEverOpened.value = true
+  })
+
+  function onSettingsPanelError() {
+    settingsOpen.value = false
+    settingsEverOpened.value = false
+    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
+  }
+
   let clickDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   tryOnScopeDispose(() => {
+    cancelDeferredCapabilityProbe()
     setClarityComic(null)
-    destroySharedTileUpscaler()
-    destroySharedRcasRuntime()
+    destroyRegisteredZoomRuntimes()
     if (clickDebounceTimer) {
       clearTimeout(clickDebounceTimer)
       clickDebounceTimer = null
@@ -438,7 +478,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     }
   }
 
-  useReaderSync({
+  const { deactivateSession } = useReaderSync({
     source,
     sourceId,
     detail,
@@ -525,22 +565,30 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     }
   })
 
-  useReaderWebMCP({
-    currentPage,
-    pageCount: total,
-    settings,
-    goToPage,
-    prevGroup,
-    nextGroup,
-    goNextChapter,
-    goPrevChapter,
-    title: computed(() => detail.value?.meta.title ?? ''),
-    isFavorite: computed(() => Boolean(detail.value?.meta.favorite)),
-    router: options.router,
-    route,
-  })
+  // 复用统一按需 WebMCP 加载器（等待鉴权就绪并响应身份切换，常规浏览器零主包开销）
+  useLazyWebMCP(
+    () => import('@/composables/useReaderWebMCP'),
+    ({ useReaderWebMCP }) => {
+      useReaderWebMCP({
+        currentPage,
+        pageCount: total,
+        settings,
+        goToPage,
+        prevGroup,
+        nextGroup,
+        goNextChapter,
+        goPrevChapter,
+        title: computed(() => detail.value?.meta.title ?? ''),
+        isFavorite: computed(() => Boolean(detail.value?.meta.favorite)),
+        router: options.router,
+        route,
+      })
+    },
+  )
 
   return {
+    settingsEverOpened,
+    onSettingsPanelError,
     initReaderView,
     advanceAutoTurn,
     onPageReady,
@@ -585,5 +633,6 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onPipDrawerChange,
     syncPipPage,
     openPipEnd,
+    deactivateSession,
   }
 }

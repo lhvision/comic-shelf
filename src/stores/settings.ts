@@ -17,8 +17,7 @@ export const useAppSettings = defineStore('appSettings', () => {
   const loading = ref(false)
   const guestHideNewComics = ref(false)
 
-  async function load() {
-    loading.value = true
+  async function loadConcurrency() {
     try {
       const info = await api.downloadConcurrency()
       concurrency.value = info.limit
@@ -37,10 +36,16 @@ export const useAppSettings = defineStore('appSettings', () => {
       }
     } catch {
       /* 后端不支持时保留默认值 */
+    }
+  }
+
+  async function load() {
+    loading.value = true
+    try {
+      await Promise.all([loadConcurrency(), loadGuestPrivacy()])
     } finally {
       loading.value = false
     }
-    await loadGuestPrivacy()
   }
 
   async function loadGuestPrivacy() {

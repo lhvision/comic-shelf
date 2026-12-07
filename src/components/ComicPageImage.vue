@@ -35,7 +35,7 @@ const retryKey = ref(0)
 const autoRetryCount = ref(0)
 const maxAutoRetries = 3
 const retryDelay = ref(BASE_RETRY_DELAY_MS)
-const naturalRatio = ref<string | null>(null)
+const naturalDimensions = ref<{ w: number; h: number } | null>(null)
 
 const { isOnline } = useOfflineSync()
 
@@ -77,12 +77,27 @@ const intrinsicHeight = computed(() =>
   props.height && Number.isFinite(props.height) && props.height > 0 ? props.height : undefined,
 )
 
-const resolvedRatio = computed<string | null>(() => {
-  if (naturalRatio.value) return naturalRatio.value
+const resolvedDimensions = computed<{ w: number; h: number } | null>(() => {
+  if (naturalDimensions.value) return naturalDimensions.value
   if (intrinsicWidth.value && intrinsicHeight.value) {
-    return `${intrinsicWidth.value} / ${intrinsicHeight.value}`
+    return { w: intrinsicWidth.value, h: intrinsicHeight.value }
   }
   return null
+})
+
+const resolvedRatio = computed<string | null>(() => {
+  const dims = resolvedDimensions.value
+  return dims ? `${dims.w} / ${dims.h}` : null
+})
+
+const containerStyle = computed<Record<string, string> | undefined>(() => {
+  const dims = resolvedDimensions.value
+  if (!dims) return undefined
+  return {
+    '--page-ratio': `${dims.w} / ${dims.h}`,
+    '--page-ratio-num': String(Number((dims.w / dims.h).toFixed(6))),
+    '--page-w': `${dims.w}px`,
+  }
 })
 
 const emit = defineEmits<{
@@ -94,7 +109,7 @@ let hasEmittedReady = false
 function updateImageRatio() {
   const img = imageEl.value
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    naturalRatio.value = `${img.naturalWidth} / ${img.naturalHeight}`
+    naturalDimensions.value = { w: img.naturalWidth, h: img.naturalHeight }
   }
 }
 
@@ -107,7 +122,8 @@ function finalizeReady(generation: number) {
   failed.value = false
   if (!hasEmittedReady) {
     hasEmittedReady = true
-    emit('ready', naturalRatio.value)
+    const dims = naturalDimensions.value
+    emit('ready', dims ? `${dims.w} / ${dims.h}` : null)
   }
 }
 
@@ -187,7 +203,7 @@ watch(
   () => props.src,
   () => {
     loadGeneration += 1
-    naturalRatio.value = null
+    naturalDimensions.value = null
     stopAutoRetry()
     autoRetryCount.value = 0
     hasEmittedReady = false
@@ -210,7 +226,8 @@ watch(isOnline, (online, wasOnline) => {
   <div
     class="comic-page-image"
     :data-state="loading ? 'loading' : failed ? 'error' : 'ready'"
-    :style="resolvedRatio ? { '--page-ratio': resolvedRatio } : undefined"
+    :data-has-ratio="resolvedRatio ? 'true' : undefined"
+    :style="containerStyle"
   >
     <div
       class="comic-page-img-frame"
@@ -279,6 +296,7 @@ watch(isOnline, (online, wasOnline) => {
   max-height: 100%;
   width: auto;
   height: auto;
+  aspect-ratio: var(--page-ratio, var(--quiescent-ratio));
 }
 
 .comic-page-image[data-state='loading'],
@@ -286,6 +304,10 @@ watch(isOnline, (online, wasOnline) => {
   width: 100%;
   min-height: clamp(16rem, 55dvh, 48rem);
   aspect-ratio: var(--page-ratio, var(--quiescent-ratio, 0.72));
+}
+
+.comic-page-image[data-state='loading'][data-has-ratio='true'] {
+  min-height: 0;
 }
 
 .comic-page-img {

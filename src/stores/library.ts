@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import { api, onAuthSuccess, onUnauthorized } from '@/api/client'
+import { api, onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { getTaskId, useSystemEvents } from '@/composables/useSystemEvents'
 import { useAuth } from '@/composables/useAuth'
@@ -72,8 +72,15 @@ export function createSummaryFromDetail(detail: ComicDetail): LibrarySummary {
  * 基于书架概要数据构造初始 ComicDetail 占位结构。
  * 用于从书架进入详情页时立即呈现 Hero 头部（标题、封面轮播、元数据与操作栏），
  * 让 View Transition 能精准捕获并连贯执行 Shared Cover Morph，杜绝白屏/灰骨架屏闪烁。
+ *
+ * @param s 书架概要数据
+ * @param options `includePages: false` 时跳过生成占位页数组，避免详情页 Hero 占位分配数千个临时 PageRecord
  */
-export function createPlaceholderDetail(s: LibrarySummary): ComicDetail {
+export function createPlaceholderDetail(
+  s: LibrarySummary,
+  options?: { includePages?: boolean },
+): ComicDetail {
+  const includePages = options?.includePages ?? true
   return {
     meta: {
       source: s.source,
@@ -89,13 +96,15 @@ export function createPlaceholderDetail(s: LibrarySummary): ComicDetail {
       page_count: s.page_count,
       cover_count: s.cover_count,
       cover_indices: [],
-      pages: Array.from({ length: s.page_count }, (_, idx) => ({
-        index: idx + 1,
-        file: `${String(idx + 1).padStart(5, '0')}.webp`,
-        ext: '.webp',
-        cached: idx < s.cached_pages,
-        chapter: s.chapter_titles?.length ? '1' : undefined,
-      })),
+      pages: includePages
+        ? Array.from({ length: s.page_count }, (_, idx) => ({
+            index: idx + 1,
+            file: `${String(idx + 1).padStart(5, '0')}.webp`,
+            ext: '.webp',
+            cached: idx < s.cached_pages,
+            chapter: s.chapter_titles?.length ? '1' : undefined,
+          }))
+        : [],
       chapters: (s.chapter_titles ?? []).map((title, idx) => ({
         id: String(idx + 1),
         index: idx + 1,
@@ -124,9 +133,10 @@ export function createPlaceholderDetail(s: LibrarySummary): ComicDetail {
 
 export const useLibraryStore = defineStore('library', () => {
   const { beginTask, endTask, broadcastLocalChange } = useSystemEvents()
-  const { userId, isGuest } = useAuth()
+  const { userId, isGuest, isDirectPass, canWrite } = useAuth()
 
   const items = shallowRef<LibrarySummary[]>([])
+  const catalogVersion = ref(0)
   const loading = ref(false)
   const importing = ref(false)
   const error = ref('')
@@ -148,52 +158,86 @@ export const useLibraryStore = defineStore('library', () => {
   const currentParams = ref<LibraryQueryParams>({})
 
   const activeCachingCount = computed(() => Object.keys(liveCache.value).length)
+  /** 按 `source:source_id` 懒构建的 O(1) 索引表，避免 byId / 乐观更新全表线性扫描 */
+  const itemIndexMap = computed(() => {
+    const map = new Map<string, number>()
+    const list = items.value
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]
+      if (item) map.set(`${item.source}:${item.source_id}`, i)
+    }
+    return map
+  })
+
   let libraryAbortController: AbortController | null = null
+  let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null
+
+  function scheduleSnapshotSave(uid: string): void {
+    if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
+    snapshotPersistTimer = setTimeout(() => {
+      snapshotPersistTimer = null
+      if (items.value.length > 0) {
+        void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
+      }
+    }, 800)
+  }
 
   /**
-   * 从端侧 IndexedDB 离线镜像中秒级还原书架数据
+   * 从端侧 IndexedDB 离线镜像中秒级还原书架数据。
+   * - 在线冷启动预热（`includeCachedDetails: false`）：仅读取轻量书架快照，跳过全库 `getAllCachedComicDetails` 反序列化；
+   * - 离线兜底或显式调用（默认 `includeCachedDetails: true`）：同时合入单本离线缓存详情。
    */
-  async function hydrateFromOfflineSnapshot(targetUserId?: string): Promise<boolean> {
+  async function hydrateFromOfflineSnapshot(
+    targetUserId?: string,
+    options?: { includeCachedDetails?: boolean; allowOverwriteHydrated?: boolean },
+  ): Promise<boolean> {
+    const includeCachedDetails = options?.includeCachedDetails ?? true
+    const allowOverwriteHydrated = options?.allowOverwriteHydrated ?? false
     try {
-      const uid = targetUserId ?? userId.value ?? ''
-      const isGuestUser = isGuest.value || uid.startsWith('guest:')
+      const uid = (targetUserId ?? userId.value ?? '').trim()
+      if (isDirectPass.value || uid.startsWith('direct:')) {
+        return false
+      }
+      const allowCuratorAccess = uid === 'curator' && !isGuest.value && canWrite.value
       const snapshot = await getShelfSnapshot(uid)
       let candidateItems: LibrarySummary[] = []
       let snapshotFacets: LibraryFacetsResponse | null = null
 
       if (snapshot && Array.isArray(snapshot.items) && snapshot.items.length > 0) {
-        candidateItems = isGuestUser
-          ? snapshot.items.filter((i) => !i.hidden_from_guest)
-          : [...snapshot.items]
+        candidateItems = allowCuratorAccess
+          ? [...snapshot.items]
+          : snapshot.items.filter((i) => !i.hidden_from_guest)
         snapshotFacets = snapshot.facets ?? null
       }
 
-      // 无论全量书架快照是否存在，均尝试合入 comic_details 中缓存但快照中遗漏的离线阅读漫画
-      try {
-        const cachedDetails = await getAllCachedComicDetails(uid)
-        if (cachedDetails.length > 0) {
-          const existingKeys = new Set(candidateItems.map((i) => `${i.source}:${i.source_id}`))
-          for (const detail of cachedDetails) {
-            if (isGuestUser && detail.meta?.hidden_from_guest) {
-              continue
-            }
-            const key = `${detail.meta.source}:${detail.meta.source_id}`
-            if (!existingKeys.has(key)) {
-              candidateItems.push(createSummaryFromDetail(detail))
-              existingKeys.add(key)
+      // 离线兜底时合并 comic_details 中缓存但快照中遗漏的离线阅读漫画
+      if (includeCachedDetails) {
+        try {
+          const cachedDetails = await getAllCachedComicDetails(uid)
+          if (cachedDetails.length > 0) {
+            const existingKeys = new Set(candidateItems.map((i) => `${i.source}:${i.source_id}`))
+            for (const detail of cachedDetails) {
+              if (!allowCuratorAccess && detail.meta?.hidden_from_guest) {
+                continue
+              }
+              const key = `${detail.meta.source}:${detail.meta.source_id}`
+              if (!existingKeys.has(key)) {
+                candidateItems.push(createSummaryFromDetail(detail))
+                existingKeys.add(key)
+              }
             }
           }
+        } catch {
+          // 忽略单本详情读取异常
         }
-      } catch {
-        // 忽略单本详情读取异常
       }
 
-      if (isGuestUser) {
+      if (!allowCuratorAccess) {
         candidateItems = candidateItems.filter((i) => !i.hidden_from_guest)
       }
 
       if (candidateItems.length > 0) {
-        if (items.value.length === 0) {
+        if (items.value.length === 0 || (allowOverwriteHydrated && hydratedFromOffline.value)) {
           items.value = candidateItems
           facets.value = snapshotFacets
           total.value = candidateItems.length
@@ -247,10 +291,10 @@ export const useLibraryStore = defineStore('library', () => {
     if (append) {
       loadingMore.value = true
     } else if (!silent && items.value.length === 0) {
-      // 若内存尚无数据，先尝试从端侧快照 0ms 呈现
-      void hydrateFromOfflineSnapshot(uid)
-      if (items.value.length === 0) {
-        loading.value = true
+      loading.value = true
+      // 仅离线启动时立即从轻量快照预热，在线冷启动跳过 200 本详情 IDB 全表扫描避免阻塞 LCP 与三重闪烁
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        void hydrateFromOfflineSnapshot(uid, { includeCachedDetails: false })
       }
     }
 
@@ -303,8 +347,11 @@ export const useLibraryStore = defineStore('library', () => {
 
       if (isNetworkError) {
         isOffline.value = true
-        if (items.value.length === 0) {
-          await hydrateFromOfflineSnapshot(uid)
+        if (items.value.length === 0 || hydratedFromOffline.value) {
+          await hydrateFromOfflineSnapshot(uid, {
+            includeCachedDetails: true,
+            allowOverwriteHydrated: true,
+          })
         }
       }
 
@@ -338,18 +385,45 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
-  // Reload data automatically as soon as auth succeeds
-  onAuthSuccess(() => {
-    error.value = ''
-    detailCache.value = {}
-    void load()
-  })
-
-  // Clear in-memory library and detail cache when session expires or unauthorized
-  onUnauthorized(() => {
+  function resetSessionState(): void {
+    if (libraryAbortController) {
+      libraryAbortController.abort()
+      libraryAbortController = null
+    }
+    if (snapshotPersistTimer !== null) {
+      clearTimeout(snapshotPersistTimer)
+      snapshotPersistTimer = null
+    }
+    clearImportMessage()
+    stopPolling()
     items.value = []
     detailCache.value = {}
+    facets.value = null
+    liveCache.value = {}
+    page.value = 1
+    total.value = 0
+    hasMore.value = false
+    loading.value = false
+    loadingMore.value = false
+    importing.value = false
+    error.value = ''
+    isOffline.value = false
+    hydratedFromOffline.value = false
+    currentParams.value = {}
+    catalogVersion.value += 1
+  }
+
+  // Reload data automatically as soon as auth succeeds (skip shelf load in single-book direct-pass sandbox)
+  const stopAuthSuccess = onAuthSuccess(() => {
+    error.value = ''
+    detailCache.value = {}
+    if (!isDirectPass.value) {
+      void load()
+    }
   })
+
+  // Full state teardown on logout, 401 expiry, or in-tab identity switch
+  const stopSessionReset = onSessionReset(resetSessionState)
 
   let isRefreshingLiveCache = false
   let refreshAbortController: AbortController | null = null
@@ -434,7 +508,10 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   tryOnScopeDispose(() => {
+    stopAuthSuccess()
+    stopSessionReset()
     if (importMessageTimer) clearTimeout(importMessageTimer)
+    if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
     stopPolling()
   })
 
@@ -482,7 +559,7 @@ export const useLibraryStore = defineStore('library', () => {
       loadFacets(effectiveSource, bypassCache),
     ])
     if (!isOffline.value) {
-      await refreshLiveCache()
+      void refreshLiveCache()
     }
   }
 
@@ -510,6 +587,7 @@ export const useLibraryStore = defineStore('library', () => {
         source_id: result.meta.source_id,
         timestamp: Date.now(),
       })
+      catalogVersion.value += 1
       await load()
       return result
     } finally {
@@ -522,6 +600,7 @@ export const useLibraryStore = defineStore('library', () => {
     removeDetail(source, sourceId)
     void deleteCachedComicDetail(source, sourceId)
     void removeOfflineActionsForComic(source, sourceId)
+    catalogVersion.value += 1
     await load()
     broadcastLocalChange({
       action: 'delete',
@@ -532,7 +611,8 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function byId(source: string, sourceId: string) {
-    return items.value.find((item) => item.source === source && item.source_id === sourceId)
+    const idx = itemIndexMap.value.get(`${source}:${sourceId}`)
+    return idx !== undefined ? items.value[idx] : undefined
   }
 
   /**
@@ -545,14 +625,12 @@ export const useLibraryStore = defineStore('library', () => {
     favorite: boolean,
     targetUserId?: string,
   ) {
-    const idx = items.value.findIndex(
-      (item) => item.source === source && item.source_id === sourceId,
-    )
-    const current = items.value[idx]
-    if (idx !== -1 && current) {
+    const idx = itemIndexMap.value.get(`${source}:${sourceId}`)
+    const current = idx !== undefined ? items.value[idx] : undefined
+    if (idx !== undefined && current) {
       items.value = items.value.with(idx, { ...current, favorite })
       const uid = targetUserId ?? userId.value ?? ''
-      void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
+      scheduleSnapshotSave(uid)
     }
   }
 
@@ -566,18 +644,16 @@ export const useLibraryStore = defineStore('library', () => {
     page: number,
     targetUserId?: string,
   ) {
-    const idx = items.value.findIndex(
-      (item) => item.source === source && item.source_id === sourceId,
-    )
-    const current = items.value[idx]
-    if (idx !== -1 && current) {
+    const idx = itemIndexMap.value.get(`${source}:${sourceId}`)
+    const current = idx !== undefined ? items.value[idx] : undefined
+    if (idx !== undefined && current) {
       items.value = items.value.with(idx, {
         ...current,
         last_page: page,
         read_updated_at: Math.floor(Date.now() / 1000),
       })
       const uid = targetUserId ?? userId.value ?? ''
-      void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
+      scheduleSnapshotSave(uid)
     }
   }
 
@@ -598,25 +674,31 @@ export const useLibraryStore = defineStore('library', () => {
     const uid = targetUserId ?? userId.value ?? ''
     const offlineRecord = await getOfflineComicDetail(uid, source, sourceId)
     if (offlineRecord) {
-      setDetail(offlineRecord, uid)
+      // 刚从 IndexedDB 读出的离线记录无需回写同一份 Blob
+      setDetail(offlineRecord, uid, false)
       return offlineRecord
     }
     return null
   }
 
-  function setDetail(detail: ComicDetail, targetUserId?: string) {
+  function setDetail(detail: ComicDetail, targetUserId?: string, persist = true) {
     const key = `${detail.meta.source}/${detail.meta.source_id}`
-    const next = { ...detailCache.value, [key]: detail }
-    const keys = Object.keys(next)
-    if (keys.length > MAX_DETAIL_CACHE) {
-      const oldest = keys[0]
-      if (oldest) delete next[oldest]
-    }
-    detailCache.value = next
+    const prev = detailCache.value[key]
+    if (prev !== detail) {
+      const next = { ...detailCache.value, [key]: detail }
+      const keys = Object.keys(next)
+      if (keys.length > MAX_DETAIL_CACHE) {
+        const oldest = keys[0]
+        if (oldest) delete next[oldest]
+      }
+      detailCache.value = next
 
-    // 异步同步到端侧 IndexedDB 镜像
-    const uid = targetUserId ?? userId.value ?? ''
-    void saveOfflineComicDetail(uid, detail)
+      // 异步同步到端侧 IndexedDB 镜像
+      if (persist) {
+        const uid = targetUserId ?? userId.value ?? ''
+        void saveOfflineComicDetail(uid, detail)
+      }
+    }
 
     // 若当前书架条目中已存在该漫画，原地同步其缓存进度
     const existing = byId(detail.meta.source, detail.meta.source_id)
@@ -636,6 +718,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   return {
     items,
+    catalogVersion,
     loading,
     importing,
     error,

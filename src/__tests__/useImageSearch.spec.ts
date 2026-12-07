@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
 import { useImageSearch } from '@/composables/useImageSearch'
 
 describe('useImageSearch', () => {
@@ -7,6 +9,11 @@ describe('useImageSearch', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
     useImageSearch().resetState()
     vi.stubGlobal(
       'fetch',
@@ -160,5 +167,43 @@ describe('useImageSearch', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
 
     vi.useRealTimers()
+  })
+
+  it('recovers availability after session reset on auth success, but skips direct-pass', async () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { isAvailable, checkStatus } = useImageSearch()
+
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ available: true }),
+    } as unknown as Response)
+
+    await checkStatus()
+    expect(isAvailable.value).toBe(true)
+
+    // Session reset clears availability
+    notifySessionReset()
+    expect(isAvailable.value).toBe(false)
+
+    // Re-authenticating as regular guest re-schedules status probe and recovers button
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:8'
+    notifyAuthSuccess()
+
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(isAvailable.value).toBe(true)
+
+    // Switching to direct-pass resets and does NOT re-probe /api/search/image/status
+    vi.mocked(fetch).mockClear()
+    userId.value = 'direct:jm:42'
+    notifySessionReset()
+    notifyAuthSuccess()
+
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(isAvailable.value).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

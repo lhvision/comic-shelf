@@ -21,7 +21,13 @@ import {
   type Ref,
 } from 'vue'
 import type { Router } from 'vue-router'
-import { useDebounceFn, useDevicePixelRatio, useMediaQuery, useTimeoutFn } from '@vueuse/core'
+import {
+  useDebounceFn,
+  useDevicePixelRatio,
+  useMediaQuery,
+  useNetwork,
+  useTimeoutFn,
+} from '@vueuse/core'
 import { pageFileUrl } from '@/api/client'
 import { binarySearchNearestIndex, clamp } from '@/utils/math'
 import {
@@ -128,6 +134,7 @@ function resolveNearestGroupIndex(
   getSpread: (container: HTMLElement, idx: number) => HTMLElement | null,
   position: number,
   max: number,
+  viewportSize: number,
   horizontal: boolean,
   currentIdx: number,
   lastIdx: number,
@@ -147,7 +154,7 @@ function resolveNearestGroupIndex(
       if (idx < 0 || idx > lastIdx) continue
       const spread = getSpread(el, idx)
       if (!spread) continue
-      if (isSpreadIntersecting(spread, position, el.clientHeight).intersects) {
+      if (isSpreadIntersecting(spread, position, viewportSize).intersects) {
         return idx
       }
     }
@@ -167,7 +174,7 @@ function resolveNearestGroupIndex(
         if (idx < 0 || idx > lastIdx) continue
         const spread = getSpread(el, idx)
         if (!spread) continue
-        if (isSpreadIntersecting(spread, position, el.clientHeight).intersects) {
+        if (isSpreadIntersecting(spread, position, viewportSize).intersects) {
           return idx
         }
       }
@@ -180,7 +187,7 @@ function resolveNearestGroupIndex(
       const { intersects, readLine, top, height } = isSpreadIntersecting(
         spread,
         position,
-        el.clientHeight,
+        viewportSize,
       )
       return { intersects, start: top, size: height, target: readLine }
     })
@@ -210,8 +217,7 @@ function resolveNearestGroupIndex(
   }
 
   // 大跨度跳转（拖动滚动条或大幅滑跃）兜底：偏移越出半屏时根据位置估算
-  const pageSize = horizontal ? el.clientWidth : el.clientHeight
-  if (bestDist > pageSize * 0.5 && max > 0) {
+  if (bestDist > viewportSize * 0.5 && max > 0) {
     const ratio = rtl ? 1 - position / max : position / max
     const estimated = clamp(Math.round(ratio * lastIdx), 0, lastIdx)
     const estimatedCandidates = [estimated, estimated - 1, estimated + 1]
@@ -262,9 +268,25 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   const spreadElCache = new Map<number, HTMLElement>()
 
   function getSpreadElement(el: HTMLElement, groupIndex: number): HTMLElement | null {
+    const expected = String(groupIndex)
     const cached = spreadElCache.get(groupIndex)
-    if (cached && cached.dataset.groupIndex === String(groupIndex) && el.contains(cached)) {
+    if (cached && cached.dataset.groupIndex === expected && el.contains(cached)) {
       return cached
+    }
+    const children = el.children
+    // O(1) 直接索引探测：覆盖常规 LTR 正序与横向 RTL 倒序（含首尾 EndCard 偏移），缓存未命中时避免 O(N) querySelector 扫描
+    const direct = children[groupIndex] as HTMLElement | undefined
+    if (direct?.dataset?.groupIndex === expected) {
+      spreadElCache.set(groupIndex, direct)
+      return direct
+    }
+    const mirroredIndex = children.length - 1 - groupIndex
+    if (mirroredIndex >= 0 && mirroredIndex !== groupIndex) {
+      const mirrored = children[mirroredIndex] as HTMLElement | undefined
+      if (mirrored?.dataset?.groupIndex === expected) {
+        spreadElCache.set(groupIndex, mirrored)
+        return mirrored
+      }
     }
     const found = el.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"]`)
     if (found) {
@@ -293,12 +315,18 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   /** 归一化滚动进度（0.0 ~ 1.0），在 RTL 模式下自动取反以贴合阅读习惯 */
   const progressValue = ref(0)
 
-  function syncProgressValue(el: HTMLElement | null = scrollEl.value) {
+  function syncProgressValue(
+    el: HTMLElement | null = scrollEl.value,
+    preReadPos?: number,
+    preReadMax?: number,
+  ) {
     if (!el) return
     const horizontal = settings.mode === 'horizontal'
     const rtl = horizontal && settings.direction === 'rtl'
-    const position = horizontal ? el.scrollLeft : el.scrollTop
-    const max = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
+    const position = preReadPos ?? (horizontal ? el.scrollLeft : el.scrollTop)
+    const max =
+      preReadMax ??
+      (horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight)
     if (max <= 0) {
       progressValue.value = 1
       return
@@ -448,9 +476,30 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       el.addEventListener('scrollend', unlockProgrammaticScroll, { once: true })
     }
 
-    scrollContainerToGroup(el, groupIndex, effectiveBehavior)
+    // Read→Write 合批：在 el.scrollTo 写入前统一读取目标偏移与最大可滚动距离，消除瞬时跳转后的写后读 ForcedReflow；
+    // 纵向回到首页（groupIndex === 0 且非单屏）时跳过 scrollHeight 读取，避免在刚注水的脏布局上触发同步重排
+    const horizontal = settings.mode === 'horizontal'
+    const targetPos = horizontal ? target.offsetLeft : groupIndex === 0 ? 0 : target.offsetTop
+    const skipInstantMaxRead =
+      effectiveBehavior === 'instant' && !horizontal && groupIndex === 0 && lastGroupIndex.value > 0
+    const preReadMax =
+      effectiveBehavior === 'instant' && !skipInstantMaxRead
+        ? horizontal
+          ? el.scrollWidth - el.clientWidth
+          : el.scrollHeight - el.clientHeight
+        : 0
+
+    if (horizontal) {
+      el.scrollTo({ left: targetPos, top: 0, behavior: effectiveBehavior })
+    } else {
+      el.scrollTo({ left: 0, top: targetPos, behavior: effectiveBehavior })
+    }
     if (effectiveBehavior === 'instant') {
-      syncProgressValue(el)
+      if (skipInstantMaxRead) {
+        progressValue.value = 0
+      } else {
+        syncProgressValue(el, targetPos, preReadMax)
+      }
     }
   }
 
@@ -470,6 +519,9 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         recalibrateTargetOffset(clamped)
       })
     }
+    // 离散翻页（点击/键盘/滚轮翻页）零延迟立即启动邻域预解码，消除 150ms 起步空白
+    preloadAround.cancel?.()
+    runPreloadAround(currentPage.value)
     showChromeTemporarily()
     resetAutoTurnCountdown()
   }
@@ -528,6 +580,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   let scrollRafId: number | null = null
+  let scrollEndRafId: number | null = null
   let wheelCooldown = false
   let wheelCooldownTimer: ReturnType<typeof setTimeout> | null = null
   let accumulatedWheelDelta = 0
@@ -623,6 +676,10 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         cancelAnimationFrame(scrollRafId)
         scrollRafId = null
       }
+      if (scrollEndRafId !== null) {
+        cancelAnimationFrame(scrollEndRafId)
+        scrollEndRafId = null
+      }
       if (recalibrateRafId !== null) {
         cancelAnimationFrame(recalibrateRafId)
         recalibrateRafId = null
@@ -642,6 +699,10 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
   /** 监听容器滚动事件（rAF 节流计算进度、探测最临近屏以更新当前页码） */
   function onScroll() {
+    if (scrollEndRafId !== null) {
+      cancelAnimationFrame(scrollEndRafId)
+      scrollEndRafId = null
+    }
     if (scrollRafId !== null) return
     scrollRafId = requestAnimationFrame(() => {
       scrollRafId = null
@@ -650,11 +711,18 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   /**
-   * 监听容器滚动静止事件（scrollend）：同步 ARIA 进度并触发邻域异步预解码。
+   * 监听容器滚动静止事件（scrollend）：将 ARIA 进度同步推迟至下一干净 rAF 帧读取，
+   * 避免在 Vue 注水 DOM 更新刚脏化布局后同步读取 scrollHeight 引发 ForcedReflow；同时触发邻域异步预解码。
    * 严禁在此解除 isProgrammaticScrolling / isChapterSettling 锁（PITFALLS #158）。
    */
   function onScrollEnd() {
-    syncProgressValue()
+    if (scrollEndRafId !== null) {
+      cancelAnimationFrame(scrollEndRafId)
+    }
+    scrollEndRafId = requestAnimationFrame(() => {
+      scrollEndRafId = null
+      syncProgressValue()
+    })
     if (!isSwitchingChapter.value && !isChapterSettling.value) {
       void preloadAround(currentPage.value)
     }
@@ -667,10 +735,12 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     const horizontal = settings.mode === 'horizontal'
     const rtl = horizontal && settings.direction === 'rtl'
     const position = horizontal ? el.scrollLeft : el.scrollTop
-    const max = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
+    const viewportSize = horizontal ? el.clientWidth : el.clientHeight
+    const scrollExtent = horizontal ? el.scrollWidth : el.scrollHeight
+    const max = scrollExtent - viewportSize
 
     if (!horizontal) {
-      recordScrollEdges(el)
+      recordScrollEdges(el, position, scrollExtent, viewportSize)
     }
 
     // 处于程序化跳转平滑滑行期或跨话切换过渡期：禁止被动探测反向抢占当前页码
@@ -708,6 +778,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         getSpreadElement,
         position,
         max,
+        viewportSize,
         horizontal,
         currentGroupIndex.value,
         lastIdx,
@@ -721,7 +792,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       currentPage.value = groupFirstPage(nearest)
       // 视觉进度条由原生 CSS scroll-timeline（Chrome 115+ / Safari 26+）在合成线程驱动；
       // JS 仅在切屏与 scrollend 时同步 ARIA progressValue，消除 60Hz 响应式写入
-      syncProgressValue(el)
+      syncProgressValue(el, position, max)
     }
 
     if (!settings.autoTurn && settings.mode !== 'vertical-continuous') {
@@ -797,6 +868,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   const { pixelRatio } = useDevicePixelRatio()
+  const { effectiveType, saveData } = useNetwork()
   const isCompactViewport = useMediaQuery('(max-width: 680px)')
 
   /**
@@ -930,16 +1002,23 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     }
   }
 
-  /** 预加载并后台预解码当前页前后相邻分组的图片资源（防抖 150ms，有界 LRU + 并发 ≤2，前向优先） */
-  const preloadAround = useDebounceFn((page: number) => {
+  function runPreloadAround(page: number) {
     if (typeof Image === 'undefined') return
     const groupIndex = groupIndexForPage(page)
     const lastIdx = pageGroups.value.length - 1
     const prioritizedPages: number[] = []
+    const currentGroup = pageGroups.value[groupIndex] ?? []
+    const isSinglePageView = currentGroup.length <= 1
+    const isReducedData =
+      saveData.value || effectiveType.value === '2g' || effectiveType.value === '3g'
 
-    // 1. 前向下一屏优先抢占首个 decode 槽位并留在移动端 LRU=4 窗口内
+    // 1. 前向下一屏优先抢占首个 decode 槽位并留在移动端 LRU=4 窗口内；
+    // 单页桌面宽带下再向前多预热 +2 屏，实现连翻零解码等待
     if (groupIndex + 1 <= lastIdx) {
       prioritizedPages.push(...(pageGroups.value[groupIndex + 1] ?? []))
+    }
+    if (isSinglePageView && !isReducedData && groupIndex + 2 <= lastIdx) {
+      prioritizedPages.push(...(pageGroups.value[groupIndex + 2] ?? []))
     }
 
     // 2. 抵达当前话倒数 2 屏以内且存在下一话时，静默预热下一话首屏画页
@@ -968,6 +1047,11 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
         predecodePool.set(url, img)
       }
     }
+  }
+
+  /** 预加载并后台预解码当前页前后相邻分组的图片资源（连续滚动防抖 150ms，有界 LRU + 并发 ≤2，前向优先） */
+  const preloadAround = useDebounceFn((page: number) => {
+    runPreloadAround(page)
   }, ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS)
 
   watch(
@@ -987,9 +1071,9 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     isChapterSettling.value = true
     startChapterSettle()
     lockProgrammaticScroll(CHAPTER_SETTLE_LOCK_MS)
-    cancelScrollMomentumAndResnap()
     scopeId.value = id
     goToPage(page, 'instant')
+    cancelScrollMomentumAndResnap()
     const target = `/comic/${source.value}/${sourceId.value}/read/${page}?chapter=${encodeURIComponent(id)}`
     void router.replace(target)
   }

@@ -16,6 +16,7 @@
 import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import type { LibrarySummary } from '@/types'
 import { isCompletedComic, isInProgressComic } from '@/utils/is'
+import { getImportedTimestamp } from '@/utils/libraryFilterCore'
 
 const RECOMMENDATION_WEIGHT = {
   matchingAuthor: 10,
@@ -40,7 +41,7 @@ export function computeRecommendations(
   allItems: LibrarySummary[],
   count = 3,
 ): LibrarySummary[] {
-  if (!allItems || allItems.length === 0) return []
+  if (!allItems || allItems.length === 0 || count <= 0) return []
 
   const currentAuthors = new Set(
     (current.authors || []).map((a) => a.trim().toLowerCase()).filter(Boolean),
@@ -54,6 +55,7 @@ export function computeRecommendations(
 
   // 1. 候选池：排除当前本，排除已读完本
   const candidates = allItems.filter((item) => {
+    if (!item) return false
     if (item.source === current.source && item.source_id === current.source_id) {
       return false
     }
@@ -67,7 +69,6 @@ export function computeRecommendations(
   const scored = candidates.map((item) => {
     let score = 0
 
-    // 作者关联
     for (const a of item.authors || []) {
       const clean = a.trim().toLowerCase()
       if (clean && currentAuthors.has(clean)) {
@@ -75,7 +76,6 @@ export function computeRecommendations(
       }
     }
 
-    // 原作/系列关联
     for (const w of item.works || []) {
       const clean = w.trim().toLowerCase()
       if (clean && currentWorks.has(clean)) {
@@ -83,7 +83,6 @@ export function computeRecommendations(
       }
     }
 
-    // 标签共有重合度
     for (const t of item.tags || []) {
       const clean = t.trim().toLowerCase()
       if (clean && currentTags.has(clean)) {
@@ -91,16 +90,14 @@ export function computeRecommendations(
       }
     }
 
-    // 在读状态微加权（优先引导读完在读书卷）
     if (isInProgressComic(item)) {
       score += RECOMMENDATION_WEIGHT.inProgress
     }
 
-    const importedTime = item.imported_at ? Date.parse(item.imported_at) || 0 : 0
-    return { item, score, importedTime }
+    return { item, score, importedTime: getImportedTimestamp(item) }
   })
 
-  // 3. 排序：得分从高到低，得分相同时按最新收录时间倒序（纯数字比较，杜绝排序循环中成千上万次 new Date 解析）
+  // 3. 排序：得分从高到低，平分按最新收录时间倒序
   scored.sort((a, b) => {
     if (b.score !== a.score) {
       return b.score - a.score

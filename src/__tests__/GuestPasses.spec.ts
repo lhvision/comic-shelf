@@ -4,6 +4,7 @@ import { api } from '@/api/client'
 import type { GuestPass } from '@/types'
 
 vi.mock('@/api/client', () => ({
+  onSessionReset: vi.fn<() => () => void>(() => () => {}),
   api: {
     getCuratorPasses: vi.fn<() => Promise<GuestPass[]>>(),
     createCuratorPass: vi.fn<() => Promise<GuestPass>>(),

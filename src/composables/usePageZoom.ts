@@ -130,9 +130,21 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   let instantPanResetTimer: ReturnType<typeof setTimeout> | null = null
   let panSettleTimer: ReturnType<typeof setTimeout> | null = null
 
-  // 记录放大画页的物理尺寸与未放大中心锚点，用于防脱轨平移边界及落定可见裁剪计算
+  // 记录放大画页的物理尺寸、最大平移边界标量与未放大中心锚点，避免 120–240Hz 拖拽热路径重复分配对象
   const currentFrameDim = ref<PageFrameDimensions>({ w: 0, h: 0 })
+  let maxPanX = 0
+  let maxPanY = 0
   let baseFrameCenter: { x: number; y: number } | null = null
+  let cachedViewportBounds: { left: number; top: number; width: number; height: number } | null =
+    null
+
+  function updateFrameDimensions(w: number, h: number) {
+    const safeW = Math.max(0, toFiniteNumber(w, 0))
+    const safeH = Math.max(0, toFiniteNumber(h, 0))
+    currentFrameDim.value = { w: safeW, h: safeH }
+    maxPanX = Math.max(0, ((scale - 1) * safeW) / 2)
+    maxPanY = Math.max(0, ((scale - 1) * safeH) / 2)
+  }
 
   // 放大视口落定状态（只读对外暴露，避免高频坐标响应式风暴）
   const settledViewportState = shallowRef<ZoomSettledViewport | null>(null)
@@ -147,9 +159,14 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     }
   }
 
-  function resolveViewportBounds(): { left: number; top: number; width: number; height: number } {
-    if (zoomedFrameEl && typeof zoomedFrameEl.closest === 'function') {
-      const scrollContainer = zoomedFrameEl.closest<HTMLElement>('.reader-scroll')
+  function measureViewportBounds(frameEl: HTMLElement | null): {
+    left: number
+    top: number
+    width: number
+    height: number
+  } {
+    if (frameEl && typeof frameEl.closest === 'function') {
+      const scrollContainer = frameEl.closest<HTMLElement>('.reader-scroll')
       if (scrollContainer && typeof scrollContainer.getBoundingClientRect === 'function') {
         const rect = scrollContainer.getBoundingClientRect()
         if (
@@ -189,6 +206,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       width: currentFrameDim.value.w > 0 ? currentFrameDim.value.w : FALLBACK_FRAME_WIDTH_PX,
       height: currentFrameDim.value.h > 0 ? currentFrameDim.value.h : FALLBACK_FRAME_HEIGHT_PX,
     }
+  }
+
+  function resolveViewportBounds(): { left: number; top: number; width: number; height: number } {
+    if (cachedViewportBounds) return cachedViewportBounds
+    cachedViewportBounds = measureViewportBounds(zoomedFrameEl)
+    return cachedViewportBounds
   }
 
   function computeSettledViewport(page: number): ZoomSettledViewport {
@@ -333,17 +356,6 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   let lastToggleTime = 0
 
   /**
-   * 计算当前画页在 scale 放大下的最大允许平移位移（保持边缘不脱轨）
-   */
-  function getMaxPan(dim: PageFrameDimensions) {
-    const w = Math.max(0, toFiniteNumber(dim.w, 0))
-    const h = Math.max(0, toFiniteNumber(dim.h, 0))
-    const maxX = Math.max(0, ((scale - 1) * w) / 2)
-    const maxY = Math.max(0, ((scale - 1) * h) / 2)
-    return { maxX, maxY }
-  }
-
-  /**
    * 还原画页至 1:1 状态
    */
   function resetZoom() {
@@ -352,6 +364,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     clearPanSettleTimer()
     zoomedFrameEl = null
     baseFrameCenter = null
+    cachedViewportBounds = null
+    maxPanX = 0
+    maxPanY = 0
     zoomedPage.value = null
     settledViewportState.value = null
     panOffset.value = { x: 0, y: 0 }
@@ -387,9 +402,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
     const safeDeltaX = toFiniteNumber(deltaX, 0)
     const safeDeltaY = toFiniteNumber(deltaY, 0)
-    const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-    const nextX = clamp(toFiniteNumber(panOffset.value.x, 0) + safeDeltaX, -maxX, maxX)
-    const nextY = clamp(toFiniteNumber(panOffset.value.y, 0) + safeDeltaY, -maxY, maxY)
+    const nextX = clamp(toFiniteNumber(panOffset.value.x, 0) + safeDeltaX, -maxPanX, maxPanX)
+    const nextY = clamp(toFiniteNumber(panOffset.value.y, 0) + safeDeltaY, -maxPanY, maxPanY)
     panOffset.value = { x: nextX, y: nextY }
     schedulePanVars(nextX, nextY)
 
@@ -504,23 +518,28 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
         const rawPanX = (w / 2 - clickX) * scale
         const rawPanY = (h / 2 - clickY) * scale
 
-        const { maxX, maxY } = getMaxPan({ w, h })
-        initialPanX = clamp(toFiniteNumber(rawPanX, 0), -maxX, maxX)
-        initialPanY = clamp(toFiniteNumber(rawPanY, 0), -maxY, maxY)
+        const boundX = Math.max(0, ((scale - 1) * w) / 2)
+        const boundY = Math.max(0, ((scale - 1) * h) / 2)
+        initialPanX = clamp(toFiniteNumber(rawPanX, 0), -boundX, boundX)
+        initialPanY = clamp(toFiniteNumber(rawPanY, 0), -boundY, boundY)
       }
     }
 
+    // 读写分离：在写入任何内联 CSS 变量之前批量完成视口容器测量，彻底消除 Forced Synchronous Reflow
+    const nextFrameEl = resolveZoomedFrameEl(page, frameEl)
+    updateFrameDimensions(w, h)
+    cachedViewportBounds = measureViewportBounds(nextFrameEl)
+
     clearPanVars(zoomedFrameEl)
     clearPanSettleTimer()
-    zoomedFrameEl = resolveZoomedFrameEl(page, frameEl)
+    zoomedFrameEl = nextFrameEl
     baseFrameCenter = measuredCenter
-    currentFrameDim.value = { w, h }
     panOffset.value = { x: initialPanX, y: initialPanY }
     applyPanVars(zoomedFrameEl, initialPanX, initialPanY)
     isDragging.value = false
     zoomedPage.value = page
     options.onZoomChange?.(true)
-    // 路径 (a)：进入放大态后立即发布首帧视口快照
+    // 路径 (a)：进入放大态后立即发布首帧视口快照（直接命中上方预读视口边界）
     emitSettledViewport()
   }
 
@@ -578,9 +597,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       const deltaX = toFiniteNumber(event.clientX - dragStartClientX, 0)
       const deltaY = toFiniteNumber(event.clientY - dragStartClientY, 0)
 
-      const { maxX, maxY } = getMaxPan(currentFrameDim.value)
-      const nextX = clamp(toFiniteNumber(dragStartPanX, 0) + deltaX, -maxX, maxX)
-      const nextY = clamp(toFiniteNumber(dragStartPanY, 0) + deltaY, -maxY, maxY)
+      const nextX = clamp(toFiniteNumber(dragStartPanX, 0) + deltaX, -maxPanX, maxPanX)
+      const nextY = clamp(toFiniteNumber(dragStartPanY, 0) + deltaY, -maxPanY, maxPanY)
       panOffset.value = { x: nextX, y: nextY }
       schedulePanVars(nextX, nextY)
       event.stopPropagation?.()
@@ -742,7 +760,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function onVisualViewportResize() {
     if (!isZoomed.value) return
-    // 移动端地址栏收起/展开会触发 visualViewport.resize 而未必触发 window.resize，同步刷新落定视口裁剪矩形
+    // 移动端地址栏收起/展开会触发 visualViewport.resize 而未必触发 window.resize，失效视口缓存并同步刷新裁剪矩形
+    cachedViewportBounds = null
     emitSettledViewport()
   }
 
@@ -751,6 +770,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     clearPanSettleTimer()
     zoomedFrameEl = null
     baseFrameCenter = null
+    cachedViewportBounds = null
     if (instantPanResetTimer) {
       clearTimeout(instantPanResetTimer)
       instantPanResetTimer = null

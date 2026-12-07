@@ -16,7 +16,7 @@ const props = withDefaults(
   },
 )
 
-const { y } = useWindowScroll()
+const { y } = useWindowScroll({ throttle: 120, idle: 200 })
 const visible = computed(() => y.value > props.threshold)
 
 function scrollToTop() {

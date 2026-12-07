@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { api, DEFAULT_PROVIDERS, onAuthSuccess } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
@@ -27,7 +27,7 @@ interface NavItem {
 const route = useRoute()
 const router = useRouter()
 const providers = ref<ProviderInfo[]>(DEFAULT_PROVIDERS)
-const { authRequired, isGuest, canWrite, logout, isDirectPass } = useAuth()
+const { authRequired, isGuest, canWrite, checking, logout, isDirectPass } = useAuth()
 const { brandIcon } = useBrandIcon()
 const { toast } = useToast()
 const { openModal: openGuestModal, closeModal: closeGuestModal } = useGuestPasses()
@@ -114,7 +114,7 @@ function onNavClick(item: NavItem) {
 }
 
 async function fetchProviders() {
-  if (isDirectPass.value) return
+  if (checking.value || isDirectPass.value || !route.name || route.name === 'reader') return
   try {
     providers.value = await api.providers()
   } catch {
@@ -124,7 +124,13 @@ async function fetchProviders() {
 }
 
 onMounted(fetchProviders)
-onAuthSuccess(fetchProviders)
+watch(checking, (isChecking, wasChecking) => {
+  if (wasChecking && !isChecking) {
+    void fetchProviders()
+  }
+})
+const stopAuthSuccess = onAuthSuccess(fetchProviders)
+onBeforeUnmount(stopAuthSuccess)
 </script>
 
 <template>
@@ -168,7 +174,7 @@ onAuthSuccess(fetchProviders)
     </div>
 
     <div class="header-right">
-      <StoragePopover v-if="!isDirectPass" />
+      <StoragePopover v-if="!checking && !isDirectPass" />
       <button
         v-if="canWrite"
         type="button"

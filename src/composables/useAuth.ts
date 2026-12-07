@@ -5,6 +5,7 @@ import {
   ApiError,
   getStoredToken,
   notifyAuthSuccess,
+  notifySessionReset,
   notifyUnauthorized,
   onUnauthorized,
   setStoredToken,
@@ -59,6 +60,22 @@ const requiresClaim = ref(false)
 const requiresPin = ref(false)
 const pendingToken = ref('')
 
+/**
+ * 归一化当前会话身份指纹，用于识别跨角色/跨账号切换并驱动 App 壳层重建与单例状态清理。
+ * 缺省冷启动（`role === 'admin' && userId === ''`）与显式馆长（`admin:curator`）归一化为同一键，
+ * 避免首次访问在 `checkStatus()` 返回后无故重挂载主视图。
+ */
+export function normalizeSessionIdentity(
+  authed: boolean,
+  currentRole: 'admin' | 'guest' | 'unauthorized',
+  currentUserId: string,
+): string {
+  if (!authed) return 'unauthorized'
+  const trimmed = currentUserId.trim()
+  if (trimmed) return `${currentRole}:${trimmed}`
+  return currentRole === 'admin' ? 'admin:curator' : `${currentRole}:anon`
+}
+
 function persistCurrentProfile(): void {
   setStoredAuthProfile({
     authRequired: authRequired.value,
@@ -77,6 +94,7 @@ function applyAuthenticatedSession(
     storeToken?: string
   },
 ): void {
+  const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
   if (options.storeToken !== undefined) {
     setStoredToken(options.storeToken)
   }
@@ -89,6 +107,10 @@ function applyAuthenticatedSession(
   requiresPin.value = false
   pendingToken.value = ''
   setSessionPendingToken('')
+  const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
+    notifySessionReset()
+  }
   notifyAuthSuccess()
   persistCurrentProfile()
 }
@@ -113,9 +135,23 @@ function applyPendingChallenge(
     username.value = options.username
   }
   if (options.markUnauthorized) {
+    const wasAuthed = authenticated.value
     authenticated.value = false
     role.value = 'unauthorized'
-    persistCurrentProfile()
+    userId.value = ''
+    if (options.username === undefined) {
+      username.value = ''
+    }
+    setStoredAuthProfile({
+      authRequired: authRequired.value,
+      authenticated: false,
+      role: 'unauthorized',
+      username: '',
+      userId: '',
+    })
+    if (wasAuthed) {
+      notifySessionReset()
+    }
   }
   if (options.clearError) {
     errorMessage.value = ''
@@ -192,6 +228,8 @@ onUnauthorized(async () => {
 
   authenticated.value = false
   role.value = 'unauthorized'
+  username.value = ''
+  userId.value = ''
   persistCurrentProfile()
 })
 
@@ -201,12 +239,17 @@ export function useAuth() {
   async function checkStatus() {
     checking.value = true
     try {
+      const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
       const status = await api.authStatus()
       authRequired.value = status.auth_required
       authenticated.value = status.authenticated
       role.value = status.role
       username.value = status.username || (status.role === 'admin' ? '馆长' : '')
       userId.value = status.user_id || ''
+      const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+      if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
+        notifySessionReset()
+      }
       persistCurrentProfile()
 
       // 0. 支持链接免密直达：若 URL Query 携带 ?token=... 或 ?temp_token=...，自动验证入馆
@@ -227,7 +270,10 @@ export function useAuth() {
           } else {
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
             if (challenge) {
-              applyPendingChallenge(challenge, urlToken, { username: res.username || '' })
+              applyPendingChallenge(challenge, urlToken, {
+                username: res.username || '',
+                markUnauthorized: true,
+              })
             }
           }
 

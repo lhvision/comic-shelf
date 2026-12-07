@@ -1,12 +1,20 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
+import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useOfflineSync } from '@/composables/useOfflineSync'
-import { api } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { useLibraryStore } from '@/stores/library'
+import { api, ApiError } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 
 describe('useOfflineSync', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
     vi.restoreAllMocks()
   })
 
@@ -96,5 +104,236 @@ describe('useOfflineSync', () => {
     expect(removeSpy).toHaveBeenCalledWith(1)
     expect(favoriteSpy).toHaveBeenCalledWith('jm', 'valid-comic', true)
     expect(removeSpy).toHaveBeenCalledWith(2)
+  })
+
+  it('coalesces superseded reading_progress and favorite actions for the same comic', async () => {
+    const mockActions = [
+      {
+        id: 10,
+        userId: 'default',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: '100', page: 2, total_pages: 50 },
+        timestamp: 1000,
+      },
+      {
+        id: 11,
+        userId: 'default',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: '100', page: 15, total_pages: 50 },
+        timestamp: 2000,
+      },
+      {
+        id: 12,
+        userId: 'default',
+        type: 'favorite' as const,
+        payload: { source: 'jm', sourceId: '100', favorite: true },
+        timestamp: 2500,
+      },
+      {
+        id: 13,
+        userId: 'default',
+        type: 'favorite' as const,
+        payload: { source: 'jm', sourceId: '100', favorite: false },
+        timestamp: 3000,
+      },
+    ]
+
+    vi.spyOn(offlineDb, 'getOfflineActions').mockResolvedValue(mockActions)
+    const removeBatchSpy = vi.spyOn(offlineDb, 'removeOfflineActions').mockResolvedValue()
+    const progressSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 15,
+      total_pages: 50,
+      updated_at: 0,
+    })
+    const favoriteSpy = vi.spyOn(api, 'setFavorite').mockResolvedValue({
+      ok: true,
+      favorite: false,
+    })
+
+    const { flushPendingActions } = useOfflineSync()
+    await flushPendingActions()
+
+    expect(progressSpy).toHaveBeenCalledTimes(1)
+    expect(progressSpy).toHaveBeenCalledWith('jm', '100', 15, 50)
+    expect(favoriteSpy).toHaveBeenCalledTimes(1)
+    expect(favoriteSpy).toHaveBeenCalledWith('jm', '100', false)
+    expect(removeBatchSpy).toHaveBeenCalledWith([10, 11])
+    expect(removeBatchSpy).toHaveBeenCalledWith([12, 13])
+  })
+
+  it('fails closed on empty/missing userId and foreign records', async () => {
+    const { userId } = useAuth()
+    userId.value = 'guest:5'
+
+    const mockActions = [
+      {
+        id: 21,
+        userId: '',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'legacy-empty', page: 3 },
+        timestamp: 1000,
+      },
+      {
+        id: 22,
+        userId: '   ',
+        type: 'favorite' as const,
+        payload: { source: 'jm', sourceId: 'legacy-blank', favorite: true },
+        timestamp: 1100,
+      },
+      {
+        id: 23,
+        userId: 'curator',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'curator-book', page: 9 },
+        timestamp: 1200,
+      },
+      {
+        id: 24,
+        userId: 'guest:5',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'guest-book', page: 4 },
+        timestamp: 1300,
+      },
+    ]
+
+    vi.spyOn(offlineDb, 'getOfflineActions').mockResolvedValue(mockActions)
+    const removeSpy = vi.spyOn(offlineDb, 'removeOfflineAction').mockResolvedValue()
+    const progressSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 4,
+      total_pages: 10,
+      updated_at: 0,
+    })
+    const favoriteSpy = vi.spyOn(api, 'setFavorite').mockResolvedValue({
+      ok: true,
+      favorite: true,
+    })
+
+    const { flushPendingActions } = useOfflineSync()
+    await flushPendingActions()
+
+    expect(progressSpy).toHaveBeenCalledExactlyOnceWith('jm', 'guest-book', 4, undefined)
+    expect(favoriteSpy).not.toHaveBeenCalled()
+    expect(removeSpy).toHaveBeenCalledExactlyOnceWith(24)
+  })
+
+  it('preserves queued actions on HTTP 401 instead of deleting them', async () => {
+    const { userId } = useAuth()
+    userId.value = 'curator'
+
+    const mockActions = [
+      {
+        id: 31,
+        userId: 'curator',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'expired-cookie-book', page: 12 },
+        timestamp: 1000,
+      },
+      {
+        id: 32,
+        userId: 'curator',
+        type: 'favorite' as const,
+        payload: { source: 'jm', sourceId: 'second-book', favorite: true },
+        timestamp: 1100,
+      },
+    ]
+
+    vi.spyOn(offlineDb, 'getOfflineActions').mockResolvedValue(mockActions)
+    const removeSpy = vi.spyOn(offlineDb, 'removeOfflineAction').mockResolvedValue()
+    const removeBatchSpy = vi.spyOn(offlineDb, 'removeOfflineActions').mockResolvedValue()
+    vi.spyOn(api, 'saveReadingProgress').mockRejectedValue(new ApiError(401, 'Unauthorized'))
+    const favoriteSpy = vi.spyOn(api, 'setFavorite').mockResolvedValue({
+      ok: true,
+      favorite: true,
+    })
+
+    const { flushPendingActions } = useOfflineSync()
+    await flushPendingActions()
+
+    expect(removeSpy).not.toHaveBeenCalled()
+    expect(removeBatchSpy).not.toHaveBeenCalled()
+    expect(favoriteSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts remaining replay when userId switches mid-flush and skips when unauthenticated', async () => {
+    const { authRequired, authenticated, userId } = useAuth()
+    authRequired.value = true
+    authenticated.value = false
+    userId.value = ''
+
+    const getSpy = vi.spyOn(offlineDb, 'getOfflineActions').mockResolvedValue([])
+    const { flushPendingActions } = useOfflineSync()
+    await flushPendingActions()
+    expect(getSpy).not.toHaveBeenCalled()
+
+    // Authenticated curator starts flushing two items, then switches to guest mid-flight
+    authenticated.value = true
+    userId.value = 'curator'
+    getSpy.mockResolvedValue([
+      {
+        id: 41,
+        userId: 'curator',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'book-a', page: 5 },
+        timestamp: 1000,
+      },
+      {
+        id: 42,
+        userId: 'curator',
+        type: 'favorite' as const,
+        payload: { source: 'jm', sourceId: 'book-b', favorite: true },
+        timestamp: 1100,
+      },
+    ])
+    const removeSpy = vi.spyOn(offlineDb, 'removeOfflineAction').mockResolvedValue()
+    vi.spyOn(api, 'saveReadingProgress').mockImplementation(async () => {
+      userId.value = 'guest:9'
+      return { ok: true, last_page: 5, total_pages: 10, updated_at: 0 }
+    })
+    const favoriteSpy = vi.spyOn(api, 'setFavorite').mockResolvedValue({
+      ok: true,
+      favorite: true,
+    })
+
+    await flushPendingActions()
+
+    expect(removeSpy).toHaveBeenCalledExactlyOnceWith(41)
+    expect(favoriteSpy).not.toHaveBeenCalled()
+  })
+
+  it('skips libraryStore.load(true) on reconnect for direct-pass and unauthenticated sessions', async () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { isOnline } = useOfflineSync()
+    const libraryStore = useLibraryStore()
+    const loadSpy = vi.spyOn(libraryStore, 'load').mockResolvedValue()
+    vi.spyOn(offlineDb, 'getOfflineActions').mockResolvedValue([])
+
+    // Direct-pass reconnect
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'direct:jm:42'
+    window.dispatchEvent(new Event('offline'))
+    await nextTick()
+    expect(isOnline.value).toBe(false)
+    window.dispatchEvent(new Event('online'))
+    await nextTick()
+    await Promise.resolve()
+    expect(isOnline.value).toBe(true)
+    expect(loadSpy).not.toHaveBeenCalled()
+
+    // Unauthenticated reconnect
+    authenticated.value = false
+    role.value = 'unauthorized'
+    userId.value = ''
+    window.dispatchEvent(new Event('offline'))
+    await nextTick()
+    expect(isOnline.value).toBe(false)
+    window.dispatchEvent(new Event('online'))
+    await nextTick()
+    await Promise.resolve()
+    expect(isOnline.value).toBe(true)
+    expect(loadSpy).not.toHaveBeenCalled()
   })
 })

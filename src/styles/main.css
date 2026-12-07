@@ -409,7 +409,7 @@
     line-height: 1.3;
   }
 
-  /* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 硬件加速驱动) */
+  /* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 驱动) */
   .skeleton-shimmer {
     background: linear-gradient(
       90deg,

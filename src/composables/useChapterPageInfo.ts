@@ -7,11 +7,11 @@
  * 承载当前激活话的起止范围计算、阅读进度换算、相邻话导航及阅读器直达。
  */
 
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, triggerRef, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
-import { useComicDetailWebMCP } from '@/composables/useComicDetailWebMCP'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { api } from '@/api/client'
 import type { Chapter, ComicDetail } from '@/types'
 
@@ -53,23 +53,29 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
   const nextChapter = computed(() => chapters.value[activeIndex.value + 1] ?? null)
 
   if (options.lastRead) {
-    useComicDetailWebMCP({
-      source,
-      sourceId,
-      detail,
-      chapters,
-      lastRead: options.lastRead,
-      router,
-      cacheChapter,
-      activeChapterId: computed(() => activeChapter.value?.id),
-      toggleFavorite: async () => {
-        if (detail.value) {
-          const nextFav = !detail.value.meta.favorite
-          detail.value.meta.favorite = nextFav
-          await api.setFavorite(source.value, sourceId.value, nextFav)
-        }
-      },
-    })
+    const lastReadRef = options.lastRead
+    useLazyWebMCP(
+      () => import('@/composables/useComicDetailWebMCP'),
+      ({ useComicDetailWebMCP }) =>
+        useComicDetailWebMCP({
+          source,
+          sourceId,
+          detail,
+          chapters,
+          lastRead: lastReadRef,
+          router,
+          cacheChapter,
+          activeChapterId: computed(() => activeChapter.value?.id),
+          toggleFavorite: async () => {
+            if (detail.value) {
+              const nextFav = !detail.value.meta.favorite
+              detail.value.meta.favorite = nextFav
+              triggerRef(detail)
+              await api.setFavorite(source.value, sourceId.value, nextFav)
+            }
+          },
+        }),
+    )
   }
 
   const isCurrentChapterCaching = computed(() => {
@@ -87,11 +93,32 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
   }
 
   const activeChapterCached = computed(() => {
-    if (!detail.value || !activeChapter.value) return 0
+    const pages = detail.value?.meta?.pages
     const ch = activeChapter.value
+    if (!pages || !ch) return 0
     let cached = 0
-    for (const p of detail.value.meta?.pages ?? []) {
-      if (p.chapter === ch.id || (p.index >= ch.start && p.index < ch.start + ch.page_count)) {
+    const startIdx = ch.start - 1
+    const endIdx = startIdx + ch.page_count
+    const isDenseSlice =
+      ch.page_count > 0 &&
+      startIdx >= 0 &&
+      endIdx <= pages.length &&
+      pages[startIdx]?.index === ch.start &&
+      pages[endIdx - 1]?.index === ch.start + ch.page_count - 1
+
+    if (isDenseSlice) {
+      for (let i = startIdx; i < endIdx; i++) {
+        if (pages[i]?.cached) cached++
+      }
+      return cached
+    }
+
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i]
+      if (
+        p &&
+        (p.chapter === ch.id || (p.index >= ch.start && p.index < ch.start + ch.page_count))
+      ) {
         if (p.cached) cached++
       }
     }

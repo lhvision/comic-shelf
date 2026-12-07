@@ -11,6 +11,7 @@
 
 import { computed, ref, watch } from 'vue'
 import { createGlobalState, StorageSerializers, useLocalStorage } from '@vueuse/core'
+import { onSessionReset } from '@/api/client'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import type { SortKey } from '@/composables/useLibraryFilter'
 import type { ReadingStatus } from '@/types'
@@ -125,6 +126,8 @@ export const useShelfState = createGlobalState(() => {
     resetShelfUnfolds()
     resetShelfFilters()
   }
+
+  onSessionReset(resetAllShelfState)
 
   /**
    * 从外部路由查询参数中单向恢复书架检索与筛选态（Deep-Link / 页面刷新直达）。

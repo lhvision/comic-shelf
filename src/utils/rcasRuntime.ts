@@ -34,6 +34,7 @@ import {
   type RcasClarityLevel,
 } from '@/utils/rcasShaders'
 import { runInWebGpuErrorScopes } from '@/utils/webgpuErrorScope'
+import { registerZoomRuntimeCleanup } from '@/utils/rcasLifecycle'
 
 /** WebGPU 标志位常量（兼容 jsdom 等无全局枚举环境） */
 const GPU_TEX_COPY_SRC = 0x01
@@ -1724,6 +1725,7 @@ let sharedRuntimeSingleton: SharedRcasRuntime | null = null
 export function getSharedRcasRuntime(): SharedRcasRuntime {
   if (!sharedRuntimeSingleton) {
     sharedRuntimeSingleton = createSharedRcasRuntime()
+    registerZoomRuntimeCleanup(destroySharedRcasRuntime)
   }
   return sharedRuntimeSingleton
 }

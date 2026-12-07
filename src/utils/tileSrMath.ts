@@ -566,6 +566,8 @@ export function isCropGrayscale(rgba: Uint8ClampedArray, width: number, height: 
     const r = rgba[idx]!
     const g = rgba[idx + 1]!
     const b = rgba[idx + 2]!
+    // 纯黑白漫画 >90% 像素满足 r === g === b，单分支快速跳过跨度与色偏累加
+    if (r === g && g === b) continue
 
     const maxC = r >= g ? (r >= b ? r : b) : g >= b ? g : b
     const minC = r <= g ? (r <= b ? r : b) : g <= b ? g : b
@@ -911,7 +913,7 @@ export function finalizeStitchedRgba(
   if (isMonoAcc) {
     for (let i = 0, outIdx = 0; i < pixelCount; i++, outIdx += 4) {
       const w = accWeight[i] ?? 0
-      const v = w > 1e-6 ? (accRgb[i]! * 255) / w : 0
+      const v = w === 1 ? accRgb[i]! * 255 : w > 1e-6 ? (accRgb[i]! * 255) / w : 0
       const gray = v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0
       rgba[outIdx] = gray
       rgba[outIdx + 1] = gray
@@ -921,7 +923,7 @@ export function finalizeStitchedRgba(
   } else {
     for (let i = 0, rgbIdx = 0, outIdx = 0; i < pixelCount; i++, rgbIdx += 3, outIdx += 4) {
       const w = accWeight[i] ?? 0
-      const invW = w > 1e-6 ? 255 / w : 0
+      const invW = w === 1 ? 255 : w > 1e-6 ? 255 / w : 0
       const r = accRgb[rgbIdx]! * invW
       const g = accRgb[rgbIdx + 1]! * invW
       const b = accRgb[rgbIdx + 2]! * invW

@@ -91,16 +91,25 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
     touchStartedAtTop = false
   }
 
-  /** 在滚动帧中更新贴顶/触底首次抵达时间戳 */
-  function recordScrollEdges(el: HTMLElement) {
+  /** 在滚动帧中更新贴顶/触底首次抵达时间戳（支持复用已读滚动几何指标避免重复布局读取） */
+  function recordScrollEdges(
+    el: HTMLElement,
+    scrollTop = el.scrollTop,
+    scrollHeight = el.scrollHeight,
+    clientHeight = el.clientHeight,
+  ) {
     const now = performance.now()
-    const atBottom = isAtScrollBottom(el)
+    const atBottom =
+      clientHeight > 0 &&
+      scrollHeight > 0 &&
+      (scrollHeight <= clientHeight + SCROLL_END_TOLERANCE_PX ||
+        scrollTop + clientHeight >= scrollHeight - SCROLL_END_TOLERANCE_PX)
     if (atBottom && !wasAtBottom) {
       bottomReachedAt = Math.max(now, boundaryCooldownUntil)
     }
     wasAtBottom = atBottom
 
-    const atTop = isAtScrollTop(el)
+    const atTop = scrollTop <= SCROLL_START_TOLERANCE_PX
     if (atTop && !wasAtTop) {
       topReachedAt = Math.max(now, boundaryCooldownUntil)
     }
@@ -134,7 +143,9 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
       if (overscrollResetTimer !== null) clearTimeout(overscrollResetTimer)
       overscrollResetTimer = setTimeout(resetOverscroll, OVERSCROLL_RESET_DELAY_MS)
       if (overscrollDelta >= OVERSCROLL_THRESHOLD) {
-        event.preventDefault()
+        if (event.cancelable) {
+          event.preventDefault()
+        }
         resetOverscroll()
         if (dir === 'next') goNextChapter()
         else goPrevChapter()

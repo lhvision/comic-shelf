@@ -7,13 +7,16 @@
  * - 聚合完读进度保存、智能相关推荐与跨作品直达路由。
  */
 
-import { computed, onMounted, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useReaderRecommendations } from '@/composables/useReaderRecommendations'
 import type { ComicDetail } from '@/types'
+
+const IDLE_LIBRARY_LOAD_DELAY_MS = 2500
 
 export interface UseReaderCompletionOptions {
   /** 漫画来源渠道 */
@@ -26,23 +29,81 @@ export interface UseReaderCompletionOptions {
   total: Ref<number>
   /** 上次阅读进度页码 */
   lastRead: Ref<number>
+  /** 是否接近末页或开启悬浮窗（未提供时默认即时准备） */
+  shouldPrepare?: Ref<boolean>
 }
 
 export function useReaderCompletion(options: UseReaderCompletionOptions) {
-  const { source, sourceId, detail, total, lastRead } = options
+  const { source, sourceId, detail, total, lastRead, shouldPrepare } = options
   const router = useRouter()
   const libraryStore = useLibraryStore()
-  const { userId, isDirectPass } = useAuth()
+  const { userId, isDirectPass, checking, authRequired, authenticated } = useAuth()
   const { broadcastLocalChange } = useSystemEvents()
 
-  onMounted(() => {
-    if (libraryStore.items.length === 0 && !isDirectPass.value) {
+  const isPrepareActive = computed(() => (shouldPrepare ? shouldPrepare.value : true))
+  const canLoadLibrary = computed(
+    () => !checking.value && !isDirectPass.value && (!authRequired.value || authenticated.value),
+  )
+
+  let isMounted = false
+  let cancelDeferredLoadTask: (() => void) | null = null
+
+  function cancelDeferredLoad() {
+    cancelDeferredLoadTask?.()
+    cancelDeferredLoadTask = null
+  }
+
+  function ensureLibraryLoaded() {
+    if (libraryStore.items.length === 0 && canLoadLibrary.value) {
+      cancelDeferredLoad()
       void libraryStore.load()
     }
+  }
+
+  function scheduleOrLoadLibrary() {
+    if (!isMounted || libraryStore.items.length > 0 || !canLoadLibrary.value) return
+    if (isPrepareActive.value) {
+      ensureLibraryLoaded()
+      return
+    }
+    if (cancelDeferredLoadTask) return
+    // 首屏非末页场景将书库元数据预取延后到空闲后台任务，避免抢占首张画页 LCP 带宽
+    cancelDeferredLoadTask = scheduleBackgroundTask(
+      () => {
+        cancelDeferredLoadTask = null
+        ensureLibraryLoaded()
+      },
+      {
+        delay: IDLE_LIBRARY_LOAD_DELAY_MS,
+        timeout: IDLE_LIBRARY_LOAD_DELAY_MS,
+      },
+    )
+  }
+
+  onMounted(() => {
+    isMounted = true
+    scheduleOrLoadLibrary()
+  })
+
+  watch(checking, (isChecking) => {
+    if (isChecking) {
+      cancelDeferredLoad()
+      return
+    }
+    scheduleOrLoadLibrary()
+  })
+
+  watch(isPrepareActive, (active) => {
+    if (active) ensureLibraryLoaded()
+  })
+
+  onBeforeUnmount(() => {
+    isMounted = false
+    cancelDeferredLoad()
   })
 
   const recommendTarget = computed(() => {
-    if (!detail.value?.meta) return null
+    if (!isPrepareActive.value || !detail.value?.meta) return null
     return {
       source: source.value,
       source_id: sourceId.value,

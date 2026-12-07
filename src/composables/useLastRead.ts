@@ -2,7 +2,7 @@ import { computed, watch } from 'vue'
 import { tryOnScopeDispose, useDebounceFn, useEventListener, useLocalStorage } from '@vueuse/core'
 import type { MaybeRefOrGetter } from 'vue'
 import { toValue } from 'vue'
-import { api } from '@/api/client'
+import { api, ApiError, onSessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 
@@ -17,23 +17,75 @@ const LAST_READ_SAVE_DEBOUNCE_MS = 800
  */
 
 export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRefOrGetter<string>) {
-  const { userId } = useAuth()
+  const { userId, authRequired, authenticated } = useAuth()
   const { recordOfflineAction } = useOfflineSync()
   const s = computed(() => toValue(source))
   const sid = computed(() => toValue(sourceId))
-  const uid = computed(() => userId.value || 'default')
+  const uid = computed(() => userId.value.trim() || 'default')
   const key = computed(() => `comic-shelf:last-read:${uid.value}:${s.value}/${sid.value}`)
   const storage = useLocalStorage<number>(key, 0)
   const timeKey = computed(() => `${key.value}:ts`)
   const lastUpdated = useLocalStorage<number>(timeKey, 0)
+  let sessionEpoch = 0
+
+  const isSessionValid = (capturedEpoch: number, capturedUid: string) =>
+    capturedEpoch === sessionEpoch &&
+    uid.value === capturedUid &&
+    !(authRequired.value && !authenticated.value)
+
+  // 2. 翻页时 800ms 防抖上报到后端用户进度表，网络异常时落盘至离线事务队列
+  const reportProgress = useDebounceFn(
+    (
+      page: number,
+      capturedEpoch: number,
+      capturedUid: string,
+      capturedSource: string,
+      capturedSourceId: string,
+    ) => {
+      if (!isSessionValid(capturedEpoch, capturedUid)) return
+      if (page > 0 && capturedSource && capturedSourceId) {
+        api.saveReadingProgress(capturedSource, capturedSourceId, page).catch((err: unknown) => {
+          // 401/403 鉴权或权限拒绝不得降级写入离线队列，避免跨身份或失效凭证反复回放
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            return
+          }
+          if (!isSessionValid(capturedEpoch, capturedUid)) return
+          void recordOfflineAction('reading_progress', {
+            source: capturedSource,
+            sourceId: capturedSourceId,
+            page,
+          })
+        })
+      }
+    },
+    LAST_READ_SAVE_DEBOUNCE_MS,
+  )
+
+  const scheduleReport = (page: number) => {
+    if (authRequired.value && !authenticated.value) return
+    if (page > 0 && s.value && sid.value) {
+      void reportProgress(page, sessionEpoch, uid.value, s.value, sid.value)
+    }
+  }
+
+  // 会话切换/登出/401 时立即作废并取消未落盘的防抖上报，防止卸载 flushProgress 跨身份误入队
+  const stopSessionReset = onSessionReset(() => {
+    sessionEpoch++
+    reportProgress.cancel()
+  })
 
   // 1. 初始化或切换用户/作品时向后端拉取最新进度并基于时间戳执行 LWW 双向对齐
   watch(
     [s, sid, uid],
-    async ([curS, curSid]) => {
+    async ([curS, curSid, curUid]) => {
       if (!curS || !curSid) return
+      if (authRequired.value && !authenticated.value) return
+      const capturedEpoch = sessionEpoch
       try {
         const prog = await api.getReadingProgress(curS, curSid)
+        if (!isSessionValid(capturedEpoch, curUid) || s.value !== curS || sid.value !== curSid) {
+          return
+        }
         if (prog && prog.last_page > 0) {
           const serverTime = prog.updated_at || 0
           const localTime = lastUpdated.value || 0
@@ -43,7 +95,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
             storage.value = prog.last_page
             lastUpdated.value = serverTime || Math.floor(Date.now() / 1000)
           } else if (localTime > serverTime && storage.value > 0) {
-            void reportProgress(storage.value)
+            scheduleReport(storage.value)
           }
         }
       } catch {
@@ -53,27 +105,21 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     { immediate: true },
   )
 
-  // 2. 翻页时 800ms 防抖上报到后端用户进度表，网络异常时落盘至离线事务队列
-  const reportProgress = useDebounceFn((page: number) => {
-    if (page > 0 && s.value && sid.value) {
-      api.saveReadingProgress(s.value, sid.value, page).catch(() => {
-        void recordOfflineAction('reading_progress', {
-          source: s.value,
-          sourceId: sid.value,
-          page,
-        })
-      })
-    }
-  }, LAST_READ_SAVE_DEBOUNCE_MS)
-
-  watch(storage, (newPage) => {
-    if (newPage > 0) {
-      lastUpdated.value = Math.floor(Date.now() / 1000)
-      void reportProgress(newPage)
+  watch(storage, (newPage, oldPage) => {
+    if (newPage > 0 && newPage !== oldPage) {
+      const nowSec = Math.floor(Date.now() / 1000)
+      if (lastUpdated.value !== nowSec) {
+        lastUpdated.value = nowSec
+      }
+      scheduleReport(newPage)
     }
   })
 
   const flushProgress = () => {
+    if (authRequired.value && !authenticated.value) {
+      reportProgress.cancel()
+      return
+    }
     if (storage.value > 0) {
       reportProgress.flush()
     }
@@ -92,6 +138,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   }
 
   tryOnScopeDispose(() => {
+    stopSessionReset()
     flushProgress()
   })
 

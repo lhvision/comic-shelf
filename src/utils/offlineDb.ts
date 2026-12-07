@@ -13,13 +13,14 @@
 import type { ComicDetail, LibraryFacetsResponse, LibrarySummary, ProviderInfo } from '@/types'
 
 const DB_NAME = 'comic-shelf-meta'
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 const STORE_SHELF = 'shelf_snapshots'
 const STORE_DETAILS = 'comic_details'
 const STORE_ACTIONS = 'offline_actions'
 
 const MAX_CACHED_DETAILS = 200
+const DETAIL_LRU_TOUCH_INTERVAL_MS = 5 * 60 * 1000
 
 export interface ShelfSnapshotData {
   key: string
@@ -50,6 +51,22 @@ export interface OfflineActionRecord {
 let dbInstance: IDBDatabase | null = null
 let dbOpeningPromise: Promise<IDBDatabase | null> | null = null
 
+function openTransaction(
+  db: IDBDatabase,
+  storeNames: string | string[],
+  mode: IDBTransactionMode,
+  relaxed = false,
+): IDBTransaction {
+  if (mode === 'readwrite' && relaxed) {
+    try {
+      return db.transaction(storeNames, mode, { durability: 'relaxed' })
+    } catch {
+      return db.transaction(storeNames, mode)
+    }
+  }
+  return db.transaction(storeNames, mode)
+}
+
 export function isIndexedDbSupported(): boolean {
   return typeof window !== 'undefined' && typeof indexedDB !== 'undefined'
 }
@@ -68,21 +85,17 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
   try {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
 
-    request.onupgradeneeded = (event) => {
+    request.onupgradeneeded = () => {
       const db = request.result
-      const oldVersion = event.oldVersion
-
-      if (oldVersion < 1) {
-        if (!db.objectStoreNames.contains(STORE_SHELF)) {
-          db.createObjectStore(STORE_SHELF, { keyPath: 'key' })
-        }
-        if (!db.objectStoreNames.contains(STORE_DETAILS)) {
-          const detailStore = db.createObjectStore(STORE_DETAILS, { keyPath: 'key' })
-          detailStore.createIndex('timestamp', 'timestamp', { unique: false })
-        }
-        if (!db.objectStoreNames.contains(STORE_ACTIONS)) {
-          db.createObjectStore(STORE_ACTIONS, { keyPath: 'id', autoIncrement: true })
-        }
+      if (!db.objectStoreNames.contains(STORE_SHELF)) {
+        db.createObjectStore(STORE_SHELF, { keyPath: 'key' })
+      }
+      if (!db.objectStoreNames.contains(STORE_DETAILS)) {
+        const detailStore = db.createObjectStore(STORE_DETAILS, { keyPath: 'key' })
+        detailStore.createIndex('timestamp', 'timestamp', { unique: false })
+      }
+      if (!db.objectStoreNames.contains(STORE_ACTIONS)) {
+        db.createObjectStore(STORE_ACTIONS, { keyPath: 'id', autoIncrement: true })
       }
     }
 
@@ -120,6 +133,18 @@ function getEffectiveUserKey(userId?: string): string {
   return userId && userId.trim() ? userId.trim() : 'default'
 }
 
+/**
+ * 仅明确标识为馆长（`curator`）时才允许跨键回退与读取 `hidden_from_guest` 作品。
+ * 访客（`guest:*`）、单本直达沙箱（`direct:*`）与未认证缺省键（`default`）一律严格隔离。
+ */
+function isCuratorUserKey(userKey?: string): boolean {
+  return userKey === 'curator'
+}
+
+function isDirectPassUserKey(userKey?: string): boolean {
+  return Boolean(userKey && userKey.startsWith('direct:'))
+}
+
 /* ---------------- 1. 书架快照管理 ---------------- */
 
 /**
@@ -137,9 +162,8 @@ export async function saveShelfSnapshot(
   if (!db) return
 
   const userKey = getEffectiveUserKey(userId)
-  const snapshotKey = `shelf_${userKey}`
   const record: ShelfSnapshotData = {
-    key: snapshotKey,
+    key: `shelf_${userKey}`,
     items: data.items,
     facets: data.facets,
     providers: data.providers ?? [],
@@ -148,7 +172,7 @@ export async function saveShelfSnapshot(
 
   const { promise, resolve } = Promise.withResolvers<void>()
   try {
-    const tx = db.transaction(STORE_SHELF, 'readwrite')
+    const tx = openTransaction(db, STORE_SHELF, 'readwrite', true)
     const store = tx.objectStore(STORE_SHELF)
     store.put(record)
 
@@ -169,7 +193,10 @@ export async function getShelfSnapshot(userId?: string): Promise<ShelfSnapshotDa
   if (!db) return null
 
   const userKey = getEffectiveUserKey(userId)
-  const isGuestUser = userKey.startsWith('guest:')
+  // 单本直达沙箱用户禁止读取任何书架快照
+  if (isDirectPassUserKey(userKey)) return null
+
+  const allowCuratorAccess = isCuratorUserKey(userKey)
   const snapshotKey = `shelf_${userKey}`
 
   const { promise, resolve } = Promise.withResolvers<ShelfSnapshotData | null>()
@@ -181,7 +208,7 @@ export async function getShelfSnapshot(userId?: string): Promise<ShelfSnapshotDa
     req.onsuccess = () => {
       const res = req.result as ShelfSnapshotData | undefined
       if (res) {
-        if (isGuestUser && Array.isArray(res.items)) {
+        if (!allowCuratorAccess && Array.isArray(res.items)) {
           resolve({
             ...res,
             items: res.items.filter((item) => !item.hidden_from_guest),
@@ -192,14 +219,13 @@ export async function getShelfSnapshot(userId?: string): Promise<ShelfSnapshotDa
         return
       }
 
-      // 访客安全防御：若为访客，严禁跨租户降级回退至馆长快照
-      if (isGuestUser) {
+      // 严格白名单防御：仅馆长身份允许跨键回退，杜绝 guest / direct / default 越权读取馆长快照
+      if (!allowCuratorAccess) {
         resolve(null)
         return
       }
 
-      // 容错托底：若指定用户键未命中（例如离线初次加载丢失精确 userId 或 default 查无记录），
-      // 遍历 STORE_SHELF 中保存的全部快照，回退使用时间戳最新的有效书架快照
+      // 馆长容错托底：若尚未写入 shelf_curator，回退使用时间戳最新的有效书架快照
       const allReq = store.getAll()
       allReq.onsuccess = () => {
         const all = (allReq.result as ShelfSnapshotData[]) || []
@@ -241,17 +267,17 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
 
   const { promise, resolve } = Promise.withResolvers<void>()
   try {
-    const tx = db.transaction(STORE_DETAILS, 'readwrite')
+    const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
     const store = tx.objectStore(STORE_DETAILS)
     store.put(record)
 
-    // LRU 淘汰：若超过最大条目数，删除最久未访问的记录
+    // LRU 淘汰：若超过最大条目数，按 timestamp 升序删除最久未访问记录
     const countReq = store.count()
     countReq.onsuccess = () => {
       if (countReq.result > MAX_CACHED_DETAILS) {
         const index = store.index('timestamp')
-        const cursorReq = index.openCursor()
         let toDelete = countReq.result - MAX_CACHED_DETAILS
+        const cursorReq = index.openCursor()
         cursorReq.onsuccess = () => {
           const cursor = cursorReq.result
           if (cursor && toDelete > 0) {
@@ -272,8 +298,19 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
   return promise
 }
 
+function touchDetailLruInBackground(db: IDBDatabase, record: CachedComicDetailRecord): void {
+  const now = Date.now()
+  if (now - (record.timestamp || 0) < DETAIL_LRU_TOUCH_INTERVAL_MS) return
+  try {
+    const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
+    tx.objectStore(STORE_DETAILS).put({ ...record, timestamp: now })
+  } catch {
+    // 后台刷新 LRU 失败不影响读取结果
+  }
+}
+
 /**
- * 从 IndexedDB 获取单本漫画详情
+ * 从 IndexedDB 获取单本漫画详情（readonly 事务零写锁，超期后后台松弛更新 LRU）
  */
 export async function getComicDetail(
   userId: string,
@@ -284,50 +321,58 @@ export async function getComicDetail(
   if (!db || !source || !sourceId) return null
 
   const userKey = getEffectiveUserKey(userId)
-  const isGuestUser = userKey.startsWith('guest:')
+  // 单本直达沙箱用户严格限定只能访问自身授权的那一本漫画
+  if (isDirectPassUserKey(userKey) && userKey !== `direct:${source}:${sourceId}`) {
+    return null
+  }
+  const allowCuratorAccess = isCuratorUserKey(userKey)
   const key = `${userKey}/${source}/${sourceId}`
 
   const { promise, resolve } = Promise.withResolvers<ComicDetail | null>()
   try {
-    const tx = db.transaction(STORE_DETAILS, 'readwrite')
+    const tx = openTransaction(db, STORE_DETAILS, 'readonly')
     const store = tx.objectStore(STORE_DETAILS)
     const req = store.get(key)
 
     req.onsuccess = () => {
       const res = req.result as CachedComicDetailRecord | undefined
       if (res?.detail) {
-        // 访客安全防御：禁止离线读取对访客隐藏的漫画
-        if (isGuestUser && res.detail.meta?.hidden_from_guest) {
+        // 非馆长身份安全防御：禁止离线读取对访客隐藏的漫画
+        if (!allowCuratorAccess && res.detail.meta?.hidden_from_guest) {
           resolve(null)
           return
         }
-        // 更新访问时间戳，延长 LRU 寿命
-        res.timestamp = Date.now()
-        store.put(res)
         resolve(res.detail)
-      } else {
-        // 访客安全防御：若为访客且未直接命中自有缓存，严禁越权兜底检索馆长或其他用户的全量缓存记录
-        if (isGuestUser) {
-          resolve(null)
-          return
-        }
-        // 容错降级：若特定 userKey 未命中，检索 STORE_DETAILS 中匹配该漫画源与 ID 的最新有效记录
-        const allReq = store.getAll()
-        allReq.onsuccess = () => {
-          const records = (allReq.result as CachedComicDetailRecord[]) || []
-          const match = records
-            .filter((r) => r.source === source && r.sourceId === sourceId && r.detail)
-            .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0]
-          if (match?.detail) {
-            match.timestamp = Date.now()
-            store.put(match)
-            resolve(match.detail)
-          } else {
-            resolve(null)
+        touchDetailLruInBackground(db, res)
+        return
+      }
+
+      // 严格白名单防御：非馆长身份未命中自有缓存时，严禁跨租户兜底
+      if (!allowCuratorAccess) {
+        resolve(null)
+        return
+      }
+
+      // 馆长容错降级：扫描本地缓存（上限 200 条）取最新一条匹配作品
+      const fallbackReq = store.getAll()
+      fallbackReq.onsuccess = () => {
+        const records = (fallbackReq.result as CachedComicDetailRecord[]) || []
+        let match: CachedComicDetailRecord | null = null
+        for (const r of records) {
+          if (r.source === source && r.sourceId === sourceId && r.detail) {
+            if (!match || (r.timestamp || 0) > (match.timestamp || 0)) {
+              match = r
+            }
           }
         }
-        allReq.onerror = () => resolve(null)
+        if (match?.detail) {
+          resolve(match.detail)
+          touchDetailLruInBackground(db, match)
+        } else {
+          resolve(null)
+        }
       }
+      fallbackReq.onerror = () => resolve(null)
     }
     req.onerror = () => resolve(null)
     tx.onerror = () => resolve(null)
@@ -338,29 +383,27 @@ export async function getComicDetail(
 }
 
 /**
- * 获取 IndexedDB 中缓存的全部漫画详情（支持按用户键过滤或作为全局离线托底）
+ * 获取 IndexedDB 中缓存的全部漫画详情（严格按用户身份前缀隔离，仅馆长允许空前缀回退）
  */
 export async function getAllCachedComicDetails(userId?: string): Promise<ComicDetail[]> {
   const db = await openOfflineDb()
   if (!db) return []
 
-  const userKey = userId && userId.trim() ? userId.trim() : undefined
-  const isGuestUser = userKey ? userKey.startsWith('guest:') : false
+  const userKey = getEffectiveUserKey(userId)
+  if (isDirectPassUserKey(userKey)) return []
+  const allowCuratorAccess = isCuratorUserKey(userKey)
   const { promise, resolve } = Promise.withResolvers<ComicDetail[]>()
   try {
-    const tx = db.transaction(STORE_DETAILS, 'readonly')
+    const tx = openTransaction(db, STORE_DETAILS, 'readonly')
     const store = tx.objectStore(STORE_DETAILS)
     const req = store.getAll()
 
     req.onsuccess = () => {
       const records = (req.result as CachedComicDetailRecord[]) || []
-      let matched = userKey ? records.filter((r) => r.key.startsWith(`${userKey}/`)) : records
-      // 访客安全防御：若为访客，未匹配到专属记录时不回退至全量库
-      if (matched.length === 0 && !isGuestUser) {
-        matched = records
-      }
-      let details = matched.map((r) => r.detail).filter(Boolean)
-      if (isGuestUser) {
+      const matched = records.filter((r) => r.key.startsWith(`${userKey}/`))
+      const target = matched.length > 0 || !allowCuratorAccess ? matched : records
+      let details = target.map((r) => r.detail).filter(Boolean)
+      if (!allowCuratorAccess) {
         details = details.filter((d) => !d.meta?.hidden_from_guest)
       }
       resolve(details)
@@ -374,7 +417,7 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
 }
 
 /**
- * 从 IndexedDB 中删除指定漫画的所有详情缓存（支持按 source + sourceId 精准清理全部用户维度的记录）
+ * 从 IndexedDB 中删除指定漫画的所有详情缓存（按 source + sourceId 清理全部用户维度的记录）
  */
 export async function deleteCachedComicDetail(source: string, sourceId: string): Promise<void> {
   const db = await openOfflineDb()
@@ -382,7 +425,7 @@ export async function deleteCachedComicDetail(source: string, sourceId: string):
 
   const { promise, resolve } = Promise.withResolvers<void>()
   try {
-    const tx = db.transaction(STORE_DETAILS, 'readwrite')
+    const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
     const store = tx.objectStore(STORE_DETAILS)
     const req = store.getAll()
     req.onsuccess = () => {
@@ -515,6 +558,35 @@ export async function removeOfflineAction(id: number): Promise<void> {
     const tx = db.transaction(STORE_ACTIONS, 'readwrite')
     const store = tx.objectStore(STORE_ACTIONS)
     store.delete(id)
+
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => resolve()
+    tx.onabort = () => resolve()
+  } catch {
+    resolve()
+  }
+  return promise
+}
+
+/**
+ * 单事务批量删除多条已回写或已被覆盖的离线操作记录
+ */
+export async function removeOfflineActions(ids: number[]): Promise<void> {
+  if (ids.length === 0) return
+  if (ids.length === 1) {
+    await removeOfflineAction(ids[0]!)
+    return
+  }
+  const db = await openOfflineDb()
+  if (!db) return
+
+  const { promise, resolve } = Promise.withResolvers<void>()
+  try {
+    const tx = db.transaction(STORE_ACTIONS, 'readwrite')
+    const store = tx.objectStore(STORE_ACTIONS)
+    for (const id of ids) {
+      if (typeof id === 'number') store.delete(id)
+    }
 
     tx.oncomplete = () => resolve()
     tx.onerror = () => resolve()

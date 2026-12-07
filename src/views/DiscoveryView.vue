@@ -5,7 +5,7 @@ import DiscoveryCard from '@/components/discovery/DiscoveryCard.vue'
 import SegmentedTabs from '@/components/SegmentedTabs.vue'
 import AppButton from '@/components/AppButton.vue'
 import { useDiscovery } from '@/composables/useDiscovery'
-import { useDiscoveryWebMCP } from '@/composables/useDiscoveryWebMCP'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useAuth } from '@/composables/useAuth'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { getSourceBadge, getSourceName, getSourceShortName } from '@/utils/source'
@@ -27,14 +27,18 @@ const {
   ingestComic,
 } = useDiscovery()
 
-useDiscoveryWebMCP({
-  source,
-  timeframe,
-  feed,
-  loadRanking,
-  ingestComic,
-  router,
-})
+useLazyWebMCP(
+  () => import('@/composables/useDiscoveryWebMCP'),
+  ({ useDiscoveryWebMCP }) =>
+    useDiscoveryWebMCP({
+      source,
+      timeframe,
+      feed,
+      loadRanking,
+      ingestComic,
+      router,
+    }),
+)
 
 const sourceTabs: { key: DiscoverySource; label: string; sub: string }[] = [
   { key: 'jm', label: getSourceName('jm'), sub: getSourceBadge('jm') },

@@ -185,6 +185,16 @@ export default defineConfig({
           '**/parallax-runtime*',
           '**/tileSr*',
           '**/ort-webgpu-worker*',
+          '**/*WebMCP*',
+          '**/CreateComicView*',
+          '**/DiscoveryView*',
+          '**/GuestModal*',
+          '**/EditMetadataModal*',
+          '**/AppendPagesModal*',
+          '**/ReplacePagesModal*',
+          '**/ChapterGroupsModal*',
+          '**/DirectPassModal*',
+          '**/CoverParallaxModal*',
         ],
         navigateFallbackDenylist: [/^\/api/],
         clientsClaim: true,
@@ -209,7 +219,8 @@ export default defineConfig({
                 {
                   cacheWillUpdate: async ({ response }: { response: Response }) => {
                     const cc = (response.headers.get('cache-control') || '').toLowerCase()
-                    return cc.includes('private') || cc.includes('no-store') ? null : response
+                    const isHidden = response.headers.get('x-paper-room-hidden') === '1'
+                    return isHidden || cc.includes('no-store') ? null : response
                   },
                 },
               ],

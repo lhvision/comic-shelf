@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
 import ReaderViewport from '@/components/reader/ReaderViewport.vue'
 import readerViewportSource from '@/components/reader/ReaderViewport.vue?raw'
+import ReaderSpread from '@/components/reader/ReaderSpread.vue'
+import readerSpreadSource from '@/components/reader/ReaderSpread.vue?raw'
 import ReaderChapterBanners from '@/components/reader/ReaderChapterBanners.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
 import ReaderSettingsPanel from '@/components/reader/ReaderSettingsPanel.vue'
@@ -266,10 +268,19 @@ describe('ReaderViewport', () => {
     expect(img2.attributes('width')).toBe('800')
     expect(img2.attributes('height')).toBe('3200')
 
-    // Frame passes --quiescent-ratio via CSS custom property without locking inline aspect-ratio
+    // Frame passes --quiescent-ratio & numeric --quiescent-ratio-num without locking inline aspect-ratio
     const frame2El = wrapper.find('#page-2 .page-frame').element as HTMLElement
     expect(frame2El.style.getPropertyValue('--quiescent-ratio')).toBe('800 / 3200')
+    expect(frame2El.style.getPropertyValue('--quiescent-ratio-num')).toBe('0.25')
     expect(frame2El.style.aspectRatio).toBe('')
+
+    // Fit-height & paged modes size .comic-page-img-frame deterministically at T=0 via --page-w & ratio-num
+    expect(readerViewportSource).toContain(
+      'calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))',
+    )
+    expect(readerViewportSource).toContain(
+      'calc(var(--_paged-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))',
+    )
 
     // Once page 1 & page 2 load, frame still does NOT lock aspect-ratio inline
     await img1.trigger('load')
@@ -405,6 +416,65 @@ describe('ReaderViewport', () => {
     await flushPromises()
     expect(wrapper.findAll('canvas').length).toBe(0)
     wrapper.unmount()
+  })
+
+  it('uses static [data-pages] rules instead of style v-bind and reserves exact 29px footer space on unhydrated continuous pages', () => {
+    // Regression guard: zero style v-bind() eliminates useCssVars MutationObserver / full-DOM querySelectorAll storms
+    expect(readerViewportSource).not.toMatch(/v-bind\s*\(/)
+    expect(readerViewportSource).toContain('--pages-per-view: 1;')
+    expect(readerViewportSource).toContain(".reader-scroll[data-pages='2']")
+    expect(readerViewportSource).toContain(".reader-scroll[data-pages='4']")
+
+    // Exact hydration height parity: fixed --page-footer-h (21px) + --space-2 (8px) = 29px matched on unhydrated pages
+    expect(readerViewportSource).toContain('--page-footer-h: 1.3125rem;')
+    expect(readerViewportSource).toContain(
+      'padding-bottom: calc(var(--space-2) + var(--page-footer-h));',
+    )
+    expect(readerSpreadSource).toContain('height: var(--page-footer-h);')
+    expect(readerSpreadSource).toContain('line-height: var(--page-footer-h);')
+  })
+
+  it('isolates spreads via ReaderSpread so unchanged spreads keep identical props across scroll ticks and forwards page events', async () => {
+    const largeGroups = Array.from({ length: 60 }, (_, i) => ({
+      pages: [i + 1],
+      index: i,
+    }))
+    const wrapper = mount(ReaderViewport, {
+      props: {
+        ...defaultProps,
+        orderedGroups: largeGroups,
+        currentGroupIndex: 0,
+      },
+    })
+
+    const spreadWrappers = wrapper.findAllComponents(ReaderSpread)
+    const spreadPropsAt = (idx: number) =>
+      spreadWrappers[idx]?.props() as Record<string, unknown> | undefined
+    expect(spreadWrappers).toHaveLength(60)
+    expect(spreadPropsAt(0)?.priorityMode).toBe('active')
+    expect(spreadPropsAt(1)?.priorityMode).toBe('next')
+    expect(spreadPropsAt(2)?.priorityMode).toBeUndefined()
+
+    // Track re-render updates on an unchanged distant spread (index 40) when scrolling 0 -> 1
+    let spread40Updates = 0
+    const spread40Instance = spreadWrappers[40]?.vm.$
+    if (spread40Instance) {
+      const origUpdate = spread40Instance.update
+      spread40Instance.update = (() => {
+        spread40Updates += 1
+        return origUpdate()
+      }) as typeof spread40Instance.update
+    }
+
+    await wrapper.setProps({ currentGroupIndex: 1 } as Record<string, unknown>)
+    expect(spreadPropsAt(0)?.priorityMode).toBeUndefined()
+    expect(spreadPropsAt(1)?.priorityMode).toBe('active')
+    expect(spreadPropsAt(2)?.priorityMode).toBe('next')
+    expect(spread40Updates).toBe(0)
+
+    // Verify page-frame interaction events still bubble through ReaderSpread -> ReaderViewport
+    await wrapper.find('#page-1 .page-frame').trigger('dblclick')
+    expect(wrapper.emitted('pageDblClick')?.[0]?.[0]).toBe(1)
   })
 })
 

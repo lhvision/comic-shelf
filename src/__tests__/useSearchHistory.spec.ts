@@ -1,13 +1,21 @@
 import { describe, it, expect, beforeEach } from 'vite-plus/test'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
 import {
   useSearchHistory,
   SEARCH_HISTORY_KEY,
   MAX_SEARCH_HISTORY,
+  getSearchHistoryStorageKey,
 } from '@/composables/useSearchHistory'
 
 describe('useSearchHistory', () => {
   beforeEach(() => {
-    localStorage.removeItem(SEARCH_HISTORY_KEY)
+    localStorage.clear()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
     const { clearHistory } = useSearchHistory()
     clearHistory()
   })
@@ -167,5 +175,51 @@ describe('useSearchHistory', () => {
 
     expect(history.value.length).toBe(1)
     expect(history.value[0]?.query).toBe('one piece')
+  })
+
+  it('isolates search history per userId and never leaks curator queries to guest', () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { history, addHistory } = useSearchHistory()
+
+    // 1. Curator records private search query
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    addHistory('私密藏书关键词', 'dialogue')
+
+    expect(history.value.map((i) => i.query)).toEqual(['私密藏书关键词'])
+    expect(localStorage.getItem(getSearchHistoryStorageKey('curator', 'admin'))).toContain(
+      '私密藏书关键词',
+    )
+
+    // 2. Logout / session reset clears reactive history without wiping curator storage
+    authenticated.value = false
+    role.value = 'unauthorized'
+    userId.value = ''
+    notifySessionReset()
+    expect(history.value).toEqual([])
+    addHistory('未登录不应写入')
+    expect(history.value).toEqual([])
+
+    // 3. Guest logs in on same browser -> must see clean guest bucket, zero curator queries
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:5'
+    notifyAuthSuccess()
+    expect(history.value).toEqual([])
+
+    addHistory('访客公开检索')
+    expect(history.value.map((i) => i.query)).toEqual(['访客公开检索'])
+    expect(localStorage.getItem(getSearchHistoryStorageKey('guest:5', 'guest'))).toContain(
+      '访客公开检索',
+    )
+
+    // 4. Curator logs back in -> restores own isolated history without guest queries
+    role.value = 'admin'
+    userId.value = 'curator'
+    notifySessionReset()
+    notifyAuthSuccess()
+    expect(history.value.map((i) => i.query)).toEqual(['私密藏书关键词'])
   })
 })

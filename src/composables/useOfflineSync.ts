@@ -17,6 +17,8 @@ import {
   enqueueOfflineAction,
   getOfflineActions,
   removeOfflineAction,
+  removeOfflineActions,
+  type OfflineActionRecord,
   type OfflineActionType,
 } from '@/utils/offlineDb'
 import { useLibraryStore } from '@/stores/library'
@@ -24,9 +26,11 @@ import { useAuth } from '@/composables/useAuth'
 
 export const useOfflineSync = createGlobalState(() => {
   const { isOnline } = useNetwork()
-  const { userId } = useAuth()
+  const { userId, authRequired, authenticated, isDirectPass } = useAuth()
   const isSyncing = ref(false)
   const lastSyncTime = ref<number | null>(null)
+
+  const getNormalizedUid = () => userId.value.trim() || 'default'
 
   /**
    * 记录离线操作事务至 IndexedDB 队列
@@ -35,10 +39,11 @@ export const useOfflineSync = createGlobalState(() => {
     type: OfflineActionType,
     payload: Record<string, unknown>,
   ): Promise<void> {
+    if (authRequired.value && !authenticated.value) return
     await enqueueOfflineAction({
       type,
       payload,
-      userId: userId.value || 'default',
+      userId: getNormalizedUid(),
     })
     if (isOnline.value) {
       void flushPendingActions()
@@ -50,23 +55,63 @@ export const useOfflineSync = createGlobalState(() => {
    */
   async function flushPendingActions(): Promise<void> {
     if (isSyncing.value || !isOnline.value) return
+    if (authRequired.value && !authenticated.value) return
     isSyncing.value = true
 
     try {
+      const currentUid = getNormalizedUid()
+      const isSessionActive = () =>
+        !(authRequired.value && !authenticated.value) && getNormalizedUid() === currentUid
+
       const actions = await getOfflineActions()
+      if (!isSessionActive()) return
       if (actions.length === 0) {
         lastSyncTime.value = Date.now()
         return
       }
 
-      const currentUid = userId.value || 'default'
+      // 合并同一用户对同一漫画的重复幂等动作（如离线连翻 50 页仅发送最后一次进度请求）
+      const coalesced: Array<{
+        latest: Required<OfflineActionRecord>
+        ids: number[]
+      }> = []
+      const keyToGroup = new Map<string, { latest: Required<OfflineActionRecord>; ids: number[] }>()
 
       for (const item of actions) {
-        if (!isOnline.value) break
-        // 安全护栏：如果记录归属与当前登录用户不匹配，暂不跨身份提交，防止权限越权与进度污染
-        if (item.userId && item.userId !== currentUid) {
+        // 安全护栏（fail-closed）：仅回写归属明确且与当前身份严格一致的记录，空/缺失 userId 绝不跨会话回放
+        const owner = typeof item.userId === 'string' ? item.userId.trim() : ''
+        if (!owner || owner !== currentUid) {
           continue
         }
+        const source = typeof item.payload?.source === 'string' ? item.payload.source : ''
+        const sourceId = typeof item.payload?.sourceId === 'string' ? item.payload.sourceId : ''
+        if (source && sourceId && (item.type === 'reading_progress' || item.type === 'favorite')) {
+          const dedupKey = `${item.type}:${source}:${sourceId}`
+          const existing = keyToGroup.get(dedupKey)
+          if (existing) {
+            existing.latest = item
+            existing.ids.push(item.id)
+          } else {
+            const group = { latest: item, ids: [item.id] }
+            keyToGroup.set(dedupKey, group)
+            coalesced.push(group)
+          }
+        } else {
+          coalesced.push({ latest: item, ids: [item.id] })
+        }
+      }
+
+      const removeIds = async (ids: number[]) => {
+        if (ids.length === 1) {
+          await removeOfflineAction(ids[0]!)
+        } else if (ids.length > 1) {
+          await removeOfflineActions(ids)
+        }
+      }
+
+      for (const group of coalesced) {
+        if (!isOnline.value || !isSessionActive()) break
+        const item = group.latest
         try {
           if (item.type === 'reading_progress') {
             const { source, sourceId, page, total_pages } = item.payload as {
@@ -88,10 +133,14 @@ export const useOfflineSync = createGlobalState(() => {
               await api.setFavorite(source, sourceId, favorite)
             }
           }
-          await removeOfflineAction(item.id)
+          await removeIds(group.ids)
         } catch (error) {
-          // 若为客户端不可重试错误（如 400 非法参数、404 漫画已从服务端删除、403 访客权限失效），
-          // 剔除该问题记录以防止离线队列死锁；仅在网络中断或服务端临时不可用时中断本轮留待重试
+          // 401 表示会话凭证暂时失效：保留离线队列并中止本轮回写，避免重连时永久丢数据
+          if (error instanceof ApiError && error.status === 401) {
+            break
+          }
+          // 若为其他客户端不可重试错误（如 400 非法参数、404 漫画已从服务端删除、403 权限不足），
+          // 剔除该问题记录以防止离线队列死锁；仅在网络中断、401/408/429 或服务端 5xx 时中断留待重试
           if (
             error instanceof ApiError &&
             error.status >= 400 &&
@@ -99,14 +148,16 @@ export const useOfflineSync = createGlobalState(() => {
             error.status !== 408 &&
             error.status !== 429
           ) {
-            await removeOfflineAction(item.id)
+            await removeIds(group.ids)
             continue
           }
           break
         }
       }
 
-      lastSyncTime.value = Date.now()
+      if (isSessionActive()) {
+        lastSyncTime.value = Date.now()
+      }
     } finally {
       isSyncing.value = false
     }
@@ -116,7 +167,9 @@ export const useOfflineSync = createGlobalState(() => {
   watch(isOnline, (online, wasOnline) => {
     if (online && wasOnline === false) {
       void (async () => {
+        if (authRequired.value && !authenticated.value) return
         await flushPendingActions()
+        if (isDirectPass.value || (authRequired.value && !authenticated.value)) return
         const libraryStore = useLibraryStore()
         await libraryStore.load(true)
       })()

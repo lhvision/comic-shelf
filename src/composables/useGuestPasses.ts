@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { useClipboard } from '@vueuse/core'
-import { api } from '@/api/client'
+import { api, onSessionReset } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { formatDirectLink } from '@/utils/url'
 import type { CreateGuestPassPayload, GuestPass, UpdateGuestPassPayload } from '@/types'
@@ -11,6 +11,15 @@ const creating = ref(false)
 const operatingId = ref<number | null>(null)
 const fetchError = ref<string | null>(null)
 const modalVisible = ref(false)
+
+onSessionReset(() => {
+  passes.value = []
+  loading.value = false
+  creating.value = false
+  operatingId.value = null
+  fetchError.value = null
+  modalVisible.value = false
+})
 
 export function useGuestPasses() {
   const { copy } = useClipboard()

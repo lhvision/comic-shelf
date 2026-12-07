@@ -17,6 +17,101 @@ export interface IdlePrefetchOptions {
   fallbackDelay?: number
 }
 
+export interface BackgroundTaskOptions {
+  /** 期望延迟毫秒数（用于将非关键任务错峰至 LCP 之后），默认 0 */
+  delay?: number
+  /** requestIdleCallback 回退时的最大等待上限（毫秒），默认 3000ms */
+  timeout?: number
+}
+
+interface PrioritizedScheduler {
+  postTask: (
+    callback: () => unknown,
+    options?: {
+      priority?: 'user-blocking' | 'user-visible' | 'background'
+      delay?: number
+      signal?: AbortSignal
+    },
+  ) => Promise<unknown>
+}
+
+/**
+ * 将非关键后台任务调度至低优先级队列（MWG `schedule-tasks-by-priority`）。
+ *
+ * - Chromium 139+：优先使用 `scheduler.postTask({ priority: 'background' })`；
+ * - Safari 27.3+ / 无 Scheduler API 环境：回退至 `requestIdleCallback` 或 `setTimeout`。
+ * 返回取消句柄以便在组件卸载或用户手动触发时中止未执行的后台任务。
+ */
+export function scheduleBackgroundTask(
+  task: () => void,
+  options: BackgroundTaskOptions = {},
+): () => void {
+  const { delay = 0, timeout = 3000 } = options
+  if (typeof window === 'undefined') {
+    return () => {}
+  }
+
+  const sched = (globalThis as { scheduler?: PrioritizedScheduler }).scheduler
+  if (sched && typeof sched.postTask === 'function') {
+    const controller = new AbortController()
+    void sched
+      .postTask(task, {
+        priority: 'background',
+        delay: delay > 0 ? delay : undefined,
+        signal: controller.signal,
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }
+
+  let idleHandle: number | null = null
+  let timerHandle: ReturnType<typeof setTimeout> | null = null
+  let cancelled = false
+
+  const enqueueIdle = () => {
+    if (cancelled || typeof window === 'undefined') return
+    if (typeof window.requestIdleCallback === 'function') {
+      idleHandle = window.requestIdleCallback(
+        () => {
+          idleHandle = null
+          if (!cancelled && typeof window !== 'undefined') task()
+        },
+        { timeout },
+      )
+    } else {
+      timerHandle = setTimeout(() => {
+        timerHandle = null
+        if (!cancelled && typeof window !== 'undefined') task()
+      }, 0)
+    }
+  }
+
+  if (delay > 0) {
+    timerHandle = setTimeout(() => {
+      timerHandle = null
+      enqueueIdle()
+    }, delay)
+  } else {
+    enqueueIdle()
+  }
+
+  return () => {
+    cancelled = true
+    if (timerHandle !== null) {
+      clearTimeout(timerHandle)
+      timerHandle = null
+    }
+    if (
+      idleHandle !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
+      window.cancelIdleCallback(idleHandle)
+      idleHandle = null
+    }
+  }
+}
+
 /**
  * 调度闲时预热异步模块
  *
@@ -52,7 +147,11 @@ export function useIdlePrefetch(
 
   onBeforeUnmount(() => {
     if (typeof window === 'undefined') return
-    if (idleHandle !== null && typeof window.cancelIdleCallback === 'function') {
+    if (
+      idleHandle !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelIdleCallback === 'function'
+    ) {
       window.cancelIdleCallback(idleHandle)
       idleHandle = null
     }

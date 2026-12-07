@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import {
   useAuth,
@@ -6,6 +7,11 @@ import {
   getStoredAuthProfile,
   setStoredAuthProfile,
 } from '@/composables/useAuth'
+import { useGuestPasses } from '@/composables/useGuestPasses'
+import { useImageSearch } from '@/composables/useImageSearch'
+import { useShelfState } from '@/composables/useShelfState'
+import { useSystemEvents } from '@/composables/useSystemEvents'
+import { useLibraryStore } from '@/stores/library'
 import {
   api,
   ApiError,
@@ -476,5 +482,154 @@ describe('useAuth', () => {
     } finally {
       unsubscribe()
     }
+  })
+
+  it('resets all sensitive singletons on in-tab identity switch from curator to direct-pass', async () => {
+    setActivePinia(createPinia())
+    const libraryStore = useLibraryStore()
+    const guestPasses = useGuestPasses()
+    const imageSearch = useImageSearch()
+    const shelfState = useShelfState()
+    const systemEvents = useSystemEvents()
+    const { login } = useAuth()
+
+    // 1. Authenticate as curator and populate sensitive singleton caches
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'curator-secret',
+      role: 'admin',
+      username: '馆长',
+      user_id: 'curator',
+    })
+    vi.spyOn(api, 'library').mockResolvedValue({
+      items: [],
+      page: 1,
+      page_size: 24,
+      total: 0,
+      has_more: false,
+    })
+    vi.spyOn(api, 'libraryFacets').mockResolvedValue({
+      stats: { total_books: 0, total_pages: 0, cached_pages: 0 },
+      top_tags: [],
+    })
+    vi.spyOn(api, 'cacheJobs').mockResolvedValue([])
+
+    await login('curator-secret')
+    libraryStore.facets = {
+      stats: { total_books: 99, total_pages: 990, cached_pages: 500 },
+      top_tags: [['私藏标签', 12]],
+    }
+    libraryStore.liveCache = { 'jm/secret': { running: true, cached: 5, total: 10 } }
+    libraryStore.total = 99
+    guestPasses.passes.value = [
+      {
+        id: 1,
+        token: 'SECRET-GUEST-TOKEN',
+        username: '访客A',
+        is_active: true,
+        is_expired: false,
+        max_devices: 2,
+        device_count: 1,
+        activation_status: 'active',
+        created_at: 1700000000,
+        updated_at: 1700000000,
+        expires_at: 1800000000,
+        devices: [],
+      },
+    ]
+    guestPasses.modalVisible.value = true
+    imageSearch.searchResults.value = [
+      { source: 'jm', source_id: 'secret', page_index: 1, is_cover: false, score: 0.99 },
+    ]
+    shelfState.search.value = '私密关键词'
+    shelfState.activeTags.value = ['私藏标签']
+    systemEvents.lastLibraryEvent.value = { action: 'import', source: 'jm', source_id: 'secret' }
+
+    // 2. Switch identity in-place to single-book direct-pass (no logout in between)
+    const loadSpy = vi.spyOn(libraryStore, 'load')
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'direct-temp-token',
+      role: 'guest',
+      username: '临时直达',
+      user_id: 'direct:jm:42',
+    })
+    await login('direct-temp-token')
+    await flushPromises()
+
+    expect(libraryStore.items).toEqual([])
+    expect(libraryStore.facets).toBeNull()
+    expect(libraryStore.liveCache).toEqual({})
+    expect(libraryStore.total).toBe(0)
+    expect(guestPasses.passes.value).toEqual([])
+    expect(guestPasses.modalVisible.value).toBe(false)
+    expect(imageSearch.searchResults.value).toBeNull()
+    expect(shelfState.search.value).toBe('')
+    expect(shelfState.activeTags.value).toEqual([])
+    expect(systemEvents.lastLibraryEvent.value).toBeNull()
+    expect(loadSpy).not.toHaveBeenCalled()
+  })
+
+  it('clears stale userId and username on 401 unauthorized fallback', async () => {
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'curator-token',
+      role: 'admin',
+      username: '馆长',
+      user_id: 'curator',
+    })
+
+    const { login, authenticated, role, username, userId } = useAuth()
+    await login('curator-token')
+    expect(userId.value).toBe('curator')
+    expect(username.value).toBe('馆长')
+
+    setStoredToken('')
+    notifyUnauthorized()
+    await flushPromises()
+
+    expect(authenticated.value).toBe(false)
+    expect(role.value).toBe('unauthorized')
+    expect(userId.value).toBe('')
+    expect(username.value).toBe('')
+    const saved = getStoredAuthProfile()
+    expect(saved?.authenticated).toBe(false)
+    expect(saved?.role).toBe('unauthorized')
+    expect(saved?.userId).toBe('')
+    expect(saved?.username).toBe('')
+  })
+
+  it('marks unauthorized and resets session when ?token= requires PIN while already authenticated', async () => {
+    window.history.replaceState({}, '', '/?token=guest-pin-token')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: true,
+      can_write: true,
+      role: 'admin',
+      username: '馆长',
+      user_id: 'curator',
+    })
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: false,
+      token: 'guest-pin-token',
+      role: 'guest',
+      username: 'GuestPending',
+      is_claimed: true,
+      requires_pin: true,
+    })
+
+    const { checkStatus, authenticated, role, userId, username, requiresPin } = useAuth()
+    const ok = await checkStatus()
+
+    expect(ok).toBe(false)
+    expect(authenticated.value).toBe(false)
+    expect(role.value).toBe('unauthorized')
+    expect(userId.value).toBe('')
+    expect(username.value).toBe('GuestPending')
+    expect(requiresPin.value).toBe(true)
+    const saved = getStoredAuthProfile()
+    expect(saved?.authenticated).toBe(false)
+    expect(saved?.userId).toBe('')
+    expect(saved?.username).toBe('')
   })
 })

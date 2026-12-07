@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 
 const props = withDefaults(
   defineProps<{
@@ -15,11 +16,38 @@ const props = withDefaults(
 
 const { getRandomStaticIllustration } = useIllustrationPool()
 const illustrationSrc = computed(() => props.src || getRandomStaticIllustration())
-const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
+// 页面级水印延后至首屏 LCP 之后再注入背景图，避免 22–90KB AVIF 抢占首屏带宽
+const isReady = ref(props.variant !== 'page')
+let cancelReadyTask: (() => void) | null = null
+
+onMounted(() => {
+  if (isReady.value) return
+  cancelReadyTask = scheduleBackgroundTask(
+    () => {
+      cancelReadyTask = null
+      isReady.value = true
+    },
+    { delay: 600, timeout: 2500 },
+  )
+})
+
+onBeforeUnmount(() => {
+  cancelReadyTask?.()
+  cancelReadyTask = null
+})
+
+const watermarkStyle = computed(() =>
+  isReady.value ? { backgroundImage: `url("${illustrationSrc.value}")` } : undefined,
+)
 </script>
 
 <template>
-  <div class="ambient-watermark" :class="`is-${variant}`" aria-hidden="true" />
+  <div
+    class="ambient-watermark"
+    :class="[`is-${variant}`, { 'is-pending': !isReady }]"
+    :style="watermarkStyle"
+    aria-hidden="true"
+  />
 </template>
 
 <style scoped>
@@ -28,12 +56,15 @@ const watermarkUrl = computed(() => `url("${illustrationSrc.value}")`)
   user-select: none;
   z-index: 0;
   overflow: hidden;
-  background-image: v-bind(watermarkUrl);
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
   mix-blend-mode: if(media(prefers-color-scheme: dark): screen; else: multiply);
   transition: opacity var(--duration-2) var(--ease-out);
+}
+
+.ambient-watermark.is-pending {
+  opacity: 0 !important;
 }
 
 /* 页面级别背景：固定铺满整个动态视口，全屏舒展覆盖 */

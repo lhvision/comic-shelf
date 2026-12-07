@@ -146,7 +146,10 @@ watch(
   chapterId,
   (newId, oldId) => {
     setChapterById(chapterId.value)
-    if (oldId !== undefined && newId !== oldId) void load(true)
+    // 同作品内部切话时完整详情已在内存中，跳过冗余网络请求与多 MB IDB 回写
+    if (oldId !== undefined && newId !== oldId && (!detail.value || isPlaceholder.value)) {
+      void load(true)
+    }
   },
   { immediate: true },
 )

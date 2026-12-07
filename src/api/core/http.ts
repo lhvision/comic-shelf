@@ -47,6 +47,27 @@ export function setStoredToken(token: string): void {
 export type UnauthorizedHandler = () => void | Promise<void>
 const unauthorizedHandlers = new Set<UnauthorizedHandler>()
 
+export type SessionResetHandler = () => void | Promise<void>
+const sessionResetHandlers = new Set<SessionResetHandler>()
+
+/**
+ * 注册全局会话清理回调监听（登出、401 失活或同标签页身份切换时统一清空敏感内存状态）
+ */
+export function onSessionReset(handler: SessionResetHandler): () => void {
+  sessionResetHandlers.add(handler)
+  return () => sessionResetHandlers.delete(handler)
+}
+
+/**
+ * 广播全局会话清理事件并清空全量 API 内存缓存
+ */
+export function notifySessionReset(): void {
+  clearApiCaches()
+  for (const handler of sessionResetHandlers) {
+    Promise.try(handler).catch(() => {})
+  }
+}
+
 /**
  * 注册全局 401 未授权回调监听
  */
@@ -56,10 +77,10 @@ export function onUnauthorized(handler: UnauthorizedHandler): () => void {
 }
 
 /**
- * 广播 401 未授权事件
+ * 广播 401 未授权事件（先行触发全局会话清理以防敏感单例状态残留）
  */
 export function notifyUnauthorized(): void {
-  clearApiCaches()
+  notifySessionReset()
   for (const handler of unauthorizedHandlers) {
     Promise.try(handler).catch(() => {})
   }

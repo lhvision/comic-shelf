@@ -20,7 +20,7 @@
  */
 
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { useDebounceFn, useTimeoutFn } from '@vueuse/core'
+import { useDebounceFn, useResizeObserver, useTimeoutFn } from '@vueuse/core'
 import { pageThumbUrl } from '@/api/client'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import type { Chapter } from '@/types'
@@ -110,8 +110,9 @@ const nextChapter = computed<Chapter | null>(() => {
   return props.chapters[currentChapterIndex.value + 1] ?? null
 })
 
-/** 局限于当前章节或全本的分组切片 */
+/** 局限于当前章节或全本的分组切片（抽屉收起时短路返回空数组，避免后台重复过滤） */
 const scopedGroups = computed<OrderedGroup[]>(() => {
+  if (!props.open) return []
   const chap = currentChapter.value
   if (!chap) {
     return props.orderedGroups
@@ -259,13 +260,34 @@ const debouncedCenterActiveTile = useDebounceFn((smooth: boolean) => {
   centerActiveTile(smooth)
 }, ACTIVE_TILE_CENTER_DEBOUNCE_MS)
 
+let cachedContainerRect: { left: number; width: number } | null = null
+
+function refreshContainerRect() {
+  const container = containerEl.value
+  if (!container) {
+    cachedContainerRect = null
+    return
+  }
+  const rect = container.getBoundingClientRect()
+  cachedContainerRect = rect.width > 0 ? { left: rect.left, width: rect.width } : null
+}
+
+useResizeObserver(containerEl, () => {
+  // 仅失效缓存，推迟至首次悬停时按需读取 getBoundingClientRect，消除抽屉展开时的 ForcedReflow
+  cachedContainerRect = null
+})
+
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
+      cachedContainerRect = null
       centerActiveTile(false)
+    } else {
+      cachedContainerRect = null
     }
   },
+  { immediate: true },
 )
 
 watch(
@@ -302,7 +324,10 @@ function onTileHover(e: MouseEvent, page: number, group: OrderedGroup) {
   cancelHideHover()
   const container = containerEl.value
   if (!container) return
-  const containerRect = container.getBoundingClientRect()
+  if (!cachedContainerRect) {
+    refreshContainerRect()
+  }
+  const containerRect = cachedContainerRect ?? container.getBoundingClientRect()
   const tileRect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   const centerX = tileRect.left + tileRect.width / 2 - containerRect.left
 
@@ -531,6 +556,16 @@ function handleThumbLoad(page: number, e: Event) {
         <section
           v-for="(group, gIdx) in scopedGroups"
           :key="group.index"
+          v-memo="[
+            group.index === currentGroupIndex,
+            group.pages.includes(currentPage) ? currentPage : -1,
+            isGroupHydrated(gIdx),
+            source,
+            sourceId,
+            pageCacheVersion,
+            toLocalPage,
+            group.pages,
+          ]"
           class="filmstrip-group"
           :data-group-index="group.index"
           :data-group-active="group.index === currentGroupIndex"
@@ -542,6 +577,7 @@ function handleThumbLoad(page: number, e: Event) {
             class="filmstrip-tile"
             :data-page="page"
             :data-page-active="page === currentPage"
+            :data-hydrated="isGroupHydrated(gIdx) ? 'true' : undefined"
             role="button"
             tabindex="0"
             :aria-label="`第 ${toLocalPage ? toLocalPage(page) : page} 页`"
@@ -562,11 +598,6 @@ function handleThumbLoad(page: number, e: Event) {
               decoding="async"
               @load="handleThumbLoad(page, $event)"
             />
-            <div v-else class="tile-quiescent-paper" aria-hidden="true">
-              <span class="quiescent-page-mark">
-                {{ toLocalPage ? toLocalPage(page) : page }}
-              </span>
-            </div>
 
             <span class="tile-badge" aria-hidden="true">
               {{ toLocalPage ? toLocalPage(page) : page }}
@@ -590,6 +621,10 @@ function handleThumbLoad(page: number, e: Event) {
 .reader-filmstrip {
   --_glass-bg: var(--reader-scrim-strong);
   --_glass-blur: 18px;
+  --tile-w: 3.25rem;
+  --tile-h: 4.25rem;
+  /* contain-intrinsic-* 对应 content-box：桌面端叠加 2px padding + 2px border 后外盒恰为 3.75rem/7.25rem/14.25rem × 4.75rem */
+  --group-intrinsic-w: var(--tile-w);
   position: absolute;
   right: 0;
   bottom: 0;
@@ -602,6 +637,18 @@ function handleThumbLoad(page: number, e: Event) {
   box-shadow: 0 -12px 36px var(--reader-backdrop);
   user-select: none;
   touch-action: pan-x;
+}
+
+.reader-filmstrip[data-pages='1'] {
+  --group-intrinsic-w: var(--tile-w);
+}
+
+.reader-filmstrip[data-pages='2'] {
+  --group-intrinsic-w: calc(var(--tile-w) * 2 + var(--space-1));
+}
+
+.reader-filmstrip[data-pages='4'] {
+  --group-intrinsic-w: calc(var(--tile-w) * 4 + var(--space-1) * 3);
 }
 
 .filmstrip-header {
@@ -664,7 +711,7 @@ function handleThumbLoad(page: number, e: Event) {
   --_scrollbar-thumb: var(--reader-line);
 }
 
-/* 分屏成组与组级光标框 */
+/* 分屏成组与组级光标框：定尺寸单元格启用 content-visibility 跳过屏外布局/绘制，交互态回退 visible 避免裁切悬停阴影与焦点环 (PITFALLS #7) */
 .filmstrip-group {
   position: relative;
   display: flex;
@@ -677,6 +724,13 @@ function handleThumbLoad(page: number, e: Event) {
     border-color var(--duration-1) var(--ease-out),
     background-color var(--duration-1) var(--ease-out);
   flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-inline-size: auto var(--group-intrinsic-w);
+  contain-intrinsic-block-size: auto var(--tile-h);
+}
+
+.filmstrip-group:is(:hover, :focus-within) {
+  content-visibility: visible;
 }
 
 /* 组级光标：朱砂金色装订线框 */
@@ -688,8 +742,8 @@ function handleThumbLoad(page: number, e: Event) {
 /* 单张胶片单元 */
 .filmstrip-tile {
   position: relative;
-  width: 3.25rem;
-  height: 4.25rem;
+  width: var(--tile-w);
+  height: var(--tile-h);
   border-radius: var(--radius-1);
   overflow: hidden;
   background: var(--reader-page-bg);
@@ -704,6 +758,14 @@ function handleThumbLoad(page: number, e: Event) {
     transform var(--duration-1) var(--ease-out),
     box-shadow var(--duration-1) var(--ease-out),
     outline-color var(--duration-1) var(--ease-out);
+}
+
+.filmstrip-tile:not([data-hydrated='true']) {
+  background: linear-gradient(
+    145deg,
+    --mix(var(--reader-page-bg), 90%, var(--reader-ink)),
+    var(--reader-page-bg)
+  );
 }
 
 .filmstrip-tile:hover {
@@ -728,25 +790,6 @@ function handleThumbLoad(page: number, e: Event) {
   height: 100%;
   object-fit: contain;
   display: block;
-}
-
-.tile-quiescent-paper {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(
-    145deg,
-    --mix(var(--reader-page-bg), 90%, var(--reader-ink)),
-    var(--reader-page-bg)
-  );
-}
-
-.quiescent-page-mark {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--reader-muted);
 }
 
 .tile-badge {
@@ -804,9 +847,9 @@ function handleThumbLoad(page: number, e: Event) {
     gap: var(--space-1);
   }
 
-  .filmstrip-tile {
-    width: 2.75rem;
-    height: 3.625rem;
+  .reader-filmstrip {
+    --tile-w: 2.75rem;
+    --tile-h: 3.625rem;
   }
 
   /* 视觉上保持紧凑单行；粗指针 44×44px 触控热区由 AppButton 内置 .touch-target / .touch-target--y 承担 */

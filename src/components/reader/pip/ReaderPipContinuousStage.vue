@@ -54,9 +54,36 @@ const comicKey = computed(() => `${props.currentSource}/${props.currentSourceId}
 const continuousGroups = computed<OrderedGroup[]>(() =>
   props.scopedPages.map((page, index) => ({ pages: [page], index })),
 )
+function findScopedPageIndex(pages: number[], targetPage: number): number {
+  if (pages.length === 0) return -1
+  const guess = targetPage - pages[0]!
+  if (guess >= 0 && guess < pages.length && pages[guess] === targetPage) {
+    return guess
+  }
+  return pages.indexOf(targetPage)
+}
+
 const continuousActiveIndex = computed(() => {
-  const idx = props.scopedPages.indexOf(props.currentPage)
+  const idx = findScopedPageIndex(props.scopedPages, props.currentPage)
   return idx >= 0 ? idx : Math.max(0, props.currentLocalPage - 1)
+})
+
+const pageElCache = new Map<number, HTMLElement>()
+
+function getPageElement(el: HTMLElement, pageNum: number): HTMLElement | null {
+  const cached = pageElCache.get(pageNum)
+  if (cached && el.contains(cached)) return cached
+  const found = el.querySelector<HTMLElement>(`[data-pip-page="${pageNum}"]`)
+  if (found) {
+    pageElCache.set(pageNum, found)
+  } else {
+    pageElCache.delete(pageNum)
+  }
+  return found
+}
+
+watch([continuousScrollEl, comicKey, () => props.currentChapterId, () => props.scopedPages], () => {
+  pageElCache.clear()
 })
 const { isGroupHydrated, getPageRatio, onPageImageReady } = useReaderHydration({
   orderedGroups: continuousGroups,
@@ -104,7 +131,7 @@ function unlockContinuousScroll() {
 function scrollContinuousToPage(page: number, behavior: ScrollBehavior = 'instant') {
   const el = continuousScrollEl.value
   if (!el) return
-  const target = el.querySelector<HTMLElement>(`[data-pip-page="${page}"]`)
+  const target = getPageElement(el, page)
   if (!target) return
   if (behavior === 'smooth' && Math.abs(el.scrollTop - target.offsetTop) >= 1) {
     isProgrammaticContinuousScroll = true
@@ -156,15 +183,16 @@ function onContinuousScroll() {
     if (!el || pages.length === 0) return
 
     const pos = el.scrollTop
-    const max = el.scrollHeight - el.clientHeight
+    const clientHeight = el.clientHeight
+    const max = el.scrollHeight - clientHeight
     let matched = pages[0]!
 
     const evaluatePageRange = (pageNum: number) => {
-      const node = el.querySelector<HTMLElement>(`[data-pip-page="${pageNum}"]`)
+      const node = getPageElement(el, pageNum)
       if (!node) return null
       const top = node.offsetTop
       const height = node.offsetHeight
-      const readLine = pos + Math.min(el.clientHeight * CONTINUOUS_READING_LINE_RATIO, height * 0.5)
+      const readLine = pos + Math.min(clientHeight * CONTINUOUS_READING_LINE_RATIO, height * 0.5)
       return {
         intersects: readLine >= top && readLine <= top + height,
         start: top,
@@ -178,7 +206,7 @@ function onContinuousScroll() {
     } else if (pos <= PIP_SCROLL_EDGE_TOLERANCE_PX) {
       matched = pages[0]!
     } else {
-      const currentIdx = Math.max(0, pages.indexOf(props.currentPage))
+      const currentIdx = Math.max(0, findScopedPageIndex(pages, props.currentPage))
       let found: number | null = null
       for (const offset of [0, 1, -1, 2, -2]) {
         const idx = currentIdx + offset
@@ -224,6 +252,7 @@ onScopeDispose(() => {
     cancelAnimationFrame(continuousRafId)
     continuousRafId = null
   }
+  pageElCache.clear()
   unlockContinuousScroll()
 })
 

@@ -1,7 +1,10 @@
+import { computed } from 'vue'
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDiscovery } from '@/composables/useDiscovery'
-import { api } from '@/api/client'
+import { useSystemEvents } from '@/composables/useSystemEvents'
+import { useLibraryStore } from '@/stores/library'
+import { api, notifySessionReset } from '@/api/client'
 import type { DiscoveryFeed, DiscoveryItem } from '@/types'
 
 describe('useDiscovery', () => {
@@ -147,5 +150,102 @@ describe('useDiscovery', () => {
     // 3. Call loadRanking with undefined timeframe and refresh=true
     await loadRanking(undefined, true)
     expect(spy).toHaveBeenLastCalledWith('picacg', 'day', true, expect.any(Object))
+  })
+
+  it('immutably updates shallowRef feed on ingest, syncs across cached timeframes, and invalidates on library/session events', async () => {
+    const makeItem = (inLib = false): DiscoveryItem => ({
+      id: 'JM2001',
+      source_id: '2001',
+      source: 'jm',
+      title: 'Shared Trending Comic',
+      author: 'Artist C',
+      category: 'Single',
+      in_library: inLib,
+    })
+
+    const rankingSpy = vi.spyOn(api, 'discoveryRanking').mockImplementation(async (_src, tf) => ({
+      source: 'jm',
+      timeframe: tf ?? 'week',
+      updated_at: '2026-12-07 00:00:00',
+      items: [makeItem(false)],
+    }))
+    vi.spyOn(api, 'importComic').mockResolvedValueOnce({
+      meta: {
+        source: 'jm',
+        source_id: '2001',
+        display_id: 'JM2001',
+        title: 'Shared Trending Comic',
+        authors: ['Artist C'],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 10,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      from_cache: false,
+      prefetched: 0,
+      warnings: [],
+    })
+    vi.spyOn(api, 'library').mockResolvedValue({
+      items: [],
+      page: 1,
+      page_size: 24,
+      total: 0,
+      has_more: false,
+    })
+    vi.spyOn(api, 'libraryFacets').mockResolvedValue({
+      stats: { total_books: 0, total_pages: 0, cached_pages: 0 },
+      top_tags: [],
+    })
+    vi.spyOn(api, 'cacheJobs').mockResolvedValue([])
+
+    const { feed, loadRanking, ingestComic } = useDiscovery()
+    const inLibraryCount = computed(
+      () => (feed.value?.items ?? []).filter((it) => it.in_library).length,
+    )
+
+    // Populate both day & week caches
+    await loadRanking('jm', 'day', false)
+    await loadRanking('jm', 'week', false)
+    expect(rankingSpy).toHaveBeenCalledTimes(2)
+    expect(inLibraryCount.value).toBe(0)
+
+    // Ingesting updates shallowRef feed reference so computed inLibraryCount reacts immediately
+    const prevFeedRef = feed.value
+    await ingestComic(feed.value!.items[0]!)
+    expect(feed.value).not.toBe(prevFeedRef)
+    expect(inLibraryCount.value).toBe(1)
+
+    // Switching back to cached 'day' reflects synced in_library=true without refetching
+    await loadRanking('jm', 'day', false)
+    expect(rankingSpy).toHaveBeenCalledTimes(2)
+    expect(inLibraryCount.value).toBe(1)
+
+    // Library delete event invalidates discovery cache and forces refetch
+    const { lastLibraryEvent } = useSystemEvents()
+    lastLibraryEvent.value = { action: 'delete', source: 'jm', source_id: '2001', timestamp: 1 }
+    await loadRanking('jm', 'day', false)
+    expect(rankingSpy).toHaveBeenCalledTimes(3)
+
+    // Session reset clears feed and cached rankings
+    const libraryStore = useLibraryStore()
+    libraryStore.catalogVersion += 1
+    notifySessionReset()
+    expect(feed.value).toBeNull()
+    await loadRanking('jm', 'day', false)
+    expect(rankingSpy).toHaveBeenCalledTimes(4)
   })
 })

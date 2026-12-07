@@ -14,7 +14,7 @@
 
 import { computed, ref } from 'vue'
 import { createGlobalState, useLocalStorage } from '@vueuse/core'
-import { supportsWebGpuF16 } from '@/composables/useTileUpscaler'
+import { supportsWebGpuF16 } from '@/utils/rcasLifecycle'
 
 /** 画页清晰度增强统一四档：关 / 柔和（默认开启档）/ 清晰 / 高清修复（仅 WebGPU + shader-f16 设备可见） */
 export type ClarityLevel = 'off' | 'soft' | 'sharp' | 'ai'

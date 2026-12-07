@@ -108,4 +108,85 @@ describe('useReaderHydration - Permanent DOM Shell & Hysteresis Hydration Window
     expect(hydration.defaultComicRatio.value).toBeNull()
     expect(hydration.getPageRatio(1)).toBeNull()
   })
+
+  it('scales forward/backward buffers by pagesPerView with fast-scroll floors while keeping bufferOverride intact', () => {
+    const groups = ref(createGroups(200))
+    const curIdx = ref(50)
+    const comicKey = ref('local/multi-up-comic')
+    const pagesPerView = ref(1)
+
+    const hydration = useReaderHydration({
+      orderedGroups: groups,
+      currentGroupIndex: curIdx,
+      comicKey,
+      pagesPerView,
+    })
+
+    // Standard tier: ppv=1 -> 15/30 (46 pages), ppv=2 -> 8/15 (48 pages), ppv=4 -> 5/8 (56 pages, min floor 5/8)
+    expect(hydration.forwardBuffer.value).toBe(15)
+    expect(hydration.backwardBuffer.value).toBe(30)
+    expect(hydration.fullHydrationThreshold.value).toBe(45)
+
+    pagesPerView.value = 2
+    expect(hydration.forwardBuffer.value).toBe(8)
+    expect(hydration.backwardBuffer.value).toBe(15)
+    expect(hydration.fullHydrationThreshold.value).toBe(23)
+    expect(hydration.isGroupHydrated(58)).toBe(true)
+    expect(hydration.isGroupHydrated(59)).toBe(false)
+    expect(hydration.isGroupHydrated(35)).toBe(true)
+    expect(hydration.isGroupHydrated(34)).toBe(false)
+
+    pagesPerView.value = 4
+    expect(hydration.forwardBuffer.value).toBe(5)
+    expect(hydration.backwardBuffer.value).toBe(8)
+    expect(hydration.fullHydrationThreshold.value).toBe(13)
+    expect(hydration.isGroupHydrated(55)).toBe(true)
+    expect(hydration.isGroupHydrated(56)).toBe(false)
+    expect(hydration.isGroupHydrated(42)).toBe(true)
+    expect(hydration.isGroupHydrated(41)).toBe(false)
+
+    // Explicit bufferOverride (e.g. ReaderFilmstrip ±12) must remain untouched regardless of pagesPerView
+    const filmstripHydration = useReaderHydration({
+      orderedGroups: groups,
+      currentGroupIndex: curIdx,
+      comicKey,
+      pagesPerView,
+      bufferOverride: { forward: 12, backward: 12 },
+    })
+    expect(filmstripHydration.forwardBuffer.value).toBe(12)
+    expect(filmstripHydration.backwardBuffer.value).toBe(12)
+  })
+
+  it('applies constrained/reducedData floors (3/4) when scaling multi-up hydration window', () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true })
+
+    try {
+      const groups = ref(createGroups(200))
+      const curIdx = ref(50)
+      const comicKey = ref('local/constrained-multi-up')
+      const pagesPerView = ref(1)
+
+      const hydration = useReaderHydration({
+        orderedGroups: groups,
+        currentGroupIndex: curIdx,
+        comicKey,
+        pagesPerView,
+      })
+
+      // High DPR constrained tier: ppv=1 -> 8/15, ppv=2 -> 4/8, ppv=4 -> 3/4 (floor)
+      expect(hydration.forwardBuffer.value).toBe(8)
+      expect(hydration.backwardBuffer.value).toBe(15)
+
+      pagesPerView.value = 2
+      expect(hydration.forwardBuffer.value).toBe(4)
+      expect(hydration.backwardBuffer.value).toBe(8)
+
+      pagesPerView.value = 4
+      expect(hydration.forwardBuffer.value).toBe(3)
+      expect(hydration.backwardBuffer.value).toBe(4)
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true })
+    }
+  })
 })

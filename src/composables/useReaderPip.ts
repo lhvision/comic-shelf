@@ -4,7 +4,7 @@
  *
  * 遵循 docs/JS_RADAR.md §3.10 与渐进增强契约：
  * - 仅在 Secure Context + 支持 `window.documentPictureInPicture` 的桌面端激活，其余环境静默隐藏；
- * - 一次性拷贝主文档 CSSStyleSheet（CORS 样式表自动回退为 `<link>`），保证暗室 Token 与 Scoped CSS 生效；
+ * - 一次性通过 `DocumentFragment` 同步迁移主文档 `document.styleSheets`（外链 `<link>` 校验 `http:`/`https:`/`blob:` 协议并保留 `media`/`crossorigin`/`integrity`/`referrerpolicy`，内联 `<style>` 无损复制 `textContent`），保证暗室 Token 与 Scoped CSS 首开即生效；
  * - 监听小窗 `pagehide` 与组件作用域销毁（`onScopeDispose`），防止路由离开后残留孤儿小窗。
  */
 
@@ -26,49 +26,99 @@ export interface UseReaderPipOptions {
   onClose?: () => void
 }
 
+const ALLOWED_STYLESHEET_PROTOCOLS = new Set(['http:', 'https:', 'blob:'])
+
+const PIP_BASE_STYLE_CSS = `
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--reader-bg);
+    color: var(--reader-ink);
+    font-family: var(--font-body, system-ui, sans-serif);
+  }
+`
+
 function formatPipTitle(title?: string): string {
   return title ? `${title} · 悬浮阅览` : '纸间 · 悬浮阅览窗'
 }
 
+function isAllowedStylesheetHref(href: string): boolean {
+  if (!href) return false
+  const parsed = URL.parse(href, document.baseURI)
+  return parsed !== null && ALLOWED_STYLESHEET_PROTOCOLS.has(parsed.protocol)
+}
+
+function copyOptionalAttribute(source: Element, target: Element, name: string): void {
+  const value = source.getAttribute(name)
+  if (value !== null) {
+    target.setAttribute(name, value)
+  }
+}
+
+function serializeStyleSheetRules(styleSheet: CSSStyleSheet): string {
+  try {
+    const rules = styleSheet.cssRules
+    if (rules.length === 0) return ''
+    const parts: string[] = []
+    for (let i = 0; i < rules.length; i++) {
+      parts.push(rules[i]!.cssText)
+    }
+    return parts.join('\n')
+  } catch {
+    // 忽略受跨域策略限制或尚未就绪的样式表
+    return ''
+  }
+}
+
 function copyStylesToPipWindow(pipWindow: Window): void {
-  const targetHead = pipWindow.document.head
+  const targetDoc = pipWindow.document
+  const targetHead = targetDoc.head
+  if (!targetHead) return
+
+  const fragment = targetDoc.createDocumentFragment()
+
   for (const styleSheet of Array.from(document.styleSheets)) {
-    try {
-      const cssText = Array.from(styleSheet.cssRules)
-        .map((rule) => rule.cssText)
-        .join('\n')
-      const style = pipWindow.document.createElement('style')
-      if (styleSheet.media.mediaText) {
-        style.media = styleSheet.media.mediaText
-      }
-      style.textContent = cssText
-      targetHead.appendChild(style)
-    } catch {
-      if (!styleSheet.href) continue
-      const link = pipWindow.document.createElement('link')
+    if (styleSheet.disabled) continue
+    const owner = styleSheet.ownerNode
+
+    if (styleSheet.href) {
+      if (!isAllowedStylesheetHref(styleSheet.href)) continue
+      const link = targetDoc.createElement('link')
       link.rel = 'stylesheet'
       link.href = styleSheet.href
-      if (styleSheet.media.mediaText) {
+      if (owner instanceof HTMLLinkElement) {
+        copyOptionalAttribute(owner, link, 'media')
+        copyOptionalAttribute(owner, link, 'crossorigin')
+        copyOptionalAttribute(owner, link, 'integrity')
+        copyOptionalAttribute(owner, link, 'referrerpolicy')
+      } else if (styleSheet.media.mediaText) {
         link.media = styleSheet.media.mediaText
       }
-      targetHead.appendChild(link)
+      fragment.appendChild(link)
+      continue
     }
+
+    const cssText =
+      owner instanceof HTMLStyleElement && (owner.textContent ?? '').trim().length > 0
+        ? owner.textContent!
+        : serializeStyleSheetRules(styleSheet)
+    if (!cssText) continue
+
+    const style = targetDoc.createElement('style')
+    if (styleSheet.media.mediaText) {
+      style.media = styleSheet.media.mediaText
+    }
+    style.textContent = cssText
+    fragment.appendChild(style)
   }
 
-  const baseStyle = pipWindow.document.createElement('style')
-  baseStyle.textContent = `
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100dvh;
-      overflow: hidden;
-      background: var(--reader-bg);
-      color: var(--reader-ink);
-      font-family: var(--font-body, system-ui, sans-serif);
-    }
-  `
-  targetHead.appendChild(baseStyle)
+  const baseStyle = targetDoc.createElement('style')
+  baseStyle.textContent = PIP_BASE_STYLE_CSS
+  fragment.appendChild(baseStyle)
+  targetHead.appendChild(fragment)
 }
 
 /**

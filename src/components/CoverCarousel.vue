@@ -159,9 +159,11 @@ function onSlideClick(index: number) {
             :src="cover"
             :srcset="coverSrcset(cover)"
             sizes="(max-width: 680px) 120px, 360px"
+            width="360"
+            height="498"
             :alt="`${title} 第 ${index + 1} 页封面`"
             :loading="index < 2 ? 'eager' : 'lazy'"
-            :fetchpriority="index === 0 ? 'high' : undefined"
+            :fetchpriority="index === 0 ? 'high' : index >= 2 ? 'low' : undefined"
             decoding="async"
           />
           <span class="cover-label">{{ String(index + 1).padStart(2, '0') }}</span>

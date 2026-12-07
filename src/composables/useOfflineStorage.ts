@@ -70,61 +70,66 @@ export const useOfflineStorage = createGlobalState(() => {
       if (typeof caches === 'undefined') return
       const cacheKeys = await caches.keys()
 
-      // 1. 核心资产预缓存 (Workbox Precache) 独立直接度量（App 外壳 · 脚本 · 字体 · 基础图标）
+      // 并行度量预缓存体积、自愈清理旧正文画页缓存并统计封面缓存数量
       const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
-      let precacheBytes = 0
-      for (const name of precacheKeys) {
-        try {
-          const cache = await caches.open(name)
-          const requests = await cache.keys()
-          const sizeTasks = requests.map((req) =>
-            cache
-              .match(req)
-              .then((res) => {
-                if (!res) return 0
-                const len = res.headers.get('content-length')
-                return len ? parseInt(len, 10) || 0 : 0
-              })
-              .catch(() => 0),
-          )
-          const sizes = await Promise.all(sizeTasks)
-          precacheBytes += sumPrecise(sizes)
-        } catch {
-          // 忽略单个缓存打开异常
-        }
-      }
+      const coverCacheNames = cacheKeys.filter(
+        (k) => k.includes('cover') && !k.includes('precache'),
+      )
 
+      const precacheTask = Promise.all(
+        precacheKeys.map(async (name) => {
+          try {
+            const cache = await caches.open(name)
+            const requests = await cache.keys()
+            const sizes = await Promise.all(
+              requests.map((req) =>
+                cache
+                  .match(req)
+                  .then((res) => {
+                    if (!res) return 0
+                    const len = res.headers.get('content-length')
+                    return len ? parseInt(len, 10) || 0 : 0
+                  })
+                  .catch(() => 0),
+              ),
+            )
+            return sumPrecise(sizes)
+          } catch {
+            return 0
+          }
+        }),
+      )
+
+      const legacyCleanupTask = cacheKeys.includes('manga-images-cache')
+        ? caches.delete('manga-images-cache').catch(() => false)
+        : Promise.resolve(false)
+
+      const coverCountTask = Promise.all(
+        coverCacheNames.map(async (name) => {
+          try {
+            const cache = await caches.open(name)
+            const requests = await cache.keys()
+            return requests.length
+          } catch {
+            return 0
+          }
+        }),
+      )
+
+      const [precacheBuckets, , coverCounts] = await Promise.all([
+        precacheTask,
+        legacyCleanupTask,
+        coverCountTask,
+      ])
+
+      let precacheBytes = sumPrecise(precacheBuckets)
       // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
       if (precacheKeys.length > 0 && precacheBytes === 0) {
         precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
       }
       coreAssetBytes.value = precacheBytes
 
-      // 2. 存量旧正文画页缓存 (manga-images-cache) 静默自愈清理（释放数个 GB 孤岛数据）
-      if (cacheKeys.includes('manga-images-cache')) {
-        try {
-          await caches.delete('manga-images-cache')
-        } catch {
-          // 忽略删除异常
-        }
-      }
-
-      // 3. 书库封面与章节封面缓存统计 (manga-images-covers-cache)
-      const coverCacheNames = cacheKeys.filter(
-        (k) => k.includes('cover') && !k.includes('precache'),
-      )
-
-      let coverCount = 0
-      for (const name of coverCacheNames) {
-        try {
-          const cache = await caches.open(name)
-          const requests = await cache.keys()
-          coverCount += requests.length
-        } catch {
-          // 忽略单个缓存打开异常
-        }
-      }
-
+      const coverCount = sumPrecise(coverCounts)
       mangaCoverCount.value = coverCount
 
       // 4. 计算封面物理真实占用
@@ -238,9 +243,7 @@ export const useOfflineStorage = createGlobalState(() => {
           k.includes('illustrations'),
       )
 
-      for (const name of imageCaches) {
-        await caches.delete(name)
-      }
+      await Promise.all(imageCaches.map((name) => caches.delete(name)))
 
       // 立即重置前端内存状态，防止异步延迟出现视觉残留
       mangaCoverCount.value = 0
@@ -250,16 +253,16 @@ export const useOfflineStorage = createGlobalState(() => {
       if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
         try {
           const dbs = await indexedDB.databases()
-          for (const db of dbs) {
-            if (
-              db.name &&
-              (db.name.includes('manga') ||
-                db.name.includes('illustration') ||
-                db.name.includes('workbox'))
-            ) {
-              await clearIndexedDbRecords(db.name)
-            }
-          }
+          const targetNames = dbs
+            .map((db) => db.name)
+            .filter(
+              (name): name is string =>
+                Boolean(name) &&
+                (name!.includes('manga') ||
+                  name!.includes('illustration') ||
+                  name!.includes('workbox')),
+            )
+          await Promise.all(targetNames.map((name) => clearIndexedDbRecords(name)))
         } catch {
           // ignore
         }
@@ -282,42 +285,47 @@ export const useOfflineStorage = createGlobalState(() => {
     const prevUsage = usage.value
 
     try {
+      const tasks: Promise<unknown>[] = []
+
       if (typeof caches !== 'undefined') {
-        const keys = await caches.keys()
-        for (const name of keys) {
-          await caches.delete(name)
-        }
+        tasks.push(
+          caches.keys().then((keys) => Promise.all(keys.map((name) => caches.delete(name)))),
+        )
       }
 
       if ('serviceWorker' in navigator) {
-        const registrations = await navigator.serviceWorker.getRegistrations()
-        for (const reg of registrations) {
-          await reg.unregister()
-        }
+        tasks.push(
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all(regs.map((reg) => reg.unregister()))),
+        )
       }
 
       // 清理全部 IndexedDB 缓存元数据
       if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-        try {
-          const dbs = await indexedDB.databases()
-          for (const db of dbs) {
-            if (
-              db.name &&
-              (db.name.includes('workbox') ||
-                db.name.includes('manga') ||
-                db.name.includes('illustration'))
-            ) {
-              await clearIndexedDbRecords(db.name)
-            }
-          }
-        } catch {
-          // ignore
-        }
+        tasks.push(
+          indexedDB
+            .databases()
+            .then((dbs) => {
+              const targetNames = dbs
+                .map((db) => db.name)
+                .filter(
+                  (name): name is string =>
+                    Boolean(name) &&
+                    (name!.includes('workbox') ||
+                      name!.includes('manga') ||
+                      name!.includes('illustration')),
+                )
+              return Promise.all(targetNames.map((name) => clearIndexedDbRecords(name)))
+            })
+            .catch(() => undefined),
+        )
       } else {
-        await clearIndexedDbRecords('workbox-expiration')
+        tasks.push(clearIndexedDbRecords('workbox-expiration'))
       }
 
-      await clearAllMetadataDb()
+      tasks.push(clearAllMetadataDb())
+      await Promise.all(tasks)
 
       mangaCoverCount.value = 0
       mangaImageBytes.value = 0

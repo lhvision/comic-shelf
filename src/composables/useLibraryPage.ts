@@ -14,7 +14,7 @@ import { useLibrarySync } from '@/composables/useLibrarySync'
 import { useShelfState } from '@/composables/useShelfState'
 import { useImageSearch } from '@/composables/useImageSearch'
 import { useShelfSearch } from '@/composables/useShelfSearch'
-import { useShelfWebMCP } from '@/composables/useShelfWebMCP'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
 import { useSystemEvents } from '@/composables/useSystemEvents'
@@ -47,7 +47,10 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
   const store = useLibraryStore()
   const route = useRoute()
   const router = useRouter()
-  useShelfWebMCP({ router })
+  useLazyWebMCP(
+    () => import('@/composables/useShelfWebMCP'),
+    ({ useShelfWebMCP }) => useShelfWebMCP({ router }),
+  )
 
   const { toast } = useToast()
   const { canWrite, userId } = useAuth()

@@ -8,7 +8,7 @@
  * 起步展示，末尾通过折叠卡（.shelf-fold-card）提示剩余藏书并支持手动步进/全量展开与随时收起，
  * 彻底避免海量 DOM 阻塞与滚动条无节制失控拉长。
  */
-import { ref, computed, watch, nextTick, useTemplateRef } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, useTemplateRef } from 'vue'
 import { useIntersectionObserver } from '@vueuse/core'
 import type { LibrarySummary } from '@/types'
 import ComicCard from '@/components/ComicCard.vue'
@@ -291,6 +291,19 @@ watch(isSplitMode, (isSplit, wasSplit) => {
   }
 })
 
+function hasItemOverlap(oldItems: LibrarySummary[], newItems: LibrarySummary[]): boolean {
+  const newKeys = new Set<string>()
+  for (let i = 0; i < newItems.length; i++) {
+    const n = newItems[i]
+    if (n) newKeys.add(`${n.source}:${n.source_id}`)
+  }
+  for (let i = 0; i < oldItems.length; i++) {
+    const old = oldItems[i]
+    if (old && newKeys.has(`${old.source}:${old.source_id}`)) return true
+  }
+  return false
+}
+
 // 当数据源发生变化时：
 // 1. 若为增量分页加载（append），自动向外顺延展现新拉取的批次，解决第二页加载后仍不渲染问题；
 // 2. 若为全新查询/筛选变更，收拢全量展开态并重置可见数；
@@ -304,9 +317,7 @@ watch(
       (props.loadingMore ||
         (newItems[0]?.source === oldItems[0]?.source &&
           newItems[0]?.source_id === oldItems[0]?.source_id) ||
-        oldItems.some((old) =>
-          newItems.some((n) => n.source === old.source && n.source_id === old.source_id),
-        ))
+        hasItemOverlap(oldItems, newItems))
 
     if (isAppend) {
       const oldActiveCount = oldItems.filter((i) => !isCompleted(i)).length
@@ -355,6 +366,17 @@ watch(
   },
 )
 
+let sentinelRecheckRaf: number | null = null
+
+function cancelSentinelRecheck() {
+  if (sentinelRecheckRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(sentinelRecheckRaf)
+    sentinelRecheckRaf = null
+  }
+}
+
+onBeforeUnmount(cancelSentinelRecheck)
+
 watch(
   () => props.loadingMore,
   (loadingMore, prevLoadingMore) => {
@@ -363,8 +385,10 @@ watch(
         isExpandingAllActive.value = false
         isExpandingAllUnified.value = false
       }
-      // 流式加载结束后若触底桩仍位于可视区域内，自动触发下一波次
-      void nextTick(() => {
+      // 流式加载结束后安排到下一帧 rAF 测量触底桩，避免在 DOM 变更后同步强制重排
+      cancelSentinelRecheck()
+      const checkSentinel = () => {
+        sentinelRecheckRaf = null
         if (isSplitMode.value && activeSentinelEl.value) {
           const rect = activeSentinelEl.value.getBoundingClientRect()
           if (rect.top <= window.innerHeight + SENTINEL_RECHECK_DISTANCE_PX) {
@@ -376,7 +400,12 @@ watch(
             triggerUnifiedStreamLoad()
           }
         }
-      })
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        sentinelRecheckRaf = requestAnimationFrame(checkSentinel)
+      } else {
+        checkSentinel()
+      }
     }
   },
 )
@@ -397,11 +426,12 @@ watch(
       <!-- 案头在读区 -->
       <div class="comic-grid active-shelf-grid">
         <ComicCard
-          v-for="item in visibleActiveItems"
+          v-for="(item, index) in visibleActiveItems"
           :key="`item-${item.source}/${item.source_id}`"
           :comic="item"
           :cache="liveCache?.[keyOf(item.source, item.source_id)]"
           :search-match="searchMatchMap?.get(`${item.source}_${item.source_id}`)"
+          :priority="index < 2 ? 'high' : index < 6 ? 'eager' : 'lazy'"
           @favorite-toggled="
             (source, sourceId, value) => emit('favoriteToggled', source, sourceId, value)
           "
@@ -648,11 +678,12 @@ watch(
 
       <div class="comic-grid">
         <ComicCard
-          v-for="item in visibleItems"
+          v-for="(item, index) in visibleItems"
           :key="`item-${item.source}/${item.source_id}`"
           :comic="item"
           :cache="liveCache?.[keyOf(item.source, item.source_id)]"
           :search-match="searchMatchMap?.get(`${item.source}_${item.source_id}`)"
+          :priority="index < 2 ? 'high' : index < 6 ? 'eager' : 'lazy'"
           @favorite-toggled="
             (source, sourceId, value) => emit('favoriteToggled', source, sourceId, value)
           "

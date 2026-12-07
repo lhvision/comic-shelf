@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import type { LibrarySummary } from '@/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import CacheProgress from '@/components/CacheProgress.vue'
@@ -11,15 +11,24 @@ import { useAuth } from '@/composables/useAuth'
 import { useTouchDevice } from '@/composables/useTouchDevice'
 import { isCompletedComic, isInProgressComic, hasNewChapters } from '@/utils/is'
 
-const props = defineProps<{
-  comic: LibrarySummary
-  /** 实时缓存进度（后台任务运行时更新），优先于 comic.cached_pages */
-  cache?: { running: boolean; cached: number; total: number }
-  /** 以图搜图匹配结果 */
-  searchMatch?: { bestMatchPage: number; bestScore: number }
-  /** 位于卷末归档抽屉内时隐藏冗余的「已读」状态角标 */
-  hideCompletedStamp?: boolean
-}>()
+const HOVER_PREFETCH_DELAY_MS = 90
+
+const props = withDefaults(
+  defineProps<{
+    comic: LibrarySummary
+    /** 实时缓存进度（后台任务运行时更新），优先于 comic.cached_pages */
+    cache?: { running: boolean; cached: number; total: number }
+    /** 以图搜图匹配结果 */
+    searchMatch?: { bestMatchPage: number; bestScore: number }
+    /** 位于卷末归档抽屉内时隐藏冗余的「已读」状态角标 */
+    hideCompletedStamp?: boolean
+    /** 封面加载优先级（MWG optimize-image-priority：仅首屏前 2 张高优，首行 eager，其余 lazy） */
+    priority?: 'high' | 'eager' | 'lazy'
+  }>(),
+  {
+    priority: 'lazy',
+  },
+)
 
 const emit = defineEmits<{
   favoriteToggled: [source: string, sourceId: string, favorite: boolean]
@@ -37,19 +46,41 @@ function loadDeck() {
 }
 
 let prefetched = false
+let hoverPrefetchTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearHoverPrefetchTimer() {
+  if (hoverPrefetchTimer !== null) {
+    clearTimeout(hoverPrefetchTimer)
+    hoverPrefetchTimer = null
+  }
+}
+
 /** 预加载目标路由 chunk 与详情 API 数据（不触发 DOM 变更，避免触屏首击被 WebKit 吞掉 click） */
 function prefetchRoute() {
+  clearHoverPrefetchTimer()
   if (prefetched) return
   prefetched = true
   void import('@/views/ComicDetailView.vue').catch(() => {})
   void api.detail(props.comic.source, props.comic.source_id).catch(() => {})
 }
 
-/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；触屏按下同样触发 pointerenter（pointerType=touch），只做纯网络预取、不动 DOM，规避移动端需点击两次才跳转 */
+/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；桌面端详情 API 预取经 90ms 悬停意图去抖，避免快速扫过书架触发请求风暴；触屏按下立即纯网络预取、不动 DOM */
 function onPointerEnter(event: PointerEvent) {
   if (event.pointerType === 'mouse') {
     loadDeck()
+    if (!prefetched && hoverPrefetchTimer === null) {
+      hoverPrefetchTimer = setTimeout(prefetchRoute, HOVER_PREFETCH_DELAY_MS)
+    }
+    return
   }
+  prefetchRoute()
+}
+
+function onPointerLeave() {
+  clearHoverPrefetchTimer()
+}
+
+function onPointerDown() {
   prefetchRoute()
 }
 
@@ -59,6 +90,8 @@ function onFocusIn() {
   }
   prefetchRoute()
 }
+
+onBeforeUnmount(clearHoverPrefetchTimer)
 
 const route = computed(() => `/comic/${props.comic.source}/${props.comic.source_id}`)
 
@@ -92,6 +125,8 @@ const effectiveCover = computed(() => {
     class="comic-card"
     :data-completed="isCompleted"
     @pointerenter="onPointerEnter"
+    @pointerleave="onPointerLeave"
+    @pointerdown="onPointerDown"
     @focusin="onFocusIn"
   >
     <RouterLink
@@ -120,8 +155,11 @@ const effectiveCover = computed(() => {
             :src="cover"
             :srcset="coverSrcset(cover)"
             sizes="(max-width: 680px) 120px, 240px"
+            width="240"
+            height="332"
             alt=""
             loading="lazy"
+            fetchpriority="low"
             decoding="async"
             aria-hidden="true"
           />
@@ -136,8 +174,11 @@ const effectiveCover = computed(() => {
             :src="effectiveCover"
             :srcset="coverFailed ? undefined : coverSrcset(effectiveCover)"
             sizes="(max-width: 680px) 120px, 240px"
+            width="360"
+            height="498"
             :alt="`${comic.title} 封面`"
-            loading="lazy"
+            :loading="priority === 'lazy' ? 'lazy' : 'eager'"
+            :fetchpriority="priority === 'high' ? 'high' : undefined"
             decoding="async"
             @error="onCoverError"
           />

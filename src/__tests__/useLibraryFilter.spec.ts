@@ -1030,4 +1030,97 @@ describe('useLibraryFilter', () => {
     // 1: Tier 3 (tag contains '魔女')
     expect(filtered.value.map((b) => b.source_id)).toEqual(['3', '2', '4', '1'])
   })
+
+  it('folds non-Latin Unicode scripts accurately in search (Roman numerals, Greek, Cyrillic, Cherokee)', () => {
+    const unicodeList: LibrarySummary[] = [
+      { ...items[0]!, source_id: 'roman', title: '幻想物语 Vol. Ⅱ', authors: ['作者Ⅰ'] },
+      { ...items[0]!, source_id: 'greek', title: 'Ω 计划', tags: ['ΑΒΓ'] },
+      { ...items[0]!, source_id: 'cyrillic', title: 'Москва АБВ', authors: ['Иван'] },
+      { ...items[0]!, source_id: 'cherokee', title: '测试 \u13A0 卷' },
+    ]
+    const itemsRef = ref(unicodeList)
+    const activeSourceRef = ref('')
+    const searchRef = ref('')
+    const scopeRef = ref<'all' | 'id' | 'author' | 'tag'>('all')
+    const { filtered } = useLibraryFilter(itemsRef, activeSourceRef, undefined, {
+      search: searchRef,
+      searchScope: scopeRef,
+    })
+
+    // Roman numeral upper/lower (U+2161 Ⅱ <-> U+2171 ⅱ)
+    searchRef.value = 'Ⅱ'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['roman'])
+    searchRef.value = 'ⅱ'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['roman'])
+
+    // Greek (U+03A9 Ω <-> U+03C9 ω)
+    searchRef.value = 'Ω'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['greek'])
+    searchRef.value = 'ω'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['greek'])
+
+    // Cyrillic (U+0410 А <-> U+0430 а)
+    searchRef.value = 'абв'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['cyrillic'])
+    scopeRef.value = 'author'
+    searchRef.value = 'иван'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['cyrillic'])
+
+    // Cherokee upper U+13A0 <-> lowercase target U+AB70 (must NOT treat U+AB70 as caseless CJK)
+    scopeRef.value = 'all'
+    searchRef.value = '\uAB70'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['cherokee'])
+    searchRef.value = '\u13A0'
+    expect(filtered.value.map((b) => b.source_id)).toEqual(['cherokee'])
+  })
+
+  it('falls back cleanly when sorting >64 items by pages with fractional page_count', () => {
+    const list: LibrarySummary[] = Array.from({ length: 70 }, (_, i) => ({
+      ...items[0]!,
+      source_id: `p-${i}`,
+      title: `Book ${i}`,
+      page_count: i === 10 ? 25.5 : i === 20 ? 25.25 : i,
+    }))
+    const itemsRef = ref(list)
+    const activeSourceRef = ref('')
+    const { filtered, sortBy } = useLibraryFilter(itemsRef, activeSourceRef)
+
+    sortBy.value = 'pages'
+    const result = filtered.value
+    expect(result.length).toBe(70)
+    for (let i = 1; i < result.length; i++) {
+      expect(result[i - 1]!.page_count).toBeGreaterThanOrEqual(result[i]!.page_count)
+    }
+    const idx25_5 = result.findIndex((b) => b.source_id === 'p-10')
+    const idx25_25 = result.findIndex((b) => b.source_id === 'p-20')
+    const idx25 = result.findIndex((b) => b.source_id === 'p-25')
+    const idx26 = result.findIndex((b) => b.source_id === 'p-26')
+    expect(idx26).toBeLessThan(idx25_5)
+    expect(idx25_5).toBeLessThan(idx25_25)
+    expect(idx25_25).toBeLessThan(idx25)
+  })
+
+  it('orders negative cached_pages strictly after zero when sorting by cached ratio', () => {
+    const list: LibrarySummary[] = [
+      { ...items[0]!, source_id: 'neg-large', page_count: 10, cached_pages: -8 }, // -0.8
+      { ...items[0]!, source_id: 'empty', page_count: 10, cached_pages: 0 }, // 0
+      { ...items[0]!, source_id: 'partial', page_count: 10, cached_pages: 4 }, // 0.4
+      { ...items[0]!, source_id: 'neg-small', page_count: 10, cached_pages: -2 }, // -0.2
+      { ...items[0]!, source_id: 'full', page_count: 10, cached_pages: 10 }, // 1.0
+      { ...items[0]!, source_id: 'over', page_count: 10, cached_pages: 12 }, // 1.2
+    ]
+    const itemsRef = ref(list)
+    const activeSourceRef = ref('')
+    const { filtered, sortBy } = useLibraryFilter(itemsRef, activeSourceRef)
+
+    sortBy.value = 'cached'
+    expect(filtered.value.map((b) => b.source_id)).toEqual([
+      'over',
+      'full',
+      'partial',
+      'empty',
+      'neg-small',
+      'neg-large',
+    ])
+  })
 })

@@ -169,6 +169,11 @@ const progressStyle = computed(() => {
   transition: if(
     media(prefers-reduced-motion: reduce): none; else: transform var(--duration-2) var(--ease-out);
   );
+}
+
+/* 仅对运行态/流光态提升 GPU 合成层，避免书架数十张静态进度条常驻独立图层 */
+.app-progress-bar.is-animated .app-progress-bar__fill,
+.app-progress-bar.is-indeterminate .app-progress-bar__fill {
   will-change: transform;
 }
 

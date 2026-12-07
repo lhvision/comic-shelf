@@ -3,7 +3,7 @@
  * @file ReaderView.vue - 沉浸式阅读器主视图（重编排视图，状态与逻辑下沉 composables，脚本 ≤250 行）
  */
 
-import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onUnmounted, ref, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useMediaQuery, useScrollLock, useToggle } from '@vueuse/core'
 import { REDUCED_MOTION_QUERY } from '@/utils/is'
@@ -17,9 +17,7 @@ import { useReaderData } from '@/composables/useReaderData'
 import { useReaderBubble } from '@/composables/useReaderBubble'
 import { useReaderCompletion } from '@/composables/useReaderCompletion'
 import { useReaderInteraction } from '@/composables/useReaderInteraction'
-import { useReadingSession } from '@/composables/useReadingSession'
-import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
-import { useToast } from '@/composables/useToast'
+import { defineLazyModal } from '@/composables/useLazyModal'
 import ReaderTopBar from '@/components/reader/ReaderTopBar.vue'
 import ReaderLoadingState from '@/components/reader/ReaderLoadingState.vue'
 import ReaderViewport from '@/components/reader/ReaderViewport.vue'
@@ -35,7 +33,6 @@ import AppIcon from '@/components/AppIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
-const { toast } = useToast()
 const readerSettings = useReaderSettings()
 const { settings } = readerSettings
 
@@ -46,26 +43,12 @@ const currentPage = ref(initP > 0 ? initP : 1)
 const currentGroupIndex = ref(initP > 0 ? Math.max(0, initP - 1) : 0)
 const userInteracted = ref(false)
 const settingsOpen = ref(false)
-const settingsEverOpened = ref(false)
 const [filmstripOpen, toggleFilmstrip] = useToggle(false)
 const pipOpen = ref(false)
 const pipBlocked = ref(false)
 const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY)
 const viewportRef = useTemplateRef<{ scrollEl: HTMLElement | null }>('viewportRef')
 const scrollEl = computed(() => viewportRef.value?.scrollEl ?? null)
-
-watch(settingsOpen, (open) => {
-  if (open) settingsEverOpened.value = true
-})
-
-const ReaderSettingsPanel = defineLazyModal(
-  () => import('@/components/reader/ReaderSettingsPanel.vue'),
-  () => {
-    settingsOpen.value = false
-    settingsEverOpened.value = false
-    toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
-  },
-)
 
 // 移动端全屏视口锁：进入阅读器时锁定 body 滚动防止滚动穿透与顶栏错位
 const isBodyLocked = useScrollLock(typeof document !== 'undefined' ? document.body : null)
@@ -143,6 +126,8 @@ const readerAutoTurn = useAutoTurn({
 const { isAutoTurnActive, autoTurnRemaining, autoTurnPaused, toggleAutoTurnPause } = readerAutoTurn
 
 const {
+  settingsEverOpened,
+  onSettingsPanelError,
   initReaderView,
   advanceAutoTurn,
   onPageReady,
@@ -186,6 +171,7 @@ const {
   onPipDrawerChange,
   syncPipPage,
   openPipEnd,
+  deactivateSession,
 } = useReaderInteraction({
   userInteracted,
   currentPage,
@@ -207,6 +193,17 @@ const {
   autoTurn: readerAutoTurn,
 })
 
+const ReaderSettingsPanel = defineLazyModal(
+  () => import('@/components/reader/ReaderSettingsPanel.vue'),
+  onSettingsPanelError,
+)
+
+const shouldPrepareCompletion = computed(
+  () =>
+    pipOpen.value ||
+    (total.value > 0 &&
+      (atLastGroup.value || currentGroupIndex.value >= Math.max(0, lastGroupIndex.value - 2))),
+)
 const {
   recommendations,
   libraryItems,
@@ -215,29 +212,16 @@ const {
   onSelectComic,
   onOpenComicDetail,
   onBackToShelf,
-} = useReaderCompletion({ source, sourceId, detail, total, lastRead })
-
-const { recordSession, deactivateSession } = useReadingSession()
-
-watch(
-  [source, sourceId, currentPage, () => detail.value?.meta.page_count],
-  ([s, sid, p, fullPages]) => {
-    if (s && sid && p > 0) {
-      recordSession({
-        source: s,
-        sourceId: sid,
-        page: p,
-        totalPages: fullPages ?? 0,
-      })
-    }
-  },
-  { immediate: true },
-)
-
-onBeforeRouteLeave(() => {
-  deactivateSession()
+} = useReaderCompletion({
+  source,
+  sourceId,
+  detail,
+  total,
+  lastRead,
+  shouldPrepare: shouldPrepareCompletion,
 })
 
+onBeforeRouteLeave(() => deactivateSession())
 onUnmounted(() => {
   isBodyLocked.value = false
 })

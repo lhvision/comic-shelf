@@ -972,7 +972,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     )
   })
 
-  it('caches spread DOM nodes in O(1) map across repeated scroll frames', () => {
+  it('resolves contiguous LTR/RTL spreads in O(1) via el.children without querySelector and caches fallback lookups', () => {
     settings.mode = 'vertical-continuous'
     Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
     Object.defineProperty(mockContainer, 'scrollHeight', { value: 3000, configurable: true })
@@ -988,20 +988,103 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     Object.defineProperty(mockContainer, 'scrollTop', { value: 100, configurable: true })
     nav.onScroll()
     vi.advanceTimersByTime(16)
-    const firstCalls = querySpy.mock.calls.length
-    expect(firstCalls).toBe(1)
+    // Direct el.children[groupIndex] probe succeeds in O(1) with 0 querySelector calls
+    expect(querySpy).not.toHaveBeenCalled()
 
-    // Subsequent scroll frames on the same spread hit O(1) cache with 0 querySelector calls
+    // Subsequent scroll frames on the same spread also hit O(1) cache with 0 querySelector calls
     Object.defineProperty(mockContainer, 'scrollTop', { value: 120, configurable: true })
     nav.onScroll()
     vi.advanceTimersByTime(16)
-    Object.defineProperty(mockContainer, 'scrollTop', { value: 140, configurable: true })
-    nav.onScroll()
-    vi.advanceTimersByTime(16)
-    expect(querySpy.mock.calls.length).toBe(firstCalls)
+    expect(querySpy).not.toHaveBeenCalled()
+
+    // Non-contiguous spread falls back to querySelector once, then stays cached in O(1)
+    const distantSpread = document.createElement('section')
+    distantSpread.dataset.groupIndex = '9'
+    Object.defineProperty(distantSpread, 'offsetTop', { value: 8100, configurable: true })
+    mockContainer.appendChild(distantSpread)
+    nav.scrollToGroup(9, 'instant')
+    expect(querySpy).toHaveBeenCalledTimes(1)
+    nav.scrollToGroup(9, 'instant')
+    expect(querySpy).toHaveBeenCalledTimes(1)
+
+    // RTL reversed children ([EndCard(3), spread(2), spread(1), spread(0)]) also hit O(1) mirrored probe
+    settings.mode = 'horizontal'
+    settings.direction = 'rtl'
+    mockContainer.innerHTML = ''
+    const rtlEndCard = document.createElement('section')
+    rtlEndCard.dataset.groupIndex = '3'
+    mockContainer.appendChild(rtlEndCard)
+    for (let i = 2; i >= 0; i -= 1) {
+      const spread = document.createElement('section')
+      spread.dataset.groupIndex = String(i)
+      Object.defineProperty(spread, 'offsetLeft', { value: (2 - i) * 800, configurable: true })
+      mockContainer.appendChild(spread)
+    }
+    querySpy.mockClear()
+    const rtlNav = createNavigation()
+    rtlNav.scrollToGroup(0, 'instant')
+    rtlNav.scrollToGroup(2, 'instant')
+    expect(querySpy).not.toHaveBeenCalled()
   })
 
-  it('skips 60Hz progressValue writes during scroll when native scroll-timeline is supported and syncs on scrollend without unlocking programmatic lock', () => {
+  it('batches layout reads before el.scrollTo on instant scrollToGroup to avoid write-then-read ForcedReflow', () => {
+    settings.mode = 'vertical-continuous'
+    const ops: string[] = []
+    Object.defineProperty(mockContainer, 'clientHeight', {
+      get() {
+        ops.push('read:clientHeight')
+        return 800
+      },
+      configurable: true,
+    })
+    Object.defineProperty(mockContainer, 'scrollHeight', {
+      get() {
+        ops.push('read:scrollHeight')
+        return 2400
+      },
+      configurable: true,
+    })
+    Object.defineProperty(mockContainer, 'scrollTop', {
+      get() {
+        ops.push('read:scrollTop')
+        return 0
+      },
+      configurable: true,
+    })
+    mockContainer.scrollTo = ((options?: ScrollToOptions | number, y?: number) => {
+      ops.push('write:scrollTo')
+      mockScrollTo(options, y)
+    }) as typeof mockContainer.scrollTo
+
+    const spreads = mockContainer.querySelectorAll('section')
+    spreads.forEach((spread, idx) => {
+      Object.defineProperty(spread, 'offsetTop', {
+        get() {
+          ops.push(`read:offsetTop:${idx}`)
+          return idx * 800
+        },
+        configurable: true,
+      })
+    })
+
+    const nav = createNavigation()
+    nav.scrollToGroup(1, 'instant')
+
+    const writeIndex = ops.indexOf('write:scrollTo')
+    expect(writeIndex).toBeGreaterThan(-1)
+    // Strictly ZERO DOM geometry reads after el.scrollTo write
+    expect(ops.slice(writeIndex + 1)).toEqual([])
+    // progressValue is synchronously computed from pre-read targetPos (800) / max (1600) = 0.5
+    expect(nav.progressValue.value).toBeCloseTo(0.5)
+
+    // Jumping back to group 0 (top) in multi-group vertical mode performs ZERO layout reads
+    ops.length = 0
+    nav.scrollToGroup(0, 'instant')
+    expect(ops).toEqual(['write:scrollTo'])
+    expect(nav.progressValue.value).toBe(0)
+  })
+
+  it('skips 60Hz progressValue writes during scroll when native scroll-timeline is supported and defers scrollend sync to clean rAF without unlocking programmatic lock', () => {
     const originalCSS = globalThis.CSS
     globalThis.CSS = {
       supports: (prop: string, value?: string) =>
@@ -1010,8 +1093,15 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
 
     try {
       settings.mode = 'vertical-continuous'
+      let scrollHeightReads = 0
       Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
-      Object.defineProperty(mockContainer, 'scrollHeight', { value: 3000, configurable: true })
+      Object.defineProperty(mockContainer, 'scrollHeight', {
+        get() {
+          scrollHeightReads += 1
+          return 3000
+        },
+        configurable: true,
+      })
       const spreads = mockContainer.querySelectorAll('section')
       spreads.forEach((spread, idx) => {
         Object.defineProperty(spread, 'offsetTop', { value: idx * 900, configurable: true })
@@ -1027,9 +1117,13 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       vi.advanceTimersByTime(16)
       expect(nav.progressValue.value).toBe(0)
 
-      // Lock programmatic scroll and fire onScrollEnd: must sync progressValue WITHOUT releasing lock
+      // Lock programmatic scroll and fire onScrollEnd: must defer layout read to clean rAF (0 sync reads) and NOT release lock
       nav.lockProgrammaticScroll(480)
+      scrollHeightReads = 0
       nav.onScrollEnd()
+      expect(scrollHeightReads).toBe(0)
+      vi.advanceTimersByTime(16)
+      expect(scrollHeightReads).toBe(1)
       expect(nav.progressValue.value).toBeCloseTo(0.1)
       expect(nav.isProgrammaticScrolling.value).toBe(true)
     } finally {
@@ -1151,10 +1245,12 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
 
     const nav = createNavigation()
     nav.onScrollEnd()
+    vi.advanceTimersByTime(16)
     expect(nav.progressValue.value).toBe(1)
 
     settings.direction = 'ltr'
     nav.onScrollEnd()
+    vi.advanceTimersByTime(16)
     expect(nav.progressValue.value).toBe(1)
 
     // Multi-page RTL still inverts properly when max > 0
@@ -1162,9 +1258,11 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     Object.defineProperty(mockContainer, 'scrollWidth', { value: 1600, configurable: true })
     Object.defineProperty(mockContainer, 'scrollLeft', { value: 800, configurable: true })
     nav.onScrollEnd()
+    vi.advanceTimersByTime(16)
     expect(nav.progressValue.value).toBe(0)
     Object.defineProperty(mockContainer, 'scrollLeft', { value: 0, configurable: true })
     nav.onScrollEnd()
+    vi.advanceTimersByTime(16)
     expect(nav.progressValue.value).toBe(1)
   })
 

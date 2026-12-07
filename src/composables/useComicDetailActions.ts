@@ -7,14 +7,23 @@
  * 承载单本漫画的作品概览、章节目录切片、画页重订与元数据维护。
  */
 
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  triggerRef,
+  watch,
+  type Ref,
+} from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useToast } from '@/composables/useToast'
 import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useCoverTransition } from '@/composables/useCoverTransition'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
-import { useComicDetailWebMCP } from '@/composables/useComicDetailWebMCP'
+import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useAuth } from '@/composables/useAuth'
 import { api } from '@/api/client'
 import {
@@ -67,23 +76,29 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
   const { isDirectPass } = useAuth()
 
   if (options.lastRead) {
-    useComicDetailWebMCP({
-      source,
-      sourceId,
-      detail,
-      chapters,
-      lastRead: options.lastRead,
-      router,
-      cacheAll: options.cacheAll,
-      cacheChapter: options.cacheChapter,
-      toggleFavorite: async () => {
-        if (detail.value) {
-          const nextFav = !detail.value.meta.favorite
-          detail.value.meta.favorite = nextFav
-          await api.setFavorite(source.value, sourceId.value, nextFav)
-        }
-      },
-    })
+    const lastReadRef = options.lastRead
+    useLazyWebMCP(
+      () => import('@/composables/useComicDetailWebMCP'),
+      ({ useComicDetailWebMCP }) =>
+        useComicDetailWebMCP({
+          source,
+          sourceId,
+          detail,
+          chapters,
+          lastRead: lastReadRef,
+          router,
+          cacheAll: options.cacheAll,
+          cacheChapter: options.cacheChapter,
+          toggleFavorite: async () => {
+            if (detail.value) {
+              const nextFav = !detail.value.meta.favorite
+              detail.value.meta.favorite = nextFav
+              triggerRef(detail)
+              await api.setFavorite(source.value, sourceId.value, nextFav)
+            }
+          },
+        }),
+    )
   }
 
   // 弹窗状态与按需单向挂载闩（首次打开才加载对应异步弹窗，随后保活维持关闭过渡与焦点归还）

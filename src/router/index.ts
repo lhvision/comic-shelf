@@ -14,6 +14,7 @@ let hasPreScrolled = false
 let isPopStateNavigation = false
 let pendingNavigationCommitResolve: (() => void) | null = null
 let pendingNavigationCommitTimer: ReturnType<typeof setTimeout> | null = null
+let coverCleanupTimer: ReturnType<typeof setTimeout> | null = null
 
 function flushPendingNavigationCommit(): void {
   if (pendingNavigationCommitTimer !== null) {
@@ -123,6 +124,8 @@ router.beforeEach((to) => {
 
 router.beforeResolve(async (to, from) => {
   if (typeof document === 'undefined' || !document.startViewTransition) return true
+  // 冷启动首屏直达非根路由时跳过 View Transition，避免 START_LOCATION 触发 200~350ms 护栏卡顿
+  if (from.matched.length === 0) return true
   if (to.path === from.path) return true
 
   // 同在阅读器内部翻页 / 章节切换 / 滚动切换页码，不触发全屏路由视图过渡（避免快速翻页中断碰撞）
@@ -225,8 +228,12 @@ router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''
   document.title = title ? `${title} · 纸间` : '纸间 · Paper Room'
 
-  // 在单次过渡完成后清理共享封面标记
-  setTimeout(() => {
+  // 在单次过渡完成后清理共享封面标记（连续快速导航时取消前一次定时器避免提前清空新封面）
+  if (coverCleanupTimer !== null) {
+    clearTimeout(coverCleanupTimer)
+  }
+  coverCleanupTimer = setTimeout(() => {
+    coverCleanupTimer = null
     clearActiveCover()
   }, COVER_TRANSITION_CLEANUP_DELAY_MS)
 })

@@ -1,11 +1,19 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { effectScope, nextTick, ref } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { useLastRead } from '@/composables/useLastRead'
-import { api } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { api, ApiError, notifySessionReset } from '@/api/client'
+import * as offlineDb from '@/utils/offlineDb'
 
 describe('useLastRead LWW synchronization', () => {
   beforeEach(() => {
     localStorage.clear()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
     vi.restoreAllMocks()
   })
 
@@ -160,5 +168,91 @@ describe('useLastRead LWW synchronization', () => {
       }
       scope.stop()
     }
+  })
+
+  it('skips offline enqueue when saveReadingProgress fails with 401 or 403', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 50,
+      updated_at: 0,
+    })
+    const saveSpy = vi
+      .spyOn(api, 'saveReadingProgress')
+      .mockRejectedValueOnce(new ApiError(401, 'Unauthorized'))
+      .mockRejectedValueOnce(new ApiError(403, 'Forbidden'))
+    const enqueueSpy = vi.spyOn(offlineDb, 'enqueueOfflineAction').mockResolvedValue(1)
+
+    const source = ref('jm')
+    const sourceId = ref('901')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    await flushPromises()
+    if (lastReadRef) lastReadRef.value = 10
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(800)
+    await flushPromises()
+
+    if (lastReadRef) lastReadRef.value = 11
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(800)
+    await flushPromises()
+
+    expect(saveSpy).toHaveBeenCalledTimes(2)
+    expect(enqueueSpy).not.toHaveBeenCalled()
+
+    scope.stop()
+    vi.useRealTimers()
+  })
+
+  it('cancels pending debounced progress on session reset so unmount never cross-enqueues', async () => {
+    vi.useFakeTimers()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 50,
+      updated_at: 0,
+    })
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress').mockRejectedValue(new TypeError('offline'))
+    const enqueueSpy = vi.spyOn(offlineDb, 'enqueueOfflineAction').mockResolvedValue(1)
+
+    const source = ref('jm')
+    const sourceId = ref('secret-book')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    await flushPromises()
+    // Page turn queues debounced save within 800ms window
+    if (lastReadRef) lastReadRef.value = 18
+    await nextTick()
+
+    // Simulate logout/role switch firing session reset before ReaderView unmounts
+    userId.value = 'guest:7'
+    role.value = 'guest'
+    notifySessionReset()
+
+    // Unmount scope (calls tryOnScopeDispose -> flushProgress)
+    scope.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(enqueueSpy).not.toHaveBeenCalled()
+
+    vi.useRealTimers()
   })
 })

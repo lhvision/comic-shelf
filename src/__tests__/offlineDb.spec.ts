@@ -293,7 +293,7 @@ describe('offlineDb utils', () => {
     expect(retrieved?.items[0]?.title).toBe('Title 123')
   })
 
-  it('falls back to latest snapshot if requested userKey does not match', async () => {
+  it('restricts cross-key snapshot fallback to explicit curator key and isolates default/direct keys', async () => {
     const mockItems: LibrarySummary[] = [
       {
         source: 'jm',
@@ -311,7 +311,7 @@ describe('offlineDb utils', () => {
         views: '100',
         likes: '10',
         favorite: true,
-        hidden_from_guest: false,
+        hidden_from_guest: true,
         uploaded_at: '2026-01-01',
         published_at: '2026-01-01',
         updated_at: '2026-01-01',
@@ -319,44 +319,58 @@ describe('offlineDb utils', () => {
       },
     ]
 
-    await saveShelfSnapshot('curator', {
+    await saveShelfSnapshot('legacy-owner', {
       items: mockItems,
       facets: null,
     })
 
-    // Querying with empty or unknown userId falls back to curator's snapshot
-    const retrieved = await getShelfSnapshot('')
-    expect(retrieved).not.toBeNull()
-    expect(retrieved?.items).toHaveLength(1)
-    expect(retrieved?.items[0]?.title).toBe('Title 123')
+    // Unauthenticated ('') / direct-pass keys MUST NOT fall back to other users' snapshots
+    expect(await getShelfSnapshot('')).toBeNull()
+    expect(await getShelfSnapshot('default')).toBeNull()
+    expect(await getShelfSnapshot('direct:jm:123')).toBeNull()
+
+    // Explicit curator key retains fallback recovery
+    const curatorRecovered = await getShelfSnapshot('curator')
+    expect(curatorRecovered).not.toBeNull()
+    expect(curatorRecovered?.items).toHaveLength(1)
+    expect(curatorRecovered?.items[0]?.title).toBe('Title 123')
   })
 
-  it('retrieves all cached comic details', async () => {
+  it('retrieves all cached comic details with curator allowlist isolation', async () => {
     const detail1 = makeMockDetail('comic-1')
     const detail2 = makeMockDetail('comic-2')
+    detail2.meta.hidden_from_guest = true
     await saveComicDetail('curator', detail1)
     await saveComicDetail('curator', detail2)
 
-    const all = await getAllCachedComicDetails('curator')
-    expect(all).toHaveLength(2)
+    const curatorAll = await getAllCachedComicDetails('curator')
+    expect(curatorAll).toHaveLength(2)
 
-    // Fallback when no userId is passed
-    const allFallback = await getAllCachedComicDetails('')
-    expect(allFallback).toHaveLength(2)
+    // Unauthenticated ('') and direct-pass keys MUST NOT read curator details
+    expect(await getAllCachedComicDetails('')).toHaveLength(0)
+    expect(await getAllCachedComicDetails('direct:jm:comic-1')).toHaveLength(0)
   })
 
-  it('saves and retrieves comic details with LRU tracking and fallback', async () => {
+  it('saves and retrieves comic details with strict curator allowlist and direct-pass single-book scope', async () => {
     const detail = makeMockDetail('comic-999')
+    detail.meta.hidden_from_guest = true
     await saveComicDetail('curator', detail)
 
     const retrieved = await getComicDetail('curator', 'jm', 'comic-999')
     expect(retrieved).not.toBeNull()
     expect(retrieved?.meta.title).toBe('Comic comic-999')
 
-    // Fallback when querying with different or empty userId
-    const fallbackRetrieved = await getComicDetail('', 'jm', 'comic-999')
-    expect(fallbackRetrieved).not.toBeNull()
-    expect(fallbackRetrieved?.meta.title).toBe('Comic comic-999')
+    // Empty ('default') and direct-pass keys MUST NOT fall back to curator details
+    expect(await getComicDetail('', 'jm', 'comic-999')).toBeNull()
+    expect(await getComicDetail('direct:jm:comic-999', 'jm', 'comic-999')).toBeNull()
+    expect(await getComicDetail('direct:jm:other', 'jm', 'comic-999')).toBeNull()
+
+    // Direct-pass user can only read its own non-hidden cached comic and never another comic
+    const publicDetail = makeMockDetail('comic-allowed')
+    await saveComicDetail('direct:jm:comic-allowed', publicDetail)
+    const ownDetail = await getComicDetail('direct:jm:comic-allowed', 'jm', 'comic-allowed')
+    expect(ownDetail?.meta.title).toBe('Comic comic-allowed')
+    expect(await getComicDetail('direct:jm:comic-other', 'jm', 'comic-allowed')).toBeNull()
   })
 
   it('enqueues, reads, and deletes offline action records', async () => {

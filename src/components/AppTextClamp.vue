@@ -103,7 +103,17 @@ watch(
 </script>
 
 <template>
+  <!-- 禁用态（如触屏端卡片）：零 Tooltip 包装、零额外 DOM 节点 -->
+  <component
+    v-if="disabled"
+    :is="as"
+    class="app-text-clamp"
+    :class="[`line-clamp-${lines}`, { 'is-mono': mono, 'is-block': block }]"
+  >
+    <slot>{{ text }}</slot>
+  </component>
   <AppTooltip
+    v-else
     ref="tooltipRef"
     class="app-text-clamp-wrapper"
     :class="{ 'is-block': block }"
@@ -112,7 +122,7 @@ watch(
     :max-height="tooltipMaxHeight"
     :side="tooltipSide"
     :align="tooltipAlign"
-    :disabled="!isTruncated || disabled"
+    :disabled="!isTruncated"
     :delay="delay"
     :hide-delay="hideDelay"
     @pointerenter.capture="checkTruncation"
@@ -168,7 +178,8 @@ watch(
   font-size: inherit;
 }
 
-.app-text-clamp-wrapper.is-block .app-text-clamp {
+.app-text-clamp-wrapper.is-block .app-text-clamp,
+.app-text-clamp.is-block {
   width: 100%;
 }
 

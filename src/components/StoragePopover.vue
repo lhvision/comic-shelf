@@ -9,7 +9,7 @@
  * - 状态机完全由 `useOfflineStorage`、`usePwaInstall` 与 `usePwaUpdate` 驱动。
  */
 
-import { onMounted, ref, useTemplateRef } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import AppPopover from '@/components/AppPopover.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -18,6 +18,7 @@ import StoragePwaCard from './storage/StoragePwaCard.vue'
 import StorageGaugeSection from './storage/StorageGaugeSection.vue'
 import StorageActionsSection from './storage/StorageActionsSection.vue'
 import { useOfflineStorage } from '@/composables/useOfflineStorage'
+import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 import { formatBytes } from '@/utils/format'
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import { usePwaUpdate } from '@/composables/usePwaUpdate'
@@ -52,13 +53,29 @@ const isOpen = ref(false)
 /** 操作区组件 Ref */
 const actionsRef = useTemplateRef<InstanceType<typeof StorageActionsSection>>('actionsRef')
 
+let cancelInitialEstimate: (() => void) | null = null
+
 onMounted(() => {
-  refreshEstimate()
+  // 延迟至 LCP 之后后台估算离线缓存，避免首屏竞争 Cache Storage I/O 与主线程
+  cancelInitialEstimate = scheduleBackgroundTask(
+    () => {
+      cancelInitialEstimate = null
+      void refreshEstimate()
+    },
+    { delay: 2500, timeout: 5000 },
+  )
+})
+
+onBeforeUnmount(() => {
+  cancelInitialEstimate?.()
+  cancelInitialEstimate = null
 })
 
 /** 浮层展开时重新估算存储配额并重置确认状态 */
 function onOpen() {
-  refreshEstimate()
+  cancelInitialEstimate?.()
+  cancelInitialEstimate = null
+  void refreshEstimate()
   actionsRef.value?.resetConfirmation()
 }
 

@@ -14,7 +14,7 @@
  *    侦听全局 SSE 与跨标签页广播，原地同步收藏与数据变动，避免不必要的大 JSON 重拉。
  */
 
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { onBeforeUnmount, ref, shallowRef, triggerRef, watch, type Ref, type ShallowRef } from 'vue'
 import { api, peekCachedDetail } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
@@ -44,8 +44,8 @@ export interface UseComicDetailOptions {
  * useComicDetail 返回契约
  */
 export interface UseComicDetailReturn {
-  /** 响应式漫画详情实体 */
-  detail: Ref<ComicDetail | null>
+  /** 响应式漫画详情实体（采用 shallowRef 避免数千页 PageRecord 深度 Proxy 代理风暴） */
+  detail: ShallowRef<ComicDetail | null>
   /** 是否处于初次加载/刷新中 */
   loading: Ref<boolean>
   /** 当前 detail 是否仍为书架概要构造的轻量占位态（尚未收到真实详情） */
@@ -69,12 +69,13 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   const { toast } = useToast()
   const { lastLibraryEvent } = useSystemEvents()
 
-  // SWR 即时占位：优先同步命中 Store 或已解析的悬停预取快照（零闪烁），未命中再退化至书架概要占位
+  // SWR 即时占位：优先同步命中 Store 或已解析的悬停预取快照（零闪烁），未命中再退化至无页数组轻量概要占位
   const cachedSummary = store.byId(source.value, sourceId.value)
   const existingDetail =
     store.getDetail(source.value, sourceId.value) ?? peekCachedDetail(source.value, sourceId.value)
-  const detail = ref<ComicDetail | null>(
-    existingDetail ?? (cachedSummary ? createPlaceholderDetail(cachedSummary) : null),
+  const detail = shallowRef<ComicDetail | null>(
+    existingDetail ??
+      (cachedSummary ? createPlaceholderDetail(cachedSummary, { includePages: false }) : null),
   )
   const isPlaceholder = ref(!existingDetail && Boolean(cachedSummary))
   const loadError = ref('')
@@ -99,6 +100,13 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     }
 
     try {
+      // 并行拉取详情与后台缓存任务状态，消除串行等待一个完整 RTT
+      const jobPromise = onSyncJobState
+        ? api
+            .cacheJob(source.value, sourceId.value, { signal: controller.signal })
+            .catch(() => null)
+        : Promise.resolve(null)
+
       const data = await api.detail(source.value, sourceId.value, {
         signal: controller.signal,
         bypassCache,
@@ -111,14 +119,12 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       store.setDetail(data, userId.value)
       onLoaded?.(data)
 
-      // 严格任务驱动轮询：同步后台活跃缓存任务
-      try {
-        const job = await api.cacheJob(source.value, sourceId.value, { signal: controller.signal })
-        if (!controller.signal.aborted && onSyncJobState) {
+      // 严格任务驱动轮询：同步后台活跃缓存任务（已并行发起，此处仅消费结果）
+      if (onSyncJobState) {
+        const job = await jobPromise
+        if (job && !controller.signal.aborted) {
           onSyncJobState(job)
         }
-      } catch {
-        // 轮询任务探测静默容错
       }
     } catch (err) {
       if (controller.signal.aborted) return
@@ -171,7 +177,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       const existing =
         store.getDetail(source.value, sourceId.value) ??
         peekCachedDetail(source.value, sourceId.value)
-      detail.value = existing ?? (summary ? createPlaceholderDetail(summary) : null)
+      detail.value =
+        existing ?? (summary ? createPlaceholderDetail(summary, { includePages: false }) : null)
       isPlaceholder.value = !existing && Boolean(summary)
       loadError.value = ''
       loading.value = !detail.value
@@ -190,6 +197,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       if (event.action === 'favorite_changed') {
         if (detail.value?.meta && typeof event.favorite === 'boolean') {
           detail.value.meta.favorite = event.favorite
+          triggerRef(detail)
         }
         return
       }
