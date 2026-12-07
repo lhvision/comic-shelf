@@ -9,8 +9,9 @@
 
 import { onBeforeUnmount, watch, type Ref } from 'vue'
 import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
 import { useReadingSession } from '@/composables/useReadingSession'
 import type { ComicDetail } from '@/types'
@@ -51,7 +52,8 @@ export function useReaderSync(options: UseReaderSyncOptions) {
 
   const libraryStore = useLibraryStore()
   const { broadcastLocalChange } = useSystemEvents()
-  const { userId } = useAuth()
+  const { userId, authenticated, role } = useAuth()
+  const initialIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
   const { recordSession, deactivateSession: rawDeactivateSession } = useReadingSession()
 
   let pendingProgress: { source: string; sourceId: string; page: number } | null = null
@@ -63,9 +65,10 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   } | null = null
   let lastSessionComicKey = ''
   let sessionDeactivated = false
+  let sessionReset = false
 
   function flushReadingProgressSync() {
-    if (!pendingProgress) return
+    if (sessionReset || !pendingProgress) return
     const target = pendingProgress
     pendingProgress = null
     if (target.page > 0 && target.source && target.sourceId) {
@@ -86,7 +89,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   }
 
   function flushSessionSync() {
-    if (sessionDeactivated || !pendingSession) return
+    if (sessionReset || sessionDeactivated || !pendingSession) return
     const target = pendingSession
     pendingSession = null
     recordSession(target)
@@ -102,8 +105,28 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   function deactivateSession() {
     sessionDeactivated = true
     pendingSession = null
+    debouncedSyncSession.cancel?.()
     rawDeactivateSession()
   }
+
+  // 登出、401 或同标签页身份切换时立刻作废待写缓冲，防止随后 ReaderView 卸载把旧用户进度/隐藏作品写进新身份存储
+  const stopSessionReset = onSessionReset(() => {
+    sessionReset = true
+    pendingProgress = null
+    pendingSession = null
+    debouncedSyncReadingProgress.cancel?.()
+    debouncedSyncSession.cancel?.()
+  })
+
+  // 瞬态 401 静默续登为同一身份（ReaderView 保持挂载未重建）时恢复进度/会话同步；切换为异身份仍保持禁用直至卸载
+  const stopAuthSuccess = onAuthSuccess(() => {
+    if (
+      authenticated.value &&
+      normalizeSessionIdentity(authenticated.value, role.value, userId.value) === initialIdentity
+    ) {
+      sessionReset = false
+    }
+  })
 
   watch([source, sourceId], () => {
     flushReadingProgressSync()
@@ -113,6 +136,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   watch(
     currentPage,
     (page) => {
+      if (sessionReset) return
       lastRead.value = page
       if (page > 0 && source.value && sourceId.value) {
         if (
@@ -132,7 +156,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   watch(
     [source, sourceId, currentPage, () => detail.value?.meta.page_count],
     ([s, sid, p, fullPages]) => {
-      if (!s || !sid || p <= 0 || sessionDeactivated) return
+      if (!s || !sid || p <= 0 || sessionDeactivated || sessionReset) return
       const comicKey = `${s}/${sid}`
       pendingSession = {
         source: s,
@@ -177,7 +201,12 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   }
 
   onBeforeUnmount(() => {
+    stopSessionReset()
+    stopAuthSuccess()
+    debouncedSyncReadingProgress.cancel?.()
+    debouncedSyncSession.cancel?.()
     clearActiveComic()
+    if (sessionReset) return
     lastRead.value = currentPage.value
     if (currentPage.value > 0 && source.value && sourceId.value) {
       pendingProgress = {

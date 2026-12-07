@@ -3,15 +3,18 @@ import { mount } from '@vue/test-utils'
 import AmbientWatermark from '@/components/AmbientWatermark.vue'
 
 describe('AmbientWatermark.vue', () => {
-  it('renders with default props and css v-bind', () => {
+  it('renders page variant in deferred pending state until idle task runs', () => {
     const wrapper = mount(AmbientWatermark)
     expect(wrapper.classes()).toContain('ambient-watermark')
     expect(wrapper.classes()).toContain('is-page')
+    expect(wrapper.classes()).toContain('is-pending')
     expect(wrapper.attributes('aria-hidden')).toBe('true')
+    expect(wrapper.attributes('style')).toBeUndefined()
     expect(wrapper.find('img').exists()).toBe(false)
+    wrapper.unmount()
   })
 
-  it('renders modal variant with custom src via css v-bind', () => {
+  it('renders modal variant immediately with inline background-image', () => {
     const wrapper = mount(AmbientWatermark, {
       props: {
         variant: 'modal',
@@ -19,7 +22,9 @@ describe('AmbientWatermark.vue', () => {
       },
     })
     expect(wrapper.classes()).toContain('is-modal')
+    expect(wrapper.classes()).not.toContain('is-pending')
     expect(wrapper.find('img').exists()).toBe(false)
-    expect(wrapper.html()).toContain('ambient-watermark')
+    expect(wrapper.attributes('style')).toContain('/loading-2.avif')
+    wrapper.unmount()
   })
 })

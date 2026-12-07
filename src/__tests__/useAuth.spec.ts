@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { defineComponent, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import {
   useAuth,
   setSessionPendingToken,
@@ -9,6 +10,8 @@ import {
 } from '@/composables/useAuth'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import { useImageSearch } from '@/composables/useImageSearch'
+import { useReaderSync } from '@/composables/useReaderSync'
+import { SESSION_KEY, useReadingSession } from '@/composables/useReadingSession'
 import { useShelfState } from '@/composables/useShelfState'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
@@ -17,10 +20,13 @@ import {
   ApiError,
   getStoredToken,
   memoizedDetail,
+  notifyAuthSuccess,
+  notifySessionReset,
   notifyUnauthorized,
   onUnauthorized,
   setStoredToken,
 } from '@/api/client'
+import type { LibraryFacetsResponse, LibraryPageResponse } from '@/types'
 
 describe('useAuth', () => {
   beforeEach(() => {
@@ -631,5 +637,231 @@ describe('useAuth', () => {
     expect(saved?.authenticated).toBe(false)
     expect(saved?.userId).toBe('')
     expect(saved?.username).toBe('')
+  })
+
+  it('prevents useReaderSync unmount flush from writing prior user progress or session after session reset', async () => {
+    setActivePinia(createPinia())
+    const libraryStore = useLibraryStore()
+    const readingSession = useReadingSession()
+    readingSession.clearSession()
+
+    const source = ref('jm')
+    const sourceId = ref('hidden-comic-77')
+    const detail = ref(null)
+    const currentPage = ref(5)
+    const lastRead = ref(1)
+    const clearActiveComic = vi.fn<() => void>()
+
+    const Host = defineComponent({
+      setup() {
+        useReaderSync({
+          source,
+          sourceId,
+          detail,
+          currentPage,
+          lastRead,
+          clearActiveComic,
+          applyComicPreferences: vi.fn<() => void>(),
+          preloadAround: vi.fn<() => void>(),
+        })
+        return () => null
+      },
+    })
+
+    const wrapper = mount(Host)
+    currentPage.value = 8
+    await flushPromises()
+
+    const progressSpy = vi.spyOn(libraryStore, 'setReadingProgressLocal')
+    const broadcastSpy = vi.spyOn(useSystemEvents(), 'broadcastLocalChange')
+
+    // Simulate logout / identity switch while ReaderView is still mounted
+    notifySessionReset()
+    expect(readingSession.session.value).toBeNull()
+    lastRead.value = 0
+
+    // Subsequent unmount of ReaderView must not write old progress or resurrect session
+    wrapper.unmount()
+
+    expect(clearActiveComic).toHaveBeenCalledTimes(1)
+    expect(lastRead.value).toBe(0)
+    expect(progressSpy).not.toHaveBeenCalled()
+    expect(broadcastSpy).not.toHaveBeenCalled()
+    expect(readingSession.session.value).toBeNull()
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('re-enables useReaderSync after transient 401 silent re-auth for the same identity, but stays blocked on identity switch', async () => {
+    setActivePinia(createPinia())
+    const libraryStore = useLibraryStore()
+    const readingSession = useReadingSession()
+    readingSession.clearSession()
+
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'curator-token',
+      role: 'admin',
+      username: '馆长',
+      user_id: 'curator',
+    })
+    await useAuth().login('curator-token')
+
+    const source = ref('jm')
+    const sourceId = ref('same-user-book')
+    const detail = ref(null)
+    const currentPage = ref(3)
+    const lastRead = ref(1)
+
+    const Host = defineComponent({
+      setup() {
+        useReaderSync({
+          source,
+          sourceId,
+          detail,
+          currentPage,
+          lastRead,
+          clearActiveComic: vi.fn<() => void>(),
+          applyComicPreferences: vi.fn<() => void>(),
+          preloadAround: vi.fn<() => void>(),
+        })
+        return () => null
+      },
+    })
+
+    const wrapper = mount(Host)
+    const progressSpy = vi.spyOn(libraryStore, 'setReadingProgressLocal')
+
+    // 1. Transient 401 triggers session reset, followed by silent re-auth as the SAME identity
+    notifySessionReset()
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+    notifyAuthSuccess()
+
+    currentPage.value = 6
+    await flushPromises()
+    wrapper.unmount()
+
+    expect(lastRead.value).toBe(6)
+    expect(progressSpy).toHaveBeenCalledWith('jm', 'same-user-book', 6, 'curator')
+    expect(useReadingSession().session.value?.page).toBe(6)
+
+    // 2. Identity switch (curator -> guest) fires both reset & authSuccess, but must keep unmount flush blocked
+    readingSession.clearSession()
+    progressSpy.mockClear()
+    const currentPage2 = ref(4)
+    const lastRead2 = ref(1)
+    const Host2 = defineComponent({
+      setup() {
+        useReaderSync({
+          source: ref('jm'),
+          sourceId: ref('hidden-curator-book'),
+          detail: ref(null),
+          currentPage: currentPage2,
+          lastRead: lastRead2,
+          clearActiveComic: vi.fn<() => void>(),
+          applyComicPreferences: vi.fn<() => void>(),
+          preloadAround: vi.fn<() => void>(),
+        })
+        return () => null
+      },
+    })
+    const wrapper2 = mount(Host2)
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'guest-token',
+      role: 'guest',
+      username: '访客B',
+      user_id: 'guest:9',
+    })
+    await useAuth().login('guest-token')
+    lastRead2.value = 0
+    wrapper2.unmount()
+
+    expect(lastRead2.value).toBe(0)
+    expect(progressSpy).not.toHaveBeenCalled()
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('drops in-flight libraryStore loadFacets and loadMore responses that settle after session reset', async () => {
+    setActivePinia(createPinia())
+    const libraryStore = useLibraryStore()
+    libraryStore.items = [
+      {
+        source: 'jm',
+        source_id: 'initial-1',
+        display_id: 'JM1',
+        title: '初始页',
+        page_count: 10,
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        favorite: false,
+        views: '',
+        likes: '',
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '2026-11-01T00:00:00Z',
+        cover_paths: [],
+        cached_pages: 10,
+        cover_count: 1,
+      },
+    ]
+    libraryStore.hasMore = true
+    libraryStore.page = 1
+
+    const facetsDeferred = Promise.withResolvers<LibraryFacetsResponse>()
+    const loadMoreDeferred = Promise.withResolvers<LibraryPageResponse>()
+    vi.spyOn(api, 'libraryFacets').mockReturnValueOnce(facetsDeferred.promise)
+    vi.spyOn(api, 'library').mockReturnValueOnce(loadMoreDeferred.promise)
+
+    const facetsTask = libraryStore.loadFacets()
+    const moreTask = libraryStore.loadMore()
+
+    // Identity switch / logout happens while both requests are still in flight
+    notifySessionReset()
+
+    facetsDeferred.resolve({
+      stats: { total_books: 42, total_pages: 420, cached_pages: 200 },
+      top_tags: [['馆长私藏', 9]],
+    })
+    loadMoreDeferred.resolve({
+      items: [
+        {
+          source: 'jm',
+          source_id: 'secret-2',
+          display_id: 'JM2',
+          title: '隐藏漫画',
+          page_count: 20,
+          authors: [],
+          works: [],
+          actors: [],
+          tags: ['馆长私藏'],
+          favorite: false,
+          views: '',
+          likes: '',
+          uploaded_at: '',
+          published_at: '',
+          updated_at: '',
+          imported_at: '2026-11-02T00:00:00Z',
+          cover_paths: [],
+          cached_pages: 20,
+          cover_count: 1,
+        },
+      ],
+      page: 2,
+      page_size: 24,
+      total: 42,
+      has_more: false,
+    })
+
+    await Promise.all([facetsTask, moreTask])
+    await flushPromises()
+
+    expect(libraryStore.facets).toBeNull()
+    expect(libraryStore.items).toEqual([])
+    expect(libraryStore.total).toBe(0)
+    expect(libraryStore.hasMore).toBe(false)
+    expect(libraryStore.loadingMore).toBe(false)
   })
 })

@@ -35,8 +35,7 @@ const illustrationSrc = computed(() => getIllustration(props.variant))
           :src="illustrationSrc"
           alt="加载中插画"
           aria-hidden="true"
-          loading="lazy"
-          fetchpriority="low"
+          loading="eager"
           decoding="async"
         />
       </div>

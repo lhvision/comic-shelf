@@ -163,9 +163,9 @@ flowchart TD
   - 图片按需懒下载；`POST .../cache` 才批量缓存。
   - **详情读热路径非阻塞、无锁快路径、有界内存与后台存档低 I/O 契约（PITFALLS #191, #193, #194）**：
     - `load_meta()` / `load_fetched()` / `ensure_page()` 已缓存页命中内存缓存且磁盘单次 `stat()` 一致/非空时均走无文件锁快路径（免抢 `fcntl.flock`）；`_meta_cache`（默认 128）、`_fetched_cache`（默认 32）与 `_cover_meta_cache`（默认 4096）均为有界 LRU，`WeakValueDictionary` 页锁池在空闲后自动回收；`_fetched_cache` 仅随 `remote.json` 变动失效，重绑前在 `_cache_guard` 内校验 `meta` 仍为当前快照；经 `_shared_meta_refs` 追踪的共享/历史 `ComicMeta` 快照严禁原地篡改（增量变更走 O(k) `_copy_meta_with_page_updates`，热路径页号查找走 O(1) `_find_page`）。
-    - 书架封面（`cover_file`）、发现榜存在性校验（`discovery_ranking`）与以图搜图隐私过滤（`image_search`）走 `load_cover_meta()` 轻量快路径（`_cover_meta_cache` → `comics_index` 主键校验精确 `mtime`，零 `album.json` 解析、不冲刷 `_meta_cache`，仅缺文件生成或外部改写时回退 `load_meta()`）；存档落盘、宽高回填与 `record_auto_checked` 均同步推进 `comics_index.mtime`，避免重启扫库重解析千页 `album.json`。
-    - `GET /api/library/{source}/{source_id}` 与 `POST .../cache` 仅以 `os.scandir` 快速对账（`backfill_dims=False`），显式 `cache_all` / `cache_chapter` 与未预对账的 `_prefetch_worker` 开启 `verify_existing=True, persist_cached=True` 以落盘已有页并自愈 0 字节残页；后台存档运行中 `detail()` 与 `schedule_dimension_backfill` 自动避让，存档结束后按需以 `ignore_active_job=True` 补排宽高回填（`lifespan` 关停时先经 `shutdown_jobs()` 排空并落盘，再关闭回填执行器与写锁）。
-    - 后台批量存档（`prefetch` / `prefetch_chapter`）经单 worker FIFO 串行排队执行（`jobs.start_job`，任务绑定独立 `is_cancelled` 回调防重入误续跑），跳过已存在官方封面与已缓存页；可由 `remote.json` 自愈重下的远端原图经同目录原子替换落盘（`fsync=False`，配全链路 `_file_nonempty()` 零字节自愈；`album.json`、`remote.json` 与本地自建/替换画页保持 `fsync=True`），JM 解密在 Linux 优先使用 `/dev/shm` 内存盘避免二次物理写读；`read_image_size` 直接解析内存字节并移出持锁区，`album.json` 与 SQLite 进度（`BEGIN IMMEDIATE` + `cached_pages`/`mtime` 单调保护）按 20 页 / 5 秒合并刷盘（瞬态写失败保留缓冲待重试，`finally` 与停机必兜底）；后台存档仅预热封面与章节封面，不再逐页预压 `thumbs/` 页面索引缩略图。
+    - 书架封面（`cover_file`）与以图搜图隐私过滤（`image_search`）走 `load_cover_meta()` 轻量快路径（`_cover_meta_cache` → `comics_index` 主键校验精确 `mtime`，零 `album.json` 解析、不冲刷 `_meta_cache`，仅缺文件生成或外部改写时回退 `load_meta()`）；发现榜存在性校验（`discovery_ranking`）走单次 SQL `batch_existing_comic_keys`，MCP 批量摘要走 `batch_get_comic_briefs`；存档落盘、宽高回填与 `record_auto_checked` 均同步推进 `comics_index.mtime`，避免重启扫库重解析千页 `album.json`。
+    - `GET /api/library/{source}/{source_id}` 与 `POST .../cache` 仅以 `os.scandir` 快速对账（`backfill_dims=False`），显式 `cache_all` / `cache_chapter` 与未预对账的 `_prefetch_worker` 开启 `verify_existing=True, persist_cached=True` 以落盘已有页并自愈 0 字节残页；后台存档运行中 `detail()` 与 `schedule_dimension_backfill` 自动避让，存档结束后按需以 `ignore_active_job=True` 补排宽高回填（`lifespan` 关停按序排空 `auto_update` 线程 → `shutdown_jobs()` → `store.shutdown()` 回填执行器 → `shutdown_providers()` 持久抓取池 → `close_all_db_connections()` 线程本地 SQLite 连接池 → 释放 `.writer.lock` 与事件总线）。
+    - 后台批量存档（`prefetch` / `prefetch_chapter`）经单任务 FIFO 串行排队（`jobs.start_job`，任务绑定独立 `is_cancelled` 回调防重入误续跑），单任务内部通过 `_run_windowed_pool` 执行有界窗口并发拉取（工作线程数与 `download_gate` 后台预算对齐：`max(1, min(limit - 1, 8))`，提交窗口 `2 × max_workers` 确保取消即时止损），跳过已存在官方封面与已缓存页；可由 `remote.json` 自愈重下的远端原图经同目录原子替换落盘（`fsync=False`，配全链路 `_file_nonempty()` 零字节自愈；`album.json`、`remote.json` 与本地自建/替换画页保持 `fsync=True`），JM 解密在 Linux 优先使用 `/dev/shm` 内存盘避免二次物理写读；`read_image_size` 直接解析内存字节并移出持锁区，批量落盘通过按漫画键共享的 `_batch_states`（`_commit_written_meta`）与封面双规格合并写入（`_save_cover_pair`）将 `album.json` 与 SQLite 进度（`BEGIN IMMEDIATE` + `cached_pages`/`mtime` 单调保护）按 20 页 / 5 秒合并刷盘（瞬态写失败保留缓冲待重试，`finally` 与停机必兜底）；后台存档仅预热封面与章节封面，不再逐页预压 `thumbs/` 页面索引缩略图。
     - `ConcurrencyGate`（`download_gate`）实施前台绝对优先与直通槽预留（`limit >= 2` 时后台最多占 `limit - 1` 槽位），且闸门仅包裹单次远端 HTTP 取图（JM 解密、重试退避与 PicAcg 节流休眠均在闸门外）。
     - 单进程鉴权热路径（馆长会话、访客设备会话、单本直达票据）由单一 `_resolve_user_context(..., cache_only=...)` 与 `resolve_request_auth_async` 驱动，使用 30s 有界内存缓存 + 单调失效代数（防并发吊销期间旧读库快照回填），所有登出/踢设备/停用/删通行证/删书/切库入口同步立即逐出，缓存未命中经 `anyio.to_thread.run_sync` 卸载出事件循环。
     - SQLite 书架摘要（`LibrarySummary`）同步透传 `auto_update_interval_days`，避免详情占位态误显「自动追更中 / 0 页」。
@@ -350,7 +350,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 - **三模服务端通信架构**：
   - **SSE 传输（`GET /api/mcp/sse`、`GET /mcp/sse`）**：面向局域网 NAS / 远程 Agent（如 Claude Desktop / Cursor），采用标准 Server-Sent Events 流式握手；
-    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由 `_require_mcp_auth` 验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
+    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由 `_require_mcp_auth_async`（底层复用 `_require_mcp_auth` 并将缓存未命中卸载出事件循环）验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
     - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
   - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
   - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；对 JSON-RPC 通知与纯通知批次返回空响应体 `204 No Content`（`Response(status_code=204)`，避免序列化 `null` 触发 `h11` 协议错误）；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
@@ -410,27 +410,28 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 ## 5. 后端文件地图
 
-| 文件                                | 职责                                                                                                                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `backend/app/main.py`               | FastAPI 应用入口、全局中间件、应用生命周期、SPA 静态文件回落挂载与向前兼容门面                                                                                     |
-| `backend/app/routers/`              | 模块化路由包（`auth.py`, `library.py`, `media.py`, `chapters.py`, `local_comic.py`, `search.py`, `system.py`, `common.py`）                                        |
-| `backend/app/storage/`              | 模块化存储包（Domain Mixin + Facade 模式：`base.py`, `media.py`, `chapters.py`, `local.py`, `prefetch.py`, `utils.py`）                                            |
-| `backend/app/auth.py`               | 鉴权校验、Cookie 会话管理、Sec-Fetch-Site 与 Referer 防盗链校验                                                                                                    |
-| `backend/app/db/`                   | 模块化数据库子包（`connection.py`, `schema.py`, `passes.py`, `user_state.py`, `index.py`, `dialogues.py`，由 `__init__.py` 汇聚导出维持 100% 兼容，详见 ADR 0032） |
-| `backend/app/diagnostics.py`        | 入库全链路耗时诊断日志工具，密码/代理凭据自动脱敏与 5MB 滚动轮转（落盘至 `backend/data/import_diagnostic.log`）                                                    |
-| `backend/app/gate.py`               | 运行时下载并发控制闸门（支持环境变量锁定与设置持久化）                                                                                                             |
-| `backend/app/jobs.py`               | 后台异步缓存任务执行器与进度追踪                                                                                                                                   |
-| `backend/app/models.py`             | 通用模型：`ComicMeta`（含 `Chapter`/`chapters`）/ `PageRecord.chapter` / `RemotePage` / `FetchedComic`                                                             |
-| `backend/app/providers/base.py`     | Provider 接口、凭据会话的安全落盘、三家图源共用的图片魔数校验 `is_valid_image`                                                                                     |
-| `backend/app/providers/jm.py`       | JM HTML 元数据、上传者解析、车号规范化（支持 3~10 位数字）、**多章节 episode 逐话拉取**、图片下载 + 解密                                                           |
-| `backend/app/providers/local.py`    | 本地自建、外部白名单目录扫描、视频拆帧与多章节追加、重新装订；`normalize_id` / `generate_id` / `display_id`（ADR 0027）                                            |
-| `backend/app/providers/picacg.py`   | 哔咔 App REST 接口签名（HMAC-SHA256）、车号宽容清洗、多章节分卷映射与 3-CDN 容灾下载                                                                               |
-| `backend/app/providers/registry.py` | `{"jm": JMProvider(), "local": LocalProvider(), "picacg": PicacgProvider()}` 注册表                                                                                |
-| `backend/app/routers/mcp.py`        | 模型上下文协议（MCP）服务端路由（SSE流式、消息派发、直接RPC、9大工具、3大资源、2大Prompts）                                                                        |
-| `backend/app/mcp_server.py`         | MCP 原生 Stdio 命令行模式运行入口（标准管道集成）                                                                                                                  |
-| `backend/app/imsearch.py`           | 局部特征识图客户端（ORB 特征匹配、健康探测、路径解析）                                                                                                             |
-| `backend/app/ocr/`                  | OCR 文件扫描、保守语料分类、本机索引同步 CLI（`python -m app.ocr.sync`）；不在导入时初始化推理环境                                                                 |
-| `backend/app/config.py`             | 数据目录、访问密钥、防盗链开关、封面尺寸、识图服务地址配置                                                                                                         |
+| 文件                                 | 职责                                                                                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backend/app/main.py`                | FastAPI 应用入口、纯 ASGI 安全鉴权中间件、`GZipMiddleware(compresslevel=4)`、应用生命周期（含 `shutdown_providers` / `close_all_db_connections`）、SPA 静态文件回落挂载与向前兼容门面 |
+| `backend/app/routers/`               | 模块化路由包（`auth.py`, `library.py`, `media.py`, `chapters.py`, `local_comic.py`, `search.py`, `system.py`, `common.py`）                                                           |
+| `backend/app/storage/`               | 模块化存储包（Domain Mixin + Facade 模式：`base.py`, `media.py`, `chapters.py`, `local.py`, `prefetch.py`, `utils.py`）                                                               |
+| `backend/app/auth.py`                | 鉴权校验、Cookie 会话管理、Sec-Fetch-Site 与 Referer 防盗链校验                                                                                                                       |
+| `backend/app/db/`                    | 模块化数据库子包（`connection.py`, `schema.py`, `passes.py`, `user_state.py`, `index.py`, `dialogues.py`，由 `__init__.py` 汇聚导出维持 100% 兼容，详见 ADR 0032）                    |
+| `backend/app/diagnostics.py`         | 入库全链路耗时诊断日志工具，密码/代理凭据自动脱敏与 5MB 滚动轮转（落盘至 `backend/data/import_diagnostic.log`）                                                                       |
+| `backend/app/gate.py`                | 运行时下载并发控制闸门（支持环境变量锁定与设置持久化）                                                                                                                                |
+| `backend/app/jobs.py`                | 后台异步缓存任务执行器与进度追踪                                                                                                                                                      |
+| `backend/app/models.py`              | 通用模型：`ComicMeta`（含 `Chapter`/`chapters`）/ `PageRecord.chapter` / `RemotePage` / `FetchedComic`                                                                                |
+| `backend/app/providers/base.py`      | Provider 接口、凭据会话的安全落盘、三家图源共用的图片魔数校验 `is_valid_image`                                                                                                        |
+| `backend/app/providers/jm.py`        | JM HTML 元数据、上传者解析、车号规范化（支持 3~10 位数字）、**多章节 episode 逐话拉取**、图片下载 + 解密                                                                              |
+| `backend/app/providers/local.py`     | 本地自建、外部白名单目录扫描、视频拆帧与多章节追加、重新装订；`normalize_id` / `generate_id` / `display_id`（ADR 0027）                                                               |
+| `backend/app/providers/picacg.py`    | 哔咔 App REST 接口签名（HMAC-SHA256）、车号宽容清洗、多章节分卷映射与 3-CDN 容灾下载                                                                                                  |
+| `backend/app/providers/copymanga.py` | 拷贝漫画适配：Chrome TLS 指纹、双阶动态密钥 AES-128-CBC 目录与画页解密、多分组归整与持久化并发抓取池                                                                                  |
+| `backend/app/providers/registry.py`  | `{"jm": JMProvider(), "local": LocalProvider(), "picacg": PicacgProvider(), "copymanga": CopyMangaProvider()}` 注册表与 `shutdown_providers()` 统一关停出口                           |
+| `backend/app/routers/mcp.py`         | 模型上下文协议（MCP）服务端路由（SSE流式、消息派发、直接RPC、9大工具、3大资源、2大Prompts）                                                                                           |
+| `backend/app/mcp_server.py`          | MCP 原生 Stdio 命令行模式运行入口（标准管道集成）                                                                                                                                     |
+| `backend/app/imsearch.py`            | 局部特征识图客户端（ORB 特征匹配、健康探测、路径解析）                                                                                                                                |
+| `backend/app/ocr/`                   | OCR 文件扫描、保守语料分类、本机索引同步 CLI（`python -m app.ocr.sync`）；不在导入时初始化推理环境                                                                                    |
+| `backend/app/config.py`              | 数据目录、访问密钥、防盗链开关、封面尺寸、识图服务地址配置                                                                                                                            |
 
 - `GET /api/mcp/sse` / `GET /mcp/sse`（MCP SSE 握手与实时下行事件流，支持馆长/机器鉴权）
 - `POST /api/mcp/messages` / `POST /mcp/messages`（向指定 MCP SSE 会话投递 JSON-RPC 2.0 请求）
@@ -485,7 +486,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - `POST /api/library/{source}/{id}/chapters/{chapterId}/cache`（触发单章节后台异步离线下载任务）
 - `DELETE /api/library/{source}/{id}`
 
-页面 / 封面响应在免密模式下带 `Cache-Control: public, max-age=2592000, immutable`（WebP/JPEG 协商响应为 `31536000` + `Vary: Accept`）；开启鉴权或作品对访客隐藏时统一收紧为 `private, max-age=2592000, immutable`（隐藏作品同时附加 `X-Paper-Room-Hidden: 1` 供 Workbox 精确排除离线缓存，200 与 304 响应保持一致），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
+页面 / 封面响应统一经 `_build_media_response` 复用单次 `stat_result` 直建 `FileResponse(stat_result=st)`（`chunk_size = 512 KiB`）并按需惰性计算 `ETag`（仅收到 `If-None-Match` / `If-Modified-Since` 时计算并返回 RFC 9110 `304 Not Modified`）。免密模式下带 `Cache-Control: public, max-age=2592000, immutable`（WebP/JPEG 协商响应为 `31536000` + `Vary: Accept`）；开启鉴权或作品对访客隐藏时统一收紧为 `private, max-age=2592000, immutable`（隐藏作品同时附加 `X-Paper-Room-Hidden: 1` 供 Workbox 精确排除离线缓存，200 与 304 响应保持一致），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
 
 ## 6. 以图搜图（imsearch）架构与工作流
 
@@ -505,8 +506,8 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 ### 7.1 当前存储机制（本地优先 + 零依赖）
 
 - **核心书库**：采用 **文件系统分片 + 原子 JSON（`album.json` / `remote.json`）+ 内存二级缓存（`_meta_cache`）**，保持本地优先与自包含，脱离数据库亦可独立迁移与阅读。
-- **状态与通行证**：采用 **轻量 SQLite WAL（`comic_shelf.db`）**，管理动态访客通行证（`guest_passes`）、按用户红心收藏（`user_favorites`）、跨端阅读进度（`user_reading_progress`）以及藏书元数据影子索引（`comics_index`），体积小巧（~5MB），备份极速。代码组织遵循 ADR 0032 模块化解耦，由 `backend/app/db/` 子包按领域分别承载。
-- **台词全文检索专库**：采用 **独立 SQLite WAL 专库（`comic_dialogues.db`）**，管理 `comic_dialogues_fts`（Trigram FTS5 倒排索引）、语义向量表（`comic_dialogue_vectors`）与伴生同步元数据（`comic_ocr_sync_meta`）。与主库实现写事务与存储容量的双重物理隔离，彻底根治万级十万级下批量建索引导致的写锁冲突。由 `backend/app/db/dialogues.py` 独立收敛全部 OCR 清洗、FTS 检索与向量逻辑。
+- **状态与通行证**：采用 **轻量 SQLite WAL（`comic_shelf.db`）**，通过 `_ConnectionPool` 线程本地长连接池复连（`PRAGMA cache_size = -16000` 16 MiB 页缓存、`mmap_size = 256 MiB`、`temp_store = MEMORY`，同线程嵌套自动隔离短连接 `fresh=True`，支持 `close_all_db_connections()` 跨线程失效关闭），管理动态访客通行证（`guest_passes`）、按用户红心收藏（`user_favorites`）、跨端阅读进度（`user_reading_progress`）以及藏书元数据影子索引（`comics_index`、归一化 `comic_tags` `WITHOUT ROWID` 标签表与 `comics_search_fts` Trigram FTS5 书架检索索引），体积小巧（~5MB），备份极速。代码组织遵循 ADR 0032 模块化解耦，由 `backend/app/db/` 子包按领域分别承载。
+- **台词全文检索专库**：采用 **独立 SQLite WAL 专库（`comic_dialogues.db`）**（同享 `_ConnectionPool` 线程本地连接池与 PRAGMA 基线），管理 `comic_dialogues_fts`（Trigram FTS5 倒排索引）、伴生 B-Tree 索引表 `comic_dialogue_index`（加速按书删改/按页上下文切片/语料过滤，避免全表扫 FTS 虚表）、语义向量表 `comic_dialogue_vectors`（含 `idx_cdv_dim` 维度覆盖索引免碰大 BLOB）与伴生同步元数据（`comic_ocr_sync_meta`）。与主库实现写事务与存储容量的双重物理隔离，彻底根治万级十万级下批量建索引导致的写锁冲突。由 `backend/app/db/dialogues.py` 独立收敛全部 OCR 清洗、FTS 检索与向量逻辑。
 - **识图模块**：采用 **SQLite（`imsearch.db`）+ 二进制倒排索引（`invlists.bin`）**。
 
 ### 7.2 性能表现与规模分层评估

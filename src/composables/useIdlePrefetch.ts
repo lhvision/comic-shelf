@@ -146,7 +146,10 @@ export function useIdlePrefetch(
   })
 
   onBeforeUnmount(() => {
-    if (typeof window === 'undefined') return
+    if (timerHandle !== null) {
+      clearTimeout(timerHandle)
+      timerHandle = null
+    }
     if (
       idleHandle !== null &&
       typeof window !== 'undefined' &&
@@ -154,10 +157,6 @@ export function useIdlePrefetch(
     ) {
       window.cancelIdleCallback(idleHandle)
       idleHandle = null
-    }
-    if (timerHandle !== null) {
-      clearTimeout(timerHandle)
-      timerHandle = null
     }
   })
 }

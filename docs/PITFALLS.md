@@ -1024,6 +1024,23 @@
   2. 封面（`cover_file`）、发现榜（`discovery_ranking`）与以图搜图过滤（`image_search`）必须走 `load_cover_meta()` 轻量路径（`_cover_meta_cache` → `comics_index` 主键校验精确 `mtime`，零 `album.json` 解析、不污染 `_meta_cache`）；凡改写 `album.json` 的增量路径（`update_page_cached`、`_persist_page_dimensions`、`record_auto_checked`）必须同步 `comics_index.mtime`；热路径页查找与增量快照更新统一走 `_find_page`（O(1)）与 `_copy_meta_with_page_updates`（O(k)）。
   3. 鉴权三缓存强制带单调失效代数防吊销并发回填，快慢路径收敛至 `_resolve_user_context(..., cache_only=...)` + `resolve_request_auth_async`；`_shared_meta_refs` 追踪所有进入过 `_meta_cache` 的存活快照禁止原地写；后台任务按次传递 `is_cancelled` 回调；SQLite `update_comic_cached_pages` 走 `BEGIN IMMEDIATE` 与 `cached_pages`/`mtime` 双单调保护（显式自愈才传 `allow_decrease=True`）。
 
+### 195. 阅读器 `<style> v-bind()` `MutationObserver` 重算风暴、`fit="height"` T=0 尺寸坍塌与注水 29px 高度差
+
+- **症状**：① 千页长卷阅读器中每滑动 1 屏即触发 4,600+ DOM 节点样式重算与全量 `v-for` 补丁，连续滚屏帧率明显抖动；② 竖向连续 `fit="height"` 首帧（图片未解码前）画框坍塌为 `71×40` 迷你块，解码后骤然撑开造成严重 CLS；③ 脱水（`.quiescent-paper`）切入注水（`ComicPageImage`）时单页凭空多出 29px 高度，引发目标页上方连锁跳动。
+- **根因**：① `ReaderViewport.vue`（及 `AppPopover`/`AppTooltip`/`SegmentedTabs`）在 `<style>` 中使用 Vue `v-bind()`，Vue 编译出的 `useCssVars` 会在组件根节点挂载子树 `MutationObserver`（`childList: true`），阅读器每次注水/脱水都会在 `scrollEl` 根重写自定义属性触发全子树 4,602 节点样式失效，同时单文件大模板把 912+ 分屏绑在同一渲染效应中；② `fit="height"` 仅用 `width: auto; max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v)); aspect-ratio: ...` 在无明确宽度时形成循环尺寸依赖，T=0 坍塌；③ 仅注水态渲染 `.page-footer`（`height: var(--page-footer-h)` = `1.3125rem` + `margin-top: var(--space-2)` = `0.5rem`，合计 29px），未注水占位缺少等高底部预留。
+- **红线**：
+  1. 全仓禁止在高频/大子树组件中使用 `<style> v-bind()`（改用模板内联静/动态 CSS 自定义属性或静态 `data-*` 选择器，如 `ReaderViewport` 的 `--pages-per-view` 规则），千页阅读器分屏必须拆为独立薄组件 `<ReaderSpread>`（配稳定命名事件引用与按屏收敛 Props）隔离 `v-for` 重渲染边界。
+  2. 连续模式 `fit="height"` 必须通过 `--_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v))`（翻页模式 `--_paged-max-h` 另减 `--space-2 + --page-footer-h`）与 `--page-ratio-num` / `--page-w` 显式推导确定宽度 `width: min(100%, var(--page-w, 100%), calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num))))` 打破循环依赖；非无缝模式注水态渲染定高 `.page-footer`（`var(--page-footer-h)` + `var(--space-2)`），未注水 `.reader-page:not(.is-hydrated)` 必须以 `padding-bottom: calc(var(--space-2) + var(--page-footer-h))` 精确预留 29px 保证 0px 注水高度差。
+  3. 桌面悬浮窗（Document PiP）期间通过 `v-show="!pipOpen"` + `:inert="pipOpen"` 保持 `<ReaderViewport>` 挂载，配合 `ComicPageImage` 的 `img.complete && img.naturalWidth > 0` 同步直出快路径、120ms CSS 渐显加载卡（`contain: layout style`，禁 `content-visibility: auto`，且 `animation-name` 独立声明于 `if()` 之外以免 Vue `<style scoped>` 仅重写首分支 `@keyframes` 哈希）与 `ReaderLoadingState` 的 `loading="eager"`，兼顾 0ms 还原与插画瞬显。
+
+### 196. 同标签页身份切换/登出导致的单例脏态、IDB 越权回落与卸载期进度回写竞态
+
+- **症状**：馆长账号在同标签页登出、401 失效或直接切换为访客/单本直达身份时，书架筛选/发现榜/访客簿/搜索历史内存态残留旧身份数据，离线回落或未取消的在途 `loadFacets()` / `loadMore()` 把馆长私有藏书回填到新会话，且正在阅读隐藏本的 `ReaderView` 在随后卸载时把旧页码与 `active-reading-session` 刷进新用户的本地存储。
+- **根因**：① 多个模块级单例与本地缓存未订阅统一会话重置钩子，且 `offlineDb` 旧版未按 `userId` 分区并在离线降级时未限制访客读取馆长缓存；② `useReaderSync` 在 `App.vue` 变更 `:key="sessionKey"` 触发 `ReaderView` `onBeforeUnmount` 时读取的已是新 `userId` 并强制 flush 暂存进度与阅读会话；③ `libraryStore.resetSessionState()` 未给 `loadFacets()`、`loadMore()`、`hydrateFromOfflineSnapshot()` 与 `refreshLiveCache()` 施加世代守卫。
+- **红线**：
+  1. 登出、401 与同标签页身份切换必须经 `notifySessionReset()` 统一广播，所有有状态单例（`libraryStore`、`useDiscovery`、`useGuestPasses`、`useImageSearch`、`useShelfState`、`useSystemEvents`、`useComicDetail`、`useSearchHistory`、`useReadingSession`、`useOfflineSync`）与活动期 `useReaderSync` 必须订阅 `onSessionReset` 立即清空缓冲并阻止卸载期回写。
+  2. `libraryStore` 所有跨 `await` 写回状态（`loadItems`/`loadMore`/`loadFacets`/`hydrateFromOfflineSnapshot`/`refreshLiveCache`）必须校验 `sessionEpoch`，跨重置即刻丢弃过期响应与错误；`offlineDb`（v2）按 `${userKey}` 隔离键并通过 `isCuratorUserKey` 门控跨租户回落与 `hidden_from_guest` 过滤，`useSearchHistory` 按 `:userId` 命名空间隔离。
+
 ---
 
 ## 🚦 交付门禁

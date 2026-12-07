@@ -115,6 +115,7 @@ function updateImageRatio() {
 
 function finalizeReady(generation: number) {
   if (generation !== loadGeneration) return
+  decodingGeneration = generation
   updateImageRatio()
   stopAutoRetry()
   autoRetryCount.value = 0
@@ -146,7 +147,8 @@ function checkReadyState() {
   const img = imageEl.value
   if (!img || !img.complete) return
   if (img.naturalWidth > 0) {
-    void decodeAndFinalize(img)
+    // 已在浏览器内存缓存并完成解码时同步揭示，避免多等一拍异步 decode() 引发加载闪烁
+    finalizeReady(loadGeneration)
   } else {
     handleError()
   }
@@ -329,12 +331,27 @@ watch(isOnline, (online, wasOnline) => {
   opacity: 1;
 }
 
+/* 延迟 120ms 才淡入加载卡片：消除本地/PiP 缓存画页 10~60ms 命中时的「正在装订书页」闪烁，慢速网络画页照常展示 */
 .page-loading-wrapper {
   position: absolute;
   inset: 0;
   z-index: 3;
-  contain: strict;
-  content-visibility: auto;
+  contain: layout style;
+  opacity: 0;
+  /* animation-name 独立声明，确保 Vue scoped CSS 正确重写 @keyframes 哈希（避免 animation: if(...) 仅重写首分支） */
+  animation-name: page-loading-reveal;
+  animation-duration: if(media(prefers-reduced-motion: reduce): 1ms; else: var(--duration-1));
+  animation-timing-function: if(
+    media(prefers-reduced-motion: reduce): linear; else: var(--ease-out)
+  );
+  animation-delay: 120ms;
+  animation-fill-mode: forwards;
+}
+
+@keyframes page-loading-reveal {
+  to {
+    opacity: 1;
+  }
 }
 
 .page-error {

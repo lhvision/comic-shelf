@@ -171,6 +171,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   let libraryAbortController: AbortController | null = null
   let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null
+  let sessionEpoch = 0
 
   function scheduleSnapshotSave(uid: string): void {
     if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
@@ -193,6 +194,7 @@ export const useLibraryStore = defineStore('library', () => {
   ): Promise<boolean> {
     const includeCachedDetails = options?.includeCachedDetails ?? true
     const allowOverwriteHydrated = options?.allowOverwriteHydrated ?? false
+    const epoch = sessionEpoch
     try {
       const uid = (targetUserId ?? userId.value ?? '').trim()
       if (isDirectPass.value || uid.startsWith('direct:')) {
@@ -200,6 +202,7 @@ export const useLibraryStore = defineStore('library', () => {
       }
       const allowCuratorAccess = uid === 'curator' && !isGuest.value && canWrite.value
       const snapshot = await getShelfSnapshot(uid)
+      if (epoch !== sessionEpoch) return false
       let candidateItems: LibrarySummary[] = []
       let snapshotFacets: LibraryFacetsResponse | null = null
 
@@ -214,6 +217,7 @@ export const useLibraryStore = defineStore('library', () => {
       if (includeCachedDetails) {
         try {
           const cachedDetails = await getAllCachedComicDetails(uid)
+          if (epoch !== sessionEpoch) return false
           if (cachedDetails.length > 0) {
             const existingKeys = new Set(candidateItems.map((i) => `${i.source}:${i.source_id}`))
             for (const detail of cachedDetails) {
@@ -252,8 +256,11 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function loadFacets(source?: string, bypassCache = false) {
+    const epoch = sessionEpoch
     try {
-      facets.value = await api.libraryFacets(source, bypassCache)
+      const res = await api.libraryFacets(source, bypassCache)
+      if (epoch !== sessionEpoch) return
+      facets.value = res
     } catch {
       // ignore
     }
@@ -265,6 +272,7 @@ export const useLibraryStore = defineStore('library', () => {
     params?: LibraryQueryParams,
     targetUserId?: string,
   ) {
+    const epoch = sessionEpoch
     if (!append && libraryAbortController) {
       libraryAbortController.abort()
     }
@@ -300,6 +308,7 @@ export const useLibraryStore = defineStore('library', () => {
 
     try {
       const data = await api.library(queryParams, { signal: controller.signal })
+      if (epoch !== sessionEpoch) return
       if (!append && libraryAbortController !== controller) return
 
       if (append) {
@@ -334,7 +343,7 @@ export const useLibraryStore = defineStore('library', () => {
         })
       }
     } catch (e) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || epoch !== sessionEpoch) return
       const msg = e instanceof Error ? e.message : String(e)
 
       // 探测是否属于断网或离线故障
@@ -353,6 +362,7 @@ export const useLibraryStore = defineStore('library', () => {
             allowOverwriteHydrated: true,
           })
         }
+        if (epoch !== sessionEpoch) return
       }
 
       // 仅在非未授权且当前界面完全空屏时暴露错误，有离线缓存时保持从容
@@ -360,11 +370,13 @@ export const useLibraryStore = defineStore('library', () => {
         error.value = msg
       }
     } finally {
-      if (append) {
-        loadingMore.value = false
-      } else if (libraryAbortController === controller) {
-        loading.value = false
-        libraryAbortController = null
+      if (epoch === sessionEpoch) {
+        if (append) {
+          loadingMore.value = false
+        } else if (libraryAbortController === controller) {
+          loading.value = false
+          libraryAbortController = null
+        }
       }
     }
   }
@@ -386,6 +398,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function resetSessionState(): void {
+    sessionEpoch += 1
     if (libraryAbortController) {
       libraryAbortController.abort()
       libraryAbortController = null
@@ -430,6 +443,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function refreshLiveCache() {
     if (isRefreshingLiveCache || isOffline.value) return
+    const epoch = sessionEpoch
     isRefreshingLiveCache = true
     refreshAbortController = new AbortController()
     const signal = refreshAbortController.signal
@@ -457,6 +471,8 @@ export const useLibraryStore = defineStore('library', () => {
         }),
       )
 
+      if (epoch !== sessionEpoch) return
+
       // A finished job must not leave the card showing stale static counts;
       // resync the shelf snapshot from disk BEFORE releasing the live cache lock.
       const finishedSomething =
@@ -465,11 +481,13 @@ export const useLibraryStore = defineStore('library', () => {
       if (finishedSomething) {
         await loadItems(true)
         await loadFacets(currentParams.value.source)
+        if (epoch !== sessionEpoch) return
         if (importMessage.value.includes('后台存档')) {
           clearImportMessage()
         }
       }
 
+      if (epoch !== sessionEpoch) return
       liveCache.value = next
 
       if (running.length > 0) {

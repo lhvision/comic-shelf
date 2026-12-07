@@ -425,21 +425,21 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
    - **高级定制回退（`@position-try`）**：当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）或需要非镜像避让时，通过 `@position-try --name { ... }` 声明专属高度封顶/重排策略（如 `AppPopover.vue` 的 `--popover-fit-comfort` 与 `--popover-fit-block`）并在 `position-try-fallbacks` 末尾挂载组合引用；
 3. **物理滑动胶囊动效（`SegmentedTabs.vue`）**：利用 `anchor-name` 给当前激活项赋予锚点名，滑块指示器纯 CSS 绑定锚点四边，实现 0 JS 重排的 120Hz 满帧跟手滑动。
 
-**纸间生产落地范式 A（`AppPopover.vue` 浮层锚定）**：
+**纸间生产落地范式 A（`AppPopover.vue` 浮层锚定，全仓已清零 `<style> v-bind()`，通过内联静态自定义属性传递锚点与方位以规避 Vue `useCssVars` 根级 `MutationObserver` 开销）**：
 
 ```css
 .app-popover-trigger {
-  anchor-name: v-bind(anchorName);
+  anchor-name: var(--_pop-anchor);
 }
 
 .app-popover-panel {
   max-height: min(80dvh, 36rem);
   overflow-y: auto;
   position: fixed;
-  position-anchor: v-bind(anchorName);
-  position-area: v-bind(positionArea);
-  justify-self: v-bind(justifySelf);
-  align-self: v-bind(alignSelf);
+  position-anchor: var(--_pop-anchor);
+  position-area: var(--_pop-area);
+  justify-self: var(--_pop-justify);
+  align-self: var(--_pop-align);
   position-try-fallbacks:
     flip-block,
     flip-inline,

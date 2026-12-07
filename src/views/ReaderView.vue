@@ -246,66 +246,69 @@ onUnmounted(() => {
       <ReaderLoadingState :variant="loadingVariant" text="正在整理书页…" full-frame />
     </div>
 
-    <section v-else-if="pipOpen" class="reader-pip-placeholder" aria-live="polite">
-      <div class="reader-pip-card">
-        <AppIcon name="picture-in-picture" size="2xl" />
-        <p class="reader-pip-heading">正在桌面悬浮阅览窗中阅读</p>
-        <p class="reader-pip-sub">
-          {{ detail?.meta.title }} · 第 {{ toLocalPage(currentPage) }} / {{ total }} 页
-        </p>
-        <AppButton theme="reader" variant="primary" size="sm" @click="closePip">
-          还原到主窗口
-        </AppButton>
-      </div>
-    </section>
+    <template v-else>
+      <section v-if="pipOpen" class="reader-pip-placeholder" aria-live="polite">
+        <div class="reader-pip-card">
+          <AppIcon name="picture-in-picture" size="2xl" />
+          <p class="reader-pip-heading">正在桌面悬浮阅览窗中阅读</p>
+          <p class="reader-pip-sub">
+            {{ detail?.meta.title }} · 第 {{ toLocalPage(currentPage) }} / {{ total }} 页
+          </p>
+          <AppButton theme="reader" variant="primary" size="sm" @click="closePip">
+            还原到主窗口
+          </AppButton>
+        </div>
+      </section>
 
-    <ReaderViewport
-      v-else
-      ref="viewportRef"
-      :settings="settings"
-      :source="source"
-      :source-id="sourceId"
-      :scope-id="scopeId"
-      :is-switching-chapter="isSwitchingChapter"
-      :ordered-groups="orderedGroups"
-      :current-group-index="currentGroupIndex"
-      :show-end-card="showEndCard"
-      :rtl-horizontal="rtlHorizontal"
-      :loading-variant="loadingVariant"
-      :to-local-page="toLocalPage"
-      :recommendations="recommendations"
-      :target-bubble="targetBubble"
-      :next-chapter="nextChapter"
-      :chapter-short-label="chapterShortLabel"
-      :is-zoomed="isZoomed"
-      :zoomed-page="zoomedPage"
-      :settled-viewport="settledViewport"
-      :clarity-level="clarityLevel"
-      :get-page-zoom-style="getPageZoomStyle"
-      :page-records="pageRecordsMap"
-      :page-cache-version="pageCacheVersion"
-      @scroll="onContainerScroll"
-      @scrollend="onContainerScrollEnd"
-      @wheel="onViewportWheel"
-      @touch-start="onViewportTouchStart"
-      @touch-end="onViewportTouchEnd"
-      @user-interact="onUserInteract"
-      @page-ready="onPageReady"
-      @mousemove="showChromeOnMouseMove"
-      @reader-click="onReaderClick"
-      @page-dbl-click="onPageDblClick"
-      @page-pointer-down="onPagePointerDown"
-      @page-pointer-move="onPagePointerMove"
-      @page-pointer-up="onPagePointerUp"
-      @page-pointer-cancel="onPagePointerCancel"
-      @page-lost-pointer-capture="onPageLostPointerCapture"
-      @next-chapter="goNextChapter"
-      @back-to-detail="backToDetail"
-      @back-to-shelf="onBackToShelf"
-      @select-comic="onSelectComic"
-      @open-comic-detail="onOpenComicDetail"
-      @completed="onReaderCompleted"
-    />
+      <ReaderViewport
+        v-show="!pipOpen"
+        ref="viewportRef"
+        :inert="pipOpen"
+        :settings="settings"
+        :source="source"
+        :source-id="sourceId"
+        :scope-id="scopeId"
+        :is-switching-chapter="isSwitchingChapter"
+        :ordered-groups="orderedGroups"
+        :current-group-index="currentGroupIndex"
+        :show-end-card="showEndCard"
+        :rtl-horizontal="rtlHorizontal"
+        :loading-variant="loadingVariant"
+        :to-local-page="toLocalPage"
+        :recommendations="recommendations"
+        :target-bubble="targetBubble"
+        :next-chapter="nextChapter"
+        :chapter-short-label="chapterShortLabel"
+        :is-zoomed="isZoomed"
+        :zoomed-page="zoomedPage"
+        :settled-viewport="settledViewport"
+        :clarity-level="clarityLevel"
+        :get-page-zoom-style="getPageZoomStyle"
+        :page-records="pageRecordsMap"
+        :page-cache-version="pageCacheVersion"
+        @scroll="onContainerScroll"
+        @scrollend="onContainerScrollEnd"
+        @wheel="onViewportWheel"
+        @touch-start="onViewportTouchStart"
+        @touch-end="onViewportTouchEnd"
+        @user-interact="onUserInteract"
+        @page-ready="onPageReady"
+        @mousemove="showChromeOnMouseMove"
+        @reader-click="onReaderClick"
+        @page-dbl-click="onPageDblClick"
+        @page-pointer-down="onPagePointerDown"
+        @page-pointer-move="onPagePointerMove"
+        @page-pointer-up="onPagePointerUp"
+        @page-pointer-cancel="onPagePointerCancel"
+        @page-lost-pointer-capture="onPageLostPointerCapture"
+        @next-chapter="goNextChapter"
+        @back-to-detail="backToDetail"
+        @back-to-shelf="onBackToShelf"
+        @select-comic="onSelectComic"
+        @open-comic-detail="onOpenComicDetail"
+        @completed="onReaderCompleted"
+      />
+    </template>
 
     <ReaderProgress :progress="progressValue" :invert="rtlHorizontal" />
 

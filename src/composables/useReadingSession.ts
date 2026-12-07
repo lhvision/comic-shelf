@@ -9,9 +9,9 @@
  */
 
 import { watch } from 'vue'
-import { StorageSerializers, useLocalStorage } from '@vueuse/core'
+import { StorageSerializers, tryOnScopeDispose, useLocalStorage } from '@vueuse/core'
 import type { Router } from 'vue-router'
-import { api } from '@/api/client'
+import { api, onSessionReset } from '@/api/client'
 import { ApiError } from '@/api/core/http'
 import { useAuth } from '@/composables/useAuth'
 
@@ -28,6 +28,17 @@ export interface ActiveReadingSession {
 
 export const SESSION_KEY = 'comic-shelf:active-reading-session:v1'
 export const RESUME_ON_LAUNCH_KEY = 'comic-shelf:resume-on-launch:v1'
+
+// 登出、401 或同标签页身份切换时无条件清除端侧在读会话（即便当前路由未挂载 useReadingSession）
+onSessionReset(() => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SESSION_KEY)
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+})
 
 /**
  * 归一化用户身份，统一馆长/个人模式缺省标识，并保持多租户/访客通行证严格隔离。
@@ -51,6 +62,8 @@ export function useReadingSession() {
   const { userId, authRequired, authenticated, role, isDirectPass, directPassComic } = useAuth()
   const session = useLocalStorage<ActiveReadingSession | null>(SESSION_KEY, null, {
     serializer: StorageSerializers.object,
+    // 同步落盘：确保 onBeforeUnmount / pagehide 触发的 flushSessionSync 在组件作用域销毁或杀后台前真实写入 localStorage
+    flush: 'sync',
   })
   const resumeOnLaunch = useLocalStorage<boolean>(RESUME_ON_LAUNCH_KEY, true)
 
@@ -61,6 +74,8 @@ export function useReadingSession() {
       clearSession()
     }
   })
+  const stopSessionReset = onSessionReset(clearSession)
+  tryOnScopeDispose(stopSessionReset)
 
   /**
    * 记录或更新当前阅读会话。

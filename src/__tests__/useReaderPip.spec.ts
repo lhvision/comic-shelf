@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { useReaderPip } from '@/composables/useReaderPip'
 import ReaderPipWindow from '@/components/reader/ReaderPipWindow.vue'
+import readerViewSource from '@/views/ReaderView.vue?raw'
 import type { LibrarySummary } from '@/types'
 
 interface MockPipWindow extends Window {
@@ -86,7 +87,11 @@ describe('useReaderPip', () => {
 
     const isZoomed = ref(true)
     const onResetZoom = vi.fn<() => void>()
-    const onClose = vi.fn<() => void>()
+    const openStatesAtClose: boolean[] = []
+    let pipOpenRef: ReturnType<typeof useReaderPip>['isPipOpen'] | null = null
+    const onClose = vi.fn<() => void>(() => {
+      openStatesAtClose.push(pipOpenRef?.value ?? true)
+    })
 
     await scope.run(async () => {
       const { isPipSupported, isPipOpen, pipMountTarget, openPip, closePip } = useReaderPip({
@@ -94,6 +99,7 @@ describe('useReaderPip', () => {
         onResetZoom,
         onClose,
       })
+      pipOpenRef = isPipOpen
 
       expect(isPipSupported.value).toBe(true)
       const opened = await openPip('测试漫画')
@@ -108,6 +114,7 @@ describe('useReaderPip', () => {
       expect(isPipOpen.value).toBe(false)
       expect(pipMountTarget.value).toBeNull()
       expect(onClose).toHaveBeenCalledTimes(1)
+      expect(openStatesAtClose).toEqual([false])
 
       // Re-open and close programmatically
       const mockWin2 = createMockPipWindow()
@@ -118,6 +125,7 @@ describe('useReaderPip', () => {
       expect(mockWin2.__closeSpy).toHaveBeenCalledTimes(1)
       expect(isPipOpen.value).toBe(false)
       expect(onClose).toHaveBeenCalledTimes(2)
+      expect(openStatesAtClose).toEqual([false, false])
     })
   })
 
@@ -826,5 +834,12 @@ describe('ReaderPipWindow', () => {
     expect(imgFor(4)?.getAttribute('loading')).toBe('lazy')
 
     wrapper.unmount()
+  })
+
+  it('keeps ReaderViewport mounted via v-show and inert while Document PiP is active', () => {
+    expect(readerViewSource).toContain('<section v-if="pipOpen" class="reader-pip-placeholder"')
+    expect(readerViewSource).toMatch(/<ReaderViewport[\s\S]*?v-show="!pipOpen"/)
+    expect(readerViewSource).toMatch(/<ReaderViewport[\s\S]*?:inert="pipOpen"/)
+    expect(readerViewSource).not.toContain('<section v-else-if="pipOpen"')
   })
 })

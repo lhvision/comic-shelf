@@ -781,7 +781,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
    - 当主阅读器处于 `vertical-continuous` 且开启 `seamless`（条漫）或 `fit === 'width'` 时，小窗同步切换为竖向连续滚动长卷（复用 `useReaderHydration` 滑动注水、`binarySearchNearestIndex` `O(log N)` 页码探测、`scrollbar-gutter: stable` 与 `0px` 无缝拼接，隐藏左右点击热区并在卷尾提供流式下一话/完读衔接卡）；
    - 离散翻页模式下小窗延续主阅读器「自动切换（Auto-turn）」配置与倒计时（主窗切换标签页至后台时小窗仍保持倒计时运行；底栏提供紧凑倒计时胶囊一键暂停/继续；打开选话/换书面板或停留在完读推荐页时自动挂起；到话末自动跨话，到达全书最终页停在末页画面不自动跳出推荐页）；
    - 借助同路由组件复用（`/comic/:source/:sourceId/read/:page?` 不重建 `ReaderView`），小窗内置 **多章节目录直选**、**末页「全卷完 · 接卷推荐」** 与 **顶栏「快捷换书」** 抽屉（遵循「单本直达链接」沙箱隐藏跨本切书并在源头置空 `libraryItems`；书目封面接入 `coverSrcset` + `sizes="120px"` 优先 360w 缩略图，快捷换书限制前 30 条），无需回主窗口即可连贯选话或无缝切换下一本（同时响应式同步小窗标题并退出完读页）；
-   - 悬浮期间主窗口保持顶栏可唤醒并锁定主窗翻页热键（`Esc` 还原主窗）、隐藏 HUD / 胶片轨并渲染暗室占位提示；
+   - 悬浮期间主窗口保持顶栏可唤醒并锁定主窗翻页热键（`Esc` 还原主窗）、隐藏 HUD / 胶片轨并渲染暗室占位提示，同时以 `v-show="!pipOpen"` + `:inert="pipOpen"` 保持 `<ReaderViewport>` 挂载（还原主窗 0ms 直出、零重挂载重解码闪烁）；
    - `openPip()` 内置 `openingPromise` 并发防重入锁与 `isDisposed` 离场竞态兜底（等待授权期间若路由已离开则立即关闭新开窗口）；监听 `pipWindow` 的 `pagehide` 自动恢复主窗口定位，并在离开阅读器路由（`onScopeDispose`）时主动 `close()` 销毁小窗。
 
 ---
@@ -790,7 +790,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 
 - **`scheduler.postTask({ priority: 'background', delay, signal })`**：
   - **支持**：Chrome / Android 94+ · Firefox 142+ · **Safari ❌**（需保留 `requestIdleCallback` / `setTimeout` 渐进回退）；
-  - **本项目落地位置**：`src/composables/useIdlePrefetch.ts` 统一收敛为 `scheduleBackgroundTask(task, { delay, timeout })`（返回取消句柄，内部统一 `AbortController` + `.catch(() => {})`），供 `useReaderCompletion.ts`（书库元信息延后预取）、`useReaderInteraction.ts`（WebGPU `shader-f16` 能力探测）、`useImageSearch.ts`（识图探活）与 `StoragePopover.vue`（离线容量估算）单源复用，避免非关键后台任务抢占首屏 LCP。
+  - **本项目落地位置**：`src/composables/useIdlePrefetch.ts` 统一收敛为 `scheduleBackgroundTask(task, { delay, timeout })`（返回取消句柄，内部统一 `AbortController` + `.catch(() => {})`），供 `useReaderCompletion.ts`（书库元信息延后预取）、`useReaderInteraction.ts`（WebGPU `shader-f16` 能力探测）、`useImageSearch.ts`（识图探活）、`StoragePopover.vue`（离线容量估算）、`AmbientWatermark.vue`（页面级水印背景图延后挂载）与 `usePwaUpdate.ts`（首屏后延迟注册 Service Worker）单源复用，避免非关键后台任务抢占首屏 LCP。
 - **`IDBTransactionOptions.durability: 'relaxed'`**：
   - **支持**：Baseline 2024 · Chrome / Android 83+ · Firefox 126+ · Safari / iOS 17.2+；
   - **本项目落地位置**：`src/utils/offlineDb.ts` `openTransaction(db, storeNames, mode, relaxed)` 仅对可重建缓存表（`shelf_snapshots`、`comic_details` 写入与 LRU 刷新）启用 `{ durability: 'relaxed' }` 降低 fsync 阻塞并保留 `try/catch` 回退，而离线写队列（`offline_actions`）维持默认 strict 落盘保障。

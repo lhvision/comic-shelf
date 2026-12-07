@@ -901,7 +901,7 @@ docker push yourname/paper-room:v1.0.0
    - 若 Cloudflare 判定为动态请求，每次加载都会触发跨太平洋往返回源（家庭宽带上行 + 跨洋晚高峰丢包导致 TCP 重传卡顿）。
 2. **静态扩展名别名与 WebP 收敛（代码层已内置）**：
    - 纸间衍生图片与缩略图已全面显式收敛为 WebP（缩略图 `/thumbnail.webp`、封面 `/covers/{index}/file.webp` 与章节封面 `/cover.webp`）；正文内页默认请求带源格式后缀的 `/pages/{index}/file.{ext}`（100% 保真原始源文件，兼容无后缀 `/pages/{index}/file`）；
-   - 对访客隐藏的作品（`hidden_from_guest=True`）会在所有画页、缩略图与封面端点改发 `Cache-Control: private, max-age=2592000, immutable`（并统一附带 `X-Content-Type-Options: nosniff`），避免 Cloudflare 免费层等共享边缘代理将其缓存给其他访客或 `direct:` 单本沙箱；
+   - 当实例启用访问鉴权（配置 `COMIC_SHELF_SECRET`）时，**所有**画页、缩略图与封面端点统一返回 `Cache-Control: private, max-age=2592000, immutable`（并统一附带 `X-Content-Type-Options: nosniff`），防止共享边缘代理向未鉴权访客分发受保护媒体；对访客隐藏的作品（`hidden_from_guest=True`）还会额外下发 `X-Paper-Room-Hidden: 1` 供前端 Workbox 精确排除端侧离线缓存；仅在无鉴权（免密）模式下对非隐藏作品下发 `Cache-Control: public, ...`；
    - Cloudflare 及主流 CDN 看到 `.jpg` / `.webp` / `.avif` 会开箱自动识别为静态资源进行边缘缓存。
 3. **Cloudflare Cache Rule 推荐配置（彻底杜绝跨洋穿透）**：
    - 进入 Cloudflare Dashboard → **Caching** → **Cache Rules** → 点击 **Create rule**：
@@ -909,7 +909,7 @@ docker push yourname/paper-room:v1.0.0
      - **When incoming requests match...**:
        `(http.request.uri.path contains "/api/library/" and (http.request.uri.path.extension in {"webp" "jpg" "jpeg" "png" "avif" "gif"} or ends_with(http.request.uri.path, "/file") or ends_with(http.request.uri.path, "/thumbnail")))`
      - **Cache eligibility**: `Eligible for cache`
-     - **Edge TTL**: `Use cache-control header if present, bypass cache if not`（推荐：遵守公开藏书 30 天 `public, immutable` 同时严格放过隐藏藏书的 `private` 头；若全库均无隐藏藏书才可改为 `Override origin` → `1 month`）
+     - **Edge TTL**: `Use cache-control header if present, bypass cache if not`（推荐：遵守免密模式公开藏书 30 天 `public, immutable` 同时严格放过鉴权与隐藏藏书的 `private` 头；若启用鉴权仍需边缘缓存非隐藏藏书，须先按 §6 配合 Cloudflare WAF 边缘 Cookie 鉴权门禁，且对隐藏作品务必保持绕过或手动 Purge）
      - **Browser TTL**: `Respect origin headers`（遵循纸间返回的 30 天 immutable 强缓存）
    - **运维提示（公开转隐藏需手动 Purge）**：若某部此前已按公开状态被 Cloudflare 边缘缓存的作品后续被切换为 `hidden_from_guest=True`，请及时在 Cloudflare Dashboard 执行 Cache Purge 清理其先前的无版本 `/pages/*/file.*` 边缘缓存条目。
    - **效果**：首位读者翻阅或后台预热完成后，所有页面原图与缩略图直接由距离读者最近的 Cloudflare 边缘节点以 **HTTP/2 或 HTTP/3 (QUIC)** 多路复用毫秒级下发，源站回源流量降至 0。

@@ -52,9 +52,10 @@ describe('ReaderLoadingState.vue', () => {
     expect(wrapper.classes()).toContain('is-full-frame')
   })
 
-  it('marks decorative illustration with fetchpriority="low"', () => {
+  it('loads visible loading illustration eagerly without low-priority throttling', () => {
     const wrapper = mount(ReaderLoadingState)
     const img = wrapper.find('.illustration-img')
-    expect(img.attributes('fetchpriority')).toBe('low')
+    expect(img.attributes('loading')).toBe('eager')
+    expect(img.attributes('fetchpriority')).toBeUndefined()
   })
 })

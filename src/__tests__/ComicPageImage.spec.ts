@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import ComicPageImage from '@/components/ComicPageImage.vue'
+import comicPageImageSource from '@/components/ComicPageImage.vue?raw'
 
 describe('ComicPageImage.vue', () => {
   beforeEach(() => {
@@ -260,5 +261,58 @@ describe('ComicPageImage.vue', () => {
 
     expect(wrapper.attributes('data-state')).toBe('ready')
     expect(wrapper.emitted('ready')?.at(-1)).toEqual(['900 / 1200'])
+  })
+
+  it('finalizes cached complete image synchronously without waiting for img.decode() and ignores duplicate load', async () => {
+    const wrapper = mount(ComicPageImage, {
+      props: {
+        src: '/api/library/jm/123/pages/1/file.webp',
+        alt: '第 1 页',
+      },
+    })
+    await wrapper.find('img').trigger('load')
+    expect(wrapper.attributes('data-state')).toBe('ready')
+    expect(wrapper.emitted('ready')).toHaveLength(1)
+
+    const imgEl = wrapper.find('img').element as HTMLImageElement
+    const decodeSpy = vi.fn<() => Promise<void>>(() => new Promise<void>(() => {}))
+    imgEl.decode = decodeSpy
+    Object.defineProperty(imgEl, 'complete', { value: true, configurable: true })
+    Object.defineProperty(imgEl, 'naturalWidth', { value: 800, configurable: true })
+    Object.defineProperty(imgEl, 'naturalHeight', { value: 1200, configurable: true })
+
+    await wrapper.setProps({ src: '/api/library/jm/123/pages/2/file.webp' } as Record<
+      string,
+      unknown
+    >)
+    // Tick 1: watch(src) -> nextTick(checkReadyState) runs synchronously; Tick 2: Vue flushes data-state DOM patch
+    await nextTick()
+    await nextTick()
+
+    // Ready synchronously via checkReadyState fast-path even though decode() never resolves
+    expect(wrapper.attributes('data-state')).toBe('ready')
+    expect(decodeSpy).not.toHaveBeenCalled()
+    expect(wrapper.emitted('ready')).toHaveLength(2)
+    expect(wrapper.emitted('ready')?.at(-1)).toEqual(['800 / 1200'])
+
+    // Delayed duplicate load event for the same generation must not re-run decode() or re-emit ready
+    await wrapper.find('img').trigger('load')
+    expect(decodeSpy).not.toHaveBeenCalled()
+    expect(wrapper.emitted('ready')).toHaveLength(2)
+  })
+
+  it('delays loading card reveal by 120ms with scoped animation-name outside if() and without content-visibility throttling', () => {
+    const wrapperBlock = comicPageImageSource.match(/\.page-loading-wrapper\s*\{[\s\S]*?\}/)?.[0]
+    expect(wrapperBlock).toBeTruthy()
+    const wrapperCss = wrapperBlock!.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(wrapperCss).toContain('opacity: 0')
+    expect(wrapperCss).toContain('animation-name: page-loading-reveal')
+    expect(wrapperCss).not.toMatch(/animation:\s*if\(/)
+    expect(wrapperCss).toContain('animation-delay: 120ms')
+    expect(wrapperCss).toContain('animation-fill-mode: forwards')
+    expect(wrapperCss).toContain('prefers-reduced-motion: reduce')
+    expect(wrapperCss).toContain('contain: layout style')
+    expect(wrapperCss).not.toContain('content-visibility: auto')
+    expect(wrapperCss).not.toContain('contain: strict')
   })
 })
