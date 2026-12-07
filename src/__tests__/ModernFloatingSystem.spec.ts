@@ -1,11 +1,16 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppTooltip from '@/components/AppTooltip.vue'
+import appTooltipSource from '@/components/AppTooltip.vue?raw'
 import AppPopover from '@/components/AppPopover.vue'
 import AppDropdown from '@/components/AppDropdown.vue'
 import SegmentedTabs from '@/components/SegmentedTabs.vue'
 import type { DropdownOption } from '@/types'
+
+const mainCssSource = readFileSync(resolve(process.cwd(), 'src/styles/main.css'), 'utf8')
 
 describe('Modern Floating System', () => {
   beforeEach(() => {
@@ -33,8 +38,10 @@ describe('Modern Floating System', () => {
 
       const trigger = wrapper.find('.tooltip__trigger')
       expect(trigger.exists()).toBe(true)
-      // 默认状态下 0 DOM 挂载
+      // 默认状态下 0 DOM 挂载，且不暴露悬空 aria-describedby 或非法 interestfor
       expect(wrapper.find('.tooltip__tip').exists()).toBe(false)
+      expect(trigger.attributes('aria-describedby')).toBeUndefined()
+      expect(trigger.attributes('interestfor')).toBeUndefined()
 
       await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
       vi.advanceTimersByTime(50)
@@ -42,6 +49,7 @@ describe('Modern Floating System', () => {
 
       const tip = wrapper.find('.tooltip__tip')
       expect(tip.exists()).toBe(true)
+      expect(tip.element.tagName).toBe('DIV')
       expect(tip.attributes('popover')).toBe('hint')
       expect(tip.attributes('role')).toBe('tooltip')
       expect(tip.text()).toBe('提示信息说明')
@@ -130,11 +138,12 @@ describe('Modern Floating System', () => {
       expect(tip.classes()).not.toContain('is-visible')
     })
 
-    it('dynamically flips actualSide class and data-side when collision causes vertical inversion', async () => {
+    it('delegates collision arrow/bridge flipping to pure CSS @container anchored(fallback: ...) without JS reflow', async () => {
       const wrapper = mount(AppTooltip, {
         props: {
           tip: '顶部提示',
           side: 'top',
+          align: 'start',
           delay: 0,
           lazy: false,
         },
@@ -145,38 +154,121 @@ describe('Modern Floating System', () => {
 
       const trigger = wrapper.find('.tooltip__trigger')
       const tip = wrapper.find('.tooltip__tip')
-
-      // 模拟视口顶部空间不足导致锚点渲染在下方 (tip.top >= trigger.top)
-      vi.spyOn(trigger.element, 'getBoundingClientRect').mockReturnValue({
-        top: 50,
-        bottom: 70,
-        left: 100,
-        right: 150,
-        width: 50,
-        height: 20,
-        x: 100,
-        y: 50,
-        toJSON: () => {},
-      })
-      vi.spyOn(tip.element, 'getBoundingClientRect').mockReturnValue({
-        top: 80,
-        bottom: 180,
-        left: 100,
-        right: 250,
-        width: 150,
-        height: 100,
-        x: 100,
-        y: 80,
-        toJSON: () => {},
-      })
+      const rectSpy = vi.spyOn(trigger.element, 'getBoundingClientRect')
 
       await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
       vi.advanceTimersByTime(10)
       await nextTick()
 
-      // 实际渲染在下方，实际类名与属性自适应更新为 side-bottom，确保箭头指向正确的上方
-      expect(tip.classes()).toContain('side-bottom')
-      expect(tip.attributes('data-side')).toBe('bottom')
+      // 纯 CSS 锚点单源驱动：零 JS 几何测量，保留声明方位交由 @container anchored(fallback: ...) 翻转
+      expect(rectSpy).not.toHaveBeenCalled()
+      expect(tip.classes()).toContain('side-top')
+      expect(tip.classes()).toContain('align-start')
+      expect(tip.attributes('data-side')).toBe('top')
+      expect(tip.attributes('data-align')).toBe('start')
+      expect(tip.attributes('style')).toContain('--_tip-area: block-start span-inline-end')
+
+      expect(appTooltipSource).not.toContain('updateActualSide')
+      expect(appTooltipSource).not.toContain('@container anchored (')
+      expect(appTooltipSource).not.toContain('or anchored(')
+      expect(appTooltipSource).toContain(
+        '@container anchored((fallback: flip-block) or (fallback: flip-block flip-inline))',
+      )
+      expect(appTooltipSource).toContain(
+        '@container anchored((fallback: flip-inline) or (fallback: flip-block flip-inline))',
+      )
+      expect(appTooltipSource).toContain('@supports not (container-type: anchored)')
+
+      expect(mainCssSource).not.toContain('@container anchored (')
+      expect(mainCssSource).not.toContain('or anchored(')
+      expect(mainCssSource).toContain('@supports (container-type: anchored)')
+      expect(mainCssSource).toContain('(fallback: flip-block)')
+      expect(mainCssSource).toContain('(fallback: --popover-fit-comfort flip-block)')
+      expect(mainCssSource).toContain('(fallback: --popover-fit-block flip-inline)')
+    })
+
+    it('dismisses on Escape (WCAG 1.4.13), syncs native toggle close, and guards rapid hide before nextTick', async () => {
+      const wrapper = mount(AppTooltip, {
+        props: {
+          tip: '可按 Esc 关闭',
+          delay: 0,
+          hideDelay: 0,
+          lazy: false,
+        },
+        slots: {
+          default: '<button class="trigger">按钮</button>',
+        },
+      })
+
+      const tip = wrapper.find('.tooltip__tip')
+      const hidePopoverMock = vi.fn<() => void>()
+      const showPopoverMock = vi.fn<() => void>()
+      let popoverOpen = false
+      Object.defineProperty(tip.element, 'showPopover', {
+        configurable: true,
+        value: () => {
+          popoverOpen = true
+          showPopoverMock()
+        },
+      })
+      Object.defineProperty(tip.element, 'hidePopover', {
+        configurable: true,
+        value: () => {
+          popoverOpen = false
+          hidePopoverMock()
+        },
+      })
+      const origMatches = tip.element.matches.bind(tip.element)
+      vi.spyOn(tip.element, 'matches').mockImplementation((selector: string) =>
+        selector === ':popover-open' ? popoverOpen : origMatches(selector),
+      )
+
+      await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
+      vi.advanceTimersByTime(0)
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+      expect(showPopoverMock).toHaveBeenCalledTimes(1)
+
+      // 模拟 Chrome/Android 139–150 popover="hint" 降级场景下按 Escape 关闭
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await nextTick()
+      expect(tip.classes()).not.toContain('is-visible')
+      expect(hidePopoverMock).toHaveBeenCalledTimes(1)
+
+      // 再次打开后通过原生 toggle 事件同步关闭态
+      await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
+      vi.advanceTimersByTime(0)
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+
+      const closedToggle = new Event('toggle')
+      Object.defineProperty(closedToggle, 'newState', { value: 'closed' })
+      tip.element.dispatchEvent(closedToggle)
+      await nextTick()
+      expect(tip.classes()).not.toContain('is-visible')
+
+      // lazy=true 模式下，在 nextTick 触发 showPopover 前即迅速关闭不得重新打开
+      const lazyWrapper = mount(AppTooltip, {
+        props: {
+          tip: '快速关闭守卫',
+          delay: 0,
+          hideDelay: 0,
+          lazy: true,
+        },
+        slots: {
+          default: '<button>触发</button>',
+        },
+      })
+      const lazyRoot = lazyWrapper.find('.tooltip-wrapper').element
+      lazyRoot.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(0)
+      lazyRoot.dispatchEvent(new MouseEvent('mouseleave'))
+      vi.advanceTimersByTime(0)
+      await nextTick()
+      expect(lazyWrapper.find('.tooltip__tip').exists()).toBe(false)
+
+      wrapper.unmount()
+      lazyWrapper.unmount()
     })
   })
 

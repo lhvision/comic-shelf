@@ -452,6 +452,82 @@ class TestOCRReliability(unittest.TestCase):
             task.result(timeout=2)
         self.assertTrue(entered.is_set())
 
+    def test_interrupted_half_synced_dialogue_repair_retries_on_next_init(self):
+        self.sidecar("half-synced", 1, ["半截迁移中断后必须还能重试恢复"])
+        with connection.get_dialogue_db() as conn:
+            # 模拟热重载旧代码写入的 NULL kind / text_norm 行与残留元数据
+            conn.execute(
+                "INSERT INTO comic_dialogues_fts "
+                "(source, source_id, page_index, bubble_id, text, lang, box_json, reading_order, kind, text_norm) "
+                "VALUES ('local', 'half-synced', 1, 1, '旧半截台词', 'zh', '[]', 1, NULL, NULL)"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO comic_ocr_sync_meta "
+                "(source, source_id, dialogue_count, updated_at, source_signature) "
+                "VALUES ('local', 'half-synced', 1, 1, 'stale-sig')"
+            )
+            conn.commit()
+
+        # 第一次启动：重建完 comic_dialogue_index（kind=''）后，重灌因异常中断
+        with mock.patch.object(schema, "sync_comic_dialogues", side_effect=RuntimeError("模拟重灌中断")):
+            schema.init_dialogue_db()
+
+        with connection.get_dialogue_db() as conn:
+            self.assertTrue(dialogues._dialogue_index_in_sync(conn))
+            self.assertEqual(
+                1,
+                conn.execute("SELECT COUNT(*) FROM comic_dialogue_index WHERE kind = ''").fetchone()[0],
+            )
+            # 模拟中断后又残留了旧元数据，第二次启动必须清掉元数据并强制重灌
+            conn.execute(
+                "INSERT OR REPLACE INTO comic_ocr_sync_meta "
+                "(source, source_id, dialogue_count, updated_at, source_signature) "
+                "VALUES ('local', 'half-synced', 1, 1, 'stale-sig')"
+            )
+            conn.commit()
+
+        # 第二次启动：即使 in_sync 为 True，仍须通过 comic_dialogue_index WHERE kind = '' 捡回并修复
+        schema.init_dialogue_db()
+
+        with connection.get_dialogue_db() as conn:
+            self.assertEqual(
+                0,
+                conn.execute("SELECT COUNT(*) FROM comic_dialogue_index WHERE kind = ''").fetchone()[0],
+            )
+        hits = dialogues.search_dialogues("半截迁移中断后")
+        self.assertEqual(1, len(hits))
+        self.assertEqual("half-synced", hits[0]["source_id"])
+
+    def test_fresh_dialogue_conn_seq_prevents_stale_cache_after_external_write(self):
+        import sqlite3
+
+        self.sidecar("ext-write", 1, ["外部进程改库后的缓存隔离校验"])
+        dialogues.sync_comic_dialogues("local", "ext-write", strict_vectors=True)
+
+        with connection.get_dialogue_db(fresh=True) as conn1:
+            seq1 = connection.get_active_dialogue_conn_seq(conn1)
+            self.assertGreater(seq1, 0)
+            self.assertTrue(dialogues._dialogue_index_in_sync(conn1))
+            status1, _ = dialogues._vector_status(conn1)
+            self.assertEqual(1, status1["vectors"])
+
+        # 模拟独立外部进程绕过本进程 _dialogue_pool 直接改库（write_gen 不变）
+        ext = sqlite3.connect(connection.get_dialogue_db_path())
+        try:
+            ext.execute("DELETE FROM comic_dialogue_index")
+            ext.execute("DELETE FROM comic_dialogue_vectors")
+            ext.commit()
+        finally:
+            ext.close()
+
+        # 即使 CPython 复用 id(conn)，单调递增 conn_seq 仍保证 fresh 连接不命中旧线程缓存
+        with connection.get_dialogue_db(fresh=True) as conn2:
+            seq2 = connection.get_active_dialogue_conn_seq(conn2)
+            self.assertGreater(seq2, seq1)
+            self.assertFalse(dialogues._dialogue_index_in_sync(conn2))
+            status2, _ = dialogues._vector_status(conn2)
+            self.assertEqual(0, status2["vectors"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { createGlobalState, useEventListener } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
 
 export const SEARCH_HISTORY_KEY = 'comic-shelf:search-history:v1'
@@ -40,19 +40,21 @@ export interface UseSearchHistoryReturn {
 
 /**
  * 按归一化后的用户身份生成隔离的 localStorage 键名。
- * 缺省/无鉴权单人模式保留原键 `comic-shelf:search-history:v1` 向后兼容，
- * 已命名身份（`curator` / `guest:*` / `direct:*`）与匿名访客各自独立存储。
+ * 无鉴权单人模式（`isAuthRequired === false`）或空身份始终保留原键 `comic-shelf:search-history:v1` 向后兼容，
+ * 避免无鉴权冷启动（`'' -> 'curator'`）切丢历史记录；鉴权开启后按 `:userId` 严格隔离。
  */
 export function getSearchHistoryStorageKey(
   userId?: string | null,
   role?: 'admin' | 'guest' | 'unauthorized',
+  isAuthRequired = true,
 ): string {
-  const uid = (userId || '').trim()
-  if (!uid || uid === 'default') {
+  if (!isAuthRequired) return SEARCH_HISTORY_KEY
+  const key = normalizeStorageUserKey(userId)
+  if (key === 'default') {
     if (role === 'guest') return `${SEARCH_HISTORY_KEY}:guest:anon`
     return SEARCH_HISTORY_KEY
   }
-  return `${SEARCH_HISTORY_KEY}:${uid}`
+  return `${SEARCH_HISTORY_KEY}:${key}`
 }
 
 export function isValidHistoryItem(item: unknown): item is SearchHistoryItem {
@@ -98,10 +100,10 @@ function writeHistoryToStorage(key: string, items: SearchHistoryItem[]): void {
 }
 
 export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => {
-  const { userId, role, authenticated } = useAuth()
+  const { userId, role, authenticated, authRequired } = useAuth()
   const storageKey = computed<string | null>(() => {
     if (!authenticated.value || role.value === 'unauthorized') return null
-    return getSearchHistoryStorageKey(userId.value, role.value)
+    return getSearchHistoryStorageKey(userId.value, role.value, authRequired.value)
   })
 
   const history = ref<SearchHistoryItem[]>(

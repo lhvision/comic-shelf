@@ -3,9 +3,12 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, nextTick, ref } from 'vue'
-import { useComicDetailActions } from '@/composables/useComicDetailActions'
+import { toggleComicFavorite, useComicDetailActions } from '@/composables/useComicDetailActions'
 import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useToast } from '@/composables/useToast'
+import { useLibraryStore } from '@/stores/library'
+import { api } from '@/api/client'
 import type { Chapter, ComicDetail, ComicSource } from '@/types'
 
 describe('useComicDetailActions entry animation rAF cleanup and modal error recovery', () => {
@@ -128,5 +131,92 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
     const unmountRafId = Array.from(callbacks.keys())[0]!
     wrapper.unmount()
     expect(cancelSpy).toHaveBeenCalledWith(unmountRafId)
+  })
+
+  it('optimistically updates favorite, broadcasts on success, and rolls back detail & libraryStore on failure', async () => {
+    const store = useLibraryStore()
+    store.items = [
+      {
+        source: 'jm',
+        source_id: '1001',
+        display_id: '1001',
+        title: 'Fav Comic',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        favorite: false,
+        page_count: 10,
+        cached_pages: 10,
+        cover_count: 1,
+        cover_paths: [],
+        views: '0',
+        likes: '0',
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+      },
+    ]
+
+    const detail = ref<ComicDetail | null>({
+      meta: {
+        source: 'jm',
+        source_id: '1001',
+        display_id: '1001',
+        title: 'Fav Comic',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 10,
+        cover_count: 1,
+        cover_indices: [],
+        pages: [],
+        chapters: [],
+        views: '0',
+        likes: '0',
+        comment_count: 0,
+        favorite: false,
+        source_url: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 10,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    const broadcastSpy = vi.spyOn(useSystemEvents(), 'broadcastLocalChange')
+    const setFavoriteSpy = vi
+      .spyOn(api, 'setFavorite')
+      .mockResolvedValueOnce({ ok: true, favorite: true })
+      .mockRejectedValueOnce(new Error('Network fail'))
+
+    await toggleComicFavorite({ source: 'jm', sourceId: '1001', detail, userId: 'curator' })
+    expect(detail.value?.meta.favorite).toBe(true)
+    expect(store.byId('jm', '1001')?.favorite).toBe(true)
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: '1001',
+        favorite: true,
+      }),
+    )
+
+    broadcastSpy.mockClear()
+    await expect(
+      toggleComicFavorite({ source: 'jm', sourceId: '1001', detail, userId: 'curator' }),
+    ).rejects.toThrow('Network fail')
+    expect(setFavoriteSpy).toHaveBeenCalledTimes(2)
+    expect(detail.value?.meta.favorite).toBe(true)
+    expect(store.byId('jm', '1001')?.favorite).toBe(true)
+    expect(broadcastSpy).not.toHaveBeenCalled()
   })
 })

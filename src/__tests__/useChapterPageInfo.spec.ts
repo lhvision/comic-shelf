@@ -123,7 +123,7 @@ describe('useChapterPageInfo.ts', () => {
     expect(info.isCurrentChapterLastRead.value).toBe(true)
     expect(info.readChapterLabel.value).toBe('继续阅读 · 第 5 页')
 
-    // 点击继续阅读，跳转至 progressEl 所在全局页码
+    // 点击继续阅读，跳转至 lastReadPage 所在全局页码
     info.startReadingChapter()
     expect(pushMock).toHaveBeenCalledWith('/comic/jm/123/read/15?chapter=ch2')
   })
@@ -134,7 +134,7 @@ describe('useChapterPageInfo.ts', () => {
     const chapterId = ref('ch2') // start: 11
     const chapters = ref(chaptersData)
     const detail = ref(mockDetail)
-    const progressEl = ref(2) // 还在 ch1
+    const lastReadPage = ref(2) // 还在 ch1
 
     const info = useChapterPageInfo({
       source,
@@ -142,7 +142,7 @@ describe('useChapterPageInfo.ts', () => {
       chapterId,
       chapters,
       detail,
-      progressEl,
+      lastReadPage,
     })
 
     expect(info.isCurrentChapterLastRead.value).toBe(false)
@@ -261,5 +261,18 @@ describe('useChapterPageInfo.ts', () => {
       expect(switchActiveChapterMock).not.toHaveBeenCalled()
     })
     scope.stop()
+  })
+
+  it('returns empty chapterRange when activeChapter has zero page_count', () => {
+    const info = useChapterPageInfo({
+      source: ref('jm'),
+      sourceId: ref('123'),
+      chapterId: ref('empty-ch'),
+      chapters: ref([{ id: 'empty-ch', index: 1, title: '空话', page_count: 0, start: 1 }]),
+      detail: ref(mockDetail),
+      lastReadPage: ref(0),
+    })
+
+    expect(info.chapterRange.value).toBe('')
   })
 })

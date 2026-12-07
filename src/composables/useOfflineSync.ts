@@ -12,7 +12,7 @@
 
 import { ref, watch } from 'vue'
 import { createGlobalState, useNetwork } from '@vueuse/core'
-import { api, ApiError } from '@/api/client'
+import { api, ApiError, onSessionReset } from '@/api/client'
 import {
   enqueueOfflineAction,
   getOfflineActions,
@@ -22,15 +22,21 @@ import {
   type OfflineActionType,
 } from '@/utils/offlineDb'
 import { useLibraryStore } from '@/stores/library'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 
 export const useOfflineSync = createGlobalState(() => {
   const { isOnline } = useNetwork()
   const { userId, authRequired, authenticated, isDirectPass } = useAuth()
   const isSyncing = ref(false)
   const lastSyncTime = ref<number | null>(null)
+  let rescanRequested = false
 
-  const getNormalizedUid = () => userId.value.trim() || 'default'
+  const getNormalizedUid = () => normalizeStorageUserKey(userId.value)
+
+  onSessionReset(() => {
+    lastSyncTime.value = null
+    rescanRequested = false
+  })
 
   /**
    * 记录离线操作事务至 IndexedDB 队列
@@ -54,9 +60,16 @@ export const useOfflineSync = createGlobalState(() => {
    * 静默消费回写所有待处理的离线操作
    */
   async function flushPendingActions(): Promise<void> {
-    if (isSyncing.value || !isOnline.value) return
+    if (!isOnline.value) return
     if (authRequired.value && !authenticated.value) return
+    if (isSyncing.value) {
+      rescanRequested = true
+      return
+    }
     isSyncing.value = true
+    rescanRequested = false
+    let abortedByTransientError = false
+    let shouldRescan = false
 
     try {
       const currentUid = getNormalizedUid()
@@ -137,6 +150,7 @@ export const useOfflineSync = createGlobalState(() => {
         } catch (error) {
           // 401 表示会话凭证暂时失效：保留离线队列并中止本轮回写，避免重连时永久丢数据
           if (error instanceof ApiError && error.status === 401) {
+            abortedByTransientError = true
             break
           }
           // 若为其他客户端不可重试错误（如 400 非法参数、404 漫画已从服务端删除、403 权限不足），
@@ -151,6 +165,7 @@ export const useOfflineSync = createGlobalState(() => {
             await removeIds(group.ids)
             continue
           }
+          abortedByTransientError = true
           break
         }
       }
@@ -160,6 +175,12 @@ export const useOfflineSync = createGlobalState(() => {
       }
     } finally {
       isSyncing.value = false
+      shouldRescan = rescanRequested && !abortedByTransientError
+      rescanRequested = false
+    }
+
+    if (shouldRescan && isOnline.value && !(authRequired.value && !authenticated.value)) {
+      await flushPendingActions()
     }
   }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import functools
 import html as html_lib
 import ipaddress
@@ -63,6 +64,17 @@ _JM_AUTHORIZED_COVER_SUFFIXES = (
     "18comic.ink",
 )
 _DOMAIN_TTL_SECONDS = 6 * 60 * 60
+_SAFE_IMG_EXT_RE = re.compile(r"^\.[a-zA-Z0-9]+$")
+_RAMDISK_FALLBACK_ERRNOS = frozenset(
+    {
+        errno.ENOSPC,
+        errno.EROFS,
+        errno.EACCES,
+        errno.EPERM,
+        errno.ENOMEM,
+        errno.ENOENT,
+    }
+)
 _PROXY_CRED_RE = re.compile(r"://([^:@\s]*):([^@\s]+)@")
 _JM_PUB_DATE_RE = re.compile(r"上架日期\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _JM_UPD_DATE_RE = re.compile(r"更新日期\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -765,7 +777,7 @@ class JMProvider(ComicProvider):
         api_album_date = album_pub_date
         html_dates_fut: Future[tuple[str, str]] = self._get_fetch_pool().submit(self._try_extract_html_dates, jm_id)
 
-        def _resolve_dates_after_episodes(first_photo: Any) -> None:
+        def _resolve_dates_after_episodes(episode1_photo: Any) -> None:
             nonlocal album_pub_date
             try:
                 html_pub, html_upd = html_dates_fut.result()
@@ -777,8 +789,8 @@ class JMProvider(ComicProvider):
             else:
                 # 网页受限时，优先复用已拉取的首话 addtime 校准首发时间，仅当首话未拉取时才发起单次请求
                 first_ep_date = ""
-                if first_photo is not None:
-                    first_ep_date = str(getattr(first_photo, "pub_date", "") or "").strip()
+                if episode1_photo is not None:
+                    first_ep_date = str(getattr(episode1_photo, "pub_date", "") or "").strip()
                 if not first_ep_date:
                     try:
                         first_pid = str(detail.episode_list[0][0]) if episodes_cnt > 0 else jm_id
@@ -801,8 +813,8 @@ class JMProvider(ComicProvider):
             nonlocal api_client
             t_ep = time.perf_counter()
 
+            cur_client = api_client
             try:
-                cur_client = api_client
                 photo, ep_date = _get_photo_detail(cur_client, pid)
                 if ep_date:
                     photo.pub_date = ep_date
@@ -815,7 +827,8 @@ class JMProvider(ComicProvider):
                     with photo_cache_lock:
                         photo_cache.pop(pid, None)
                     with client_lock:
-                        api_client = self._make_api_client(force_refresh_session=True)
+                        if api_client is cur_client:
+                            api_client = self._make_api_client(force_refresh_session=True)
                         refreshed_client = api_client
                     try:
                         photo, ep_date = _get_photo_detail(refreshed_client, pid)
@@ -1007,6 +1020,7 @@ class JMProvider(ComicProvider):
         remote_pages: list[RemotePage] = []
         chapters: list[Chapter] = []
         first_photo = None
+        episode1_photo = None
         latest_ep_date = ""
 
         now = datetime.now(UTC).isoformat()
@@ -1098,16 +1112,16 @@ class JMProvider(ComicProvider):
             fetched_map: dict[int, tuple[Any, list[RemotePage], str, str]] = {}
             if parallel_episodes and len(to_fetch) > 1:
                 pool = self._get_fetch_pool()
-                future_to_ord = {
-                    pool.submit(_fetch_episode, pid, ptitle, ordinal): ordinal for ordinal, pid, ptitle in to_fetch
-                }
+                future_to_ord: dict[Future[tuple[Any, list[RemotePage], str, str]], int] = {}
                 try:
+                    for ordinal, pid, ptitle in to_fetch:
+                        future_to_ord[pool.submit(_fetch_episode, pid, ptitle, ordinal)] = ordinal
                     for fut in as_completed(future_to_ord):
                         fetched_map[future_to_ord[fut]] = fut.result()
-                except Exception:
+                finally:
                     for fut in future_to_ord:
-                        fut.cancel()
-                    raise
+                        if not fut.done():
+                            fut.cancel()
             else:
                 for ordinal, pid, ptitle in to_fetch:
                     fetched_map[ordinal] = _fetch_episode(pid, ptitle, ordinal)
@@ -1120,6 +1134,8 @@ class JMProvider(ComicProvider):
                     photo, ep_pages, chap_title, ep_pub = fetched_map[ordinal]
                     if first_photo is None:
                         first_photo = photo
+                    if ordinal == 1:
+                        episode1_photo = photo
                     if ep_pub and ep_pub != "0" and ep_pub > latest_ep_date:
                         latest_ep_date = ep_pub
                     _append_episode(ep_pages, pid, chap_title, ordinal)
@@ -1134,7 +1150,7 @@ class JMProvider(ComicProvider):
             )
 
         if resolve_dates is not None:
-            resolve_dates(first_photo)
+            resolve_dates(episode1_photo)
 
         # 防御性不变量守卫：确保任何分支都不可能落盘 0 页残缺作品或空章节
         if not remote_pages:
@@ -1400,9 +1416,12 @@ class JMProvider(ComicProvider):
         if num == 0:
             return raw
 
+        raw_ext = (page.ext or "").strip()
+        safe_ext = raw_ext if _SAFE_IMG_EXT_RE.fullmatch(raw_ext) else ".webp"
+
         def _decode_in_dir(base_dir: str | None) -> bytes:
             with tempfile.TemporaryDirectory(prefix="pr_jm_", dir=base_dir) as tmp_dir:
-                tmp_path = Path(tmp_dir) / f"decoded{page.ext or '.webp'}"
+                tmp_path = Path(tmp_dir) / f"decoded{safe_ext}"
                 source = JmImageTool.open_image(raw)
                 try:
                     JmImageTool.decode_and_save(num, source, str(tmp_path))
@@ -1412,14 +1431,11 @@ class JMProvider(ComicProvider):
 
         ram_dir = cls._resolve_ram_tmp_dir()
         if ram_dir is not None:
-            from PIL import UnidentifiedImageError
-
             try:
                 return _decode_in_dir(ram_dir)
-            except UnidentifiedImageError:
-                raise
-            except OSError:
-                pass
+            except OSError as exc:
+                if exc.errno not in _RAMDISK_FALLBACK_ERRNOS:
+                    raise
         return _decode_in_dir(None)
 
     def format_cover_url(self, source_id: str) -> str:

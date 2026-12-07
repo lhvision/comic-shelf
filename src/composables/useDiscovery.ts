@@ -67,6 +67,7 @@ export function useDiscovery() {
   const error = ref<string | null>(null)
   const ingestingMap = ref<Record<string, boolean>>({})
   let activeAbortController: AbortController | null = null
+  let sessionEpoch = 0
 
   const { toast } = useToast()
   const { beginTask, broadcastLocalChange, lastLibraryEvent } = useSystemEvents()
@@ -79,6 +80,7 @@ export function useDiscovery() {
   })
 
   const stopSessionReset = onSessionReset(() => {
+    sessionEpoch += 1
     if (activeAbortController) {
       activeAbortController.abort()
       activeAbortController = null
@@ -197,6 +199,7 @@ export function useDiscovery() {
       return
     }
 
+    const epoch = sessionEpoch
     ingestingMap.value[item.source_id] = true
     try {
       const result = await api.importComic({
@@ -205,6 +208,7 @@ export function useDiscovery() {
         prefetch_covers: 4,
         prefetch_all: false,
       })
+      if (epoch !== sessionEpoch) return
       if (result.background) {
         libraryStore.markCaching(result.meta.source, result.meta.source_id)
         beginTask(getTaskId.import(result.meta.source, result.meta.source_id))
@@ -224,7 +228,6 @@ export function useDiscovery() {
           feed.value = updatedFeed
         }
       }
-      item.in_library = true
 
       // 非阻塞静默刷新书架，收录按钮与提示立即反馈
       void libraryStore.load(true)
@@ -240,9 +243,12 @@ export function useDiscovery() {
           : item.title
       toast(`已收录《${title}》`, 'info')
     } catch (err) {
+      if (epoch !== sessionEpoch) return
       toast(`收录失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
-      delete ingestingMap.value[item.source_id]
+      if (epoch === sessionEpoch) {
+        delete ingestingMap.value[item.source_id]
+      }
     }
   }
 

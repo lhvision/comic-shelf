@@ -26,6 +26,7 @@ from ..ocr.files import image_extensions, normalize_library_name, scan_files
 from ..zh_conv import to_simplified
 from .connection import (
     _escape_like,
+    get_active_dialogue_conn_seq,
     get_data_dir,
     get_db,
     get_dialogue_db,
@@ -45,7 +46,7 @@ def _dialogue_index_in_sync(conn: sqlite3.Connection) -> bool:
     """按线程连接隔离、带写代数与 data_version 校验的 O(1) 一致性判定，避免跨线程 total_changes 抖动与全表计数。"""
     db_path_str = str(get_dialogue_db_path())
     data_version = int(conn.execute("PRAGMA data_version").fetchone()[0])
-    key = (id(conn), db_path_str, get_dialogue_write_gen(), data_version, conn.total_changes)
+    key = (get_active_dialogue_conn_seq(conn), db_path_str, get_dialogue_write_gen(), data_version, conn.total_changes)
     cached: tuple[tuple[Any, ...], bool] | None = getattr(_diag_sync_local, "entry", None)
     if cached is not None and cached[0] == key:
         return cached[1]
@@ -598,7 +599,16 @@ def _vector_status(conn: sqlite3.Connection) -> tuple[dict[str, Any], tuple[Any,
     version = int(conn.execute("SELECT version FROM comic_dialogue_vectors_version WHERE id = 1").fetchone()[0])
     data_version = int(conn.execute("PRAGMA data_version").fetchone()[0])
     write_gen = get_dialogue_write_gen()
-    cache_key = (id(conn), db_path_str, version, write_gen, data_version, conn.total_changes, model_signature, dim)
+    cache_key = (
+        get_active_dialogue_conn_seq(conn),
+        db_path_str,
+        version,
+        write_gen,
+        data_version,
+        conn.total_changes,
+        model_signature,
+        dim,
+    )
 
     cached: tuple[tuple[Any, ...], dict[str, Any], tuple[Any, ...]] | None = getattr(
         _vector_status_local, "entry", None

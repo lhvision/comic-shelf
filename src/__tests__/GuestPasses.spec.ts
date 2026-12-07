@@ -3,10 +3,15 @@ import { useGuestPasses } from '@/composables/useGuestPasses'
 import { api } from '@/api/client'
 import type { GuestPass } from '@/types'
 
+const sessionResetCallbacks = vi.hoisted(() => new Set<() => void>())
+
 vi.mock('@/api/client', () => ({
-  onSessionReset: vi.fn<() => () => void>(() => () => {}),
+  onSessionReset: vi.fn<(cb: () => void) => () => void>((cb) => {
+    sessionResetCallbacks.add(cb)
+    return () => sessionResetCallbacks.delete(cb)
+  }),
   api: {
-    getCuratorPasses: vi.fn<() => Promise<GuestPass[]>>(),
+    getCuratorPasses: vi.fn<(options?: { signal?: AbortSignal }) => Promise<GuestPass[]>>(),
     createCuratorPass: vi.fn<() => Promise<GuestPass>>(),
     updateCuratorPass: vi.fn<() => Promise<GuestPass>>(),
     deleteCuratorPass: vi.fn<() => Promise<{ ok: boolean }>>(),
@@ -276,5 +281,54 @@ describe('useGuestPasses', () => {
 
     closeModal()
     expect(modalVisible.value).toBe(false)
+  })
+
+  it('aborts in-flight fetchPasses and drops stale mutations/toasts across session reset', async () => {
+    const fetchDeferred = Promise.withResolvers<GuestPass[]>()
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(api.getCuratorPasses).mockImplementationOnce((opts) => {
+      capturedSignal = opts?.signal
+      return fetchDeferred.promise
+    })
+
+    const createDeferred = Promise.withResolvers<GuestPass>()
+    vi.mocked(api.createCuratorPass).mockReturnValueOnce(createDeferred.promise)
+
+    const { fetchPasses, createPass, passes, loading, creating } = useGuestPasses()
+    const fetchPromise = fetchPasses()
+    const createPromise = createPass({ username: 'StaleGuest', expires_days: null })
+    expect(loading.value).toBe(true)
+    expect(creating.value).toBe(true)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    // Session reset happens while requests are in flight
+    for (const cb of sessionResetCallbacks) cb()
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(loading.value).toBe(false)
+    expect(creating.value).toBe(false)
+
+    // Stale responses settle after session reset -> must NOT pollute passes or toast
+    fetchDeferred.resolve([
+      {
+        id: 88,
+        username: 'LeakedPass',
+        token: 'leaked-token',
+        expires_at: null,
+        is_active: true,
+        is_expired: false,
+        max_devices: 2,
+        device_count: 0,
+        devices: [],
+        activation_status: 'pending',
+        created_at: 1700000000,
+        updated_at: 1700000000,
+      },
+    ])
+    createDeferred.reject(new Error('401 Unauthorized'))
+
+    await fetchPromise
+    expect(await createPromise).toBeNull()
+    expect(passes.value).toEqual([])
+    expect(mockToast).not.toHaveBeenCalled()
   })
 })

@@ -8,6 +8,7 @@ import {
   notifySessionReset,
   notifyUnauthorized,
   onUnauthorized,
+  purgeCoverRuntimeCache,
   setStoredToken,
 } from '@/api/client'
 import {
@@ -30,7 +31,7 @@ export interface StoredAuthProfile {
   userId: string
 }
 
-export const storedAuthProfile = useLocalStorage<StoredAuthProfile | null>(
+const storedAuthProfile = useLocalStorage<StoredAuthProfile | null>(
   AUTH_PROFILE_STORAGE_KEY,
   null,
   {
@@ -59,6 +60,18 @@ const errorMessage = ref('')
 const requiresClaim = ref(false)
 const requiresPin = ref(false)
 const pendingToken = ref('')
+
+/**
+ * 归一化端侧持久化（LocalStorage / IndexedDB）使用的用户隔离键。
+ * 统一裁剪空白并将空值收敛为 `fallback`（默认 `'default'`），消除各模块手写不一致的空值回退。
+ */
+export function normalizeStorageUserKey(
+  targetUserId?: string | null,
+  fallback = 'default',
+): string {
+  const trimmed = (targetUserId ?? '').trim()
+  return trimmed || fallback
+}
 
 /**
  * 归一化当前会话身份指纹，用于识别跨角色/跨账号切换并驱动 App 壳层重建与单例状态清理。
@@ -110,6 +123,9 @@ function applyAuthenticatedSession(
   const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
   if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
     notifySessionReset()
+  } else if (isDirectPass.value) {
+    // 即使从冷启动/未登录态直入单本沙箱，也必须主动清空可能遗留的前会话封面缓存
+    void purgeCoverRuntimeCache()
   }
   notifyAuthSuccess()
   persistCurrentProfile()
@@ -135,6 +151,9 @@ function applyPendingChallenge(
     username.value = options.username
   }
   if (options.markUnauthorized) {
+    // 立即清除 localStorage 中可能残留的旧馆长/旧会话口令（待校验的访客口令已保存在 sessionStorage），
+    // 防止用户刷新页面时残留口令静默恢复旧身份
+    setStoredToken('')
     const wasAuthed = authenticated.value
     authenticated.value = false
     role.value = 'unauthorized'
@@ -249,6 +268,8 @@ export function useAuth() {
       const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
       if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
         notifySessionReset()
+      } else if (isDirectPass.value) {
+        void purgeCoverRuntimeCache()
       }
       persistCurrentProfile()
 
@@ -305,7 +326,10 @@ export function useAuth() {
             }
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
             if (challenge) {
-              applyPendingChallenge(challenge, stored)
+              applyPendingChallenge(challenge, stored, {
+                username: res.username || '',
+                markUnauthorized: true,
+              })
             }
           } catch (err: unknown) {
             // Only clear stored token if the server explicitly rejected the credentials with wrong password / disabled
@@ -377,6 +401,7 @@ export function useAuth() {
       if (challenge) {
         applyPendingChallenge(challenge, trimmedSecret, {
           username: res.username || '',
+          markUnauthorized: true,
           clearError: true,
         })
       }
@@ -447,6 +472,7 @@ export function useAuth() {
       resetAuthFormState()
       persistCurrentProfile()
       notifyUnauthorized()
+      await purgeCoverRuntimeCache()
       toast('已退出入馆状态', 'info')
     }
   }

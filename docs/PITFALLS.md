@@ -1038,8 +1038,8 @@
 - **症状**：馆长账号在同标签页登出、401 失效或直接切换为访客/单本直达身份时，书架筛选/发现榜/访客簿/搜索历史内存态残留旧身份数据，离线回落或未取消的在途 `loadFacets()` / `loadMore()` 把馆长私有藏书回填到新会话，且正在阅读隐藏本的 `ReaderView` 在随后卸载时把旧页码与 `active-reading-session` 刷进新用户的本地存储。
 - **根因**：① 多个模块级单例与本地缓存未订阅统一会话重置钩子，且 `offlineDb` 旧版未按 `userId` 分区并在离线降级时未限制访客读取馆长缓存；② `useReaderSync` 在 `App.vue` 变更 `:key="sessionKey"` 触发 `ReaderView` `onBeforeUnmount` 时读取的已是新 `userId` 并强制 flush 暂存进度与阅读会话；③ `libraryStore.resetSessionState()` 未给 `loadFacets()`、`loadMore()`、`hydrateFromOfflineSnapshot()` 与 `refreshLiveCache()` 施加世代守卫。
 - **红线**：
-  1. 登出、401 与同标签页身份切换必须经 `notifySessionReset()` 统一广播，所有有状态单例（`libraryStore`、`useDiscovery`、`useGuestPasses`、`useImageSearch`、`useShelfState`、`useSystemEvents`、`useComicDetail`、`useSearchHistory`、`useReadingSession`、`useOfflineSync`）与活动期 `useReaderSync` 必须订阅 `onSessionReset` 立即清空缓冲并阻止卸载期回写。
-  2. `libraryStore` 所有跨 `await` 写回状态（`loadItems`/`loadMore`/`loadFacets`/`hydrateFromOfflineSnapshot`/`refreshLiveCache`）必须校验 `sessionEpoch`，跨重置即刻丢弃过期响应与错误；`offlineDb`（v2）按 `${userKey}` 隔离键并通过 `isCuratorUserKey` 门控跨租户回落与 `hidden_from_guest` 过滤，`useSearchHistory` 按 `:userId` 命名空间隔离。
+  1. 登出、401、同标签页身份切换以及 `checkStatus()`/`login()` 命中 `requires_claim`/`requires_pin` 挑战态时必须清空旧凭据并经 `notifySessionReset()` 统一广播，所有有状态单例（`libraryStore`、`useDiscovery`、`useGuestPasses`、`useImageSearch`、`useShelfState`、`useSystemEvents`、`useComicDetail`、`useSearchHistory`、`useReadingSession`、`useOfflineSync`）与活动期 `useReaderSync` 必须订阅 `onSessionReset` 立即清空缓冲并阻止卸载期回写。
+  2. `libraryStore` 所有跨 `await` 写回状态（`loadItems`/`loadMore`/`loadFacets`/`hydrateFromOfflineSnapshot`/`refreshLiveCache`/`getOrFetchOfflineDetail`）必须校验 `sessionEpoch`，跨重置即刻丢弃过期响应与错误；`offlineDb`（`comic-shelf-meta` v1）按 `${userKey}` 隔离键并通过 `isCuratorUserKey` 门控跨租户回落与 `hidden_from_guest` 过滤；后端单本直达媒体响应附带 `X-Paper-Room-Direct: 1` 且隐藏作品 SSE 事件经 `curator_only=True` 屏蔽访客连接，前端在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时同步清除 `manga-images-covers-cache`，`useSearchHistory` 与 `useShelfState` 在鉴权模式下按 `:userId` 命名空间隔离。
 
 ---
 

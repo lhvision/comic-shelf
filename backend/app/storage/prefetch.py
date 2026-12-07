@@ -40,27 +40,30 @@ def _run_windowed_pool(
     it = iter(indexes)
     inflight: set[Future[None]] = set()
     with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="prefetch-dl") as pool:
-        while True:
-            while len(inflight) < window:
+        try:
+            while True:
+                while len(inflight) < window:
+                    if is_aborted():
+                        aborted = True
+                        break
+                    try:
+                        idx = next(it)
+                    except StopIteration:
+                        break
+                    inflight.add(pool.submit(worker_fn, idx))
+                if aborted or not inflight:
+                    break
+                done_futs, inflight = wait(inflight, return_when=FIRST_COMPLETED)
+                for fut in done_futs:
+                    fut.result()
                 if is_aborted():
                     aborted = True
                     break
-                try:
-                    idx = next(it)
-                except StopIteration:
-                    break
-                inflight.add(pool.submit(worker_fn, idx))
-            if not inflight:
-                break
-            done_futs, inflight = wait(inflight, return_when=FIRST_COMPLETED)
-            for fut in done_futs:
-                fut.result()
-            if aborted:
-                for pending in inflight:
-                    pending.cancel()
-                if inflight:
-                    wait(inflight)
-                break
+        finally:
+            for pending in inflight:
+                pending.cancel()
+            if inflight:
+                wait(inflight)
     return aborted
 
 
@@ -118,7 +121,7 @@ class ComicStorePrefetchMixin:
 
         progress_lock = threading.Lock()
 
-        def _fetch_one(index: int, *, raise_on_page1: bool = False) -> None:
+        def _fetch_one(index: int) -> None:
             nonlocal done
             if _is_aborted():
                 return
@@ -141,6 +144,8 @@ class ComicStorePrefetchMixin:
                         break
                     except Exception as exc:
                         last_exc = exc
+                        if _is_aborted():
+                            return
                         if attempt == 0:
                             time.sleep(0.3)
             with progress_lock:
@@ -148,7 +153,7 @@ class ComicStorePrefetchMixin:
                     done += 1
                 else:
                     warnings.append(f"第 {index} 页缓存失败：{last_exc}")
-                    if raise_on_page1 and index == 1 and last_exc is not None:
+                    if index == 1 and last_exc is not None:
                         raise last_exc
                 if on_progress is not None:
                     on_progress(done, total)
@@ -197,7 +202,7 @@ class ComicStorePrefetchMixin:
                     if _is_aborted():
                         logger.info("Prefetch aborted for deleted/cancelled comic %s/%s", meta.source, meta.source_id)
                         break
-                    _fetch_one(index, raise_on_page1=True)
+                    _fetch_one(index)
             else:
                 remaining_indexes = indexes
                 if indexes and indexes[0] == 1:
@@ -205,12 +210,12 @@ class ComicStorePrefetchMixin:
                         logger.info("Prefetch aborted for deleted/cancelled comic %s/%s", meta.source, meta.source_id)
                         remaining_indexes = []
                     else:
-                        _fetch_one(1, raise_on_page1=True)
+                        _fetch_one(1)
                         remaining_indexes = indexes[1:]
                 if remaining_indexes:
                     aborted = _run_windowed_pool(
                         remaining_indexes,
-                        lambda idx: _fetch_one(idx, raise_on_page1=True),
+                        _fetch_one,
                         _is_aborted,
                         min(workers, len(remaining_indexes)),
                     )
@@ -283,6 +288,8 @@ class ComicStorePrefetchMixin:
                         break
                     except Exception as exc:
                         last_exc = exc
+                        if _is_aborted():
+                            return
                         if attempt == 0:
                             time.sleep(0.3)
             with progress_lock:

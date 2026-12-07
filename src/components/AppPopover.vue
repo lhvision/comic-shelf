@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onMounted,
-  onWatcherCleanup,
-  ref,
-  useId,
-  useTemplateRef,
-  watch,
-} from 'vue'
+import { computed, nextTick, onMounted, useId, useTemplateRef, watch } from 'vue'
 import { onClickOutside, useEventListener, useTimeoutFn } from '@vueuse/core'
 
 const HOVER_OPEN_DELAY_MS = 120
@@ -16,8 +7,8 @@ const HOVER_CLOSE_DELAY_MS = 150
 
 /**
  * 现代通用弹出层组件（AppPopover）。
- * - 结合 HTML Popover API (popover="auto") 与 CSS Anchor Positioning
- * - 智能检测视口碰撞自适应纠正实际展示方位（actualSide）与小三角指向
+ * - 结合 HTML Popover API (`popover="auto"`) 与逻辑关键字 CSS Anchor Positioning
+ * - 纯 CSS `@container anchored(fallback: ...)` 驱动碰撞翻转与小三角指向自适应（零 JS 滚动重排）
  * - 享受原生 Top Layer 顶层层级（免受父级 overflow 截断与 z-index 冲突）
  * - 原生支持失焦自动关闭（Light Dismiss / Esc）
  * - 兼容 click、hover 与 manual 触发模式，非现代浏览器提供稳健回退
@@ -65,18 +56,18 @@ const anchorName = `--popover-${uid}`
 const popoverId = `popover-${uid}`
 
 const AREA_MAP: Record<string, string> = {
-  'top start': 'top span-right',
-  'top center': 'top',
-  'top end': 'top span-left',
-  'bottom start': 'bottom span-right',
-  'bottom center': 'bottom',
-  'bottom end': 'bottom span-left',
-  'left start': 'left span-bottom',
-  'left center': 'left',
-  'left end': 'left span-top',
-  'right start': 'right span-bottom',
-  'right center': 'right',
-  'right end': 'right span-top',
+  'top start': 'block-start span-inline-end',
+  'top center': 'block-start',
+  'top end': 'block-start span-inline-start',
+  'bottom start': 'block-end span-inline-end',
+  'bottom center': 'block-end',
+  'bottom end': 'block-end span-inline-start',
+  'left start': 'inline-start span-block-end',
+  'left center': 'inline-start',
+  'left end': 'inline-start span-block-start',
+  'right start': 'inline-end span-block-end',
+  'right center': 'inline-end',
+  'right end': 'inline-end span-block-start',
 }
 
 const triggerStyle = { '--_pop-anchor': anchorName }
@@ -100,7 +91,7 @@ const panelStyle = computed(() => {
   return {
     '--_pop-anchor': anchorName,
     '--_pop-width': props.width || 'max-content',
-    '--_pop-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'bottom span-right',
+    '--_pop-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'block-end span-inline-end',
     '--_pop-justify': justifySelf,
     '--_pop-align': alignSelf,
   }
@@ -109,38 +100,6 @@ const panelStyle = computed(() => {
 const popoverEl = useTemplateRef<HTMLElement>('popoverEl')
 const triggerEl = useTemplateRef<HTMLElement>('triggerEl')
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
-const actualSide = ref<'top' | 'bottom' | 'left' | 'right'>(props.side)
-
-watch(
-  () => props.side,
-  (val) => {
-    actualSide.value = val
-  },
-)
-
-function updateActualSide() {
-  const trigger = triggerEl.value
-  const panel = popoverEl.value
-  if (!trigger || !panel) return
-  const triggerRect = trigger.getBoundingClientRect()
-  const panelRect = panel.getBoundingClientRect()
-
-  if (panelRect.width === 0 && panelRect.height === 0) return
-
-  if (props.side === 'top' || props.side === 'bottom') {
-    if (panelRect.top >= triggerRect.top) {
-      actualSide.value = 'bottom'
-    } else {
-      actualSide.value = 'top'
-    }
-  } else if (props.side === 'left' || props.side === 'right') {
-    if (panelRect.left >= triggerRect.left) {
-      actualSide.value = 'right'
-    } else {
-      actualSide.value = 'left'
-    }
-  }
-}
 
 const { start: scheduleOpen, stop: cancelOpen } = useTimeoutFn(openPopover, HOVER_OPEN_DELAY_MS, {
   immediate: false,
@@ -157,6 +116,7 @@ function syncDomPopover(isOpen: boolean) {
   if (isOpen) {
     emit('open')
     nextTick(() => {
+      if (!open.value) return
       try {
         if (popoverEl.value && typeof popoverEl.value.showPopover === 'function') {
           if (!popoverEl.value.matches(':popover-open')) {
@@ -166,7 +126,6 @@ function syncDomPopover(isOpen: boolean) {
       } catch {
         // 忽略不支持
       }
-      updateActualSide()
     })
   } else {
     emit('close')
@@ -210,33 +169,9 @@ function onNativeToggle(e: Event) {
   }
 }
 
-// 响应 open 变化，统一由单一真理源驱动 DOM 弹出层并挂载 rAF 节流窗口监听器（休眠期 0 监听器）
+// 响应 open 变化，统一由单一真理源驱动 DOM 弹出层
 watch(open, (val) => {
   syncDomPopover(val)
-  if (val) {
-    let rafId: number | null = null
-    const scheduleUpdate = () => {
-      if (rafId !== null) return
-      if (typeof requestAnimationFrame === 'function') {
-        rafId = requestAnimationFrame(() => {
-          rafId = null
-          if (open.value) updateActualSide()
-        })
-      } else if (open.value) {
-        updateActualSide()
-      }
-    }
-    const stopScroll = useEventListener(window, 'scroll', scheduleUpdate, { passive: true })
-    const stopResize = useEventListener(window, 'resize', scheduleUpdate, { passive: true })
-    onWatcherCleanup(() => {
-      stopScroll()
-      stopResize()
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId)
-        rafId = null
-      }
-    })
-  }
 })
 
 // Hover 模式交互
@@ -322,13 +257,15 @@ defineExpose({
       :class="{
         'is-open': open,
         'has-arrow': arrow,
-        [`side-${actualSide}`]: true,
+        [`side-${side}`]: true,
         [`align-${align}`]: true,
       }"
       :style="panelStyle"
-      :data-side="actualSide"
+      :data-side="side"
     >
-      <slot name="content" :close="closePopover" />
+      <div class="app-popover-body scrollbar-thin">
+        <slot name="content" :close="closePopover" />
+      </div>
     </div>
   </div>
 </template>
@@ -346,10 +283,11 @@ defineExpose({
 }
 
 .app-popover-panel {
-  /* 重置原生 popover 默认样式 */
+  /* 重置原生 popover 默认样式；外层保持 overflow: visible 以免裁切 ::before 指示小三角 */
   margin: 0;
   inset: auto;
-  padding: var(--space-2);
+  padding: 0;
+  overflow: visible;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-2);
   background: var(--paper-0);
@@ -360,14 +298,12 @@ defineExpose({
   width: var(--_pop-width, max-content);
   max-width: min(calc(100vw - 2rem), 32rem);
   max-height: min(80dvh, 36rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   box-sizing: border-box;
 
   /* CSS Anchor 定位与顶层 */
   position: fixed;
   position-anchor: var(--_pop-anchor);
-  position-area: var(--_pop-area, bottom span-right);
+  position-area: var(--_pop-area, block-end span-inline-end);
   justify-self: var(--_pop-justify, start);
   align-self: var(--_pop-align, auto);
   position-try-fallbacks:
@@ -394,9 +330,24 @@ defineExpose({
     display var(--duration-1) var(--ease-out) allow-discrete;
 }
 
-/* 展开态 */
+.app-popover-body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: calc(var(--radius-2) - 1px);
+  background: var(--paper-0);
+  box-sizing: border-box;
+}
+
+/* 展开态（仅展开态切为 flex 列布局，避免覆盖 UA [popover]:not(:popover-open) { display: none }） */
 .app-popover-panel:popover-open,
 .app-popover-panel.is-open {
+  display: flex;
+  flex-direction: column;
   opacity: 1;
   scale: 1;
 }
@@ -410,18 +361,18 @@ defineExpose({
   }
 }
 
-/* 针对不同方位的间距微调 */
+/* 针对不同方位的逻辑间距微调（CSS Anchor 碰撞翻转时自动镜像对应逻辑边距） */
 .app-popover-panel[data-side='bottom'] {
-  margin-top: var(--space-1-5);
+  margin-block-start: var(--space-1-5);
 }
 .app-popover-panel[data-side='top'] {
-  margin-bottom: var(--space-1-5);
+  margin-block-end: var(--space-1-5);
 }
 .app-popover-panel[data-side='left'] {
-  margin-right: var(--space-1-5);
+  margin-inline-end: var(--space-1-5);
 }
 .app-popover-panel[data-side='right'] {
-  margin-left: var(--space-1-5);
+  margin-inline-start: var(--space-1-5);
 }
 
 /* 当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）时，先优先选择有舒适高度的一侧再压缩至 position-area 可用区间 */

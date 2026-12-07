@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vite-plus/test'
 import { ref } from 'vue'
+import { notifySessionReset } from '@/api/client'
 import {
   clearNavigationMemory,
   getDetailScrollPosition,
@@ -207,5 +208,15 @@ describe('useChapterNavigation', () => {
     collapse()
     expect(visiblePages.value.length).toBe(24)
     expect(remainingPages.value).toBe(893)
+  })
+
+  it('clears navigation memory automatically when session resets', () => {
+    setDetailScrollPosition('jm/secret-1', 880)
+    setExpandedChapterCount('jm/secret-1', 72)
+
+    notifySessionReset()
+
+    expect(getDetailScrollPosition('jm/secret-1')).toBeUndefined()
+    expect(getExpandedChapterCount('jm/secret-1')).toBeUndefined()
   })
 })

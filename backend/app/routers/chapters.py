@@ -69,6 +69,7 @@ def update_chapter_title(
             "chapter_id": chapter_id,
             "timestamp": time.time(),
         },
+        curator_only=bool(meta.hidden_from_guest),
     )
     return _detail_for_reader(store.detail(meta), request)
 
@@ -88,6 +89,7 @@ def delete_chapter(source: str, source_id: str, chapter_id: str, request: Reques
             "chapter_id": chapter_id,
             "timestamp": time.time(),
         },
+        curator_only=bool(meta.hidden_from_guest),
     )
     return _detail_for_reader(store.detail(meta), request)
 
@@ -191,6 +193,7 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
                 "chapter_id": chapter_id,
                 "timestamp": time.time(),
             },
+            curator_only=bool(meta_copy.hidden_from_guest),
         )
 
     start_job(source, source_id, _chapter_worker, chapter_id=chapter_id)
@@ -324,5 +327,6 @@ def update_comic_groups(
             "source_id": source_id,
             "timestamp": time.time(),
         },
+        curator_only=bool(meta.hidden_from_guest),
     )
     return _detail_for_reader(store.detail(meta), request)

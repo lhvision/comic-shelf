@@ -152,4 +152,54 @@ describe('useLibraryStore detailCache', () => {
     const roundtripSummary = createSummaryFromDetail(placeholder)
     expect(roundtripSummary.auto_update_interval_days).toBe(0)
   })
+
+  it('immutably updates cached_pages via setCachedPagesLocal and setDetail without mutating prior references', () => {
+    const store = useLibraryStore()
+    store.items = [
+      {
+        source: 'jm',
+        source_id: '777',
+        display_id: '777',
+        title: 'Immutable Test',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        favorite: false,
+        hidden_from_guest: false,
+        views: '0',
+        likes: '0',
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '2026-01-01T00:00:00Z',
+        cover_paths: [],
+        cached_pages: 2,
+        cover_count: 1,
+        page_count: 10,
+      },
+    ]
+
+    const initialListRef = store.items
+    const initialItemRef = store.items[0]!
+
+    // Short-circuit when unchanged
+    store.setCachedPagesLocal('jm', '777', 2)
+    expect(store.items).toBe(initialListRef)
+
+    // Immutable update when changed
+    store.setCachedPagesLocal('jm', '777', 6)
+    expect(store.items).not.toBe(initialListRef)
+    expect(store.items[0]).not.toBe(initialItemRef)
+    expect(initialItemRef.cached_pages).toBe(2)
+    expect(store.items[0]?.cached_pages).toBe(6)
+
+    // setDetail also updates immutably
+    const beforeDetailList = store.items
+    const detail = makeMockDetail('777')
+    detail.cached_pages = 10
+    store.setDetail(detail, undefined, false)
+    expect(store.items).not.toBe(beforeDetailList)
+    expect(store.items[0]?.cached_pages).toBe(10)
+  })
 })

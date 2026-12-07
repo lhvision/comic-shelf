@@ -155,17 +155,20 @@ def invalidate_facets_cache(force: bool = False) -> None:
             _facets_cache.clear()
 
 
-def rebuild_facets_snapshot(conn: sqlite3.Connection) -> None:
+def rebuild_facets_snapshot(conn: sqlite3.Connection, *, force_tags_rebuild: bool = False) -> None:
     """全量基于 comics_index 重建增量分面快照表 (library_stats_snapshot 与 library_tag_counts)。"""
     now_ts = time.time()
     conn.execute("DELETE FROM library_stats_snapshot")
     conn.execute("DELETE FROM library_tag_counts")
 
-    # 确保归一化标签表与全文表与 comics_index 一致（应对外部批量 SQL 灌库或冷升级）
-    comics_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_index").fetchone()[0])
-    fts_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_search_fts_docsize").fetchone()[0])
-    if fts_cnt != comics_cnt:
+    # 确保归一化标签表与全文表与 comics_index 一致（应对外部批量 SQL 灌库、冷升级或显式强制重建）
+    if force_tags_rebuild:
         rebuild_comics_search_and_tags(conn)
+    else:
+        comics_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_index").fetchone()[0])
+        fts_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_search_fts_docsize").fetchone()[0])
+        if fts_cnt != comics_cnt:
+            rebuild_comics_search_and_tags(conn)
 
     # 1. 馆长全库与分源统计（单次 GROUP BY 扫描替代 4 次独立全表扫描）
     rows = conn.execute(
@@ -310,11 +313,8 @@ def _apply_facets_delta(
         pages = int(new_item.get("page_count") or 0)
         cached = int(new_item.get("cached_pages") or 0)
         hidden = int(new_item.get("hidden_from_guest") or 0)
-        try:
-            tags = set(json.loads(new_item.get("tags_json") or "[]"))
-        except Exception:
-            tags = set()
-        tag_deltas = {t: 1 for t in tags if t}
+        tags = set(_parse_json_str_list(new_item.get("tags_json")))
+        tag_deltas = {t: 1 for t in tags}
 
         _update_stats(admin_scopes, 1, pages, cached)
         _update_tags(admin_scopes, tag_deltas)
@@ -329,11 +329,8 @@ def _apply_facets_delta(
         pages = int(old_item.get("page_count") or 0)
         cached = int(old_item.get("cached_pages") or 0)
         hidden = int(old_item.get("hidden_from_guest") or 0)
-        try:
-            tags = set(json.loads(old_item.get("tags_json") or "[]"))
-        except Exception:
-            tags = set()
-        tag_deltas = {t: -1 for t in tags if t}
+        tags = set(_parse_json_str_list(old_item.get("tags_json")))
+        tag_deltas = {t: -1 for t in tags}
 
         _update_stats(admin_scopes, -1, -pages, -cached)
         _update_tags(admin_scopes, tag_deltas)
@@ -352,14 +349,8 @@ def _apply_facets_delta(
         old_hidden = int(old_item.get("hidden_from_guest") or 0)
         new_hidden = int(new_item.get("hidden_from_guest") or 0)
 
-        try:
-            old_tags = set(json.loads(old_item.get("tags_json") or "[]"))
-        except Exception:
-            old_tags = set()
-        try:
-            new_tags = set(json.loads(new_item.get("tags_json") or "[]"))
-        except Exception:
-            new_tags = set()
+        old_tags = set(_parse_json_str_list(old_item.get("tags_json")))
+        new_tags = set(_parse_json_str_list(new_item.get("tags_json")))
 
         d_pages = new_pages - old_pages
         d_cached = new_cached - old_cached
@@ -1480,7 +1471,7 @@ def get_library_facets(
     with _facets_compute_lock:
         if bypass_cache:
             with get_db() as conn:
-                rebuild_facets_snapshot(conn)
+                rebuild_facets_snapshot(conn, force_tags_rebuild=True)
                 conn.commit()
         else:
             with _facets_cache_lock:

@@ -3,10 +3,11 @@
  * @description 单元测试验证 AppPopover 弹出层组件在受控（defineModel / open）与非受控交互下的状态流转与事件派发契约。
  */
 
-import { describe, it, expect } from 'vite-plus/test'
+import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppPopover from '@/components/AppPopover.vue'
+import appPopoverSource from '@/components/AppPopover.vue?raw'
 
 describe('AppPopover component', () => {
   it('renders trigger slot and popover panel with correct classes', () => {
@@ -106,5 +107,40 @@ describe('AppPopover component', () => {
     vm.close()
     await nextTick()
     expect(wrapper.emitted('update:open')).toContainEqual([false])
+  })
+
+  it('uses logical CSS Anchor positioning without JS collision reflows', async () => {
+    const wrapper = mount(AppPopover, {
+      props: {
+        open: false,
+        side: 'top',
+        align: 'end',
+        arrow: true,
+      },
+      slots: {
+        default: '<button class="test-btn">Trigger</button>',
+        content: '<div>Content</div>',
+      },
+    })
+
+    const trigger = wrapper.find('.app-popover-trigger')
+    const panel = wrapper.find('.app-popover-panel')
+    const rectSpy = vi.spyOn(trigger.element, 'getBoundingClientRect')
+
+    await wrapper.setProps({ open: true } as Record<string, unknown>)
+    await nextTick()
+
+    expect(rectSpy).not.toHaveBeenCalled()
+    expect(panel.attributes('data-side')).toBe('top')
+    expect(panel.classes()).toContain('side-top')
+    expect(panel.classes()).toContain('align-end')
+    expect(panel.attributes('style')).toContain('--_pop-area: block-start span-inline-start')
+    expect(panel.find('.app-popover-body').exists()).toBe(true)
+    expect(appPopoverSource).not.toContain('updateActualSide')
+    expect(appPopoverSource).toContain('overflow: visible;')
+    expect(appPopoverSource).toContain('margin-block-start:')
+    expect(appPopoverSource).toContain('margin-block-end:')
+    expect(appPopoverSource).toContain('margin-inline-start:')
+    expect(appPopoverSource).toContain('margin-inline-end:')
   })
 })

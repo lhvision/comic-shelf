@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..config import (
     COVER_THUMB_WIDTH,
@@ -49,8 +49,8 @@ logger = logging.getLogger(__name__)
 class _RemoteManifest(BaseModel):
     """Internal schema for single-pass Rust JSON parsing/serialization of ``remote.json``."""
 
-    decode_version: int = 1
-    remote_pages: list[RemotePage] = Field(default_factory=list)
+    decode_version: int | None = 1
+    remote_pages: list[RemotePage] | None = None
 
 
 def _env_int(name: str, default: int, minimum: int) -> int:
@@ -103,8 +103,11 @@ class ComicStoreBase:
         self._download_waiters: dict[tuple[str, str, int], threading.Event] = {}
 
     def shutdown(self) -> None:
-        """优雅关停后台宽高回填执行器：取消未开始的排队任务并等待当前任务写盘结束。"""
-        self._dim_backfill_executor.shutdown(wait=True, cancel_futures=True)
+        """优雅关停后台执行器（封面预热与宽高回填）：取消未开始的排队任务并等待当前任务写盘结束。"""
+        try:
+            self._cover_executor.shutdown(wait=True, cancel_futures=True)
+        finally:
+            self._dim_backfill_executor.shutdown(wait=True, cancel_futures=True)
 
     # ------------------------------------------------------------------
     # paths
@@ -811,6 +814,7 @@ class ComicStoreBase:
         *,
         backup_dir: Path | None = None,
         reset_custom_pages: bool = False,
+        commit_cache: bool = True,
     ) -> ComicMeta:
         """Save metadata and page descriptors under the comic lock.
 
@@ -828,10 +832,10 @@ class ComicStoreBase:
             if refresh and existing_bundle is not None and existing is not None:
                 if existing.custom_pages and not reset_custom_pages:
                     meta.custom_pages = True
-                    meta.pages = existing.pages
-                    meta.chapters = existing.chapters
+                    meta.pages = [p.model_copy() for p in existing.pages]
+                    meta.chapters = [c.model_copy() for c in existing.chapters]
                     meta.page_count = existing.page_count
-                    fetched.remote_pages = existing_bundle.remote_pages
+                    fetched.remote_pages = [rp.model_copy(deep=True) for rp in existing_bundle.remote_pages]
 
                 existing_groups_rev = (existing.raw or {}).get("groups_revision")
                 if isinstance(existing_groups_rev, str) and existing_groups_rev:
@@ -908,7 +912,8 @@ class ComicStoreBase:
             except Exception:
                 self._rollback_metadata_backup(backup_dir, paths, meta.source, meta.source_id, moved)
                 raise
-            self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
+            if commit_cache:
+                self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
             return meta
 
     def retire_auto_update(self, source: str, source_id: str) -> bool:
@@ -1176,13 +1181,16 @@ class ComicStoreBase:
             pages: list[RemotePage] = []
             raw_bytes: bytes | None = None
             version = 1
+            manifest_parsed = False
             if remote_stamp is not None:
                 try:
                     raw_bytes = remote_path.read_bytes()
                     manifest = _RemoteManifest.model_validate_json(raw_bytes)
-                    pages = manifest.remote_pages
+                    pages = manifest.remote_pages or []
                     version = int(manifest.decode_version or 1)
-                except Exception:
+                    manifest_parsed = True
+                except Exception as exc:
+                    logger.warning("Failed to parse remote.json for %s/%s: %s", source, source_id, exc)
                     raw_bytes = None
                     pages = []
                     version = 1
@@ -1195,7 +1203,7 @@ class ComicStoreBase:
                         page.scramble_id = scramble_id
                 filled_scramble = True
 
-            if version < CURRENT_DECODE_VERSION:
+            if manifest_parsed and version < CURRENT_DECODE_VERSION:
                 data: dict[str, Any] = {}
                 if raw_bytes is not None:
                     try:
@@ -1210,8 +1218,9 @@ class ComicStoreBase:
                 remote_stamp = self._stat_stamp(remote_path)
 
             fetched = FetchedComic.model_construct(meta=meta, remote_pages=pages)
-            with self._cache_guard:
-                self._cache_fetched_unlocked(source, source_id, remote_stamp, pages, meta, fetched)
+            if manifest_parsed or remote_stamp is None:
+                with self._cache_guard:
+                    self._cache_fetched_unlocked(source, source_id, remote_stamp, pages, meta, fetched)
             return fetched
 
     def detail(self, meta: ComicMeta) -> ComicDetail:

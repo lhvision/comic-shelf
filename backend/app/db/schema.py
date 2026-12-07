@@ -233,18 +233,19 @@ def init_db(db_path: Path | None = None) -> None:
             updates = [(normalize_title(r["title"]), r["source"], r["source_id"]) for r in empty_norm_rows]
             conn.executemany("UPDATE comics_index SET normalized_title = ? WHERE source = ? AND source_id = ?", updates)
 
-        # Ensure facets snapshot is populated on cold start / first migration
-        snap_count = conn.execute("SELECT COUNT(*) as cnt FROM library_stats_snapshot").fetchone()
-        if not snap_count or int(snap_count["cnt"]) == 0:
-            rebuild_facets_snapshot(conn)
-
         # Backfill comic_tags and comics_search_fts once on schema upgrade or out-of-sync DB
+        # Run before rebuild_facets_snapshot so cold migration populates comic_tags once instead of twice
         user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
         comics_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_index").fetchone()[0])
         fts_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_search_fts_docsize").fetchone()[0])
         if user_ver < 3 or fts_cnt != comics_cnt:
             rebuild_comics_search_and_tags(conn)
             conn.execute("PRAGMA user_version = 3")
+
+        # Ensure facets snapshot is populated on cold start / first migration
+        snap_count = conn.execute("SELECT COUNT(*) as cnt FROM library_stats_snapshot").fetchone()
+        if not snap_count or int(snap_count["cnt"]) == 0:
+            rebuild_facets_snapshot(conn)
 
         conn.commit()
 
@@ -413,14 +414,20 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
         if not in_sync:
             # 列齐了不会触发重建，只能按行认出热重载用旧 INSERT 回填的半成品（错题本 #145）：清掉它们的元数据，下面逐本重灌
             half_synced = conn.execute(
-                "SELECT DISTINCT source, source_id FROM comic_dialogues_fts WHERE kind IS NULL OR text_norm IS NULL"
+                "SELECT DISTINCT source, source_id FROM comic_dialogues_fts "
+                "WHERE kind IS NULL OR kind = '' OR text_norm IS NULL"
             ).fetchall()
-            if half_synced:
-                conn.executemany(
-                    "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",
-                    [(r["source"], r["source_id"]) for r in half_synced],
-                )
             rebuild_dialogue_row_index(conn)
+        elif not rebuilt:
+            # 即使伴生索引已对齐，若上次半截迁移重灌中途失败/中断，残留行的 kind 在索引里仍为 ''（走 idx_cdi_kind_book_len 仅 O(log N)）
+            half_synced = conn.execute(
+                "SELECT DISTINCT source, source_id FROM comic_dialogue_index WHERE kind = ''"
+            ).fetchall()
+        if half_synced:
+            conn.executemany(
+                "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",
+                [(r["source"], r["source_id"]) for r in half_synced],
+            )
         conn.commit()
 
     if rebuilt:

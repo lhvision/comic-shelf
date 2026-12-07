@@ -991,9 +991,167 @@ def test_query_library_index_guest_visibility_and_schema_cleanup():
     assert total_after == 0 and rows_after == []
 
 
+def test_connection_pool_reclaims_thread_slots_and_closes_on_pragma_error():
+    """验证 WeakSet 连接池在临时线程退出后自动回收槽位并关闭连接，且 PRAGMA 失败不泄漏 FD、超时口径一致。"""
+    import gc
+    import sqlite3
+    import threading
+    from unittest.mock import MagicMock, patch
+
+    from app.db import connection as conn_mod
+
+    temp_dir = tempfile.mkdtemp()
+    temp_db = Path(temp_dir) / "test_pool_reclaim.db"
+    db_mod.init_db(temp_db)
+    conn_mod.close_all_db_connections()
+    # 清除主线程本地 slot 引用，确保 _slots 基线为空
+    conn_mod._main_pool._local.slot = None
+    conn_mod._dialogue_pool._local.slot = None
+    gc.collect()
+    assert len(conn_mod._main_pool._slots) == 0
+    assert len(conn_mod._dialogue_pool._slots) == 0
+
+    captured_main: list[sqlite3.Connection] = []
+    captured_diag: list[sqlite3.Connection] = []
+    busy_timeouts: list[int] = []
+    cap_lock = threading.Lock()
+
+    def _worker() -> None:
+        with db_mod.get_db() as c_main:
+            bt = int(c_main.execute("PRAGMA busy_timeout").fetchone()[0])
+            with cap_lock:
+                captured_main.append(c_main)
+                busy_timeouts.append(bt)
+        with db_mod.get_dialogue_db() as c_diag:
+            c_diag.execute("SELECT 1").fetchone()
+            with cap_lock:
+                captured_diag.append(c_diag)
+
+    threads = [threading.Thread(target=_worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    gc.collect()
+    assert len(captured_main) == 8
+    assert len(captured_diag) == 8
+    assert all(bt == conn_mod._SQLITE_BUSY_TIMEOUT_MS for bt in busy_timeouts), busy_timeouts
+    assert len(conn_mod._main_pool._slots) == 0, f"主库池未回收已退出线程槽位: {len(conn_mod._main_pool._slots)}"
+    assert len(conn_mod._dialogue_pool._slots) == 0, (
+        f"台词库池未回收已退出线程槽位: {len(conn_mod._dialogue_pool._slots)}"
+    )
+
+    for c in (*captured_main, *captured_diag):
+        try:
+            c.execute("SELECT 1")
+            assert False, "已回收线程槽位的底层 sqlite3.Connection 必须已被关闭"
+        except sqlite3.ProgrammingError:
+            pass
+    captured_main.clear()
+    captured_diag.clear()
+
+    # PRAGMA 初始化失败时必须立即关闭连接，不得泄漏文件描述符
+    fake_conn = MagicMock()
+    fake_conn.execute.side_effect = sqlite3.OperationalError("simulated pragma failure")
+    with patch.object(conn_mod.sqlite3, "connect", return_value=fake_conn):
+        try:
+            conn_mod._main_pool._open_connection(temp_db, fresh=False)
+            assert False, "Expected sqlite3.OperationalError on failed PRAGMA"
+        except sqlite3.OperationalError:
+            pass
+    fake_conn.close.assert_called_once()
+
+
+def test_facets_delta_tag_normalization_and_cold_migration():
+    """验证 _apply_facets_delta 与 _parse_json_str_list 一致、bypass_cache=True 强制修复标签漂移、以及冷升级不重复重建。"""
+    from unittest.mock import patch
+
+    from app.db import index as index_mod
+    from app.db import schema as schema_mod
+
+    temp_dir = tempfile.mkdtemp()
+    temp_db = Path(temp_dir) / "test_facets_drift.db"
+    db_mod.init_db(temp_db)
+
+    base = {
+        "source": "local",
+        "source_id": "t1",
+        "display_id": "T1",
+        "title": "Tag Normalization Book",
+        "authors_json": '["Author"]',
+        "works_json": "[]",
+        "actors_json": "[]",
+        "chapter_titles_json": "[]",
+        "page_count": 10,
+        "cached_pages": 10,
+        "cover_count": 1,
+        "cover_indices_json": "[]",
+        "views": "0",
+        "likes": "0",
+        "uploaded_at": "2026-01-01",
+        "published_at": "2026-01-01",
+        "updated_at": "2026-01-01",
+        "imported_at": "2026-01-01T10:00:00Z",
+        "hidden_from_guest": 0,
+        "mtime": 100.0,
+        "auto_update_interval_days": 15,
+        "last_auto_checked_at": "",
+    }
+
+    # 1. Mixed types in tags_json ([123, null, "", "正常"]) normalize consistently across comic_tags & library_tag_counts
+    db_mod.upsert_comic_index({**base, "tags_json": '[123, null, "", "正常"]'})
+    facets1 = db_mod.get_library_facets(is_curator=True)
+    assert dict(facets1["top_tags"]) == {"123": 1, "正常": 1}
+
+    # Updating to non-list JSON safely decrements old tags without raising TypeError
+    db_mod.upsert_comic_index({**base, "tags_json": '{"not": "a list"}'})
+    facets2 = db_mod.get_library_facets(is_curator=True)
+    assert facets2["top_tags"] == []
+
+    # Restore valid tag, then simulate in-place SQL drift where row counts still match FTS (comics_cnt == fts_cnt)
+    db_mod.upsert_comic_index({**base, "tags_json": '["旧标签"]'})
+    with db_mod.get_db() as conn:
+        conn.execute(
+            "UPDATE comics_index SET tags_json = ? WHERE source = 'local' AND source_id = 't1'",
+            ('["漂移修复标签"]',),
+        )
+        conn.commit()
+    facets_repaired = db_mod.get_library_facets(is_curator=True, bypass_cache=True)
+    assert dict(facets_repaired["top_tags"]) == {"漂移修复标签": 1}
+
+    # 2. Cold migration (user_version < 3 AND empty snapshot) rebuilds search/tags ONCE before snapshot
+    with db_mod.get_db() as conn:
+        conn.execute("DELETE FROM library_stats_snapshot")
+        conn.execute("DELETE FROM library_tag_counts")
+        conn.execute("DELETE FROM comic_tags")
+        conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+
+    calls = 0
+    orig_rebuild = index_mod.rebuild_comics_search_and_tags
+
+    def _counting_rebuild(conn):
+        nonlocal calls
+        calls += 1
+        return orig_rebuild(conn)
+
+    with (
+        patch.object(schema_mod, "rebuild_comics_search_and_tags", side_effect=_counting_rebuild),
+        patch.object(index_mod, "rebuild_comics_search_and_tags", side_effect=_counting_rebuild),
+    ):
+        db_mod.init_db(temp_db)
+
+    assert calls == 1, f"Cold migration should rebuild search/tags once, got {calls}"
+    facets_cold = db_mod.get_library_facets(is_curator=True)
+    assert dict(facets_cold["top_tags"]) == {"漂移修复标签": 1}
+
+
 if __name__ == "__main__":
     test_db_and_passes_crud()
     test_comics_index_and_pagination()
     test_curator_sessions_and_zero_exposure()
     test_query_library_index_guest_visibility_and_schema_cleanup()
+    test_connection_pool_reclaims_thread_slots_and_closes_on_pragma_error()
+    test_facets_delta_tag_normalization_and_cold_migration()
     print("Database and passes unit tests passed!")

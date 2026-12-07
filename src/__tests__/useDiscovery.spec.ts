@@ -43,7 +43,7 @@ describe('useDiscovery', () => {
     expect(feed.value?.items[0]?.title).toBe('Top Weekly Manga')
   })
 
-  it('ingests comic into library', async () => {
+  it('ingests comic into library immutably without mutating passed item in place', async () => {
     const item: DiscoveryItem = {
       id: 'JM1002',
       source_id: '1002',
@@ -54,6 +54,12 @@ describe('useDiscovery', () => {
       in_library: false,
     }
 
+    vi.spyOn(api, 'discoveryRanking').mockResolvedValueOnce({
+      source: 'jm',
+      timeframe: 'month',
+      updated_at: '2026-08-26 00:00:00',
+      items: [item],
+    })
     vi.spyOn(api, 'importComic').mockResolvedValueOnce({
       meta: {
         source: 'jm',
@@ -85,10 +91,12 @@ describe('useDiscovery', () => {
       warnings: [],
     })
 
-    const { ingestComic } = useDiscovery()
+    const { feed, loadRanking, ingestComic } = useDiscovery()
+    await loadRanking('jm', 'month', false)
     await ingestComic(item)
 
-    expect(item.in_library).toBe(true)
+    expect(feed.value?.items[0]?.in_library).toBe(true)
+    expect(item.in_library).toBe(false)
   })
 
   it('switches between jm and picacg sources and clears stale feed', async () => {
@@ -247,5 +255,65 @@ describe('useDiscovery', () => {
     expect(feed.value).toBeNull()
     await loadRanking('jm', 'day', false)
     expect(rankingSpy).toHaveBeenCalledTimes(4)
+  })
+
+  it('drops ingestComic side effects when session resets while importComic is in flight', async () => {
+    const libraryStore = useLibraryStore()
+    const markCachingSpy = vi.spyOn(libraryStore, 'markCaching')
+    const loadSpy = vi.spyOn(libraryStore, 'load').mockResolvedValue()
+    const broadcastSpy = vi.spyOn(useSystemEvents(), 'broadcastLocalChange')
+
+    const importDeferred = Promise.withResolvers<Awaited<ReturnType<typeof api.importComic>>>()
+    vi.spyOn(api, 'importComic').mockReturnValueOnce(importDeferred.promise)
+
+    const { ingestComic } = useDiscovery()
+    const pending = ingestComic({
+      id: 'JM3001',
+      source_id: '3001',
+      source: 'jm',
+      title: 'Reset Race Comic',
+      author: 'Artist',
+      category: 'Single',
+      in_library: false,
+    })
+
+    notifySessionReset()
+
+    importDeferred.resolve({
+      meta: {
+        source: 'jm',
+        source_id: '3001',
+        display_id: 'JM3001',
+        title: 'Reset Race Comic',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 10,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      from_cache: false,
+      background: true,
+      prefetched: 0,
+      warnings: [],
+    })
+    await pending
+
+    expect(markCachingSpy).not.toHaveBeenCalled()
+    expect(loadSpy).not.toHaveBeenCalled()
+    expect(broadcastSpy).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import AppProgressBar from '@/components/AppProgressBar.vue'
+import appProgressBarSource from '@/components/AppProgressBar.vue?raw'
 
 describe('AppProgressBar.vue', () => {
   it('renders default progress bar with role and aria attributes', () => {
@@ -166,5 +167,14 @@ describe('AppProgressBar.vue', () => {
     })
     expect(nearCompleteFloat.attributes('aria-valuenow')).toBe('99')
     expect(nearCompleteFloat.attributes('style')).toContain('--percent: 99%')
+  })
+
+  it('declares scoped animation-name outside CSS if() so Vue rewrites @keyframes hashes cleanly', () => {
+    const styleBlock = appProgressBarSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    const css = styleBlock.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).not.toMatch(/animation:\s*if\(/)
+    expect(css).toContain('@media (prefers-reduced-motion: no-preference)')
+    expect(css).toContain('animation-name: app-progress-shimmer;')
+    expect(css).toContain('animation-name: app-progress-simulate;')
   })
 })

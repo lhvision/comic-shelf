@@ -10,15 +10,22 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ toast: mockToast }),
 }))
 
+const setCachedPagesLocalMock = vi.fn<(s: string, id: string, n: number) => void>()
+const byIdMock = vi.fn<(s: string, id: string) => { cached_pages: number } | undefined>()
+
 vi.mock('@/stores/library', () => ({
   useLibraryStore: () => ({
     load: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    byId: byIdMock,
+    setCachedPagesLocal: setCachedPagesLocalMock,
   }),
 }))
 
 describe('useChapterCache composable', () => {
   beforeEach(() => {
     mockToast.mockClear()
+    setCachedPagesLocalMock.mockClear()
+    byIdMock.mockReset()
     vi.useFakeTimers()
   })
 
@@ -301,5 +308,44 @@ describe('useChapterCache composable', () => {
     expect(pages[2]?.cached).toBe(true)
     expect(pages[3]?.cached).toBe(false)
     expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses store.setCachedPagesLocal and does not corrupt new comic detail when switched mid-cacheAll', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const comicA = createMockDetail()
+    const comicB = createMockDetail()
+    comicB.meta.source_id = '99999'
+    comicB.cached_pages = 0
+    const detail = ref<ComicDetail | null>(comicA)
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    const cacheDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'cacheAll').mockReturnValueOnce(cacheDeferred.promise)
+
+    const { cacheAll } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+    })
+
+    const task = cacheAll()
+    // Switch to comic B before comic A's cacheAll resolves
+    sourceId.value = '99999'
+    detail.value = comicB
+
+    cacheDeferred.resolve({ cached: 6, total: 6, complete: true })
+    await task
+
+    // Updates store for captured comic A, never mutates comic B's detail
+    expect(setCachedPagesLocalMock).toHaveBeenCalledWith('jm', '12345', 6)
+    expect(comicB.cached_pages).toBe(0)
+    expect(comicB.cache_complete).toBe(false)
+    expect(useSystemEvents().hasActiveTasks.value).toBe(false)
   })
 })

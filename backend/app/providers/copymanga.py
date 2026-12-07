@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -97,13 +97,15 @@ def _validate_download_host(host: str) -> None:
 
 
 def _validate_download_url(url: str) -> None:
-    """Validate full download URL: protocol, port, and host SSRF checks."""
+    """Validate full download URL: protocol, credentials, port, and host SSRF checks."""
     if not url:
         raise ValueError("画页缺少有效的下载 URL")
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"非法的画页下载协议: {parsed.scheme}")
-    if parsed.port and parsed.port not in (80, 443):
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("禁止在画页下载 URL 中嵌入凭据信息")
+    if parsed.port is not None and parsed.port not in (80, 443):
         raise ValueError(f"禁止访问非常规端口的画页目标: {parsed.port}")
     _validate_download_host(parsed.hostname or "")
 
@@ -523,15 +525,17 @@ class CopyMangaProvider(ComicProvider):
             fetched_chapter_pages[ch_item["id"]] = urls
         else:
             pool = self._get_fetch_pool()
-            future_to_ch = {pool.submit(_fetch_chapter_pages, ch): ch for ch in flattened_raw_chapters}
+            future_to_ch: dict[Future[tuple[dict[str, Any], list[str]]], dict[str, Any]] = {}
             try:
+                for ch in flattened_raw_chapters:
+                    future_to_ch[pool.submit(_fetch_chapter_pages, ch)] = ch
                 for fut in as_completed(future_to_ch):
                     ch_item, urls = fut.result()
                     fetched_chapter_pages[ch_item["id"]] = urls
-            except Exception:
+            finally:
                 for fut in future_to_ch:
-                    fut.cancel()
-                raise
+                    if not fut.done():
+                        fut.cancel()
 
         # 13. Assemble final Chapter, RemotePage, PageRecord lists
         chapters: list[Chapter] = []

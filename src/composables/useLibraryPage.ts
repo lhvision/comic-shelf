@@ -177,12 +177,15 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     void router.push(`/comic/${source}/${id}`)
   }
 
+  let isUnmounted = false
+
   onBeforeRouteLeave(() => {
     shelf.saveScrollPosition(window.scrollY)
     store.stopPolling()
   })
 
   onBeforeUnmount(() => {
+    isUnmounted = true
     store.stopPolling()
   })
 
@@ -206,7 +209,7 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     // PWA 独立窗口启动接续上次未读完的藏书
     if (Object.keys(route.query).length === 0) {
       const resumed = await tryResumeSession(router, toast)
-      if (resumed) return
+      if (resumed || isUnmounted) return
     }
 
     // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）
@@ -215,11 +218,12 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
       shelfSearch.searchInput.value = shelf.search.value
     } else if (!hasHydrated && route.query.source === undefined && shelf.persistedSource.value) {
       isHydratingSource = true
-      void router
-        .replace({ query: { ...route.query, source: shelf.persistedSource.value } })
-        .finally(() => {
-          isHydratingSource = false
-        })
+      try {
+        await router.replace({ query: { ...route.query, source: shelf.persistedSource.value } })
+      } finally {
+        isHydratingSource = false
+      }
+      if (isUnmounted) return
     }
     if (shelf.shelfScrollY.value > 0) {
       void nextTick(() => window.scrollTo({ top: shelf.shelfScrollY.value, behavior: 'instant' }))

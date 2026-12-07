@@ -7,7 +7,7 @@ import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import TagManager from '@/components/form/TagManager.vue'
 import CoverIndicesPicker from '@/components/form/CoverIndicesPicker.vue'
 import { useLibraryStore } from '@/stores/library'
-import { api } from '@/api/client'
+import { api, purgeCoverRuntimeCache } from '@/api/client'
 import { DEFAULT_AUTO_UPDATE_INTERVAL_DAYS } from '@/api/modules/library'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
@@ -106,6 +106,10 @@ async function save() {
       hidden_from_guest: hiddenFromGuest.value,
       auto_update_interval_days: isMultiRemote ? autoUpdateIntervalDays.value : undefined,
     })
+    const becameHidden = !props.meta.hidden_from_guest && hiddenFromGuest.value
+    if (becameHidden) {
+      void purgeCoverRuntimeCache()
+    }
     await store.load()
     toast('资料与设置已更新', 'info')
     emit('saved', updated.meta)

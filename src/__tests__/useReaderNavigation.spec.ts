@@ -1266,7 +1266,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(nav.progressValue.value).toBe(1)
   })
 
-  it('decouples slow network fetches from decode slots, aborts on LRU eviction, and clears predecodePool on scopeId change', async () => {
+  it('decouples slow network fetches from decode slots, preserves predecodePool across scopeId chapter switches, and clears on sourceId change / LRU eviction', async () => {
     const OriginalImage = globalThis.Image
     const images: Array<{
       initialSrc: string
@@ -1311,11 +1311,13 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     globalThis.Image = ControlledMockImage as unknown as typeof Image
 
     try {
+      const sourceId = ref('comic-a')
       const scopeId = ref<string | null>('ch1')
       const pageGroups = computed(() =>
         Array.from({ length: 12 }, (_, idx) => [idx * 2 + 1, idx * 2 + 2]),
       )
       const nav = createNavigation({
+        sourceId: computed(() => sourceId.value),
         scopeId,
         pageGroups,
         lastGroupIndex: computed(() => 11),
@@ -1337,12 +1339,16 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       expect(images[3]!.decodeCalls).toBe(1)
       expect(images[0]!.decodeCalls).toBe(0)
 
-      // Switch chapters (scopeId changes) -> immediately clears pool, nulls handlers, resets src = ''
+      // Switch chapters within the same comic (scopeId changes) -> preserves warm predecodePool!
       scopeId.value = 'ch2'
+      expect(images.every((img) => img.src !== '')).toBe(true)
+
+      // Switch to a different comic (sourceId changes) -> immediately clears pool, nulls handlers, resets src = ''
+      sourceId.value = 'comic-b'
       expect(images.every((img) => img.src === '')).toBe(true)
       expect(images.every((img) => img.onload === null && img.onerror === null)).toBe(true)
 
-      // Resolve stale decode from ch1 -> must not corrupt ch2's fresh decode pool
+      // Resolve stale decode from comic-a -> must not corrupt comic-b's fresh decode pool
       images[2]!.resolveDecode?.()
       await Promise.resolve()
 

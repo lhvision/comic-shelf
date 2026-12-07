@@ -1,13 +1,20 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
 import { setActivePinia, createPinia } from 'pinia'
 import { useLibraryStore } from '@/stores/library'
-import { api } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { api, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
-import type { LibrarySummary } from '@/types'
+import type { ComicDetail, LibraryFacetsResponse, LibrarySummary } from '@/types'
 
 describe('useLibraryStore offline resilience', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    const { authRequired, authenticated, role, userId, checking } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
+    checking.value = false
     vi.restoreAllMocks()
   })
 
@@ -351,10 +358,148 @@ describe('useLibraryStore offline resilience', () => {
 
     // 1. Initial load with specific source (e.g. copymanga)
     await store.load(false, { source: 'copymanga' })
-    expect(facetsSpy).toHaveBeenLastCalledWith('copymanga', false)
+    expect(facetsSpy).toHaveBeenLastCalledWith(
+      'copymanga',
+      false,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
 
     // 2. Offline recovery triggers store.load(true) without params
     await store.load(true)
-    expect(facetsSpy).toHaveBeenLastCalledWith('copymanga', false)
+    expect(facetsSpy).toHaveBeenLastCalledWith(
+      'copymanga',
+      false,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('does not overwrite full shelf snapshot when reloading parameterlessly under filtered source/query state or during auth check', async () => {
+    const store = useLibraryStore()
+    const saveSpy = vi.spyOn(offlineDb, 'saveShelfSnapshot').mockResolvedValue()
+    vi.spyOn(api, 'libraryFacets').mockResolvedValue({
+      stats: { total_books: 1, total_pages: 10, cached_pages: 10 },
+      top_tags: [],
+    })
+    vi.spyOn(api, 'library').mockResolvedValue({
+      items: [
+        {
+          source: 'jm',
+          source_id: 'filtered-1',
+          display_id: 'filtered-1',
+          title: 'JM Only Comic',
+          authors: [],
+          works: [],
+          actors: [],
+          tags: [],
+          page_count: 10,
+          cover_count: 1,
+          cover_paths: [],
+          cached_pages: 10,
+          views: '0',
+          likes: '0',
+          favorite: false,
+          hidden_from_guest: false,
+          uploaded_at: '',
+          published_at: '',
+          updated_at: '',
+          imported_at: '',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 24,
+      has_more: false,
+    })
+
+    // Filtered by source -> parameterless store.load(true) still carries currentParams.source
+    await store.load(false, { source: 'jm' })
+    await store.load(true)
+    expect(saveSpy).not.toHaveBeenCalled()
+
+    // Clear filter, but auth is checking -> still must not persist shelf_default
+    const { checking } = useAuth()
+    checking.value = true
+    await store.load(false, { source: '' })
+    expect(saveSpy).not.toHaveBeenCalled()
+    checking.value = false
+  })
+
+  it('aborts superseded concurrent loadFacets calls and drops out-of-order stale facets', async () => {
+    const store = useLibraryStore()
+    const slowJm = Promise.withResolvers<LibraryFacetsResponse>()
+    const fastPica = Promise.withResolvers<LibraryFacetsResponse>()
+    let firstSignal: AbortSignal | undefined
+
+    vi.spyOn(api, 'libraryFacets')
+      .mockImplementationOnce((_src, _bypass, opts) => {
+        firstSignal = opts?.signal
+        return slowJm.promise
+      })
+      .mockImplementationOnce(() => fastPica.promise)
+
+    const p1 = store.loadFacets('jm')
+    const p2 = store.loadFacets('picacg')
+    expect(firstSignal?.aborted).toBe(true)
+
+    fastPica.resolve({
+      stats: { total_books: 5, total_pages: 50, cached_pages: 50 },
+      top_tags: [['PicaTag', 5]],
+    })
+    await p2
+    expect(store.facets?.stats.total_books).toBe(5)
+
+    // Stale first response resolves late -> must be dropped
+    slowJm.resolve({
+      stats: { total_books: 99, total_pages: 990, cached_pages: 990 },
+      top_tags: [['JmTag', 99]],
+    })
+    await p1
+    expect(store.facets?.stats.total_books).toBe(5)
+  })
+
+  it('drops getOrFetchOfflineDetail result if session resets while awaiting IndexedDB', async () => {
+    const store = useLibraryStore()
+    const deferred = Promise.withResolvers<ComicDetail | null>()
+    vi.spyOn(offlineDb, 'getComicDetail').mockReturnValueOnce(deferred.promise)
+
+    const lookup = store.getOrFetchOfflineDetail('jm', 'secret-id', 'curator')
+    notifySessionReset()
+
+    deferred.resolve({
+      meta: {
+        source: 'jm',
+        source_id: 'secret-id',
+        display_id: 'secret-id',
+        title: 'Secret',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 1,
+        cover_count: 1,
+        cover_indices: [],
+        pages: [],
+        chapters: [],
+        views: '0',
+        likes: '0',
+        comment_count: 0,
+        favorite: false,
+        hidden_from_guest: true,
+        source_url: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 1,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    expect(await lookup).toBeNull()
+    expect(store.getDetail('jm', 'secret-id')).toBeUndefined()
   })
 })

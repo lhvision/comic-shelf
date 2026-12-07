@@ -4,9 +4,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   useAuth,
+  getSessionPendingToken,
   setSessionPendingToken,
   getStoredAuthProfile,
   setStoredAuthProfile,
+  normalizeStorageUserKey,
 } from '@/composables/useAuth'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import { useImageSearch } from '@/composables/useImageSearch'
@@ -18,11 +20,13 @@ import { useLibraryStore } from '@/stores/library'
 import {
   api,
   ApiError,
+  COVER_RUNTIME_CACHE_NAME,
   getStoredToken,
   memoizedDetail,
   notifyAuthSuccess,
   notifySessionReset,
   notifyUnauthorized,
+  onSessionReset,
   onUnauthorized,
   setStoredToken,
 } from '@/api/client'
@@ -606,6 +610,7 @@ describe('useAuth', () => {
   })
 
   it('marks unauthorized and resets session when ?token= requires PIN while already authenticated', async () => {
+    setStoredToken('curator-secret-token')
     window.history.replaceState({}, '', '/?token=guest-pin-token')
     vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
       auth_required: true,
@@ -633,6 +638,9 @@ describe('useAuth', () => {
     expect(userId.value).toBe('')
     expect(username.value).toBe('GuestPending')
     expect(requiresPin.value).toBe(true)
+    // P0 #2: 旧馆长 token 必须立刻从 localStorage 清除，待校验 guest token 保留在 sessionStorage
+    expect(getStoredToken()).toBe('')
+    expect(getSessionPendingToken()).toBe('guest-pin-token')
     const saved = getStoredAuthProfile()
     expect(saved?.authenticated).toBe(false)
     expect(saved?.userId).toBe('')
@@ -863,5 +871,130 @@ describe('useAuth', () => {
     expect(libraryStore.total).toBe(0)
     expect(libraryStore.hasMore).toBe(false)
     expect(libraryStore.loadingMore).toBe(false)
+  })
+
+  it('purges manga-images-covers-cache on logout, 401, identity switch, and cold-start direct-pass entry', async () => {
+    const deleteMock = vi.fn<(name: string) => Promise<boolean>>().mockResolvedValue(true)
+    const originalCaches = globalThis.caches
+    Object.defineProperty(globalThis, 'caches', {
+      value: { delete: deleteMock },
+      configurable: true,
+    })
+
+    try {
+      const { login, logout, checkStatus, authenticated, role, userId } = useAuth()
+
+      // 1. Logout awaits cover cache purge
+      vi.spyOn(api, 'logout').mockResolvedValueOnce({ ok: true })
+      await logout()
+      expect(deleteMock).toHaveBeenCalledWith(COVER_RUNTIME_CACHE_NAME)
+      deleteMock.mockClear()
+
+      // 2. 401 unauthorized triggers cover cache purge
+      notifyUnauthorized()
+      await flushPromises()
+      expect(deleteMock).toHaveBeenCalledWith(COVER_RUNTIME_CACHE_NAME)
+      deleteMock.mockClear()
+
+      // 3. In-tab identity switch (curator -> guest) purges cover cache
+      vi.spyOn(api, 'login').mockResolvedValueOnce({
+        ok: true,
+        token: 'curator-tok',
+        role: 'admin',
+        username: '馆长',
+        user_id: 'curator',
+      })
+      await login('curator-tok')
+      deleteMock.mockClear()
+
+      vi.spyOn(api, 'login').mockResolvedValueOnce({
+        ok: true,
+        token: 'guest-tok',
+        role: 'guest',
+        username: '访客',
+        user_id: 'guest:3',
+      })
+      await login('guest-tok')
+      await flushPromises()
+      expect(deleteMock).toHaveBeenCalledWith(COVER_RUNTIME_CACHE_NAME)
+      deleteMock.mockClear()
+
+      // 4. Cold-start direct-pass entry from unauthorized state purges cover cache
+      authenticated.value = false
+      role.value = 'unauthorized'
+      userId.value = ''
+      window.history.replaceState({}, '', '/?temp_token=direct-cold-token')
+      vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+        auth_required: true,
+        authenticated: false,
+        can_write: false,
+        role: 'unauthorized',
+      })
+      vi.spyOn(api, 'login').mockResolvedValueOnce({
+        ok: true,
+        token: 'direct-cold-token',
+        role: 'guest',
+        username: '临时直达',
+        user_id: 'direct:jm:42',
+      })
+
+      await checkStatus()
+      await flushPromises()
+      expect(deleteMock).toHaveBeenCalledWith(COVER_RUNTIME_CACHE_NAME)
+    } finally {
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+    }
+  })
+
+  it('resets active session and clears stored token when login() hits requires_pin challenge', async () => {
+    setStoredToken('curator-tok-active')
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: 'curator-tok-active',
+      role: 'admin',
+      username: '馆长',
+      user_id: 'curator',
+    })
+    const { authenticated, role, requiresPin, login } = useAuth()
+    await login('curator-tok-active')
+    expect(authenticated.value).toBe(true)
+
+    const onReset = vi.fn<() => void>()
+    const stop = onSessionReset(onReset)
+    try {
+      vi.spyOn(api, 'login').mockResolvedValueOnce({
+        ok: false,
+        token: 'guest-pass-needs-pin',
+        role: 'guest',
+        username: '受邀访客',
+        user_id: 'guest:9',
+        requires_pin: true,
+      })
+
+      const ok = await login('guest-pass-needs-pin')
+      expect(ok).toBe(false)
+      expect(requiresPin.value).toBe(true)
+      expect(authenticated.value).toBe(false)
+      expect(role.value).toBe('unauthorized')
+      expect(getStoredToken()).toBe('')
+      expect(onReset).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  })
+
+  it('normalizes storage user keys consistently via normalizeStorageUserKey', () => {
+    expect(normalizeStorageUserKey('')).toBe('default')
+    expect(normalizeStorageUserKey('   ')).toBe('default')
+    expect(normalizeStorageUserKey(null)).toBe('default')
+    expect(normalizeStorageUserKey(undefined, 'curator')).toBe('curator')
+    expect(normalizeStorageUserKey('  guest:7  ')).toBe('guest:7')
   })
 })

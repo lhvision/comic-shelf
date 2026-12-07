@@ -25,6 +25,7 @@ import { useCoverTransition } from '@/composables/useCoverTransition'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
 import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useAuth } from '@/composables/useAuth'
+import { useSystemEvents } from '@/composables/useSystemEvents'
 import { api } from '@/api/client'
 import {
   getDetailScrollPosition,
@@ -37,6 +38,44 @@ const UNKNOWN_REMOTE_DATE = '0'
 
 export type DetailModalKey = 'edit' | 'append' | 'replace' | 'groups' | 'directPass'
 
+/**
+ * 乐观切换作品收藏状态：同步更新详情引用与书架 Store，接口失败时完整回滚，
+ * 成功时通过 `BroadcastChannel` 通知同源其他标签页原地对齐。
+ */
+export async function toggleComicFavorite(params: {
+  source: string
+  sourceId: string
+  detail: Ref<ComicDetail | null>
+  userId?: string
+}): Promise<void> {
+  const current = params.detail.value
+  if (!current) return
+  const store = useLibraryStore()
+  const { broadcastLocalChange } = useSystemEvents()
+  const prevFav = current.meta.favorite
+  const nextFav = !prevFav
+  current.meta.favorite = nextFav
+  triggerRef(params.detail)
+  store.setFavoriteLocal(params.source, params.sourceId, nextFav, params.userId)
+  try {
+    await api.setFavorite(params.source, params.sourceId, nextFav)
+    broadcastLocalChange({
+      action: 'favorite_changed',
+      source: params.source,
+      source_id: params.sourceId,
+      favorite: nextFav,
+      timestamp: Date.now(),
+    })
+  } catch (err) {
+    if (params.detail.value === current) {
+      current.meta.favorite = prevFav
+      triggerRef(params.detail)
+    }
+    store.setFavoriteLocal(params.source, params.sourceId, prevFav, params.userId)
+    throw err
+  }
+}
+
 export interface UseComicDetailActionsOptions {
   /** 渠道来源标识 */
   source: Ref<ComicSource>
@@ -46,10 +85,8 @@ export interface UseComicDetailActionsOptions {
   detail: Ref<ComicDetail | null>
   /** 章节列表 */
   chapters: Ref<Chapter[]>
-  /** 阅读进度全局页码（推荐） */
+  /** 阅读进度全局页码 */
   lastReadPage?: Ref<number>
-  /** @deprecated 请优先使用语义明确的 `lastReadPage` */
-  progressEl?: Ref<number>
   /** 全局页码到所属章节映射函数 */
   chapterForPage: (page: number) => string | null | undefined
   /** 重新加载详情回调 */
@@ -66,14 +103,14 @@ export interface UseComicDetailActionsOptions {
 
 export function useComicDetailActions(options: UseComicDetailActionsOptions) {
   const { source, sourceId, detail, chapters, chapterForPage, load } = options
-  const lastReadPage = options.lastReadPage ?? options.progressEl ?? ref(0)
+  const lastReadPage = options.lastReadPage ?? ref(0)
   const router = useRouter()
   const store = useLibraryStore()
   const { toast } = useToast()
   const { setActiveCover } = useCoverTransition()
   const { goUpFromDetail } = useHierarchicalNavigation()
 
-  const { isDirectPass } = useAuth()
+  const { isDirectPass, userId } = useAuth()
 
   if (options.lastRead) {
     const lastReadRef = options.lastRead
@@ -89,14 +126,13 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
           router,
           cacheAll: options.cacheAll,
           cacheChapter: options.cacheChapter,
-          toggleFavorite: async () => {
-            if (detail.value) {
-              const nextFav = !detail.value.meta.favorite
-              detail.value.meta.favorite = nextFav
-              triggerRef(detail)
-              await api.setFavorite(source.value, sourceId.value, nextFav)
-            }
-          },
+          toggleFavorite: () =>
+            toggleComicFavorite({
+              source: source.value,
+              sourceId: sourceId.value,
+              detail,
+              userId: userId.value,
+            }),
         }),
     )
   }

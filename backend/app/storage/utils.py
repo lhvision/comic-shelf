@@ -22,7 +22,19 @@ logger = logging.getLogger(__name__)
 _SAFE = re.compile(r"[^a-zA-Z0-9._-]+")
 _NATURAL_SPLIT = re.compile(r"(\d+)")
 IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"})
-_PROJ_ROOT_RESOLVED = Path(__file__).resolve().parents[3].resolve()
+
+
+def _resolve_project_root(module_file: str | Path = __file__) -> Path | None:
+    """Resolve the application root from module path, never returning a filesystem root."""
+    parents = Path(module_file).resolve().parents
+    if len(parents) > 3 and parents[2].name == "backend" and parents[3] != parents[3].parent:
+        return parents[3]
+    if len(parents) > 2 and parents[2] != parents[2].parent:
+        return parents[2]
+    return None
+
+
+_PROJ_ROOT_RESOLVED: Path | None = _resolve_project_root()
 
 # v1 stored raw JM images (scrambled). v2 stores de-scrambled images using
 # jmcomic's official JmImageTool algorithm. Existing v1 caches are migrated
@@ -96,20 +108,28 @@ def _cached_allowed_bases(
     data_str: str,
     library_str: str,
     tmp_str: str,
+    proj_root_str: str = "",
 ) -> tuple[Path, ...]:
-    allowed_bases: list[Path] = [
+    raw_defaults: list[Path] = [
         Path(data_str).resolve(),
         Path(library_str).resolve(),
         Path(tmp_str).resolve(),
-        _PROJ_ROOT_RESOLVED,
         Path(cwd_str).resolve(),
     ]
+    if proj_root_str:
+        raw_defaults.append(Path(proj_root_str).resolve())
+    # Never admit any filesystem root (e.g. "/") into the import allowlist.
+    allowed_bases: list[Path] = [base for base in raw_defaults if base != base.parent]
     if extra_env:
         for p in extra_env.split(os.pathsep):
             stripped = p.strip()
             if stripped:
                 try:
-                    allowed_bases.append(Path(stripped).expanduser().resolve())
+                    candidate = Path(stripped).expanduser().resolve()
+                    if candidate != candidate.parent:
+                        allowed_bases.append(candidate)
+                    else:
+                        logger.warning("Ignoring filesystem root in COMIC_SHELF_ALLOWED_DIRS: '%s'", p)
                 except Exception as e:
                     logger.warning("Failed to parse allowed import path '%s': %s", p, e)
     return tuple(allowed_bases)
@@ -123,6 +143,7 @@ def _is_path_allowed(path: Path, *, already_resolved: bool = False) -> bool:
         str(DATA_DIR),
         str(LIBRARY_DIR),
         str(TMP_DIR),
+        str(_PROJ_ROOT_RESOLVED) if _PROJ_ROOT_RESOLVED is not None else "",
     )
     try:
         resolved = path if already_resolved else path.resolve()

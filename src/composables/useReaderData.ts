@@ -22,12 +22,13 @@ import {
   type ShallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, peekCachedDetail } from '@/api/client'
+import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
+import { deleteCachedComicDetail } from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
 
 /**
@@ -144,7 +145,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   }
 
   async function loadDetail() {
-    if (!source.value || !sourceId.value) return
+    const reqSource = source.value
+    const reqSourceId = sourceId.value
+    if (!reqSource || !reqSourceId) return
 
     if (readerAbortController) {
       readerAbortController.abort()
@@ -155,8 +158,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     // 内存缓存秒级直出：同时覆盖 Pinia Store 与 HTTP 层 peekCachedDetail 缓存（PITFALLS #192），
     // 在 onMounted 同帧内与 onLoaded(initReaderView) 原子落地，避免多章节/续读首帧误挂错误页码
     const cached =
-      store.getDetail(source.value, sourceId.value) ??
-      peekCachedDetail(source.value, sourceId.value)
+      store.getDetail(reqSource, reqSourceId) ?? peekCachedDetail(reqSource, reqSourceId)
     if (cached) {
       detail.value = cached
       canonicalizeChapterScope(cached)
@@ -165,11 +167,13 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         void onLoaded(cached)
       }
     } else {
+      // 切至未缓存作品时先清空旧作品 detail，避免请求失败误命中旧作品 SWR 保活分支导致 loading 永久卡死
+      detail.value = null
       loading.value = true
     }
 
     try {
-      const data = await api.detail(source.value, sourceId.value, { signal: controller.signal })
+      const data = await api.detail(reqSource, reqSourceId, { signal: controller.signal })
       if (controller.signal.aborted) return
       detail.value = data
       store.setDetail(data, userId.value)
@@ -183,8 +187,28 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     } catch (e) {
       if (controller.signal.aborted) return
 
-      // 若已有缓存内容在正常渲染，后台静默保活，绝不中断正在进行的阅读会话
-      if (detail.value) {
+      // 401/403/404 属于鉴权失效、越权隔离或作品已删除：严禁保活旧缓存或降级离线副本
+      const isAuthOrMissingError =
+        e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)
+      if (isAuthOrMissingError) {
+        if (e.status === 403 || e.status === 404) {
+          store.removeDetail(reqSource, reqSourceId)
+          clearApiDetailCache(reqSource, reqSourceId)
+          void deleteCachedComicDetail(reqSource, reqSourceId)
+        }
+        detail.value = null
+        loading.value = false
+        toast(e.message, 'error')
+        void router.replace(`/comic/${reqSource}/${reqSourceId}`)
+        return
+      }
+
+      // 若已有匹配当前作品的缓存内容在正常渲染，后台静默保活，绝不中断正在进行的阅读会话
+      if (
+        detail.value &&
+        detail.value.meta.source === reqSource &&
+        detail.value.meta.source_id === reqSourceId
+      ) {
         if (import.meta.env.DEV) {
           console.debug('[useReaderData] SWR refresh bypassed with active session cache:', e)
         }
@@ -193,11 +217,13 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
       // 离线容错降级：优先命中本地 IndexedDB 完整离线详情；仅单话作品允许回退到书架概要占位（多话占位无真实章节页码）
       const offlineDetail = await store.getOrFetchOfflineDetail(
-        source.value,
-        sourceId.value,
+        reqSource,
+        reqSourceId,
         userId.value,
       )
-      const summary = store.byId(source.value, sourceId.value)
+      if (controller.signal.aborted) return
+
+      const summary = store.byId(reqSource, reqSourceId)
       const canUseSummaryPlaceholder = Boolean(
         summary && !(summary.chapter_titles && summary.chapter_titles.length > 1),
       )
@@ -217,7 +243,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
       loading.value = false
       toast(e instanceof Error ? e.message : String(e), 'error')
-      void router.replace(`/comic/${source.value}/${sourceId.value}`)
+      void router.replace(`/comic/${reqSource}/${reqSourceId}`)
     } finally {
       if (readerAbortController === controller) {
         readerAbortController = null

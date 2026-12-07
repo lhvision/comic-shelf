@@ -789,16 +789,17 @@ describe('usePageZoom', () => {
             })
             const frameEl2 = document.createElement('div')
             frameEl2.className = 'page-frame'
+            let frameTop = 100
             Object.defineProperty(frameEl2, 'getBoundingClientRect', {
               value: () => ({
                 left: 300,
-                top: 100,
+                top: frameTop,
                 width: 400,
                 height: 600,
                 right: 700,
-                bottom: 700,
+                bottom: frameTop + 600,
                 x: 300,
-                y: 100,
+                y: frameTop,
                 toJSON: () => {},
               }),
             })
@@ -807,10 +808,14 @@ describe('usePageZoom', () => {
             try {
               zoom2.toggleZoom(2, { clientX: 500, clientY: 400 }, frameEl2)
               expect(zoom2.settledViewport.value?.viewportHeight).toBe(800)
+              const beforeSy = zoom2.settledViewport.value!.srcRect.sy
               scrollHeight = 920
+              frameTop = 160
               mockVisualViewport.dispatchEvent(new Event('resize'))
               expect(zoom2.isZoomed.value).toBe(true)
               expect(zoom2.settledViewport.value?.viewportHeight).toBe(920)
+              // Base frame center shifted down by +60px -> visible top crop shifts upward
+              expect(zoom2.settledViewport.value!.srcRect.sy).toBeLessThan(beforeSy)
             } finally {
               scrollEl2.remove()
             }

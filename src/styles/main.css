@@ -914,117 +914,159 @@
     margin: 0;
   }
 
-  /* 锚点浮层指示小三角与 @container anchored 自适应翻转（AppPopover / AppTooltip） */
-  .anchored-arrow.has-arrow::before {
-    content: '';
-    position: absolute;
-    width: var(--_arrow-size, 0.55rem);
-    height: var(--_arrow-size, 0.55rem);
-    background: var(--paper-0);
-    border: 1px solid var(--line-strong);
-    transform: rotate(45deg);
-    pointer-events: none;
-  }
-
-  .anchored-arrow.side-bottom::before {
-    top: var(--_arrow-offset, -0.32rem);
-    border-bottom: none;
-    border-right: none;
-  }
-
-  .anchored-arrow.side-top::before {
-    bottom: var(--_arrow-offset, -0.32rem);
-    border-top: none;
-    border-left: none;
-  }
-
-  .anchored-arrow.side-left::before {
-    right: var(--_arrow-offset, -0.32rem);
-    border-bottom: none;
-    border-left: none;
-  }
-
-  .anchored-arrow.side-right::before {
-    left: var(--_arrow-offset, -0.32rem);
-    border-top: none;
-    border-right: none;
-  }
-
-  .anchored-arrow.side-top.align-start::before,
-  .anchored-arrow.side-bottom.align-start::before {
-    left: var(--_arrow-inset, var(--space-4));
-    right: auto;
-  }
-
-  .anchored-arrow.side-top.align-end::before,
-  .anchored-arrow.side-bottom.align-end::before {
-    left: auto;
-    right: var(--_arrow-inset, var(--space-4));
-  }
-
-  .anchored-arrow.side-top.align-center::before,
-  .anchored-arrow.side-bottom.align-center::before {
-    left: 50%;
-    right: auto;
-    translate: -50% 0;
-  }
-
-  .anchored-arrow.side-left.align-start::before,
-  .anchored-arrow.side-right.align-start::before {
-    top: var(--_arrow-inset, var(--space-4));
-    bottom: auto;
-  }
-
-  .anchored-arrow.side-left.align-end::before,
-  .anchored-arrow.side-right.align-end::before {
-    top: auto;
-    bottom: var(--_arrow-inset, var(--space-4));
-  }
-
-  .anchored-arrow.side-left.align-center::before,
-  .anchored-arrow.side-right.align-center::before {
-    top: 50%;
-    bottom: auto;
-    translate: 0 -50%;
-  }
-
-  @container anchored (fallback: flip-block) {
-    .anchored-arrow.side-bottom::before {
-      top: auto;
-      bottom: var(--_arrow-offset, -0.32rem);
-      border-top: none;
-      border-left: none;
-      border-bottom: 1px solid var(--line-strong);
-      border-right: 1px solid var(--line-strong);
+  /* 锚点浮层指示小三角与 @container anchored 自适应翻转（AppPopover / AppTooltip）
+     仅在支持 container-type: anchored（Chrome/Android 143+）时渲染并由纯 CSS 自动翻转小三角，
+     Safari 27.3 / Chrome 139–142 静默省略小三角，杜绝错向箭头与 JS 滚动重排 */
+  @supports (container-type: anchored) {
+    .anchored-arrow.has-arrow::before {
+      content: '';
+      position: absolute;
+      width: var(--_arrow-size, 0.55rem);
+      height: var(--_arrow-size, 0.55rem);
+      background: var(--paper-0);
+      border: 1px solid var(--line-strong);
+      transform: rotate(45deg);
+      pointer-events: none;
     }
 
-    .anchored-arrow.side-top::before {
-      bottom: auto;
+    .anchored-arrow.side-bottom::before {
       top: var(--_arrow-offset, -0.32rem);
       border-bottom: none;
       border-right: none;
-      border-top: 1px solid var(--line-strong);
-      border-left: 1px solid var(--line-strong);
     }
-  }
 
-  @container anchored (fallback: flip-inline) {
-    .anchored-arrow.side-left::before {
-      right: auto;
-      left: var(--_arrow-offset, -0.32rem);
+    .anchored-arrow.side-top::before {
+      bottom: var(--_arrow-offset, -0.32rem);
       border-top: none;
-      border-right: none;
-      border-bottom: 1px solid var(--line-strong);
-      border-left: 1px solid var(--line-strong);
+      border-left: none;
     }
 
-    .anchored-arrow.side-right::before {
-      left: auto;
+    .anchored-arrow.side-left::before {
       right: var(--_arrow-offset, -0.32rem);
       border-bottom: none;
       border-left: none;
-      border-top: 1px solid var(--line-strong);
-      border-right: 1px solid var(--line-strong);
+    }
+
+    .anchored-arrow.side-right::before {
+      left: var(--_arrow-offset, -0.32rem);
+      border-top: none;
+      border-right: none;
+    }
+
+    .anchored-arrow.side-top.align-start::before,
+    .anchored-arrow.side-bottom.align-start::before {
+      left: var(--_arrow-inset, var(--space-4));
+      right: auto;
+    }
+
+    .anchored-arrow.side-top.align-end::before,
+    .anchored-arrow.side-bottom.align-end::before {
+      left: auto;
+      right: var(--_arrow-inset, var(--space-4));
+    }
+
+    .anchored-arrow.side-top.align-center::before,
+    .anchored-arrow.side-bottom.align-center::before {
+      left: 50%;
+      right: auto;
+      translate: -50% 0;
+    }
+
+    .anchored-arrow.side-left.align-start::before,
+    .anchored-arrow.side-right.align-start::before {
+      top: var(--_arrow-inset, var(--space-4));
+      bottom: auto;
+    }
+
+    .anchored-arrow.side-left.align-end::before,
+    .anchored-arrow.side-right.align-end::before {
+      top: auto;
+      bottom: var(--_arrow-inset, var(--space-4));
+    }
+
+    .anchored-arrow.side-left.align-center::before,
+    .anchored-arrow.side-right.align-center::before {
+      top: 50%;
+      bottom: auto;
+      translate: 0 -50%;
+    }
+
+    @container anchored(
+      (fallback: flip-block) or
+      (fallback: flip-block flip-inline) or
+      (fallback: --popover-fit-comfort flip-block) or
+      (fallback: --popover-fit-comfort flip-block flip-inline) or
+      (fallback: --popover-fit-block flip-block) or
+      (fallback: --popover-fit-block flip-block flip-inline)
+    ) {
+      .anchored-arrow.side-bottom::before {
+        top: auto;
+        bottom: var(--_arrow-offset, -0.32rem);
+        border-top: none;
+        border-left: none;
+        border-bottom: 1px solid var(--line-strong);
+        border-right: 1px solid var(--line-strong);
+      }
+
+      .anchored-arrow.side-top::before {
+        bottom: auto;
+        top: var(--_arrow-offset, -0.32rem);
+        border-bottom: none;
+        border-right: none;
+        border-top: 1px solid var(--line-strong);
+        border-left: 1px solid var(--line-strong);
+      }
+
+      .anchored-arrow.side-left.align-start::before,
+      .anchored-arrow.side-right.align-start::before {
+        top: auto;
+        bottom: var(--_arrow-inset, var(--space-4));
+      }
+
+      .anchored-arrow.side-left.align-end::before,
+      .anchored-arrow.side-right.align-end::before {
+        top: var(--_arrow-inset, var(--space-4));
+        bottom: auto;
+      }
+    }
+
+    @container anchored(
+      (fallback: flip-inline) or
+      (fallback: flip-block flip-inline) or
+      (fallback: --popover-fit-comfort flip-inline) or
+      (fallback: --popover-fit-comfort flip-block flip-inline) or
+      (fallback: --popover-fit-block flip-inline) or
+      (fallback: --popover-fit-block flip-block flip-inline)
+    ) {
+      .anchored-arrow.side-left::before {
+        right: auto;
+        left: var(--_arrow-offset, -0.32rem);
+        border-top: none;
+        border-right: none;
+        border-bottom: 1px solid var(--line-strong);
+        border-left: 1px solid var(--line-strong);
+      }
+
+      .anchored-arrow.side-right::before {
+        left: auto;
+        right: var(--_arrow-offset, -0.32rem);
+        border-bottom: none;
+        border-left: none;
+        border-top: 1px solid var(--line-strong);
+        border-right: 1px solid var(--line-strong);
+      }
+
+      .anchored-arrow.side-top.align-start::before,
+      .anchored-arrow.side-bottom.align-start::before {
+        left: auto;
+        right: var(--_arrow-inset, var(--space-4));
+      }
+
+      .anchored-arrow.side-top.align-end::before,
+      .anchored-arrow.side-bottom.align-end::before {
+        left: var(--_arrow-inset, var(--space-4));
+        right: auto;
+      }
     }
   }
 

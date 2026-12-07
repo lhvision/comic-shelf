@@ -6,6 +6,7 @@
  */
 
 import type { ComputedRef, Ref } from 'vue'
+import { tryOnScopeDispose } from '@vueuse/core'
 import type { Chapter } from '@/types'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 
@@ -216,6 +217,8 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
       goPrevChapter()
     }
   }
+
+  tryOnScopeDispose(resetOverscroll)
 
   return {
     resetOverscroll,

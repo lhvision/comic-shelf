@@ -7,6 +7,7 @@ import {
   useTimeoutFn,
 } from '@vueuse/core'
 import { api, clearApiDetailCache, onSessionReset } from '@/api/client'
+import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 import { usePwaUpdate } from '@/composables/usePwaUpdate'
 import router from '@/router'
 import { useLibraryStore } from '@/stores/library'
@@ -39,6 +40,8 @@ export interface LibraryChangedEvent {
   favorite?: boolean
   last_page?: number
   timestamp?: number
+  /** 本地多标签页广播附加的会话身份指纹，防止跨角色/跨账号串台 */
+  sessionIdentity?: string
 }
 
 /**
@@ -73,6 +76,15 @@ export const useSystemEvents = createGlobalState(() => {
   const visibility = useDocumentVisibility()
   const { isOnline } = useNetwork()
   const { checkForUpdate } = usePwaUpdate()
+  const { authRequired, authenticated, role, userId, isDirectPass } = useAuth()
+
+  function getCurrentSessionIdentity(): string {
+    return normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  }
+
+  function isEventsBlockedByAuth(): boolean {
+    return (authRequired.value && !authenticated.value) || isDirectPass.value
+  }
 
   let eventSource: EventSource | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -106,7 +118,11 @@ export const useSystemEvents = createGlobalState(() => {
   const shouldBeConnected = computed(() => {
     const hasActiveIntent = hasActiveTasks.value || isCoolingDown.value
     return (
-      hasActiveIntent && isOnline.value && visibility.value === 'visible' && !isReaderRoute.value
+      hasActiveIntent &&
+      !isEventsBlockedByAuth() &&
+      isOnline.value &&
+      visibility.value === 'visible' &&
+      !isReaderRoute.value
     )
   })
 
@@ -157,7 +173,7 @@ export const useSystemEvents = createGlobalState(() => {
    * 统一消费书库变更事件（供 SSE 远程广播与本地 BroadcastChannel 共同复用）
    */
   function handleLibraryChanged(data: LibraryChangedEvent): void {
-    if (!data) return
+    if (!data || isEventsBlockedByAuth()) return
 
     // 任务完成或单批结束事件优先对齐并解除对应任务（确保任务生命周期解耦于 store 刷新）
     if (
@@ -221,7 +237,7 @@ export const useSystemEvents = createGlobalState(() => {
         (data.action === 'import' ||
           data.action === 'delete' ||
           data.action === 'reconcile' ||
-          data.action === 'metadata_changed')
+          data.action === 'update_metadata')
       if (!handledByShelfSync) {
         void libraryStore.load(true)
       }
@@ -230,11 +246,14 @@ export const useSystemEvents = createGlobalState(() => {
     }
   }
 
-  // 监听来自同源其他标签页的本地广播，0 毫秒零流量同步
+  // 监听来自同源其他标签页的本地广播，0 毫秒零流量同步（严格按会话身份指纹隔离）
   watch(localBroadcastData, (incoming) => {
-    if (incoming) {
-      handleLibraryChanged(incoming)
+    if (!incoming || isEventsBlockedByAuth()) return
+    const currentIdentity = getCurrentSessionIdentity()
+    if (!incoming.sessionIdentity || incoming.sessionIdentity !== currentIdentity) {
+      return
     }
+    handleLibraryChanged(incoming)
   })
 
   /**
@@ -242,9 +261,13 @@ export const useSystemEvents = createGlobalState(() => {
    * @param event 变更事件体
    */
   function broadcastLocalChange(event: LibraryChangedEvent): void {
+    if (isEventsBlockedByAuth()) return
     if (isBroadcastSupported.value) {
       try {
-        postLocalBroadcast(event)
+        postLocalBroadcast({
+          ...event,
+          sessionIdentity: getCurrentSessionIdentity(),
+        })
       } catch {
         // 跨上下文通信失败静默降级
       }
@@ -295,6 +318,7 @@ export const useSystemEvents = createGlobalState(() => {
    * 休眠或重连建立成功后，执行静默对齐补齐期间可能遗漏的事件（3s 防抖节流）
    */
   async function reconcileState(options: { clearDetailCache?: boolean } = {}): Promise<void> {
+    if (isEventsBlockedByAuth()) return
     const now = Date.now()
     if (now - lastReconcileTime < RECONCILE_THROTTLE_MS) {
       return
@@ -303,6 +327,7 @@ export const useSystemEvents = createGlobalState(() => {
 
     try {
       await reconcileActiveTasks()
+      if (isEventsBlockedByAuth()) return
 
       // 沉浸阅读路由内切回标签页仅清理僵尸任务，不清空详情缓存也不发起书架全量请求，避免干扰翻页
       if (isReaderRoute.value) {
@@ -431,6 +456,9 @@ export const useSystemEvents = createGlobalState(() => {
     activeTasks.value = new Set()
     lastLibraryEvent.value = null
     retryAttempts = 0
+    hasConnectedOnce = false
+    lastReconcileTime = 0
+    hiddenSince = null
     teardownEventSource(false)
   }
 

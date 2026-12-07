@@ -10,8 +10,9 @@
  */
 
 import { computed, ref, watch } from 'vue'
-import { createGlobalState, StorageSerializers, useLocalStorage } from '@vueuse/core'
-import { onSessionReset } from '@/api/client'
+import { createGlobalState } from '@vueuse/core'
+import { onAuthSuccess, onSessionReset } from '@/api/client'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import type { SortKey } from '@/composables/useLibraryFilter'
 import type { ReadingStatus } from '@/types'
@@ -28,15 +29,54 @@ export interface ShelfPreferences {
   source?: string
 }
 
+/**
+ * 按归一化后的用户身份生成书架偏好存储键。
+ * 无鉴权单人模式保留原键 `comic-shelf:shelf-preferences:v1` 向后兼容；
+ * 开启鉴权后按 `:userId` 严格隔离，防止跨用户偏好污染。
+ */
+export function getShelfPreferencesStorageKey(
+  userId?: string | null,
+  role?: 'admin' | 'guest' | 'unauthorized',
+  isAuthRequired = true,
+): string {
+  if (!isAuthRequired) return SHELF_PREFERENCES_KEY
+  const key = normalizeStorageUserKey(userId)
+  if (key === 'default') {
+    return role === 'guest' ? `${SHELF_PREFERENCES_KEY}:guest:anon` : SHELF_PREFERENCES_KEY
+  }
+  return `${SHELF_PREFERENCES_KEY}:${key}`
+}
+
+function readPreferencesFromStorage(key: string): ShelfPreferences {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as ShelfPreferences) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writePreferencesToStorage(key: string, prefs: ShelfPreferences): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(key, JSON.stringify(prefs))
+  } catch {
+    // 忽略私密模式或存储配额异常
+  }
+}
+
 export const useShelfState = createGlobalState(() => {
-  const preferences = useLocalStorage<ShelfPreferences>(
-    SHELF_PREFERENCES_KEY,
-    {},
-    {
-      serializer: StorageSerializers.object,
-    },
-  )
-  const initialPrefs = preferences.value || {}
+  const { userId, role, authenticated, authRequired } = useAuth()
+  const storageKey = computed<string | null>(() => {
+    if (!authenticated.value || role.value === 'unauthorized') return null
+    return getShelfPreferencesStorageKey(userId.value, role.value, authRequired.value)
+  })
+
+  const initialPrefs = storageKey.value ? readPreferencesFromStorage(storageKey.value) : {}
+  let suppressPersist = false
 
   /** 离开书架时的垂直滚动偏移量（px） */
   const shelfScrollY = ref(0)
@@ -66,17 +106,38 @@ export const useShelfState = createGlobalState(() => {
   /** 持久化记录的漫画源分区（供冷启动恢复） */
   const persistedSource = ref<string>(initialPrefs.source || ALL_LIBRARY_SOURCES)
 
-  // 监听持久化偏好并在用户操作后自动更新落盘
+  function loadPreferencesFromActiveKey(): void {
+    const key = storageKey.value
+    const prefs = key ? readPreferencesFromStorage(key) : {}
+    suppressPersist = true
+    try {
+      favoritesOnly.value = Boolean(prefs.favoritesOnly)
+      readingStatus.value = prefs.readingStatus || 'all'
+      sortBy.value = prefs.sortBy || 'recent'
+      persistedSource.value = prefs.source || ALL_LIBRARY_SOURCES
+    } finally {
+      suppressPersist = false
+    }
+  }
+
+  // 用户身份或认证态切换时重载目标命名空间偏好，绝不把前一用户内存态覆盖写入新键
+  watch(storageKey, loadPreferencesFromActiveKey, { flush: 'sync' })
+
+  // 监听持久化偏好并在用户操作后自动同步落盘（flush: 'sync' 确保 suppressPersist 护栏确定性生效）
   watch(
     [sortBy, readingStatus, favoritesOnly, persistedSource],
     ([newSort, newStatus, newFav, newSrc]) => {
-      preferences.value = {
+      if (suppressPersist) return
+      const key = storageKey.value
+      if (!key) return
+      writePreferencesToStorage(key, {
         sortBy: newSort,
         readingStatus: newStatus,
         favoritesOnly: newFav,
         source: newSrc,
-      }
+      })
     },
+    { flush: 'sync' },
   )
 
   /** 是否处于非默认筛选态（标签、喜欢、状态、搜索或排序非初态） */
@@ -127,7 +188,18 @@ export const useShelfState = createGlobalState(() => {
     resetShelfFilters()
   }
 
-  onSessionReset(resetAllShelfState)
+  // 登出、瞬时 401 或跨身份切换时仅清零内存态，抑制落盘防止洗掉已保存的个人偏好
+  onSessionReset(() => {
+    suppressPersist = true
+    try {
+      resetAllShelfState()
+    } finally {
+      suppressPersist = false
+    }
+  })
+
+  // 重新认证成功后按当前用户命名空间恢复持久化偏好
+  onAuthSuccess(loadPreferencesFromActiveKey)
 
   /**
    * 从外部路由查询参数中单向恢复书架检索与筛选态（Deep-Link / 页面刷新直达）。

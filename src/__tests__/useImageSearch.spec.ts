@@ -206,4 +206,21 @@ describe('useImageSearch', () => {
     expect(isAvailable.value).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('resets isSearching immediately when clearImage is called mid-flight', async () => {
+    const deferred = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(deferred.promise)
+
+    const { searchWithFile, clearImage, isSearching } = useImageSearch()
+    const file = new File(['abc'], 'query.png', { type: 'image/png' })
+    const pending = searchWithFile(file)
+    expect(isSearching.value).toBe(true)
+
+    clearImage()
+    expect(isSearching.value).toBe(false)
+
+    deferred.reject(new DOMException('Aborted', 'AbortError'))
+    await pending
+    expect(isSearching.value).toBe(false)
+  })
 })

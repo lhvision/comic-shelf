@@ -217,10 +217,13 @@ export default defineConfig({
               },
               plugins: [
                 {
+                  // 注：notifySessionReset() / logout() 会清除 manga-images-covers-cache，
+                  // 确保带有 private 缓存头的藏书封面绝不跨会话或跨身份留存。
                   cacheWillUpdate: async ({ response }: { response: Response }) => {
                     const cc = (response.headers.get('cache-control') || '').toLowerCase()
                     const isHidden = response.headers.get('x-paper-room-hidden') === '1'
-                    return isHidden || cc.includes('no-store') ? null : response
+                    const isDirect = response.headers.get('x-paper-room-direct') === '1'
+                    return isHidden || isDirect || cc.includes('no-store') ? null : response
                   },
                 },
               ],
@@ -260,6 +263,12 @@ export default defineConfig({
           ],
         },
       },
+    },
+  },
+  css: {
+    lightningcss: {
+      // lightningcss 1.33 尚未合入 @container anchored(...) 解析（#1176），开启容错以原样保留现代锚点容器查询
+      errorRecovery: true,
     },
   },
   build: {

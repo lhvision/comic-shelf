@@ -144,7 +144,7 @@ def search_dialogue_endpoint(
     排序带本人视角（收藏/读过的排前面），所以这里必须把 user_id 传下去；访客与馆长的差别只影响
     顺序，命中页集合与 `bubble_count` 不受身份影响（`hidden_from_guest` 的可见性过滤除外）。
     正因为这份响应等于一次阅读偏好投影，它不可被共享缓存复用——缓存头由
-    `auth_and_security_middleware` 统一给所有已过鉴权的 `/api` 响应补 `no-store`。
+    `AuthAndSecurityMiddleware` 统一给所有已过鉴权的 `/api` 响应补 `no-store`。
     """
     if not can_read(request):
         raise HTTPException(status_code=401, detail="未授权访问，需要提供有效的通行口令")

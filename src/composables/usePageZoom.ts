@@ -311,7 +311,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function clearPanVars(el: HTMLElement | null) {
     if (panRafId !== null) {
-      cancelAnimationFrame(panRafId)
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(panRafId)
+      }
       panRafId = null
     }
     if (!el?.style || typeof el.style.removeProperty !== 'function') return
@@ -599,7 +601,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
       const nextX = clamp(toFiniteNumber(dragStartPanX, 0) + deltaX, -maxPanX, maxPanX)
       const nextY = clamp(toFiniteNumber(dragStartPanY, 0) + deltaY, -maxPanY, maxPanY)
-      panOffset.value = { x: nextX, y: nextY }
+      const offset = panOffset.value
+      if (offset.x !== nextX) offset.x = nextX
+      if (offset.y !== nextY) offset.y = nextY
       schedulePanVars(nextX, nextY)
       event.stopPropagation?.()
     }
@@ -760,8 +764,38 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   function onVisualViewportResize() {
     if (!isZoomed.value) return
-    // 移动端地址栏收起/展开会触发 visualViewport.resize 而未必触发 window.resize，失效视口缓存并同步刷新裁剪矩形
+    // 移动端地址栏收起/展开会触发 visualViewport.resize 而未必触发 window.resize，失效视口缓存并同步重算基准中心与裁剪矩形
     cachedViewportBounds = null
+    const activePage = zoomedPage.value
+    if (activePage !== null) {
+      const targetEl =
+        (typeof document !== 'undefined'
+          ? document.querySelector<HTMLElement>(`#page-${activePage} .comic-page-img-frame`) ||
+            document.querySelector<HTMLElement>(`#page-${activePage} .comic-page-img`)
+          : null) ?? getConnectedZoomedFrameEl(activePage)
+      if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
+        const rect = targetEl.getBoundingClientRect()
+        if (
+          Number.isFinite(rect.left) &&
+          Number.isFinite(rect.top) &&
+          Number.isFinite(rect.width) &&
+          rect.width > 0 &&
+          Number.isFinite(rect.height) &&
+          rect.height > 0
+        ) {
+          const panX = toFiniteNumber(panOffset.value.x, 0)
+          const panY = toFiniteNumber(panOffset.value.y, 0)
+          baseFrameCenter = {
+            x: rect.left + rect.width / 2 - panX,
+            y: rect.top + rect.height / 2 - panY,
+          }
+        } else {
+          baseFrameCenter = null
+        }
+      } else {
+        baseFrameCenter = null
+      }
+    }
     emitSettledViewport()
   }
 

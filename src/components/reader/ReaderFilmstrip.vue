@@ -565,10 +565,13 @@ function handleThumbLoad(page: number, e: Event) {
             pageCacheVersion,
             toLocalPage,
             group.pages,
+            group.pages.length,
           ]"
           class="filmstrip-group"
           :data-group-index="group.index"
+          :data-group-pages="group.pages.length"
           :data-group-active="group.index === currentGroupIndex"
+          :data-hydrated="isGroupHydrated(gIdx) ? 'true' : undefined"
           :class="{ 'group-active': group.index === currentGroupIndex }"
         >
           <article
@@ -623,7 +626,7 @@ function handleThumbLoad(page: number, e: Event) {
   --_glass-blur: 18px;
   --tile-w: 3.25rem;
   --tile-h: 4.25rem;
-  /* contain-intrinsic-* 对应 content-box：桌面端叠加 2px padding + 2px border 后外盒恰为 3.75rem/7.25rem/14.25rem × 4.75rem */
+  /* contain-intrinsic-* 对应 content-box，按各组实际页数 [data-group-pages] 精确计算，覆盖多页模式下的单页封面/尾页 */
   --group-intrinsic-w: var(--tile-w);
   position: absolute;
   right: 0;
@@ -637,18 +640,6 @@ function handleThumbLoad(page: number, e: Event) {
   box-shadow: 0 -12px 36px var(--reader-backdrop);
   user-select: none;
   touch-action: pan-x;
-}
-
-.reader-filmstrip[data-pages='1'] {
-  --group-intrinsic-w: var(--tile-w);
-}
-
-.reader-filmstrip[data-pages='2'] {
-  --group-intrinsic-w: calc(var(--tile-w) * 2 + var(--space-1));
-}
-
-.reader-filmstrip[data-pages='4'] {
-  --group-intrinsic-w: calc(var(--tile-w) * 4 + var(--space-1) * 3);
 }
 
 .filmstrip-header {
@@ -711,7 +702,8 @@ function handleThumbLoad(page: number, e: Event) {
   --_scrollbar-thumb: var(--reader-line);
 }
 
-/* 分屏成组与组级光标框：定尺寸单元格启用 content-visibility 跳过屏外布局/绘制，交互态回退 visible 避免裁切悬停阴影与焦点环 (PITFALLS #7) */
+/* 分屏成组与组级光标框：屏外未注水组按实际页数启用 content-visibility: auto 跳过布局/绘制；
+   当前活跃组、已注水视窗组及交互态保持 visible，确保首屏即时渲染且不裁切悬停阴影与焦点环 (PITFALLS #7) */
 .filmstrip-group {
   position: relative;
   display: flex;
@@ -729,7 +721,23 @@ function handleThumbLoad(page: number, e: Event) {
   contain-intrinsic-block-size: auto var(--tile-h);
 }
 
-.filmstrip-group:is(:hover, :focus-within) {
+.filmstrip-group[data-group-pages='1'] {
+  --group-intrinsic-w: var(--tile-w);
+}
+
+.filmstrip-group[data-group-pages='2'] {
+  --group-intrinsic-w: calc(var(--tile-w) * 2 + var(--space-1));
+}
+
+.filmstrip-group[data-group-pages='3'] {
+  --group-intrinsic-w: calc(var(--tile-w) * 3 + var(--space-1) * 2);
+}
+
+.filmstrip-group[data-group-pages='4'] {
+  --group-intrinsic-w: calc(var(--tile-w) * 4 + var(--space-1) * 3);
+}
+
+.filmstrip-group:is([data-group-active='true'], [data-hydrated='true'], :hover, :focus-within) {
   content-visibility: visible;
 }
 

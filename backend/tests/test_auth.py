@@ -32,6 +32,87 @@ def make_mock_request(
     return req
 
 
+async def run_auth_middleware(
+    path="/api/library",
+    method="GET",
+    headers=None,
+    cookies=None,
+    query_params=None,
+    scheme="http",
+    client_host="127.0.0.1",
+    downstream_headers=None,
+):
+    """直接驱动生产纯 ASGI AuthAndSecurityMiddleware，返回响应与下游调用态。"""
+    from urllib.parse import urlencode
+
+    from app.main import AuthAndSecurityMiddleware
+
+    raw_req_headers: list[tuple[bytes, bytes]] = []
+    for k, v in (headers or {}).items():
+        raw_req_headers.append((k.lower().encode("latin-1"), v.encode("latin-1")))
+    if cookies:
+        cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        raw_req_headers.append((b"cookie", cookie_str.encode("latin-1")))
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": scheme,
+        "path": path,
+        "raw_path": path.encode("utf-8"),
+        "query_string": urlencode(query_params or {}).encode("utf-8"),
+        "headers": raw_req_headers,
+        "client": (client_host, 12345),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+
+    downstream_called = False
+    downstream_raw_headers: list[tuple[bytes, bytes]] = [
+        (k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (downstream_headers or {}).items()
+    ]
+
+    async def downstream_app(_scope, _receive, send):
+        nonlocal downstream_called
+        downstream_called = True
+        await send({"type": "http.response.start", "status": 200, "headers": downstream_raw_headers})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    sent_status = 0
+    sent_raw_headers: list[tuple[bytes, bytes]] = []
+    sent_body = bytearray()
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        nonlocal sent_status, sent_raw_headers
+        if message["type"] == "http.response.start":
+            sent_status = message["status"]
+            sent_raw_headers = list(message.get("headers", ()))
+        elif message["type"] == "http.response.body":
+            sent_body.extend(message.get("body", b""))
+
+    mw = AuthAndSecurityMiddleware(downstream_app)
+    await mw(scope, receive, send)
+
+    headers_map: dict[str, str] = {}
+    for k, v in sent_raw_headers:
+        headers_map[k.decode("latin-1").lower()] = v.decode("latin-1")
+
+    return {
+        "status_code": sent_status,
+        "headers": headers_map,
+        "raw_headers": sent_raw_headers,
+        "body": bytes(sent_body),
+        "downstream_called": downstream_called,
+        "downstream_raw_headers": downstream_raw_headers,
+        "state": scope["state"],
+    }
+
+
 def test_auth_logic():
     # 1. No secret configured -> open access
     auth_mod.AUTH_SECRET = ""
@@ -209,6 +290,30 @@ def test_hotlink_protection():
     # Should not raise
     auth_mod.check_hotlink_protection(req_same_ref)
 
+    # 5. X-Forwarded-Host must be ignored unless TRUST_FORWARDED_HEADERS is True
+    orig_trust = auth_mod.TRUST_FORWARDED_HEADERS
+    try:
+        req_spoof_xfh = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://evil-proxy.example/comic/jm/1",
+                "Host": "my-nas.lan:8000",
+                "X-Forwarded-Host": "evil-proxy.example",
+            },
+        )
+        auth_mod.TRUST_FORWARDED_HEADERS = False
+        try:
+            auth_mod.check_hotlink_protection(req_spoof_xfh)
+            assert False, "X-Forwarded-Host must not bypass hotlink protection when TRUST_FORWARDED_HEADERS=False"
+        except HTTPException as exc:
+            assert exc.status_code == 403
+
+        auth_mod.TRUST_FORWARDED_HEADERS = True
+        auth_mod.check_hotlink_protection(req_spoof_xfh)
+    finally:
+        auth_mod.TRUST_FORWARDED_HEADERS = orig_trust
+
 
 def test_guest_visibility_and_discovery_auth():
     auth_mod.AUTH_SECRET = "admin-secret-123"
@@ -239,9 +344,7 @@ def test_guest_visibility_and_discovery_auth():
 
 
 def test_auth_and_security_middleware():
-    from unittest.mock import AsyncMock
-
-    from app.main import auth_and_security_middleware
+    from unittest.mock import patch
 
     # Ensure guest-key-999 exists in test DB with an active device session
     mid_pass = db_mod.get_guest_pass_by_token("guest-key-999")
@@ -251,100 +354,77 @@ def test_auth_and_security_middleware():
     mid_dev_token = mid_dev["device_token"]
 
     async def run_cases():
-        # 中间件会往经过它的响应上补缓存头，所以 mock 必须交还真 Response 对象：
-        # 用字符串当响应测不到这段行为，而且每个用例都要换一个新对象，
-        # 否则上一个用例写进去的 no-store 会让下一个用例误判"头本来就有"
-        def ok_response(**headers):
-            return Response(content=b"{}", headers=headers or None)
-
         # Case 1: Open access (no secret configured)
         auth_mod.AUTH_SECRET = ""
-        call_next = AsyncMock(return_value=ok_response())
-
-        req_post = make_mock_request("/api/library/import")
-        req_post.method = "POST"
-        res = await auth_and_security_middleware(req_post, call_next)
-        assert res is not None, "Open access should allow POST /api/library/import"
+        res = await run_auth_middleware("/api/library/import", method="POST")
+        assert res["status_code"] == 200 and res["downstream_called"], (
+            "Open access should allow POST /api/library/import"
+        )
 
         # Case 2: Protected mode (Curator + Guest Pass)
         auth_mod.AUTH_SECRET = "curator-key-888"
 
-        # 2a. Unauthenticated POST -> 401
-        call_next.reset_mock()
-        req_unauth_post = make_mock_request("/api/library/import")
-        req_unauth_post.method = "POST"
-        res_401 = await auth_and_security_middleware(req_unauth_post, call_next)
-        assert getattr(res_401, "status_code", None) == 401
+        # 2a. Unauthenticated POST -> 401 + Cache-Control: no-store
+        res_401 = await run_auth_middleware("/api/library/import", method="POST")
+        assert res_401["status_code"] == 401 and not res_401["downstream_called"]
+        assert res_401["headers"].get("cache-control") == "no-store"
 
-        # 2b. Guest attempting POST /api/library/import -> 403
-        call_next.reset_mock()
-        req_guest_post = make_mock_request(
+        # 2b. Guest attempting POST /api/library/import -> 403 + Cache-Control: no-store
+        res_403 = await run_auth_middleware(
             "/api/library/import",
+            method="POST",
             headers={"X-Device-Token": mid_dev_token},
         )
-        req_guest_post.method = "POST"
-        res_403 = await auth_and_security_middleware(req_guest_post, call_next)
-        assert getattr(res_403, "status_code", None) == 403
+        assert res_403["status_code"] == 403 and not res_403["downstream_called"]
+        assert res_403["headers"].get("cache-control") == "no-store"
 
         # 2c. Curator POST /api/library/import -> OK
-        call_next.reset_mock()
-        passthrough = ok_response()
-        call_next.return_value = passthrough
-        req_curator_post = make_mock_request(
+        res_ok = await run_auth_middleware(
             "/api/library/import",
+            method="POST",
             headers={"Authorization": "Bearer curator-key-888"},
         )
-        req_curator_post.method = "POST"
-        res_ok = await auth_and_security_middleware(req_curator_post, call_next)
-        assert res_ok is passthrough
+        assert res_ok["status_code"] == 200 and res_ok["downstream_called"]
 
-        # 2d. Guest GET /api/library -> OK
-        call_next.reset_mock()
-        passthrough = ok_response()
-        call_next.return_value = passthrough
-        req_guest_get = make_mock_request(
+        # 2d. Guest GET /api/library -> OK + no-store + does NOT mutate downstream's raw_headers list in place
+        res_get_ok = await run_auth_middleware(
             "/api/library",
+            method="GET",
             headers={"X-Device-Token": mid_dev_token},
+            downstream_headers={"X-Test": "1"},
         )
-        req_guest_get.method = "GET"
-        res_get_ok = await auth_and_security_middleware(req_guest_get, call_next)
-        assert res_get_ok is passthrough
+        assert res_get_ok["status_code"] == 200 and res_get_ok["downstream_called"]
         # 内容随身份而变的 /api 响应必须不可被共享缓存复用（书架带喜欢/进度，台词检索带个性化排序）
-        assert passthrough.headers["cache-control"] == "no-store", "已过鉴权的 /api 响应没补 no-store"
+        assert res_get_ok["headers"]["cache-control"] == "no-store", "已过鉴权的 /api 响应没补 no-store"
+        assert res_get_ok["downstream_raw_headers"] == [(b"x-test", b"1")], (
+            "send_with_cache_control 原地改写了下游头列表"
+        )
 
         # 2e. Image search POST is allowed for guest
-        call_next.reset_mock()
-        passthrough = ok_response()
-        call_next.return_value = passthrough
-        req_img_search = make_mock_request(
+        res_search_ok = await run_auth_middleware(
             "/api/search/image",
+            method="POST",
             headers={"X-Device-Token": mid_dev_token},
         )
-        req_img_search.method = "POST"
-        res_search_ok = await auth_and_security_middleware(req_img_search, call_next)
-        assert res_search_ok is passthrough
+        assert res_search_ok["status_code"] == 200 and res_search_ok["downstream_called"]
 
         # 2e'. 处理器自己写过的缓存头一律不覆盖（封面/画页靠 private,max-age 才不用每页重拉）
-        call_next.reset_mock()
-        cached = ok_response(**{"Cache-Control": "private, max-age=3600"})
-        call_next.return_value = cached
-        req_cover = make_mock_request(
+        res_cached = await run_auth_middleware(
             "/api/library/jm/1/pages/1/file",
+            method="GET",
             headers={"Authorization": "Bearer curator-key-888"},
+            downstream_headers={"Cache-Control": "private, max-age=3600"},
         )
-        req_cover.method = "GET"
-        res_cached = await auth_and_security_middleware(req_cover, call_next)
-        assert res_cached is cached
-        assert res_cached.headers["cache-control"] == "private, max-age=3600", "中间件覆盖了处理器的缓存策略"
+        assert res_cached["status_code"] == 200 and res_cached["downstream_called"]
+        assert res_cached["headers"]["cache-control"] == "private, max-age=3600", "中间件覆盖了处理器的缓存策略"
 
         # 2f. Public endpoints bypass auth
         for pub_path in ("/api/auth/status", "/api/health", "/api/auth/login", "/api/auth/claim", "/api/auth/logout"):
-            call_next.reset_mock()
-            call_next.return_value = ok_response()
-            req_pub = make_mock_request(pub_path)
-            req_pub.method = "POST" if "login" in pub_path or "claim" in pub_path or "logout" in pub_path else "GET"
-            res_pub = await auth_and_security_middleware(req_pub, call_next)
-            assert res_pub is not None, f"Endpoint {pub_path} should bypass middleware"
+            method = "POST" if "login" in pub_path or "claim" in pub_path or "logout" in pub_path else "GET"
+            res_pub = await run_auth_middleware(pub_path, method=method)
+            assert res_pub["status_code"] == 200 and res_pub["downstream_called"], (
+                f"Endpoint {pub_path} should bypass middleware"
+            )
 
         # 2f'. 免鉴权的 /api/health 不得报出宿主机路径（开源仓库 + 公网反代下等于送地图）
         from app.routers.system import health
@@ -352,6 +432,7 @@ def test_auth_and_security_middleware():
         probe = json.dumps(health())
         assert "/home" not in probe and "backend/data" not in probe, f"health 泄露宿主机路径: {probe}"
         assert "auth_required" in probe and "providers" in probe, "health 丢掉了巡检字段"
+
         # 2g. Image binary endpoints with static extension aliases trigger hotlink check
         for img_ext_path in (
             "/api/library/jm/1/covers/1/file.jpg",
@@ -369,23 +450,20 @@ def test_auth_and_security_middleware():
             "/api/library/jm/1/covers/1/file.AVIF",
             "/api/library/jm/1/chapters/chap1/cover.bmp",
         ):
-            call_next.reset_mock()
-            req_img_cross = make_mock_request(
+            res_cross = await run_auth_middleware(
                 img_ext_path,
+                method="GET",
                 headers={
                     "Authorization": "Bearer guest-key-999",
                     "Sec-Fetch-Site": "cross-site",
                 },
             )
-            req_img_cross.method = "GET"
-            res_cross = await auth_and_security_middleware(req_img_cross, call_next)
-            assert getattr(res_cross, "status_code", None) == 403, (
+            assert res_cross["status_code"] == 403 and not res_cross["downstream_called"], (
                 f"Cross-site access to {img_ext_path} should be blocked (403)"
             )
+            assert res_cross["headers"].get("cache-control") == "no-store"
 
-        # 2h. 访客翻页限速同样不得被任意后缀绕过
-        from unittest.mock import patch
-
+        # 2h. 访客翻页限速不得被任意后缀绕过，且书架封面 /covers/{index}/file* 免受翻页限速误杀
         with (
             patch("app.main.get_user_context", return_value=("guest:1", "MidGuest", "guest")),
             patch("app.main.check_guest_rate_limit", return_value=False) as rate_limit,
@@ -395,17 +473,29 @@ def test_auth_and_security_middleware():
                 "/api/library/jm/1/pages/1/file.avif",
                 "/api/library/jm/1/pages/1/file.webp.x",
                 "/api/library/jm/1/pages/1/thumbnail.gif",
+                # 即便本子 source_id 叫 covers，翻页路径末三段为 pages/1/file，仍必须限速
+                "/api/library/local/covers/pages/1/file",
             ):
-                call_next.reset_mock()
                 rate_limit.reset_mock()
-                req_limited = make_mock_request(limited_path)
-                req_limited.method = "GET"
-                res_limited = await auth_and_security_middleware(req_limited, call_next)
-                assert getattr(res_limited, "status_code", None) == 429, (
+                res_limited = await run_auth_middleware(limited_path, method="GET")
+                assert res_limited["status_code"] == 429 and not res_limited["downstream_called"], (
                     f"Guest rate limit must apply to {limited_path}"
                 )
+                assert res_limited["headers"].get("cache-control") == "no-store"
                 rate_limit.assert_called_once_with(1)
-                call_next.assert_not_called()
+
+            for exempt_cover_path in (
+                "/api/library/jm/1/covers/1/file",
+                "/api/library/jm/1/covers/1/file.webp",
+                "/api/library/jm/1/covers/2/file.jpg",
+                "/api/library/jm/1/chapters/chap1/cover.webp",
+            ):
+                rate_limit.reset_mock()
+                res_cover = await run_auth_middleware(exempt_cover_path, method="GET")
+                assert res_cover["status_code"] == 200 and res_cover["downstream_called"], (
+                    f"Bookshelf cover {exempt_cover_path} must NOT be rate-limited"
+                )
+                rate_limit.assert_not_called()
 
     asyncio.run(run_cases())
 
@@ -580,10 +670,7 @@ def test_custom_cookie_names():
 
 def test_rest_credential_bruteforce_lockout():
     """任何 /api 接口都会拿 token 比馆长口令：猜错必须计入与登录同一个 IP 锁，锁住后连正确口令也挡。"""
-    from unittest.mock import AsyncMock
-
     from app.abuse import clear_ip_login_failures
-    from app.main import auth_and_security_middleware
 
     ip = "203.0.113.7"
     auth_mod.AUTH_SECRET = "curator-key-888"
@@ -592,39 +679,54 @@ def test_rest_credential_bruteforce_lockout():
     guest = db_mod.create_guest_pass("LockGuest", expires_days=30, custom_token="lock-guest-token")
     dev = db_mod.register_guest_device(guest["id"], user_agent="LockDevice")
 
-    def req(**headers):
-        r = make_mock_request("/api/library", headers={"CF-Connecting-IP": ip, **headers})
-        r.method = "GET"
-        return r
-
     async def run_cases():
-        call_next = AsyncMock(side_effect=lambda _r: Response(content=b"{}"))
-
         # 真凭据（访客证 + 设备、馆长口令）不计失败
         for _ in range(12):
-            ok = await auth_and_security_middleware(
-                req(Authorization="Bearer lock-guest-token", **{"X-Device-Token": dev["device_token"]}), call_next
+            ok = await run_auth_middleware(
+                "/api/library",
+                headers={
+                    "CF-Connecting-IP": ip,
+                    "Authorization": "Bearer lock-guest-token",
+                    "X-Device-Token": dev["device_token"],
+                },
             )
-            assert ok.status_code == 200
+            assert ok["status_code"] == 200
         assert (
-            await auth_and_security_middleware(req(Authorization="Bearer curator-key-888"), call_next)
-        ).status_code == 200
+            await run_auth_middleware(
+                "/api/library",
+                headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+            )
+        )["status_code"] == 200
 
         # 持有访客设备会话的人拿 token 猜馆长口令：身份仍是访客，但这次猜测要记账
-        guessing_guest = req(Authorization="Bearer guess-0", **{"X-Device-Token": dev["device_token"]})
-        assert (await auth_and_security_middleware(guessing_guest, call_next)).status_code == 200
-        assert guessing_guest.state.bad_credential is True
+        guessing_res = await run_auth_middleware(
+            "/api/library",
+            headers={
+                "CF-Connecting-IP": ip,
+                "Authorization": "Bearer guess-0",
+                "X-Device-Token": dev["device_token"],
+            },
+        )
+        assert guessing_res["status_code"] == 200
+        assert guessing_res["state"].get("bad_credential") is True
 
         statuses = []
         for i in range(1, 12):
-            res = await auth_and_security_middleware(req(Authorization=f"Bearer guess-{i}"), call_next)
-            statuses.append(res.status_code)
+            res = await run_auth_middleware(
+                "/api/library",
+                headers={"CF-Connecting-IP": ip, "Authorization": f"Bearer guess-{i}"},
+            )
+            statuses.append(res["status_code"])
         assert statuses[:8] == [401] * 8 and statuses[-1] == 429, f"错误口令没有计入 IP 锁: {statuses}"
 
         # 锁期内连正确口令也回 429，否则锁住的 IP 还能继续试
-        locked = await auth_and_security_middleware(req(Authorization="Bearer curator-key-888"), call_next)
-        assert locked.status_code == 429
-        assert locked.headers.get("retry-after") == "300"
+        locked = await run_auth_middleware(
+            "/api/library",
+            headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+        )
+        assert locked["status_code"] == 429
+        assert locked["headers"].get("retry-after") == "300"
+        assert locked["headers"].get("cache-control") == "no-store"
 
     try:
         asyncio.run(run_cases())
@@ -634,33 +736,29 @@ def test_rest_credential_bruteforce_lockout():
 
 def test_same_bad_credential_counted_once():
     """改口令后旧 Cookie 随每个请求重放：同一个错误凭据窗口内只计一次，不能把馆长自己锁在门外。"""
-    from unittest.mock import AsyncMock
-
     from app.abuse import clear_ip_login_failures
-    from app.main import auth_and_security_middleware
 
     ip = "203.0.113.9"
     auth_mod.AUTH_SECRET = "curator-key-888"
     clear_ip_login_failures(ip)
 
-    def req(cookies=None, bearer=""):
-        headers = {"CF-Connecting-IP": ip, **({"Authorization": f"Bearer {bearer}"} if bearer else {})}
-        r = make_mock_request("/api/library", headers=headers, cookies=cookies)
-        r.method = "GET"
-        r.url.scheme = "http"
-        return r
-
     async def run_cases():
-        call_next = AsyncMock(side_effect=lambda _r: Response(content=b"{}"))
         statuses = [
             (
-                await auth_and_security_middleware(req(cookies={auth_mod.COOKIE_NAME: "old-secret"}), call_next)
-            ).status_code
+                await run_auth_middleware(
+                    "/api/library",
+                    headers={"CF-Connecting-IP": ip},
+                    cookies={auth_mod.COOKIE_NAME: "old-secret"},
+                )
+            )["status_code"]
             for _ in range(12)
         ]
         assert statuses == [401] * 12, f"同一个旧 Cookie 被逐次计数，锁住了本 IP: {statuses}"
-        fresh = await auth_and_security_middleware(req(bearer="curator-key-888"), call_next)
-        assert fresh.status_code == 200, "旧 Cookie 重放之后，新口令进不来"
+        fresh = await run_auth_middleware(
+            "/api/library",
+            headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+        )
+        assert fresh["status_code"] == 200, "旧 Cookie 重放之后，新口令进不来"
 
     try:
         asyncio.run(run_cases())
@@ -670,23 +768,20 @@ def test_same_bad_credential_counted_once():
 
 def test_unauthorized_clears_stale_cookie():
     """401 时清掉失效的登录 Cookie，免得浏览器带着它把每张画页都算成一次失败。"""
-    from unittest.mock import AsyncMock
-
     from app.abuse import clear_ip_login_failures
-    from app.main import auth_and_security_middleware
 
     auth_mod.AUTH_SECRET = "curator-key-888"
-    r = make_mock_request(
-        "/api/library",
-        headers={"CF-Connecting-IP": "203.0.113.8"},
-        cookies={auth_mod.COOKIE_NAME: "old-secret"},
-    )
-    r.method = "GET"
-    r.url.scheme = "http"
     try:
-        res = asyncio.run(auth_and_security_middleware(r, AsyncMock()))
-        assert res.status_code == 401
-        cleared = [v.decode("latin-1") for k, v in res.raw_headers if k == b"set-cookie"]
+        res = asyncio.run(
+            run_auth_middleware(
+                "/api/library",
+                headers={"CF-Connecting-IP": "203.0.113.8"},
+                cookies={auth_mod.COOKIE_NAME: "old-secret"},
+            )
+        )
+        assert res["status_code"] == 401
+        assert res["headers"].get("cache-control") == "no-store"
+        cleared = [v.decode("latin-1") for k, v in res["raw_headers"] if k == b"set-cookie"]
         assert any(c.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in c for c in cleared), cleared
     finally:
         clear_ip_login_failures("203.0.113.8")
@@ -729,59 +824,54 @@ def test_is_request_secure_trust_forwarded_headers():
 
 def test_machine_token_permission_boundaries():
     """验证机器密钥 (MACHINE_TOKEN) 的严格权限收敛：仅放行创建/上传/同步，阻断全目录导入与删除。"""
-    from unittest.mock import AsyncMock
-
-    from app.main import auth_and_security_middleware
-
     auth_mod.AUTH_SECRET = "curator-key-999"
     config_mod.AUTH_SECRET = "curator-key-999"
     auth_mod.MACHINE_TOKEN = "machine-token-abc"
     config_mod.MACHINE_TOKEN = "machine-token-abc"
 
     try:
-        call_next = AsyncMock()
-
         # 1. 允许：创建本地漫画
-        r_create = make_mock_request(
-            "/api/library/local/create",
-            headers={"X-Machine-Token": "machine-token-abc"},
+        res_create = asyncio.run(
+            run_auth_middleware(
+                "/api/library/local/create",
+                method="POST",
+                headers={"X-Machine-Token": "machine-token-abc"},
+            )
         )
-        r_create.method = "POST"
-        asyncio.run(auth_and_security_middleware(r_create, call_next))
-        assert call_next.called
+        assert res_create["status_code"] == 200 and res_create["downstream_called"]
 
         # 2. 允许：上传画页
-        call_next.reset_mock()
-        r_upload = make_mock_request(
-            "/api/library/local/c1/upload-pages",
-            headers={"X-Machine-Token": "machine-token-abc"},
+        res_upload = asyncio.run(
+            run_auth_middleware(
+                "/api/library/local/c1/upload-pages",
+                method="POST",
+                headers={"X-Machine-Token": "machine-token-abc"},
+            )
         )
-        r_upload.method = "POST"
-        asyncio.run(auth_and_security_middleware(r_upload, call_next))
-        assert call_next.called
+        assert res_upload["status_code"] == 200 and res_upload["downstream_called"]
 
         # 3. 拒绝：禁止机器密钥直接触发整目录导入 (import-path)
-        call_next.reset_mock()
-        r_import = make_mock_request(
-            "/api/library/local/import-path",
-            headers={"X-Machine-Token": "machine-token-abc"},
+        res_import = asyncio.run(
+            run_auth_middleware(
+                "/api/library/local/import-path",
+                method="POST",
+                headers={"X-Machine-Token": "machine-token-abc"},
+            )
         )
-        r_import.method = "POST"
-        res_import = asyncio.run(auth_and_security_middleware(r_import, call_next))
-        assert res_import.status_code == 403
-        assert "仅限执行作品创作入库与画页上传" in res_import.body.decode("utf-8")
-        assert not call_next.called
+        assert res_import["status_code"] == 403
+        assert "仅限执行作品创作入库与画页上传" in res_import["body"].decode("utf-8")
+        assert not res_import["downstream_called"]
 
         # 4. 拒绝：禁止机器密钥执行删除
-        call_next.reset_mock()
-        r_del = make_mock_request(
-            "/api/library/local/c1",
-            headers={"X-Machine-Token": "machine-token-abc"},
+        res_del = asyncio.run(
+            run_auth_middleware(
+                "/api/library/local/c1",
+                method="DELETE",
+                headers={"X-Machine-Token": "machine-token-abc"},
+            )
         )
-        r_del.method = "DELETE"
-        res_del = asyncio.run(auth_and_security_middleware(r_del, call_next))
-        assert res_del.status_code == 403
-        assert not call_next.called
+        assert res_del["status_code"] == 403
+        assert not res_del["downstream_called"]
     finally:
         auth_mod.AUTH_SECRET = ""
         config_mod.AUTH_SECRET = ""
@@ -1053,7 +1143,7 @@ def test_non_ascii_secret_and_token_comparison():
             headers={"Authorization": "Bearer 中文错误令牌", "CF-Connecting-IP": ip},
         )
         try:
-            mcp_router_mod._require_mcp_auth(req_mcp_bad)
+            asyncio.run(mcp_router_mod._require_mcp_auth_async(req_mcp_bad))
             assert False, "Expected 401 for wrong non-ASCII MCP token"
         except HTTPException as exc:
             assert exc.status_code == 401
@@ -1083,7 +1173,7 @@ def test_non_ascii_secret_and_token_comparison():
             "/api/mcp/rpc",
             headers={"Authorization": "Bearer 智能体令牌-2026", "CF-Connecting-IP": ip},
         )
-        mcp_router_mod._require_mcp_auth(req_mcp_ok)
+        asyncio.run(mcp_router_mod._require_mcp_auth_async(req_mcp_ok))
     finally:
         if created_session_token:
             delete_curator_session(created_session_token)
@@ -1097,6 +1187,140 @@ def test_non_ascii_secret_and_token_comparison():
         auth_router_mod.AUTH_SECRET = orig_router_auth
         auth_mod.MACHINE_TOKEN = orig_machine
         mcp_router_mod.MCP_TOKEN = orig_mcp
+
+
+def test_cors_outermost_auth_status_no_store_and_challenge_clears_cookies():
+    """验证 CORSMiddleware 最外层生效、/api/auth/status 带 no-store、以及馆长打开访客认领/PIN 链接会清掉馆长 Cookie。"""
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    orig_router = auth_router_mod.AUTH_SECRET
+    unclaimed_id: int | None = None
+    claimed_id: int | None = None
+
+    try:
+        auth_mod.AUTH_SECRET = "cors-curator-secret"
+        config_mod.AUTH_SECRET = "cors-curator-secret"
+        auth_router_mod.AUTH_SECRET = "cors-curator-secret"
+
+        client = TestClient(main_mod.app)
+
+        # 1. Cross-origin CORS preflight OPTIONS /api/library must return 200 with CORS headers (not 401!)
+        preflight = client.options(
+            "/api/library",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        )
+        assert preflight.status_code == 200, (preflight.status_code, preflight.text)
+        assert preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
+        assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+        # 2. Unauthenticated cross-origin GET /api/library returns 401 WITH Access-Control-Allow-Origin + no-store
+        unauth_resp = client.get("/api/library", headers={"Origin": "http://localhost:5173"})
+        assert unauth_resp.status_code == 401
+        assert unauth_resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
+        assert unauth_resp.headers.get("cache-control") == "no-store"
+
+        # 3. GET /api/auth/status carries Cache-Control: no-store
+        status_resp = client.get("/api/auth/status")
+        assert status_resp.status_code == 200
+        assert status_resp.headers.get("cache-control") == "no-store"
+
+        # 4. Curator logs in -> receives HttpOnly curator session cookie + no-store
+        login_curator = client.post("/api/auth/login", json={"secret": "cors-curator-secret"})
+        assert login_curator.status_code == 200 and login_curator.json()["ok"] is True
+        assert login_curator.headers.get("cache-control") == "no-store"
+        assert client.cookies.get(auth_mod.COOKIE_NAME, "").startswith("cs_curator_")
+
+        # 5. Curator opens an unclaimed guest pass (?token=...) -> requires_claim clears curator cookie!
+        unclaimed = db_mod.create_guest_pass("UnclaimedChallenge", expires_days=7)
+        unclaimed_id = unclaimed["id"]
+        resp_claim = client.post("/api/auth/login", json={"secret": unclaimed["token"]})
+        assert resp_claim.status_code == 200
+        claim_body = resp_claim.json()
+        assert claim_body["ok"] is False and claim_body["requires_claim"] is True
+        set_cookies = resp_claim.headers.get_list("set-cookie")
+        assert any(c.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in c for c in set_cookies), set_cookies
+        assert any(c.startswith(f"{auth_mod.DEVICE_COOKIE_NAME}=") and "Max-Age=0" in c for c in set_cookies), (
+            set_cookies
+        )
+        # Subsequent request with client cookie jar must NOT retain curator auth
+        assert client.get("/api/library").status_code == 401
+
+        # 6. Curator logs in again, then opens a claimed guest pass without PIN -> requires_pin clears curator cookie!
+        login_curator_2 = client.post("/api/auth/login", json={"secret": "cors-curator-secret"})
+        assert login_curator_2.status_code == 200 and login_curator_2.json()["ok"] is True
+        assert client.cookies.get(auth_mod.COOKIE_NAME, "").startswith("cs_curator_")
+
+        claimed = db_mod.create_guest_pass("ClaimedChallenge", expires_days=7, pin="2468")
+        claimed_id = claimed["id"]
+        resp_pin = client.post("/api/auth/login", json={"secret": claimed["token"]})
+        assert resp_pin.status_code == 200
+        pin_body = resp_pin.json()
+        assert pin_body["ok"] is False and pin_body["requires_pin"] is True
+        set_cookies_pin = resp_pin.headers.get_list("set-cookie")
+        assert any(c.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in c for c in set_cookies_pin), (
+            set_cookies_pin
+        )
+        assert any(c.startswith(f"{auth_mod.DEVICE_COOKIE_NAME}=") and "Max-Age=0" in c for c in set_cookies_pin), (
+            set_cookies_pin
+        )
+        assert client.get("/api/library").status_code == 401
+
+        # 7. POST /api/auth/logout also emits Cache-Control: no-store
+        logout_resp = client.post("/api/auth/logout")
+        assert logout_resp.status_code == 200
+        assert logout_resp.headers.get("cache-control") == "no-store"
+    finally:
+        if unclaimed_id is not None:
+            db_mod.delete_guest_pass(unclaimed_id)
+        if claimed_id is not None:
+            db_mod.delete_guest_pass(claimed_id)
+        db_mod.delete_all_curator_sessions()
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+        auth_router_mod.AUTH_SECRET = orig_router
+
+
+def test_extract_token_whitespace_fallback_and_immutable_cache_headers():
+    """验证空白 ?token= 不遮蔽 ?temp_token=，以及 _image_cache_headers 返回独立副本且模板不可变。"""
+    from starlette.requests import Request as StarletteRequest
+
+    from app.routers import common as common_mod
+
+    req_ws = StarletteRequest(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/library/jm/1",
+            "query_string": b"token=%20%20&temp_token=valid-temp-token-xyz",
+            "headers": [],
+        }
+    )
+    assert auth_mod.extract_token(req_ws) == "valid-temp-token-xyz"
+
+    h1 = common_mod._image_cache_headers(hidden_from_guest=False, vary_accept=True)
+    h1["X-Injected"] = "mutated"
+    h2 = common_mod._image_cache_headers(hidden_from_guest=False, vary_accept=True)
+    assert "X-Injected" not in h2
+    assert "X-Paper-Room-Direct" not in h2
+    assert h1 is not h2
+
+    h_direct = common_mod._image_cache_headers(hidden_from_guest=False, vary_accept=True, is_direct=True)
+    assert h_direct["X-Paper-Room-Direct"] == "1"
+    assert h_direct["Cache-Control"].startswith("private, ")
+    try:
+        common_mod._IMAGE_CACHE_HEADERS_PUBLIC["X-Bad"] = "1"  # type: ignore[index]
+        assert False, "Module-level cache header template must be immutable MappingProxyType"
+    except TypeError:
+        pass
 
 
 if __name__ == "__main__":
@@ -1116,4 +1340,6 @@ if __name__ == "__main__":
     test_auth_session_memory_cache_hits_and_immediate_invalidation()
     test_auth_session_cache_generation_blocks_stale_repopulation_on_concurrent_revoke()
     test_non_ascii_secret_and_token_comparison()
+    test_cors_outermost_auth_status_no_store_and_challenge_clears_cookies()
+    test_extract_token_whitespace_fallback_and_immutable_cache_headers()
     print("All backend auth, middleware & hotlink protection tests passed!")

@@ -95,12 +95,14 @@ def _resize_to_width(img: Image.Image, target_width: int | None) -> Image.Image:
 def _atomic_save_pil(img: Image.Image, target: Path, tmp_suffix: str, save_kwargs: dict[str, Any]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}{tmp_suffix}")
+    needs_unlink = True
     try:
         img.save(tmp, **save_kwargs)
         os.replace(tmp, target)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
+        needs_unlink = False
+    finally:
+        if needs_unlink:
+            tmp.unlink(missing_ok=True)
 
 
 class ComicStoreMediaMixin:
@@ -211,6 +213,7 @@ class ComicStoreMediaMixin:
                     cur["depth"] -= 1
                     should_flush = cur["depth"] <= 0
             if should_flush:
+                invalidate_stale = False
                 try:
                     while True:
                         ok = self._flush_batch_persist(source, source_id)
@@ -223,13 +226,21 @@ class ComicStoreMediaMixin:
                                 break
                             if not ok:
                                 self._batch_states.pop(key, None)
+                                invalidate_stale = True
                                 break
-                except Exception:
+                except BaseException:
                     with self._batch_guard:
                         cur = self._batch_states.get(key)
                         if cur is not None and cur["depth"] <= 0:
                             self._batch_states.pop(key, None)
+                            invalidate_stale = True
                     raise
+                finally:
+                    if invalidate_stale:
+                        with self._cache_guard:
+                            self._meta_cache.pop(key, None)
+                            self._cover_meta_cache.pop(key, None)
+                            self._fetched_cache.pop(key, None)
 
     def _flush_batch_persist(self: Any, source: str, source_id: str, *, blocking: bool = True) -> bool:
         """将当前累积的已存档页标记与尺寸一次性原子合并写入 album.json 与 SQLite。"""
@@ -751,10 +762,20 @@ class ComicStoreMediaMixin:
     def _scan_nonempty_filenames(parent_dir: Path) -> set[str]:
         """Single-scandir listing of non-empty regular filenames without a separate is_dir() stat."""
         try:
-            with os.scandir(parent_dir) as it:
-                return {entry.name for entry in it if entry.is_file() and entry.stat().st_size > 0}
+            it = os.scandir(parent_dir)
         except OSError:
             return set()
+        names: set[str] = set()
+        with it as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_file() and entry.stat().st_size > 0:
+                        names.add(entry.name)
+                except OSError:
+                    continue
+        return names
 
     def reconcile_cached_pages(
         self: Any,
@@ -860,41 +881,29 @@ class ComicStoreMediaMixin:
         is_webp = fmt.upper() in ("WEBP", "IMAGE/WEBP") or target.suffix.lower() == ".webp"
         pid = os.getpid()
         tid = threading.get_ident()
+        if is_webp:
+            save_kwargs: dict[str, Any] = {"format": "WEBP", "quality": quality or COVER_WEBP_QUALITY, "method": 4}
+            tmp_suffix = f".tmp.{pid}.{tid}.webp"
+        else:
+            save_kwargs = {
+                "format": "JPEG",
+                "quality": quality or COVER_QUALITY,
+                "optimize": True,
+                "progressive": True,
+            }
+            tmp_suffix = f".tmp.{pid}.{tid}.jpg"
 
         fp = io.BytesIO(source) if isinstance(source, bytes) else source
         with Image.open(fp) as raw_img:
             img = _prepare_image_for_resize(raw_img)
             resized = _resize_to_width(img, target_width)
-            if is_webp:
-                save_quality = quality or COVER_WEBP_QUALITY
-                save_kwargs: dict[str, Any] = {"format": "WEBP", "quality": save_quality, "method": 4}
-                tmp_suffix = f".tmp.{pid}.{tid}.webp"
-            else:
-                save_quality = quality or COVER_QUALITY
-                save_kwargs = {"format": "JPEG", "quality": save_quality, "optimize": True, "progressive": True}
-                tmp_suffix = f".tmp.{pid}.{tid}.jpg"
             _atomic_save_pil(resized, target, tmp_suffix, save_kwargs)
 
             if also_thumb is not None:
                 thumb_target, thumb_width = also_thumb
                 if not _file_nonempty(thumb_target):
                     thumb_img = _resize_to_width(resized, thumb_width)
-                    if is_webp:
-                        thumb_kwargs: dict[str, Any] = {
-                            "format": "WEBP",
-                            "quality": quality or COVER_WEBP_QUALITY,
-                            "method": 4,
-                        }
-                        thumb_suffix = f".tmp.{pid}.{tid}.webp"
-                    else:
-                        thumb_kwargs = {
-                            "format": "JPEG",
-                            "quality": quality or COVER_QUALITY,
-                            "optimize": True,
-                            "progressive": True,
-                        }
-                        thumb_suffix = f".tmp.{pid}.{tid}.jpg"
-                    _atomic_save_pil(thumb_img, thumb_target, thumb_suffix, thumb_kwargs)
+                    _atomic_save_pil(thumb_img, thumb_target, tmp_suffix, save_kwargs)
 
     @classmethod
     def _save_cover_pair(

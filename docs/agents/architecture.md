@@ -121,7 +121,7 @@ flowchart TD
 
 - **端侧 CacheStorage（PWA 离线运行）**：
   - `workbox-precache`：HTML/JS/CSS/WebP 应用外壳预缓存（严格控制在 ~1MB 预算内）；
-  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `X-Paper-Room-Hidden: 1` 隐藏封面与 `no-store` 响应，同时允许鉴权下的非隐藏 `private` 封面继续离线缓存）；
+  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `X-Paper-Room-Hidden: 1`、`X-Paper-Room-Direct: 1` 与 `no-store` 响应，同时允许鉴权下的非隐藏 `private` 封面离线缓存，并在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时立即清桶杜绝跨身份残留）；
   - 正文画页不入持久 CacheStorage（阅后即走）：由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存，保证前后翻页零延迟的同时彻底规避客户端存储膨胀；
   - `illustration-pool-cache`：全站看板角色与加载插画运行时懒加载缓存（30 张上限）；
   - **API 离线缓存红线（PITFALLS #14）**：严禁在 Service Worker 中缓存任何 `/api/` 动态端点（防鉴权劫持与脏状态）；动态元数据统一走前端内存 SWR（`useMemoize`）直连后端；
@@ -306,7 +306,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
      - 支持请求头 `Authorization: Bearer <TOKEN>`、`X-Machine-Token: <TOKEN>` 或 Query 参数 `token=<TOKEN>`；
   3. `guest`（访客）：持有专属通行证并绑定自设 PIN 码的读者，仅限只读已授权藏书；
   4. `unauthorized`：未鉴权或通行证过期，严格阻断（HTTP 401）。
-- **凭据爆破计数**：`enforce_credential_attempts` 在全站中间件与事件流入口执行，带了凭据却对不上任何身份就记一次 IP 失败，与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟）；已锁定的 IP 带任何凭据都回 429。401 响应顺手清掉失效的登录 Cookie。事件流拒绝直达票据身份订阅。
+- **凭据爆破计数、SSE 隐私隔离与防盗链边界**：`enforce_credential_attempts` 在全站中间件与事件流入口执行，带了凭据却对不上任何身份就记一次 IP 失败，与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟）；已锁定的 IP 带任何凭据都回 429。401 响应顺手清掉失效的登录 Cookie，`/api/auth/status|login|claim|logout` 统一带 `Cache-Control: no-store` 且切换至待认领/待验 PIN 访客证时立即清除旧身份 Cookie；`check_hotlink_protection` 仅在 `TRUST_FORWARDED_HEADERS=True` 时采信 `X-Forwarded-Host`。事件流拒绝直达票据身份订阅，并对 `hidden_from_guest` 作品的所有事件通过 `broadcast_event(..., curator_only=True)` 仅投递给馆长连接，杜绝普通访客借 SSE 旁听隐藏书号。
 - **单本沙箱临时直达通行证（Single-Book Direct Pass & Sandbox Boundary）**：
   - **凭证契约**：上下文标识为 `_uid = f"direct:{source}:{source_id}"`，角色为 `guest`，由 `create_direct_pass` 签发（默认 2 小时有效，最长 7 天）；
   - **沙箱绝对物理隔离**：单本读者被严格约束在指定的单一作品中：
@@ -316,7 +316,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
     - 客户端 WebMCP 上下文全部静默关停，顶栏 `fetchProviders` 静默阻断，杜绝外部 Agent 探测与控制台 403 噪音；
   - **防抓取与复合滑动窗口频控（Composite Rate Limiting Guard）**：
     - 在全局纯 ASGI 中间件 `AuthAndSecurityMiddleware` 中，针对画页二进制端点（`/file`、`/thumbnail`）实施 180 页/分钟频控；
-    - 针对 `direct:` 用户采用 `rate_key = f"{_uid}:{client_ip}"` 复合键，杜绝临时直达链接被公开分享到外部社区后，恶意爬虫多线程高并发刷取全本画页导致宿主机带宽与磁盘 I/O 耗尽。
+    - 针对 `direct:` 用户采用 `rate_key = f"{_uid}:{client_ip}"` 复合键，杜绝临时直达链接被公开分享到外部社区后，恶意爬虫多线程高并发刷取全本画页导致宿主机带宽与磁盘 I/O 耗尽；所有单本直达媒体与封面响应统一附加 `X-Paper-Room-Direct: 1` 与 `Cache-Control: private`，阻止 PWA Workbox 将临时直达封面写入持久化缓存。
 
 ### 4.9 官方发现与排行榜模块化架构（Discovery Multi-Source Architecture）
 
@@ -350,7 +350,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 - **三模服务端通信架构**：
   - **SSE 传输（`GET /api/mcp/sse`、`GET /mcp/sse`）**：面向局域网 NAS / 远程 Agent（如 Claude Desktop / Cursor），采用标准 Server-Sent Events 流式握手；
-    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由 `_require_mcp_auth_async`（底层复用 `_require_mcp_auth` 并将缓存未命中卸载出事件循环）验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
+    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由纯异步 `_require_mcp_auth_async`（热点路径走零 SQLite 缓存，未命中卸载出事件循环）验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
     - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
   - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
   - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；对 JSON-RPC 通知与纯通知批次返回空响应体 `204 No Content`（`Response(status_code=204)`，避免序列化 `null` 触发 `h11` 协议错误）；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；

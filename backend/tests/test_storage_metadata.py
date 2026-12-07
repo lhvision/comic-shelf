@@ -1862,6 +1862,22 @@ class TestStorageMetadata(unittest.TestCase):
             self.assertEqual(len(self.store._meta_cache), 0)
             self.assertIn(("jm", "cover-fast-1"), self.store._cover_meta_cache)
 
+            # 临时单本直达通行证请求非隐藏作品封面时必须携带 X-Paper-Room-Direct: 1（禁止 Workbox 持久化）
+            req_direct = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/library/jm/cover-fast-1/covers/1/file.webp",
+                    "query_string": b"",
+                    "headers": [(b"accept", b"image/webp")],
+                }
+            )
+            req_direct.state.user_context = ("direct:jm:cover-fast-1", "临时单本读者", "guest")
+            resp_direct = media_router.cover_file("jm", "cover-fast-1", 1, req_direct, ext="webp", w=360)
+            self.assertTrue(resp_direct.headers.get("Cache-Control", "").startswith("private, "))
+            self.assertEqual(resp_direct.headers.get("X-Paper-Room-Direct"), "1")
+            self.assertIsNone(resp_direct.headers.get("X-Paper-Room-Hidden"))
+
             # 越界封面仍须返回 404（max_covers = len([1, 5]) = 2）
             with self.assertRaises(HTTPException) as oob_ctx:
                 media_router.cover_file("jm", "cover-fast-1", 3, req_guest, ext="webp", w=360)
@@ -1907,6 +1923,7 @@ class TestStorageMetadata(unittest.TestCase):
                 resp_priv = media_router.cover_file("jm", "cover-fast-1", 1, req_curator, ext="webp", w=360)
                 self.assertTrue(resp_priv.headers.get("Cache-Control", "").startswith("private, "))
                 self.assertEqual(resp_priv.headers.get("X-Paper-Room-Hidden"), "1")
+                self.assertIsNone(resp_priv.headers.get("X-Paper-Room-Direct"))
 
                 # 外部删掉 album.json 后，即使 _cover_meta_cache 热缓存存在也必须立刻失效返回 404
                 self.store.album_path("jm", "cover-fast-1").unlink()
@@ -2021,6 +2038,327 @@ class TestStorageMetadata(unittest.TestCase):
         assert reloaded is not None
         self.assertFalse(reloaded.favorite)
         self.assertNotIn("mutated-by-caller", reloaded.tags)
+
+    def test_resolve_project_root_and_path_allowlist_rejects_filesystem_root(self) -> None:
+        """Verify Docker layout resolves to /app (never /) and /etc/passwd is always rejected."""
+        from app.storage import utils as storage_utils
+
+        self.assertIsNotNone(storage_utils._PROJ_ROOT_RESOLVED)
+        assert storage_utils._PROJ_ROOT_RESOLVED is not None
+        self.assertNotEqual(storage_utils._PROJ_ROOT_RESOLVED, storage_utils._PROJ_ROOT_RESOLVED.parent)
+
+        self.assertEqual(storage_utils._resolve_project_root("/app/app/storage/utils.py"), Path("/app"))
+        self.assertEqual(storage_utils._resolve_project_root("/backend/app/storage/utils.py"), Path("/backend"))
+        self.assertIsNone(storage_utils._resolve_project_root("/app/storage/utils.py"))
+
+        storage_utils._cached_allowed_bases.cache_clear()
+        self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
+
+        # Even if COMIC_SHELF_ALLOWED_DIRS or _PROJ_ROOT_RESOLVED points to "/", root must never be admitted.
+        with (
+            patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": "/"}),
+            patch.object(storage_utils, "_PROJ_ROOT_RESOLVED", Path("/")),
+        ):
+            storage_utils._cached_allowed_bases.cache_clear()
+            self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
+        storage_utils._cached_allowed_bases.cache_clear()
+
+    def test_scan_nonempty_filenames_skips_dotfiles_and_vanishing_entries(self) -> None:
+        """Concurrent .tmp removal or per-entry FileNotFoundError must not wipe sibling valid filenames."""
+
+        class _FakeEntry:
+            def __init__(self, name: str, *, is_file: bool = True, size: int = 10, raise_stat: bool = False) -> None:
+                self.name = name
+                self._is_file = is_file
+                self._size = size
+                self._raise_stat = raise_stat
+
+            def is_file(self) -> bool:
+                return self._is_file
+
+            def stat(self):
+                if self._raise_stat:
+                    raise FileNotFoundError(self.name)
+                return type("St", (), {"st_size": self._size})()
+
+        class _FakeScandir:
+            def __init__(self, entries: list[_FakeEntry]) -> None:
+                self._entries = entries
+
+            def __iter__(self):
+                return iter(self._entries)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args) -> None:
+                return None
+
+        fake_entries = [
+            _FakeEntry(".00001.webp.tmp.1", raise_stat=True),
+            _FakeEntry("00001.webp", size=128),
+            _FakeEntry("00002.webp", raise_stat=True),
+            _FakeEntry("00003.webp", size=0),
+            _FakeEntry("00004.webp", size=256),
+            _FakeEntry("subdir", is_file=False, size=4096),
+        ]
+        with patch("app.storage.media.os.scandir", return_value=_FakeScandir(fake_entries)):
+            result = self.store._scan_nonempty_filenames(Path("/fake/dir"))
+        self.assertEqual(result, {"00001.webp", "00004.webp"})
+
+    def test_load_fetched_null_decode_version_migrates_and_corrupt_remote_preserved(self) -> None:
+        """Verify decode_version=null migrates v1 JM pages, while corrupt/missing remote.json is never overwritten."""
+        # (a) decode_version: null properly triggers v1 -> v2 JM migration and preserves remote_pages
+        meta = self._write_pages()
+        page_file = self.store.page_path(meta, 1)
+        page_file.write_bytes(b"scrambled-v1-bytes")
+        remote_path = self.store.remote_path("jm", "12345")
+        rp = RemotePage(
+            index=1,
+            url="https://cdn.example.com/media/photos/12345/00001.webp",
+            file="00001.webp",
+            ext=".webp",
+            chapter="c1",
+            scramble_id="220980",
+        )
+        remote_path.write_text(
+            json.dumps({"decode_version": None, "remote_pages": [rp.model_dump()]}),
+            encoding="utf-8",
+        )
+        self.store._meta_cache.clear()
+        self.store._fetched_cache.clear()
+
+        mock_img = MagicMock()
+        decoded_calls: list[int] = []
+
+        def fake_decode_and_save(num: int, _src: object, save_path: str) -> None:
+            decoded_calls.append(num)
+            Path(save_path).write_bytes(b"decoded-v2-bytes")
+
+        with (
+            patch("jmcomic.JmImageTool.get_num_by_url", return_value=6),
+            patch("jmcomic.JmImageTool.open_image", return_value=mock_img),
+            patch("jmcomic.JmImageTool.decode_and_save", side_effect=fake_decode_and_save),
+            patch("app.db.upsert_comic_index"),
+        ):
+            loaded = self.store.load_fetched("jm", "12345")
+        assert loaded is not None
+        self.assertEqual(decoded_calls, [6])
+        self.assertEqual(page_file.read_bytes(), b"decoded-v2-bytes")
+        migrated_json = json.loads(remote_path.read_text(encoding="utf-8"))
+        self.assertEqual(migrated_json["decode_version"], 2)
+        self.assertEqual(len(migrated_json["remote_pages"]), 1)
+
+        # (b) Corrupt remote.json must NOT be overwritten and covers_dir must NOT be deleted
+        corrupt_bytes = b'{"decode_version": 1, "remote_pages": [BROKEN'
+        remote_path.write_bytes(corrupt_bytes)
+        covers_dir = self.store.covers_dir("jm", "12345")
+        covers_dir.mkdir(parents=True, exist_ok=True)
+        cover_file = covers_dir / "001.webp"
+        cover_file.write_bytes(b"keep-cover")
+        self.store._fetched_cache.clear()
+
+        loaded_corrupt = self.store.load_fetched("jm", "12345")
+        assert loaded_corrupt is not None
+        self.assertEqual(loaded_corrupt.remote_pages, [])
+        self.assertEqual(remote_path.read_bytes(), corrupt_bytes)
+        self.assertTrue(cover_file.exists())
+
+        # (c) Missing remote.json must NOT trigger v2 migration or delete covers_dir
+        remote_path.unlink()
+        self.store._fetched_cache.clear()
+        loaded_missing = self.store.load_fetched("jm", "12345")
+        assert loaded_missing is not None
+        self.assertFalse(remote_path.exists())
+        self.assertTrue(cover_file.exists())
+
+    def test_batch_persist_exit_flush_failure_invalidates_optimistic_meta_cache(self) -> None:
+        """If exit batch flush fails persistently, _meta_cache must be invalidated so reads reload disk truth."""
+        fetched = self._write_remote_comic()
+        warm = self.store.load_meta("jm", "12345")
+        assert warm is not None
+        self.assertFalse(warm.pages[0].cached)
+
+        with patch("app.storage.media._write_json_atomic", side_effect=OSError("disk full")):
+            with self.store._batch_persist_context("jm", "12345"):
+                self.store.update_page_cached(fetched.meta.model_copy(deep=True), 1, True, dims=(200, 300))
+                # Optimistic in-memory update is visible while batch context is active
+                mid = self.store.load_meta("jm", "12345")
+                assert mid is not None
+                self.assertTrue(mid.pages[0].cached)
+
+        # After failed exit flush, stale optimistic entry must be evicted from caches
+        self.assertNotIn(("jm", "12345"), self.store._meta_cache)
+        self.assertNotIn(("jm", "12345"), self.store._cover_meta_cache)
+        reloaded = self.store.load_meta("jm", "12345")
+        assert reloaded is not None
+        self.assertFalse(reloaded.pages[0].cached)
+
+    def test_delete_chapter_reindexes_thumbs_before_committing_cache_and_isolates_meta(self) -> None:
+        """delete_chapter must reindex thumbnails before publishing _meta_cache, and never alias cached meta."""
+        self._persist_rebuilt_chapters()
+        events: list[str] = []
+        orig_reindex = self.store._reindex_chapter_thumbs
+        orig_commit = self.store._commit_written_meta
+
+        def spy_reindex(*args, **kwargs):
+            events.append("reindex")
+            return orig_reindex(*args, **kwargs)
+
+        def spy_commit(*args, **kwargs):
+            events.append("commit")
+            return orig_commit(*args, **kwargs)
+
+        before_rename = self.store.load_meta("jm", "12345")
+        assert before_rename is not None
+        with patch("app.db.upsert_comic_index"):
+            renamed = self.store.update_chapter_title("jm", "12345", "c1", "新标题")
+        renamed.tags.append("caller-tag")
+        renamed.pages[0].cached = True
+        self.assertNotIn("caller-tag", before_rename.tags)
+        self.assertFalse(before_rename.pages[0].cached)
+        cached_after_rename = self.store.load_meta("jm", "12345")
+        assert cached_after_rename is not None
+        self.assertNotIn("caller-tag", cached_after_rename.tags)
+
+        with (
+            patch.object(self.store, "_reindex_chapter_thumbs", side_effect=spy_reindex),
+            patch.object(self.store, "_commit_written_meta", side_effect=spy_commit),
+            patch("app.db.upsert_comic_index"),
+        ):
+            after_del = self.store.delete_chapter("jm", "12345", "c1")
+        self.assertEqual(events, ["reindex", "commit"])
+        after_del.tags.append("deleted-caller-tag")
+        cached_after_del = self.store.load_meta("jm", "12345")
+        assert cached_after_del is not None
+        self.assertNotIn("deleted-caller-tag", cached_after_del.tags)
+
+    def test_save_fetched_refresh_custom_pages_does_not_mutate_cached_meta(self) -> None:
+        """save_fetched(refresh=True) on custom_pages comic must copy existing.pages instead of mutating cache."""
+        fetched = self._write_remote_comic()
+        fetched.meta.custom_pages = True
+        fetched.meta.pages[0].cached = True
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(fetched, refresh=False)
+
+        cached_before = self.store.load_meta("jm", "12345")
+        assert cached_before is not None
+        self.assertTrue(cached_before.pages[0].cached)
+        # Ensure page file does not exist on disk so refresh sets page.cached = False on the new copy
+        self.store.page_path(cached_before, 1).unlink(missing_ok=True)
+
+        incoming = fetched.model_copy(deep=True)
+        with patch("app.storage.base._write_json_atomic", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.store.save_fetched(incoming, refresh=True)
+        # Prior shared _meta_cache snapshot must never have been mutated in place
+        self.assertTrue(cached_before.pages[0].cached)
+
+    def test_run_windowed_pool_cancels_queued_futures_on_abort_and_exception(self) -> None:
+        """Multi-worker _run_windowed_pool cancels queued work promptly on abort and on worker exceptions."""
+        from app.storage.prefetch import _run_windowed_pool
+
+        # (a) Cancellation: 2 workers running items 1 & 2; abort triggers while items 3 & 4 are queued
+        started_ev = threading.Event()
+        release_ev = threading.Event()
+        aborted_flag = threading.Event()
+        seen: list[int] = []
+        seen_lock = threading.Lock()
+
+        def abort_worker(idx: int) -> None:
+            with seen_lock:
+                seen.append(idx)
+                if len(seen) >= 2:
+                    aborted_flag.set()
+                    started_ev.set()
+            release_ev.wait(timeout=2.0)
+
+        def trigger_release() -> None:
+            started_ev.wait(timeout=2.0)
+            time.sleep(0.05)
+            release_ev.set()
+
+        t = threading.Thread(target=trigger_release)
+        t.start()
+        try:
+            was_aborted = _run_windowed_pool(list(range(1, 15)), abort_worker, aborted_flag.is_set, max_workers=2)
+        finally:
+            release_ev.set()
+            t.join(timeout=2.0)
+
+        self.assertTrue(was_aborted)
+        self.assertLess(len(seen), 14)
+
+        # (b) Exception: worker failure cancels remaining queued futures and propagates the error
+        boom_started = threading.Event()
+        boom_release = threading.Event()
+        ran_after_boom: list[int] = []
+
+        def failing_worker(idx: int) -> None:
+            ran_after_boom.append(idx)
+            if idx == 1:
+                boom_started.set()
+                raise RuntimeError("page-1-boom")
+            boom_release.wait(timeout=1.0)
+
+        def release_soon() -> None:
+            boom_started.wait(timeout=2.0)
+            time.sleep(0.05)
+            boom_release.set()
+
+        t2 = threading.Thread(target=release_soon)
+        t2.start()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "page-1-boom"):
+                _run_windowed_pool(list(range(1, 15)), failing_worker, lambda: False, max_workers=2)
+        finally:
+            boom_release.set()
+            t2.join(timeout=2.0)
+
+        self.assertLess(len(ran_after_boom), 14)
+
+    def test_list_dir_entries_skips_symlink_loops_and_copymanga_and_registry_guards(self) -> None:
+        """Verify local directory scanning survives ELOOP symlinks, CopyManga rejects port 0/userinfo, and registry shutdown isolates errors."""
+        from app.providers import registry as prov_registry
+        from app.providers.copymanga import _validate_download_url
+        from app.storage.local import _list_dir_images, _list_dir_pdfs, _list_dir_subdirs
+
+        scan_root = self.store.root / "scan_loop_test"
+        scan_root.mkdir(parents=True, exist_ok=True)
+        valid_img = scan_root / "01.jpg"
+        valid_img.write_bytes(create_sample_image(size=(10, 10)))
+        valid_pdf = scan_root / "book.pdf"
+        valid_pdf.write_bytes(b"%PDF-1.4")
+        valid_sub = scan_root / "ch1"
+        valid_sub.mkdir()
+
+        # Self-referencing symlink loops trigger ELOOP on stat()/resolve()
+        (scan_root / "loop.jpg").symlink_to(scan_root / "loop.jpg")
+        (scan_root / "loop.pdf").symlink_to(scan_root / "loop.pdf")
+        (scan_root / "loop_dir").symlink_to(scan_root / "loop_dir")
+
+        with patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": str(scan_root)}):
+            self.assertEqual(_list_dir_images(scan_root), [valid_img])
+            self.assertEqual(_list_dir_pdfs(scan_root), [valid_pdf])
+            self.assertEqual(_list_dir_subdirs(scan_root), [valid_sub])
+
+        # CopyManga _validate_download_url rejects port 0 and embedded credentials
+        _validate_download_url("https://hi77-overseas.mangafunb.fun/comic/1.jpg")
+        for bad_url in (
+            "https://hi77-overseas.mangafunb.fun:0/comic/1.jpg",
+            "https://user:pass@hi77-overseas.mangafunb.fun/comic/1.jpg",
+            "https://@hi77-overseas.mangafunb.fun/comic/1.jpg",
+        ):
+            with self.assertRaises(ValueError):
+                _validate_download_url(bad_url)
+
+        # registry.shutdown_providers continues shutting down remaining providers when one raises
+        p1, p2 = MagicMock(), MagicMock()
+        p1.shutdown.side_effect = RuntimeError("p1 shutdown boom")
+        with patch.dict(prov_registry.PROVIDERS, {"a": p1, "b": p2}, clear=True):
+            prov_registry.shutdown_providers()
+        p1.shutdown.assert_called_once()
+        p2.shutdown.assert_called_once()
 
 
 if __name__ == "__main__":

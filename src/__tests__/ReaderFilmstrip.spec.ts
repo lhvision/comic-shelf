@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import ReaderFilmstrip from '@/components/reader/ReaderFilmstrip.vue'
+import readerFilmstripSource from '@/components/reader/ReaderFilmstrip.vue?raw'
 
 describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
   const defaultProps = {
@@ -472,5 +473,47 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     expect(tile51.attributes('data-hydrated')).toBeUndefined()
     expect(tile51.find('img.tile-thumb').exists()).toBe(false)
     expect(tile51.find('.tile-badge').text()).toBe('51')
+  })
+
+  it('tracks per-group page counts for intrinsic sizing and keeps active/hydrated groups content-visibility: visible', () => {
+    const mixedGroups = [
+      { pages: [1], index: 0 }, // 1-page cover spread in 4-up mode
+      ...Array.from({ length: 28 }, (_, i) => ({
+        pages: [2 + i * 4, 3 + i * 4, 4 + i * 4, 5 + i * 4],
+        index: i + 1,
+      })),
+      { pages: [114, 115, 116], index: 29 }, // 3-page tail spread
+    ]
+
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: mixedGroups,
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 116,
+        pagesPerView: 4,
+      },
+    })
+
+    const coverGroup = wrapper.find('.filmstrip-group[data-group-index="0"]')
+    const fullGroup = wrapper.find('.filmstrip-group[data-group-index="1"]')
+    const distantTailGroup = wrapper.find('.filmstrip-group[data-group-index="29"]')
+
+    expect(coverGroup.attributes('data-group-pages')).toBe('1')
+    expect(coverGroup.attributes('data-hydrated')).toBe('true')
+    expect(fullGroup.attributes('data-group-pages')).toBe('4')
+    expect(fullGroup.attributes('data-hydrated')).toBe('true')
+    expect(distantTailGroup.attributes('data-group-pages')).toBe('3')
+    expect(distantTailGroup.attributes('data-hydrated')).toBeUndefined()
+
+    expect(readerFilmstripSource).toContain(".filmstrip-group[data-group-pages='1']")
+    expect(readerFilmstripSource).toContain(".filmstrip-group[data-group-pages='2']")
+    expect(readerFilmstripSource).toContain(".filmstrip-group[data-group-pages='3']")
+    expect(readerFilmstripSource).toContain(".filmstrip-group[data-group-pages='4']")
+    expect(readerFilmstripSource).not.toContain(".reader-filmstrip[data-pages='2']")
+    expect(readerFilmstripSource).toContain(
+      ".filmstrip-group:is([data-group-active='true'], [data-hydrated='true'], :hover, :focus-within)",
+    )
   })
 })

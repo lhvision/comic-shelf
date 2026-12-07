@@ -85,7 +85,7 @@
 | **`<dialog closedby="any">`**                          |              134+               |               141+               |                 27.3+                 |                   ✅ Baseline 2026                   |                           ✅ 已落地（`Modal.vue`；保留蒙层点击兜底防 Chrome 134–153 触控穿透 `crbug 425579196` 及淡出/jsdom）                            |
 | **Invoker Commands (`commandfor`)**                    |              135+               |               144+               |                 26.2+                 |                ✅ Baseline 2025/2026                 |                                                   ✅ 渐进增强（支持原生调用，由 ToggleEvent 联动同步）                                                   |
 | **`ToggleEvent` (`beforetoggle/toggle`)**              | 114+ (popover)<br>132+ (dialog) | 125+ (popover)<br>133+ (dialog)  |     17+ (popover)<br>26+ (dialog)     |                ✅ Baseline 2025/2026                 |                                                    ✅ 已落地（`Modal.vue` / `AppPopover.vue` 状态机）                                                    |
-| **Interest Invokers (`interestfor`)**                  |              142+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                                                ✅ 渐进增强（`AppTooltip.vue` 声明式属性 + JS 定时器兜底）                                                |
+| **Interest Invokers (`interestfor`)**                  |              149+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |     📋 储备特性（HTML 规范仅对 `<button>`/`<a>`/`<area>` 生效；通用容器 `AppTooltip.vue` 已移除非法挂载，改由纯 CSS Anchor + `popover="hint"` 驱动）     |
 | **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                                              ✅ 已落地（`AppPopover` / `AppTooltip` 原生关键字自适应翻转）                                               |
 | **`@container anchored(fallback)`**                    |              143+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                                               ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                                                |
 | **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                                    ✅ 已落地（`src/router/index.ts` 跨页面路由推进）                                                     |
@@ -1155,7 +1155,7 @@ details[open]::details-content {
 }
 
 /* 锚点容器查询：当发生垂直轴翻转 fallback 时，小三角与悬停安全桥自动颠倒指向 */
-@container anchored (fallback: flip-block) {
+@container anchored((fallback: flip-block) or (fallback: flip-block flip-inline)) {
   .tooltip__tip.side-top::before {
     bottom: auto;
     top: -0.3rem;
@@ -1186,7 +1186,7 @@ details[open]::details-content {
 }
 
 /* 当发生水平侧边翻转 fallback 时（side-left ⇄ side-right） */
-@container anchored (fallback: flip-inline) {
+@container anchored((fallback: flip-inline) or (fallback: flip-block flip-inline)) {
   .tooltip__tip.side-left::before {
     right: auto;
     left: -0.3rem;
@@ -1219,8 +1219,8 @@ details[open]::details-content {
 
 > 💡 **工程避坑守则（现行浏览器落地实录）**：
 >
-> 1. **物理分层（避免幽灵滚动条）**：当浮层内有超长文本需要滚动时，**绝对禁止**将 `overflow-y: auto` 施加在包含 `::before`（小三角）与 `::after`（安全桥）的根浮层容器上，否则负边距伪元素会被计入溢出计算导致短文本常驻垂直滚动条并裁切箭头；必须将滚动收敛至内部独立容器 `.tooltip__content`；
-> 2. **动态横向对齐翻转感知（`actualAlign`）**：在不支持 `@container anchored (fallback: flip-inline)` 的现行浏览器中，若视口右缘碰撞触发 CSS Anchor 的 `flip-inline` 向左展开，模板静态绑定的 `align-start` 会将箭头错误留在最左端。必须在 JS `updateActualSide()` 中计算触发源中线相对浮层的位置偏移，动态切换 `actualAlign` 为 `end`（`right: 0.85rem`），确保箭头始终精准垂直对齐触发源。
+> 1. **物理分层（避免幽灵滚动条与箭头裁切）**：当浮层内有超长内容需要滚动时，**绝对禁止**将 `overflow-y: auto` 施加在包含 `::before`（小三角）与 `::after`（安全桥）的根浮层容器上，否则负边距伪元素会被裁切或计入溢出导致短内容常驻滚动条；`AppTooltip`（`.tooltip__content`）与 `AppPopover`（`.app-popover-body`）均保持外层 `overflow: visible`，将滚动严格收敛至内层独立容器；
+> 2. **纯 CSS 锚点容器查询翻转、构建容错与渐进增强（零 JS 重排）**：`AppTooltip.vue` 与 `AppPopover.vue` 已彻底移除 JS `updateActualSide()` 与 `window` `scroll`/`resize` 监听，统一以逻辑 `position-area`（`block-start` / `span-inline-end` 等）配合 `@supports (container-type: anchored)` + W3C Level 2 `<anchored-query>` 组内或写法 `@container anchored((fallback: flip-block) or ...)` 纯 CSS 驱动小三角与悬停安全桥翻转；不支持 `container-type: anchored` 的 Safari 27.3 / Chrome 139–142 依 MWG 渐进省略方向箭头并使用对称悬停桥；`vite.config.ts` 开启 `css.lightningcss.errorRecovery: true` 以确保 `lightningcss@1.33.0`（`#1176`）在生产构建中完整保留 `@container anchored(...)`。
 
 ---
 
@@ -1246,13 +1246,13 @@ details[open]::details-content {
 **规范阶段**：HTML / OpenUI Standard Track · Stage 2  
 **可用**：Chrome / Chrome Android / WebView 142+（2025-10 免 Flag 发布） · Firefox / Safari 规划中  
 **参考**：[张鑫旭 CSS interestfor 与 Invoker Target/Source 机制](https://www.zhangxinxu.com/wordpress/2026/03/css-interestfor-invoker-target-source/) · [张鑫旭 新时代下的tooltip提示效果的最佳实现](https://www.zhangxinxu.com/wordpress/2026/09/best-tooltip-effect/)  
-**本项目落地状态**：✅ 渐进增强声明（`AppTooltip.vue` 中声明 `interestfor` + `interest-delay` + `:interest-target`，旧环境由 Vue 事件定时器无缝兜底）
+**本项目落地状态**：📋 储备特性（规范仅对 `<button>`/`<a>`/`<area>` 生效且 Safari 尚未支持；通用包裹器 `AppTooltip.vue` 已移除非法的 `<span>` 挂载，改由纯 CSS Anchor + `popover="hint"` + `toggle`/`Escape` 闭环实现）
 
 **核心机制**：
 
 1. **声明式悬停关联**：`<button interestfor="tooltip-id">` 自动将悬停/聚焦意图派发至目标 popover，无需手写 JS 监听 mouseenter/mouseleave；
 2. **隐式锚点（Implicit Anchor）**：目标浮层只需声明 `position-area: top` 即可自动与触发源关联并完成定位，在现代原生支持环境下无需显式生成 `--tip-xxx` 锚点名与 `position-anchor`；
-3. **状态伪类与关键帧联动（`:interest-target`）**：目标 Popover 被激活时浏览器引擎自动赋予 `:interest-target` 伪类，可直接触发硬件加速入场动画（`animation: tinydown 0.2s`），`AppTooltip.vue` 已将其纳入激活态选择器；
+3. **状态伪类与关键帧联动（`:interest-target`）**：目标 Popover 被激活时浏览器引擎自动赋予 `:interest-target` 伪类，可直接触发硬件加速入场动画（`animation: tinydown 0.2s`）；
 4. **CSS 延迟与连环触发**：通过 `interest-delay: 100ms 150ms` 避免鼠标滑过时的误触，结合 `p:has(:interest-source) button { interest-delay-start: 0s }` 实现群组图标连续划过即时显现。
 
 ---
@@ -1660,7 +1660,7 @@ text-fit: <fit-type> <fit-target>;
    - `shape()` 中的坐标百分比是与盒模型尺寸强绑定的。张文中案例成立的前提是其固定了 `aspect-ratio: 4.211` 且文案固定；
    - 纸间的 `src/components/AppTooltip.vue` 是全站通用的顶层组件，内部承载的内容涵盖单行简短徽章、多行折行长句、富文本 slot（如详情页致谢排版、阅读器快捷键指引等），宽度与高度完全动态。一旦把固定百分比的 `shape()` 应用到动态高度/宽度的容器，**三角形小尖角和四角圆角会被不可控地等比拉伸或扁平化畸变**；
 2. **视口碰撞翻转时的极度复杂性**：
-   - 传统方案通过 `@container anchored (fallback: flip-block)`，只需通过 CSS 重置伪元素 `::before` 的 `top/bottom` 方向即可反转小尖角；
+   - 传统方案通过 `@container anchored(fallback: flip-block)`，只需通过 CSS 重置伪元素 `::before` 的 `top/bottom` 方向即可反转小尖角；
    - 若使用 `shape()`，在发生 `flip-block`（向上翻转）或 `flip-inline`（向左翻转）时，必须为每一种方位分别逆向计算一套全新的 `shape()` 路径字符串，维护成本与认知负荷极高；
 3. **纸间的最佳落地场景**：
    - 纳入纸间设计系统实验库，保留用于**宽高与文字完全固定的单体微标指示气泡**（例如阅读器虚拟滑动悬浮页码浮标 `12/80`、阅读模式按键标签），通用复杂浮层继续坚定采用黄金组合拳（HTML Popover API + CSS Anchor Positioning + `@container anchored(fallback)` + 伪元素小三角）。
@@ -1722,7 +1722,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **HTML Popover API 与现代浮层基础设施（ADR 0004）**：全站下拉选单与卡片收敛至 `AppPopover.vue` / `AppDropdown.vue`，享受原生 Top Layer 与 Light Dismiss；
 - [x] **CSS Anchor Positioning 九宫格与动态滑动指示器**：在 `AppPopover`、`AppTooltip` 与 `SegmentedTabs` 落地纯 CSS 锚定与胶囊滑动动效；
 - [x] **`@container anchored(fallback)` 箭头自适应反转**：`AppPopover` 与 `AppTooltip` 补齐容器查询翻转规则，视口越界时小三角纯 CSS 倒转；
-- [x] **`popover="hint"` 与 Interest Invokers 渐进增强**：`AppTooltip.vue` 落地非互斥浮层规范与 `interest-delay` 延迟声明；
+- [x] **`popover="hint"` 轻量提示规范**：`AppTooltip.vue` 落地非互斥顶层 `popover="hint"`、纯 CSS `@container anchored(...)` 悬停安全桥翻转与 WCAG 1.4.13 `Escape` 退出（`interestfor` 因规范限定交互元素且 Safari 未支持，归入下方储备待演进）；
 - [x] **跨页 View Transitions (`src/router/index.ts`)**：落地 `document.startViewTransition({ update, types })`，完善 `ready` / `updateCallbackDone` / `finished` Promise 异常拦截、350ms 零死锁超时守卫与 Rule 8 边界防护（早期零调用的 `useViewTransition.ts` 已于 2026-12 清理）；
 - [x] **CSS Grid 复合轨道无级折叠动效**：已在 `TagFilterBar.vue` 与 `ImportPanel.vue` 落地；
 - [x] **`oklch()` 色彩基线演进**：早期采用 `#hex` + `oklch()` 双层回退，2026-12 双引擎基线对齐后已清理 `tokens.css` 30 行冗余 `#hex`（仅保留 `--accent-contrast: #fff8f2`）；

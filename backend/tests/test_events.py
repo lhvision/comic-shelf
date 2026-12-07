@@ -129,6 +129,47 @@ async def run_events_tests():
             except HTTPException as exc:
                 assert exc.status_code == 403, f"直达票据应收到 403，实际 {exc.status_code}"
         assert get_active_listener_count() == 0
+
+        # 9. 普通访客订阅事件流时，curator_only=True（隐藏作品事件）仅推送给馆长，不泄露给访客
+        curator_resp = await sse_event_stream(make_request(authorization="Bearer stream-secret"))
+        guest_req = make_request()
+        guest_req.state.user_context = ("guest:7", "访客A", "guest")
+        guest_resp = await sse_event_stream(guest_req)
+        assert get_active_listener_count() == 2
+
+        curator_gen = curator_resp.body_iterator
+        guest_gen = guest_resp.body_iterator
+        await anext(curator_gen)  # ping
+        await anext(curator_gen)  # version
+        await anext(guest_gen)  # ping
+        await anext(guest_gen)  # version
+
+        # 隐藏作品事件只送达馆长（1/2）
+        hidden_delivered = broadcast_event(
+            "library_changed",
+            {"action": "import", "source": "jm", "source_id": "secret-999"},
+            curator_only=True,
+        )
+        assert hidden_delivered == 1, f"隐藏事件只应送达馆长 1 人，实际 {hidden_delivered}"
+
+        # 公开作品事件送达双方（2/2）
+        public_delivered = broadcast_event(
+            "library_changed",
+            {"action": "import", "source": "jm", "source_id": "public-101"},
+            curator_only=False,
+        )
+        assert public_delivered == 2, f"公开事件应送达 2 人，实际 {public_delivered}"
+
+        curator_msg_1 = await anext(curator_gen)
+        curator_msg_2 = await anext(curator_gen)
+        guest_msg_1 = await anext(guest_gen)
+        assert "secret-999" in curator_msg_1
+        assert "public-101" in curator_msg_2
+        assert "secret-999" not in guest_msg_1 and "public-101" in guest_msg_1
+
+        await curator_gen.aclose()
+        await guest_gen.aclose()
+        assert get_active_listener_count() == 0
     finally:
         auth_mod.AUTH_SECRET = ""
 

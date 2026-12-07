@@ -15,6 +15,7 @@ import { useMemoize, type UseMemoizeCache } from '@vueuse/core'
 import type { ComicDetail, ProviderInfo } from '@/types'
 
 export const BASE = '/api'
+export const COVER_RUNTIME_CACHE_NAME = 'manga-images-covers-cache'
 const TOKEN_STORAGE_KEY = 'comic-shelf:auth-token'
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
@@ -58,11 +59,31 @@ export function onSessionReset(handler: SessionResetHandler): () => void {
   return () => sessionResetHandlers.delete(handler)
 }
 
+let pendingCoverCachePurge: Promise<void> | null = null
+
 /**
- * 广播全局会话清理事件并清空全量 API 内存缓存
+ * 清除 Service Worker 运行时封面缓存（`manga-images-covers-cache`），
+ * 防止登出、401 失活、跨身份切换或进入单本直达沙箱后私密藏书封面经 PWA `CacheFirst` 泄漏。
+ */
+export function purgeCoverRuntimeCache(): Promise<void> {
+  if (typeof caches === 'undefined') return Promise.resolve()
+  if (pendingCoverCachePurge) return pendingCoverCachePurge
+  pendingCoverCachePurge = caches
+    .delete(COVER_RUNTIME_CACHE_NAME)
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      pendingCoverCachePurge = null
+    })
+  return pendingCoverCachePurge
+}
+
+/**
+ * 广播全局会话清理事件并清空全量 API 内存缓存与运行时封面缓存
  */
 export function notifySessionReset(): void {
   clearApiCaches()
+  void purgeCoverRuntimeCache()
   for (const handler of sessionResetHandlers) {
     Promise.try(handler).catch(() => {})
   }

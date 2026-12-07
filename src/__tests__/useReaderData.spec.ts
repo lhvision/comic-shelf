@@ -1,16 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { defineComponent } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useReaderData, type UseReaderDataReturn } from '@/composables/useReaderData'
 import { useLibraryStore } from '@/stores/library'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
+import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
 
 const mockPush = vi.fn<(_url: string) => Promise<void>>()
 const mockReplace = vi.fn<(_url: string) => Promise<void>>()
-let mockRouteParams: Record<string, string> = { source: 'jm', sourceId: '123' }
-let mockRouteQuery: Record<string, string | undefined> = { chapter: undefined }
+const mockRouteParams = reactive<Record<string, string>>({ source: 'jm', sourceId: '123' })
+const mockRouteQuery = reactive<Record<string, string | undefined>>({ chapter: undefined })
 
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
@@ -41,8 +42,9 @@ describe('useReaderData', () => {
     mockPush.mockReset()
     mockReplace.mockReset()
     mockToast.mockReset()
-    mockRouteParams = { source: 'jm', sourceId: '123' }
-    mockRouteQuery = { chapter: undefined }
+    mockRouteParams.source = 'jm'
+    mockRouteParams.sourceId = '123'
+    mockRouteQuery.chapter = undefined
   })
 
   it('loads detail on mount and triggers onLoaded callback', async () => {
@@ -201,8 +203,9 @@ describe('useReaderData', () => {
   })
 
   it('computes backTarget and executes backToDetail', () => {
-    mockRouteParams = { source: 'jm', sourceId: '999' }
-    mockRouteQuery = { chapter: 'ch-5' }
+    mockRouteParams.source = 'jm'
+    mockRouteParams.sourceId = '999'
+    mockRouteQuery.chapter = 'ch-5'
 
     let hookResult!: UseReaderDataReturn
 
@@ -213,16 +216,19 @@ describe('useReaderData', () => {
       },
     })
 
-    mount(TestComponent)
+    const wrapper = mount(TestComponent)
 
     expect(hookResult.backTarget.value).toBe('/comic/jm/999/chapter/ch-5')
     hookResult.backToDetail()
     expect(mockReplace).toHaveBeenCalledWith('/comic/jm/999/chapter/ch-5')
+
+    wrapper.unmount()
   })
 
   it('canonicalizes chapter scope when opening multi-chapter comic without query', async () => {
-    mockRouteParams = { source: 'jm', sourceId: 'multi-ch' }
-    mockRouteQuery = { chapter: undefined }
+    mockRouteParams.source = 'jm'
+    mockRouteParams.sourceId = 'multi-ch'
+    mockRouteQuery.chapter = undefined
 
     const multiDetail: ComicDetail = {
       meta: {
@@ -283,8 +289,9 @@ describe('useReaderData', () => {
   })
 
   it('preserves existing chapter query without canonicalization override', async () => {
-    mockRouteParams = { source: 'jm', sourceId: 'multi-ch' }
-    mockRouteQuery = { chapter: 'ch2' }
+    mockRouteParams.source = 'jm'
+    mockRouteParams.sourceId = 'multi-ch'
+    mockRouteQuery.chapter = 'ch2'
 
     const multiDetail: ComicDetail = {
       meta: {
@@ -339,5 +346,146 @@ describe('useReaderData', () => {
     expect(mockReplace).not.toHaveBeenCalled()
 
     wrapper.unmount()
+  })
+
+  it('clears stale detail on uncached comic switch to avoid permanent loading deadlock, and evicts on 403/404', async () => {
+    const store = useLibraryStore()
+    const makeDetail = (id: string): ComicDetail => ({
+      meta: {
+        source: 'jm',
+        source_id: id,
+        display_id: id,
+        title: `Book ${id}`,
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 5,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 5,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    const bookA = makeDetail('A')
+    store.setDetail(bookA)
+    mockRouteParams.source = 'jm'
+    mockRouteParams.sourceId = 'A'
+
+    const detailSpy = vi
+      .spyOn(api, 'detail')
+      .mockResolvedValueOnce(bookA)
+      .mockRejectedValueOnce(new Error('Network down on B'))
+    vi.spyOn(store, 'getOrFetchOfflineDetail').mockResolvedValue(null)
+
+    let hookResult!: UseReaderDataReturn
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+    expect(hookResult.detail.value?.meta.source_id).toBe('A')
+
+    // Switch to uncached comic B whose fetch fails: must clear A's detail and exit loading instead of deadlocking
+    mockRouteParams.sourceId = 'B'
+    await flushPromises()
+
+    expect(hookResult.detail.value).toBeNull()
+    expect(hookResult.loading.value).toBe(false)
+    expect(mockToast).toHaveBeenCalledWith('Network down on B', 'error')
+    expect(mockReplace).toHaveBeenCalledWith('/comic/jm/B')
+
+    // 403 on a cached comic must evict cache, skip SWR keep-alive & offline fallback, and redirect
+    mockToast.mockReset()
+    mockReplace.mockReset()
+    store.setDetail(bookA)
+    const removeSpy = vi.spyOn(store, 'removeDetail')
+    const deleteIdbSpy = vi.spyOn(offlineDb, 'deleteCachedComicDetail').mockResolvedValue()
+    detailSpy.mockRejectedValueOnce(new ApiError(403, '无权查看'))
+
+    mockRouteParams.sourceId = 'A'
+    await flushPromises()
+
+    expect(removeSpy).toHaveBeenCalledWith('jm', 'A')
+    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', 'A')
+    expect(hookResult.detail.value).toBeNull()
+    expect(hookResult.loading.value).toBe(false)
+    expect(mockToast).toHaveBeenCalledWith('无权查看', 'error')
+    expect(mockReplace).toHaveBeenCalledWith('/comic/jm/A')
+
+    wrapper.unmount()
+  })
+
+  it('ignores offline fallback if aborted while awaiting getOrFetchOfflineDetail', async () => {
+    const store = useLibraryStore()
+    const deferred = Promise.withResolvers<ComicDetail | null>()
+    vi.spyOn(api, 'detail').mockRejectedValueOnce(new Error('Offline'))
+    vi.spyOn(store, 'getOrFetchOfflineDetail').mockReturnValueOnce(deferred.promise)
+
+    let hookResult!: UseReaderDataReturn
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+
+    // Unmount aborts controller while IDB lookup is still pending
+    wrapper.unmount()
+
+    deferred.resolve({
+      meta: {
+        source: 'jm',
+        source_id: '123',
+        display_id: '123',
+        title: 'Late Offline',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 1,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 1,
+      cache_complete: true,
+      cover_paths: [],
+    })
+    await flushPromises()
+
+    expect(hookResult.detail.value).toBeNull()
   })
 })

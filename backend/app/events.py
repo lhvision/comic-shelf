@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from .auth import can_read, get_client_ip, get_current_user_id, resolve_request_auth_async
+from .auth import can_read, get_client_ip, get_current_user_id, is_curator, resolve_request_auth_async
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
@@ -16,16 +16,23 @@ router = APIRouter(prefix="/api/events", tags=["events"])
 _MAX_TOTAL_LISTENERS = 200
 _MAX_IP_LISTENERS = 30
 
-# Stores (queue, event_loop, client_ip) tuples to support thread-safe broadcasting and per-IP accounting
-_listeners: set[tuple[asyncio.Queue[str | None], asyncio.AbstractEventLoop, str]] = set()
+# Stores (queue, event_loop, client_ip, is_curator) tuples for thread-safe broadcasting, per-IP accounting, and guest privacy filtering
+_listeners: set[tuple[asyncio.Queue[str | None], asyncio.AbstractEventLoop, str, bool]] = set()
 _ip_counts: dict[str, int] = {}
 _pool_lock = threading.Lock()
 
 
-def broadcast_event(event_type: str, data: dict[str, Any] | None = None) -> int:
-    """Broadcast an SSE event payload to all connected clients in O(1) in-memory queues.
+def broadcast_event(
+    event_type: str,
+    data: dict[str, Any] | None = None,
+    *,
+    curator_only: bool = False,
+) -> int:
+    """Broadcast an SSE event payload to eligible connected clients in O(1) in-memory queues.
 
     Thread-safe: can be called from FastAPI coroutines or background worker threads.
+    When ``curator_only`` is True (e.g. events for ``hidden_from_guest`` comics), guest
+    listeners are skipped to prevent existence side-channel leaks.
     Returns the number of active listeners reached.
     """
     with _pool_lock:
@@ -36,7 +43,7 @@ def broadcast_event(event_type: str, data: dict[str, Any] | None = None) -> int:
     payload_data = json.dumps(data or {})
     sse_message = f"event: {event_type}\ndata: {payload_data}\n\n"
 
-    dead_entries: list[tuple[asyncio.Queue[str | None], asyncio.AbstractEventLoop, str]] = []
+    dead_entries: list[tuple[asyncio.Queue[str | None], asyncio.AbstractEventLoop, str, bool]] = []
     delivered = 0
 
     try:
@@ -45,7 +52,9 @@ def broadcast_event(event_type: str, data: dict[str, Any] | None = None) -> int:
         current_loop = None
 
     for entry in current_listeners:
-        queue, loop, _ip = entry
+        queue, loop, _ip, is_cur = entry
+        if curator_only and not is_cur:
+            continue
         if loop.is_closed():
             dead_entries.append(entry)
             continue
@@ -95,7 +104,7 @@ def shutdown_events() -> None:
             except Exception:
                 pass
 
-    for queue, loop, _ip in current_listeners:
+    for queue, loop, _ip, _is_cur in current_listeners:
         if not loop.is_closed():
             try:
                 loop.call_soon_threadsafe(_deliver_poison_pill, queue)
@@ -119,6 +128,7 @@ async def sse_event_stream(request: Request) -> StreamingResponse:
         raise HTTPException(status_code=403, detail="临时直达通行证仅限阅读指定画集，不能订阅书库事件")
 
     client_ip = get_client_ip(request)
+    is_cur = is_curator(request)
     loop = asyncio.get_running_loop()
 
     with _pool_lock:
@@ -128,7 +138,7 @@ async def sse_event_stream(request: Request) -> StreamingResponse:
             raise HTTPException(status_code=429, detail="单设备事件流连接数已达上限")
 
         queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=100)
-        entry = (queue, loop, client_ip)
+        entry = (queue, loop, client_ip, is_cur)
         _listeners.add(entry)
         _ip_counts[client_ip] = _ip_counts.get(client_ip, 0) + 1
 

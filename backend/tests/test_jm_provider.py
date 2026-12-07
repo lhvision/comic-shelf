@@ -2072,6 +2072,200 @@ class TestJMProvider(unittest.TestCase):
         self.assertEqual([c.page_count for c in repaired.meta.chapters], [3, 2])
         self.assertEqual([c.start for c in repaired.meta.chapters], [1, 4])
 
+    def test_decode_page_ramdisk_fallback_vs_corrupt_oserror_and_ext_sanitization(self) -> None:
+        """Ramdisk falls back on ENOSPC, re-raises Pillow corrupt OSError without double-decode, and sanitizes ext."""
+        import errno
+
+        page = RemotePage(
+            index=1,
+            url="https://cdn-msp.jmapiproxy1.cc/media/photos/523607/00001.webp",
+            file="00001.webp",
+            ext="/../../evil.webp",
+            scramble_id="220980",
+        )
+        raw_bytes = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\xaa" * 32
+        decoded_bytes = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x55" * 32
+
+        # (a) ENOSPC on ramdisk falls back to disk temp dir and sanitizes ext to ".webp"
+        ram_dir = self.tmp_path / "fake_ram"
+        ram_dir.mkdir()
+        seen_paths: list[Path] = []
+        mock_img = MagicMock()
+
+        def fail_on_ram_then_succeed(_num: int, _src: object, save_path: str) -> None:
+            p = Path(save_path)
+            seen_paths.append(p)
+            if len(seen_paths) == 1:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            p.write_bytes(decoded_bytes)
+
+        with (
+            patch.object(JMProvider, "_resolve_ram_tmp_dir", return_value=str(ram_dir)),
+            patch("jmcomic.JmImageTool.get_num_by_url", return_value=6),
+            patch("jmcomic.JmImageTool.open_image", return_value=mock_img),
+            patch("jmcomic.JmImageTool.decode_and_save", side_effect=fail_on_ram_then_succeed),
+        ):
+            out = JMProvider._decode_page(page, raw_bytes)
+        self.assertEqual(out, decoded_bytes)
+        self.assertEqual(len(seen_paths), 2)
+        self.assertEqual(seen_paths[0].name, "decoded.webp")
+        self.assertEqual(seen_paths[1].name, "decoded.webp")
+        self.assertTrue(str(seen_paths[0]).startswith(str(ram_dir)))
+        self.assertFalse(str(seen_paths[1]).startswith(str(ram_dir)))
+
+        # (b) Pillow corrupt-image OSError (errno=None) must re-raise immediately without a second decode
+        with (
+            patch.object(JMProvider, "_resolve_ram_tmp_dir", return_value=str(ram_dir)),
+            patch("jmcomic.JmImageTool.get_num_by_url", return_value=6),
+            patch("jmcomic.JmImageTool.open_image", return_value=mock_img) as mock_open,
+            patch("jmcomic.JmImageTool.decode_and_save", side_effect=OSError("image file is truncated")),
+        ):
+            with self.assertRaisesRegex(OSError, "image file is truncated"):
+                JMProvider._decode_page(page, raw_bytes)
+        self.assertEqual(mock_open.call_count, 1)
+
+    def test_fetch_via_api_double_checked_session_refresh_on_concurrent_episodes(self) -> None:
+        """Concurrent MissingAlbumPhotoException across parallel episodes must refresh session only once."""
+        import threading
+        from types import SimpleNamespace
+
+        from jmcomic import MissingAlbumPhotoException
+
+        self.api_patcher.stop()
+        try:
+            detail = SimpleNamespace(
+                album_id="523607",
+                name="并发重登去重测试",
+                authors=[],
+                works=[],
+                actors=[],
+                tags=[],
+                description="",
+                pub_date="2026-01-01",
+                update_date="2026-01-01",
+                views="10",
+                likes="5",
+                comment_count=0,
+                page_count=4,
+                episode_list=[("201", "1", "第 1 话"), ("202", "2", "第 2 话"), ("203", "3", "第 3 话")],
+            )
+            barrier = threading.Barrier(3, timeout=3.0)
+
+            stale_client = MagicMock()
+            del stale_client.API_ALBUM
+            del stale_client.API_CHAPTER
+            stale_client.get_album_detail.return_value = detail
+
+            def fail_photo_sync(pid: str, fetch_album: bool = False):
+                barrier.wait()
+                raise MissingAlbumPhotoException(f"expired session for {pid}", {})
+
+            stale_client.get_photo_detail.side_effect = fail_photo_sync
+
+            fresh_client = MagicMock()
+            del fresh_client.API_ALBUM
+            del fresh_client.API_CHAPTER
+
+            def ok_photo(pid: str, fetch_album: bool = False):
+                photo = MagicMock()
+                photo.name = f"话 {pid}"
+                photo.scramble_id = "220980"
+                photo.page_arr = ["00001.webp"]
+                photo.data_original_0 = None
+                photo.data_original_domain = "cdn-msp.jmdanjonproxy.vip"
+                photo.pub_date = "2026-01-01"
+                img = MagicMock()
+                img.download_url = f"https://cdn-msp.jmdanjonproxy.vip/{pid}/00001.webp"
+                img.img_file_suffix = ".webp"
+                photo.create_image_detail.return_value = img
+                return photo
+
+            fresh_client.get_photo_detail.side_effect = ok_photo
+
+            refresh_calls = 0
+
+            def client_factory(force_refresh_session: bool = False):
+                nonlocal refresh_calls
+                if force_refresh_session:
+                    refresh_calls += 1
+                    return fresh_client
+                return stale_client
+
+            with (
+                patch.object(self.provider, "_make_api_client", side_effect=client_factory),
+                patch("app.providers.jm.JM_USERNAME", "alice"),
+                patch("app.providers.jm.JM_PASSWORD", "secret123"),
+            ):
+                comic = self.provider._fetch_via_api("523607")
+            self.assertEqual(refresh_calls, 1)
+            self.assertEqual(len(comic.remote_pages), 3)
+        finally:
+            self.api_patcher.start()
+
+    def test_assemble_tracks_episode1_photo_separately_from_first_fetched_photo(self) -> None:
+        """Incremental multi-chapter fetch must pass episode1_photo (None when ep1 reused) to resolve_dates while keeping first_photo for image_domain."""
+        from types import SimpleNamespace
+
+        from app.models import Chapter, PageRecord
+
+        existing = FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="600001",
+                display_id="JM600001",
+                title="增量日期测试",
+                page_count=1,
+                chapters=[Chapter(id="101", index=1, title="第 1 話", page_count=1, start=1)],
+                pages=[PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="101")],
+            ),
+            remote_pages=[
+                RemotePage(index=1, url="https://cdn/101/1.webp", file="00001.webp", ext=".webp", chapter="101")
+            ],
+        )
+        detail = SimpleNamespace(
+            name="增量日期测试",
+            authors=[],
+            works=[],
+            actors=[],
+            tags=[],
+            description="",
+            pub_date="2025-01-01",
+            update_date="2026-12-01",
+            views="1",
+            likes="1",
+            comment_count=0,
+            page_count=2,
+            episode_list=[("101", "1", "第 1 話"), ("102", "2", "第 2 話")],
+        )
+
+        def fake_fetch_photo(pid: str):
+            photo = MagicMock()
+            photo.name = f"话 {pid}"
+            photo.scramble_id = "220980"
+            photo.page_arr = ["00001.webp"]
+            photo.data_original_0 = None
+            photo.data_original_domain = "cdn-new.jmdanjonproxy.vip"
+            photo.pub_date = "2026-12-01"
+            img = MagicMock()
+            img.download_url = f"https://cdn-new.jmdanjonproxy.vip/{pid}/1.webp"
+            img.img_file_suffix = ".webp"
+            photo.create_image_detail.return_value = img
+            return photo
+
+        received_for_dates: list[object] = []
+        result = self.provider._assemble_fetched_comic(
+            jm_id="600001",
+            detail=detail,
+            fetch_photo=fake_fetch_photo,
+            existing=existing,
+            source_url="https://18comic.vip/album/600001",
+            resolve_dates=received_for_dates.append,
+        )
+        # Episode 1 was reused, so resolve_dates gets None instead of episode 2's photo
+        self.assertEqual(received_for_dates, [None])
+        # image_domain still updates from the newly fetched first_photo (episode 2)
+        self.assertEqual(result.meta.raw["image_domain"], "cdn-new.jmdanjonproxy.vip")
+
 
 if __name__ == "__main__":
     unittest.main()

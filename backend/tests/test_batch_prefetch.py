@@ -119,7 +119,7 @@ def test_prefetch_worker_macro_progress():
 
         broadcast_events = []
 
-        def mock_broadcast(event_name, payload):
+        def mock_broadcast(event_name, payload, **_kwargs):
             broadcast_events.append((event_name, payload))
 
         with (
@@ -152,7 +152,7 @@ def test_prefetch_worker_exception_safety():
         fetched = create_test_comic(page_count=10)
         broadcast_events = []
 
-        def mock_broadcast(event_name, payload):
+        def mock_broadcast(event_name, payload, **_kwargs):
             broadcast_events.append((event_name, payload))
 
         with (

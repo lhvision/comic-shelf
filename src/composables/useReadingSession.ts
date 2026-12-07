@@ -13,7 +13,7 @@ import { StorageSerializers, tryOnScopeDispose, useLocalStorage } from '@vueuse/
 import type { Router } from 'vue-router'
 import { api, onSessionReset } from '@/api/client'
 import { ApiError } from '@/api/core/http'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 
 export interface ActiveReadingSession {
   userId?: string
@@ -44,11 +44,8 @@ onSessionReset(() => {
  * 归一化用户身份，统一馆长/个人模式缺省标识，并保持多租户/访客通行证严格隔离。
  */
 export function normalizeSessionUid(uid?: string | null): string {
-  const trimmed = (uid || '').trim()
-  if (!trimmed || trimmed === 'default' || trimmed === 'curator') {
-    return 'curator'
-  }
-  return trimmed
+  const key = normalizeStorageUserKey(uid)
+  return key === 'default' || key === 'curator' ? 'curator' : key
 }
 
 /**
@@ -177,18 +174,25 @@ export function useReadingSession() {
     if (sessionUid !== currentUid) return false
 
     // 4. 多端进度协同：尝试拉取服务端最新真实进度（带 600ms 超时），消除跨设备阅读的页码差
+    const isResumeStillValid = (): boolean => {
+      if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
+        return false
+      }
+      const activeUid = normalizeSessionUid(userId.value)
+      return Boolean(
+        session.value &&
+        session.value.active &&
+        activeUid === currentUid &&
+        session.value.source === s.source &&
+        session.value.sourceId === s.sourceId,
+      )
+    }
+
     let resumePage = s.page
     try {
       const prog = await api.getReadingProgress(s.source, s.sourceId, { timeoutMs: 600 })
       // 防御 TOCTOU：在异步网络等待期间，若账号切换、注销或会话被外部清空/失活，放弃恢复
-      const activeUid = normalizeSessionUid(userId.value)
-      if (
-        !session.value ||
-        !session.value.active ||
-        activeUid !== currentUid ||
-        session.value.source !== s.source ||
-        session.value.sourceId !== s.sourceId
-      ) {
+      if (!isResumeStillValid()) {
         return false
       }
       if (prog && prog.last_page > 0) {
@@ -208,18 +212,20 @@ export function useReadingSession() {
         err instanceof ApiError &&
         (err.status === 404 || err.status === 401 || err.status === 403)
       ) {
-        clearSession()
+        if (isResumeStillValid()) {
+          clearSession()
+        }
         return false
       }
       // 离线、超时或普通网络波动时，平滑降级使用端侧 LocalStorage 记录
     }
 
-    // 再次确认会话仍处于有效活跃态
-    if (!session.value || !session.value.active) {
+    // 完整 TOCTOU 复核：即使网络请求超时/异常落入 catch，跳转前仍须确认身份与目标会话未在等待窗口内切换
+    if (!isResumeStillValid()) {
       return false
     }
 
-    const effectiveTotal = session.value.totalPages || s.totalPages
+    const effectiveTotal = session.value!.totalPages || s.totalPages
     if (effectiveTotal > 0 && resumePage >= effectiveTotal) {
       deactivateSession()
       return false

@@ -61,6 +61,7 @@ def _finish_pages_update(source: str, source_id: str, meta: ComicMeta, request: 
     broadcast_event(
         "library_changed",
         {"action": "update_pages", "source": source, "source_id": source_id, "timestamp": time.time()},
+        curator_only=bool(meta.hidden_from_guest),
     )
     return _detail_for_reader(store.detail(meta), request)
 
@@ -72,6 +73,7 @@ def create_local_comic(req: LocalComicCreateRequest) -> ComicDetail:
     broadcast_event(
         "library_changed",
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
+        curator_only=bool(meta.hidden_from_guest),
     )
     return store.detail(meta)
 
@@ -83,6 +85,7 @@ def import_local_path(req: LocalPathImportRequest) -> ComicDetail:
     broadcast_event(
         "library_changed",
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
+        curator_only=bool(meta.hidden_from_guest),
     )
     return store.detail(meta)
 
@@ -133,6 +136,7 @@ def create_from_staged_pdf(req: CreateFromStagedPdfRequest) -> ComicDetail:
     broadcast_event(
         "library_changed",
         {"action": "import", "source": "local", "source_id": meta.source_id, "timestamp": time.time()},
+        curator_only=bool(meta.hidden_from_guest),
     )
     return store.detail(meta)
 

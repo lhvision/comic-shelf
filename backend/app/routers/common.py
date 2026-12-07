@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC
 from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -103,49 +104,76 @@ def _build_media_response(
     return resp
 
 
-_IMAGE_CACHE_HEADERS_PUBLIC = {
-    "Cache-Control": "public, max-age=2592000, immutable",
-    "X-Content-Type-Options": "nosniff",
-}
-_IMAGE_CACHE_HEADERS_PRIVATE = {
-    "Cache-Control": "private, max-age=2592000, immutable",
-    "X-Content-Type-Options": "nosniff",
-}
-_IMAGE_CACHE_HEADERS_HIDDEN = {
-    "Cache-Control": "private, max-age=2592000, immutable",
-    "X-Content-Type-Options": "nosniff",
-    "X-Paper-Room-Hidden": "1",
-}
+_IMAGE_CACHE_HEADERS_PUBLIC = MappingProxyType(
+    {
+        "Cache-Control": "public, max-age=2592000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    }
+)
+_IMAGE_CACHE_HEADERS_PRIVATE = MappingProxyType(
+    {
+        "Cache-Control": "private, max-age=2592000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    }
+)
+_IMAGE_CACHE_HEADERS_HIDDEN = MappingProxyType(
+    {
+        "Cache-Control": "private, max-age=2592000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "X-Paper-Room-Hidden": "1",
+    }
+)
 # Immutable cache control with Vary: Accept for WebP/JPEG content-negotiated responses
-CACHE_CONTROL_IMMUTABLE_VARY = {
-    "Cache-Control": "public, max-age=31536000, immutable",
-    "Vary": "Accept",
-    "X-Content-Type-Options": "nosniff",
-}
-_IMAGE_CACHE_HEADERS_PRIVATE_VARY = {
-    "Cache-Control": "private, max-age=2592000, immutable",
-    "Vary": "Accept",
-    "X-Content-Type-Options": "nosniff",
-}
-_IMAGE_CACHE_HEADERS_HIDDEN_VARY = {
-    "Cache-Control": "private, max-age=2592000, immutable",
-    "Vary": "Accept",
-    "X-Content-Type-Options": "nosniff",
-    "X-Paper-Room-Hidden": "1",
-}
+CACHE_CONTROL_IMMUTABLE_VARY = MappingProxyType(
+    {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Vary": "Accept",
+        "X-Content-Type-Options": "nosniff",
+    }
+)
+_IMAGE_CACHE_HEADERS_PRIVATE_VARY = MappingProxyType(
+    {
+        "Cache-Control": "private, max-age=2592000, immutable",
+        "Vary": "Accept",
+        "X-Content-Type-Options": "nosniff",
+    }
+)
+_IMAGE_CACHE_HEADERS_HIDDEN_VARY = MappingProxyType(
+    {
+        "Cache-Control": "private, max-age=2592000, immutable",
+        "Vary": "Accept",
+        "X-Content-Type-Options": "nosniff",
+        "X-Paper-Room-Hidden": "1",
+    }
+)
 
 
-def _image_cache_headers(*, hidden_from_guest: bool = False, vary_accept: bool = False) -> dict[str, str]:
-    """Returns immutable image cache headers, forcing `private` under auth or hidden comics.
+def _is_direct_pass_request(request: Request | None) -> bool:
+    """True when the request is authenticated via a single-book temporary direct pass."""
+    return request is not None and get_current_user_id(request).startswith("direct:")
 
-    Hidden comics also emit `X-Paper-Room-Hidden: 1` so PWA Workbox can exclude hidden covers
-    without conflating them with auth-gated non-hidden (`private`) covers.
+
+def _image_cache_headers(
+    *,
+    hidden_from_guest: bool = False,
+    vary_accept: bool = False,
+    is_direct: bool = False,
+) -> dict[str, str]:
+    """Returns immutable image cache headers, forcing `private` under auth, hidden, or direct-pass sessions.
+
+    Hidden comics emit `X-Paper-Room-Hidden: 1` and single-book direct passes emit `X-Paper-Room-Direct: 1`
+    so PWA Workbox excludes them from persistent `manga-images-covers-cache`.
     """
     if hidden_from_guest:
-        return _IMAGE_CACHE_HEADERS_HIDDEN_VARY if vary_accept else _IMAGE_CACHE_HEADERS_HIDDEN
-    if is_auth_required():
-        return _IMAGE_CACHE_HEADERS_PRIVATE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PRIVATE
-    return CACHE_CONTROL_IMMUTABLE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PUBLIC
+        template = _IMAGE_CACHE_HEADERS_HIDDEN_VARY if vary_accept else _IMAGE_CACHE_HEADERS_HIDDEN
+    elif is_direct or is_auth_required():
+        template = _IMAGE_CACHE_HEADERS_PRIVATE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PRIVATE
+    else:
+        template = CACHE_CONTROL_IMMUTABLE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PUBLIC
+    headers = dict(template)
+    if is_direct:
+        headers["X-Paper-Room-Direct"] = "1"
+    return headers
 
 
 # Global singleton storage instance
@@ -207,7 +235,11 @@ def _serve_negotiated_image(
     """Serves a content-negotiated image (WebP or JPEG) with 304 fast-path."""
     ext = "webp" if wants_webp else "jpg"
     media_type = "image/webp" if wants_webp else "image/jpeg"
-    headers = _image_cache_headers(hidden_from_guest=hidden_from_guest, vary_accept=True)
+    headers = _image_cache_headers(
+        hidden_from_guest=hidden_from_guest,
+        vary_accept=True,
+        is_direct=_is_direct_pass_request(request),
+    )
 
     existing = get_path(ext)
     existing_st = _stat_nonempty(existing)
@@ -292,4 +324,5 @@ def _prefetch_worker(
                     "source_id": fetched.meta.source_id,
                     "timestamp": time.time(),
                 },
+                curator_only=bool(meta.hidden_from_guest),
             )

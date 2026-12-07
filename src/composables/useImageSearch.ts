@@ -113,6 +113,7 @@ export const useImageSearch = createGlobalState(() => {
       searchAbortController.abort()
       searchAbortController = null
     }
+    isSearching.value = false
     if (searchImagePreviewUrl.value) {
       URL.revokeObjectURL(searchImagePreviewUrl.value)
     }

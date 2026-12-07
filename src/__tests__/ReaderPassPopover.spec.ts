@@ -11,8 +11,10 @@ vi.mock('@/api/client', () => ({
   getStoredToken: vi.fn<() => string>(() => ''),
   setStoredToken: vi.fn<(token: string) => void>(),
   notifyAuthSuccess: vi.fn<() => void>(),
+  notifySessionReset: vi.fn<() => void>(),
   notifyUnauthorized: vi.fn<() => void>(),
   onUnauthorized: vi.fn<(handler: () => void) => void>(),
+  purgeCoverRuntimeCache: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
 }))
 
 const mockToast = vi.fn<(msg: string, type?: string) => void>()

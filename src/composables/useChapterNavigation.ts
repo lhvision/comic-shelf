@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
+import { onSessionReset } from '@/api/client'
 import type { ComicDetail } from '@/types'
 import { DEFAULT_LOAD_ALL_CAP } from '@/composables/usePaginationFold'
 
@@ -33,6 +34,9 @@ export function clearNavigationMemory(): void {
   for (const k of Object.keys(detailScrollPositions)) delete detailScrollPositions[k]
   for (const k of Object.keys(expandedChapterCounts)) delete expandedChapterCounts[k]
 }
+
+// 登出、401 或跨身份切换时立即清空章节展开计数与详情页滚动记忆，防止敏感车号残留内存
+onSessionReset(clearNavigationMemory)
 
 /**
  * 详情页「多章节导航」组合式函数 —— 承载章节切片这块业务编排。

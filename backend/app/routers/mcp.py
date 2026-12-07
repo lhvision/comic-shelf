@@ -25,7 +25,7 @@ from ..abuse import (
     is_ip_login_locked,
     record_ip_login_failure_and_check_lock,
 )
-from ..auth import extract_token, get_client_ip, get_user_context_async, is_curator, safe_compare_digest
+from ..auth import extract_token, get_client_ip, get_user_context_async, safe_compare_digest
 from ..config import MCP_TOKEN, PUBLIC_URL
 from ..db import (
     MAX_PAGE_BOXES,
@@ -191,8 +191,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 },
                 "sort": {
                     "type": "string",
-                    "enum": ["recent", "pages", "views", "likes", "alpha"],
-                    "description": "排序方式（默认 recent 最新导入）",
+                    "enum": ["recent", "title", "pages", "cached"],
+                    "description": "排序方式（默认 recent 最新/在读优先；可选 title 标题字母序, pages 页数降序, cached 缓存比例降序）",
                     "default": "recent",
                 },
                 "limit": {
@@ -383,6 +383,19 @@ MCP_PROMPTS: list[dict[str, Any]] = [
 # ----------------------------------------------------------------------
 # Tool Execution Registry & Modular Handlers
 # ----------------------------------------------------------------------
+def _safe_json_str_list(raw: Any) -> list[str]:
+    """安全解析 SQLite JSON 字符串列表列，脏值一律退化为空表，不中断 MCP 工具或资源响应。"""
+    if not raw or raw == "[]":
+        return []
+    try:
+        parsed = pydantic_core.from_json(raw) if isinstance(raw, (str, bytes)) else json.loads(raw)
+    except Exception:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(x) for x in parsed if x is not None and str(x)]
+
+
 def _tool_search_by_image(arguments: dict[str, Any]) -> dict[str, Any]:
     if not check_imsearch_status()["available"]:
         return {
@@ -424,8 +437,7 @@ def _tool_search_by_image(arguments: dict[str, Any]) -> dict[str, Any]:
         brief = briefs.get((item.source, item.source_id))
         if brief is not None:
             title = str(brief["title"])
-            raw_authors = brief.get("authors_json")
-            authors = [] if (not raw_authors or raw_authors == "[]") else pydantic_core.from_json(raw_authors)
+            authors = _safe_json_str_list(brief.get("authors_json"))
         else:
             meta = store.load_meta(item.source, item.source_id)
             if not meta:
@@ -625,10 +637,8 @@ def _tool_query_shelf(arguments: dict[str, Any]) -> dict[str, Any]:
 
     summaries = []
     for item in items:
-        raw_a = item.get("authors_json")
-        raw_t = item.get("tags_json")
-        authors = [] if (not raw_a or raw_a == "[]") else pydantic_core.from_json(raw_a)
-        tags_list = [] if (not raw_t or raw_t == "[]") else pydantic_core.from_json(raw_t)
+        authors = _safe_json_str_list(item.get("authors_json"))
+        tags_list = _safe_json_str_list(item.get("tags_json"))
         summaries.append(
             {
                 "source": item["source"],
@@ -742,10 +752,8 @@ def _tool_recommend_unread(arguments: dict[str, Any]) -> dict[str, Any]:
 
     results = []
     for item in items:
-        raw_a = item.get("authors_json")
-        raw_t = item.get("tags_json")
-        authors = [] if (not raw_a or raw_a == "[]") else pydantic_core.from_json(raw_a)
-        tags_list = [] if (not raw_t or raw_t == "[]") else pydantic_core.from_json(raw_t)
+        authors = _safe_json_str_list(item.get("authors_json"))
+        tags_list = _safe_json_str_list(item.get("tags_json"))
         results.append(
             {
                 "source": item["source"],
@@ -995,12 +1003,8 @@ def _read_shelf_recent() -> dict[str, Any]:
             "source": item["source"],
             "source_id": item["source_id"],
             "title": item["title"],
-            "authors": []
-            if (not item.get("authors_json") or item["authors_json"] == "[]")
-            else pydantic_core.from_json(item["authors_json"]),
-            "tags": []
-            if (not item.get("tags_json") or item["tags_json"] == "[]")
-            else pydantic_core.from_json(item["tags_json"]),
+            "authors": _safe_json_str_list(item.get("authors_json")),
+            "tags": _safe_json_str_list(item.get("tags_json")),
             "page_count": item["page_count"],
         }
         for item in items
@@ -1193,27 +1197,8 @@ async def process_jsonrpc_request(req_data: Any) -> Any:
     return await _process_single_jsonrpc_request(req_data)
 
 
-def _finalize_mcp_auth(request: Request, *, granted: bool, key: str, token: str) -> None:
-    if not granted and MCP_TOKEN:
-        granted = bool(token) and safe_compare_digest(token, MCP_TOKEN)
-
-    if granted:
-        # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
-        # 就用自己的凭据成功一次把计数清掉，可以无限试下去
-        return
-
-    # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
-    record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}")
-    raise HTTPException(
-        status_code=401,
-        # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据
-        detail="未授权访问：MCP 接口需要馆长口令或 MCP 凭据 (Curator or MCP Credential Required)",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-
-def _require_mcp_auth(request: Request) -> None:
-    """MCP 面只认馆长口令，外加一把可单独撤销的子凭据 `COMIC_SHELF_MCP_TOKEN`。
+async def _require_mcp_auth_async(request: Request) -> None:
+    """MCP 面只认馆长口令，外加一把可单独撤销的子凭据 `COMIC_SHELF_MCP_TOKEN`（纯异步，避免事件循环同步查库）。
 
     不认机器密钥：那把钥匙同时握在外部创作端手里（建本与画页上传都要用），外发到智能体配置里
     等于连"往库里写东西"一起交出去，换它得连流水线一起重启；而 MCP 工具按馆长视角取料，
@@ -1233,29 +1218,25 @@ def _require_mcp_auth(request: Request) -> None:
             headers={"Retry-After": "300"},
         )
 
-    granted = is_curator(request)
-    token = extract_token(request)
-    _finalize_mcp_auth(request, granted=granted, key=key, token=token)
-
-
-async def _require_mcp_auth_async(request: Request) -> None:
-    """异步 MCP 鉴权入口：避免在事件循环线程同步触发 SQLite 会话校验。"""
-    ip = get_client_ip(request)
-    key = f"mcp:{ip}" if ip else ""
-    if is_ip_login_locked(key):
-        raise HTTPException(
-            status_code=429,
-            detail="MCP 凭据尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
-            headers={"Retry-After": "300"},
-        )
-
     token = extract_token(request)
     # 先快速检查独立 MCP_TOKEN（纯内存常量比较，避免无关 SQLite 查询）
     if MCP_TOKEN and token and safe_compare_digest(token, MCP_TOKEN):
         return
     # 用 get_user_context_async 而非 resolve_request_auth_async：MCP 失败计数必须与网页登录 IP 桶严格隔离
     _uid, _name, role = await get_user_context_async(request)
-    _finalize_mcp_auth(request, granted=(role == "admin"), key=key, token=token)
+    if role == "admin":
+        # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
+        # 就用自己的凭据成功一次把计数清掉，可以无限试下去
+        return
+
+    # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
+    record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}")
+    raise HTTPException(
+        status_code=401,
+        # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据
+        detail="未授权访问：MCP 接口需要馆长口令或 MCP 凭据 (Curator or MCP Credential Required)",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 # ----------------------------------------------------------------------

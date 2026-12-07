@@ -457,4 +457,35 @@ describe('useReadingSession', () => {
     expect(session.value?.totalPages).toBe(100)
     expect(session.value?.active).toBe(true)
   })
+
+  it('does not redirect a newly switched user if progress fetch times out during account switch', async () => {
+    const { userId, authenticated } = useAuth()
+    authenticated.value = true
+    userId.value = 'curator'
+
+    const { recordSession, tryResumeSession } = useReadingSession()
+    recordSession({
+      source: 'jm',
+      sourceId: 'curator_private_book',
+      page: 12,
+      totalPages: 40,
+    })
+
+    vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
+      // Simulate user switching to guest while the 600ms timeout request is in flight, then timing out
+      userId.value = 'guest:42'
+      throw new DOMException('请求超时，请重试', 'TimeoutError')
+    })
+
+    const replaceSpy = vi.fn<() => Promise<void>>()
+    const router = { replace: replaceSpy } as unknown as Router
+    const toastSpy = vi.fn<() => void>()
+
+    const resumed = await tryResumeSession(router, toastSpy)
+    expect(resumed).toBe(false)
+    expect(replaceSpy).not.toHaveBeenCalled()
+    expect(toastSpy).not.toHaveBeenCalled()
+
+    userId.value = ''
+  })
 })

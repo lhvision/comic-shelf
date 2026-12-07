@@ -133,7 +133,8 @@ export function createPlaceholderDetail(
 
 export const useLibraryStore = defineStore('library', () => {
   const { beginTask, endTask, broadcastLocalChange } = useSystemEvents()
-  const { userId, isGuest, isDirectPass, canWrite } = useAuth()
+  const { userId, isGuest, isDirectPass, canWrite, authRequired, authenticated, checking } =
+    useAuth()
 
   const items = shallowRef<LibrarySummary[]>([])
   const catalogVersion = ref(0)
@@ -170,14 +171,40 @@ export const useLibraryStore = defineStore('library', () => {
   })
 
   let libraryAbortController: AbortController | null = null
+  let facetsAbortController: AbortController | null = null
+  let facetsRequestSeq = 0
   let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null
   let sessionEpoch = 0
 
+  function canPersistShelfSnapshot(uid: string): boolean {
+    if (checking.value) return false
+    if (authRequired.value && !authenticated.value) return false
+    if (isDirectPass.value || uid.trim().startsWith('direct:')) return false
+    return true
+  }
+
+  function isFilteredLibraryParams(queryParams: LibraryQueryParams): boolean {
+    return Boolean(
+      queryParams.source ||
+      queryParams.q ||
+      queryParams.tag ||
+      queryParams.tags ||
+      (queryParams.status && queryParams.status !== 'all') ||
+      queryParams.favorite ||
+      queryParams.ids,
+    )
+  }
+
   function scheduleSnapshotSave(uid: string): void {
+    if (!canPersistShelfSnapshot(uid) || isFilteredLibraryParams(currentParams.value)) return
     if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
     snapshotPersistTimer = setTimeout(() => {
       snapshotPersistTimer = null
-      if (items.value.length > 0) {
+      if (
+        items.value.length > 0 &&
+        canPersistShelfSnapshot(uid) &&
+        !isFilteredLibraryParams(currentParams.value)
+      ) {
         void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
       }
     }, 800)
@@ -257,12 +284,22 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function loadFacets(source?: string, bypassCache = false) {
     const epoch = sessionEpoch
+    const seq = ++facetsRequestSeq
+    if (facetsAbortController) {
+      facetsAbortController.abort()
+    }
+    const controller = new AbortController()
+    facetsAbortController = controller
     try {
-      const res = await api.libraryFacets(source, bypassCache)
-      if (epoch !== sessionEpoch) return
+      const res = await api.libraryFacets(source, bypassCache, { signal: controller.signal })
+      if (epoch !== sessionEpoch || seq !== facetsRequestSeq || controller.signal.aborted) return
       facets.value = res
     } catch {
       // ignore
+    } finally {
+      if (facetsAbortController === controller) {
+        facetsAbortController = null
+      }
     }
   }
 
@@ -327,16 +364,15 @@ export const useLibraryStore = defineStore('library', () => {
       error.value = ''
       isOffline.value = false
 
-      // 默认全量首页刷新时（非临时关键词搜索/标签细分），异步更新端侧 IndexedDB 快照镜像
-      const isFilteredQuery = Boolean(
-        params?.q ||
-        params?.tag ||
-        params?.tags ||
-        (params?.status && params.status !== 'all') ||
-        params?.favorite ||
-        params?.ids,
-      )
-      if (!append && !isFilteredQuery && Array.isArray(items.value) && items.value.length > 0) {
+      // 默认全量首页刷新时（非临时关键词搜索/标签/图源细分），异步更新端侧 IndexedDB 快照镜像
+      const isFilteredQuery = isFilteredLibraryParams(queryParams)
+      if (
+        !append &&
+        !isFilteredQuery &&
+        canPersistShelfSnapshot(uid) &&
+        Array.isArray(items.value) &&
+        items.value.length > 0
+      ) {
         void saveShelfSnapshot(uid, {
           items: items.value,
           facets: facets.value,
@@ -399,9 +435,14 @@ export const useLibraryStore = defineStore('library', () => {
 
   function resetSessionState(): void {
     sessionEpoch += 1
+    facetsRequestSeq += 1
     if (libraryAbortController) {
       libraryAbortController.abort()
       libraryAbortController = null
+    }
+    if (facetsAbortController) {
+      facetsAbortController.abort()
+      facetsAbortController = null
     }
     if (snapshotPersistTimer !== null) {
       clearTimeout(snapshotPersistTimer)
@@ -445,8 +486,9 @@ export const useLibraryStore = defineStore('library', () => {
     if (isRefreshingLiveCache || isOffline.value) return
     const epoch = sessionEpoch
     isRefreshingLiveCache = true
-    refreshAbortController = new AbortController()
-    const signal = refreshAbortController.signal
+    const controller = new AbortController()
+    refreshAbortController = controller
+    const signal = controller.signal
     const previousKeys = new Set(Object.keys(liveCache.value))
     try {
       const jobs = await api.cacheJobs({ signal })
@@ -498,11 +540,15 @@ export const useLibraryStore = defineStore('library', () => {
       }
     } catch {
       /* transient; keep whatever we had and pause polling to avoid hammering failing backend/WAF */
-      endTask(getTaskId.liveCache())
-      poll.pause()
+      if (epoch === sessionEpoch) {
+        endTask(getTaskId.liveCache())
+        poll.pause()
+      }
     } finally {
-      isRefreshingLiveCache = false
-      refreshAbortController = null
+      if (refreshAbortController === controller) {
+        isRefreshingLiveCache = false
+        refreshAbortController = null
+      }
     }
   }
 
@@ -528,6 +574,10 @@ export const useLibraryStore = defineStore('library', () => {
   tryOnScopeDispose(() => {
     stopAuthSuccess()
     stopSessionReset()
+    if (facetsAbortController) {
+      facetsAbortController.abort()
+      facetsAbortController = null
+    }
     if (importMessageTimer) clearTimeout(importMessageTimer)
     if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
     stopPolling()
@@ -548,6 +598,7 @@ export const useLibraryStore = defineStore('library', () => {
       refreshAbortController.abort()
       refreshAbortController = null
     }
+    isRefreshingLiveCache = false
   }
 
   function markCaching(source: string, sourceId: string) {
@@ -582,10 +633,12 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function importComic(payload: ImportRequest) {
+    const epoch = sessionEpoch
     importing.value = true
     clearImportMessage()
     try {
       const result = await api.importComic(payload)
+      if (epoch !== sessionEpoch) return result
       const msg = result.from_cache
         ? `${result.meta.display_id} 已在书库中，没有访问远端`
         : result.background
@@ -609,17 +662,22 @@ export const useLibraryStore = defineStore('library', () => {
       await load()
       return result
     } finally {
-      importing.value = false
+      if (epoch === sessionEpoch) {
+        importing.value = false
+      }
     }
   }
 
   async function remove(source: string, sourceId: string) {
+    const epoch = sessionEpoch
     await api.deleteComic(source, sourceId)
     removeDetail(source, sourceId)
     void deleteCachedComicDetail(source, sourceId)
     void removeOfflineActionsForComic(source, sourceId)
+    if (epoch !== sessionEpoch) return
     catalogVersion.value += 1
     await load()
+    if (epoch !== sessionEpoch) return
     broadcastLocalChange({
       action: 'delete',
       source,
@@ -675,6 +733,19 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
+  /**
+   * 本地不可变更新「已存档页数」：通过 `Array.prototype.with()` 替换 `shallowRef` 列表条目引用，
+   * 确保下游视图与计算属性即时响应且不原地篡改对象。
+   */
+  function setCachedPagesLocal(source: string, sourceId: string, cachedPages: number) {
+    const idx = itemIndexMap.value.get(`${source}:${sourceId}`)
+    const current = idx !== undefined ? items.value[idx] : undefined
+    if (idx === undefined || !current) return
+    const next = Math.max(0, cachedPages)
+    if (next === current.cached_pages) return
+    items.value = items.value.with(idx, { ...current, cached_pages: next })
+  }
+
   const MAX_DETAIL_CACHE = 20
 
   function getDetail(source: string, sourceId: string): ComicDetail | undefined {
@@ -689,8 +760,10 @@ export const useLibraryStore = defineStore('library', () => {
     const memory = getDetail(source, sourceId)
     if (memory) return memory
 
+    const epoch = sessionEpoch
     const uid = targetUserId ?? userId.value ?? ''
     const offlineRecord = await getOfflineComicDetail(uid, source, sourceId)
+    if (epoch !== sessionEpoch) return null
     if (offlineRecord) {
       // 刚从 IndexedDB 读出的离线记录无需回写同一份 Blob
       setDetail(offlineRecord, uid, false)
@@ -718,11 +791,8 @@ export const useLibraryStore = defineStore('library', () => {
       }
     }
 
-    // 若当前书架条目中已存在该漫画，原地同步其缓存进度
-    const existing = byId(detail.meta.source, detail.meta.source_id)
-    if (existing) {
-      existing.cached_pages = detail.cached_pages
-    }
+    // 若当前书架条目中已存在该漫画，不可变同步其缓存进度
+    setCachedPagesLocal(detail.meta.source, detail.meta.source_id, detail.cached_pages)
   }
 
   function removeDetail(source: string, sourceId: string) {
@@ -766,6 +836,7 @@ export const useLibraryStore = defineStore('library', () => {
     setDetail,
     removeDetail,
     markCaching,
+    setCachedPagesLocal,
     setFavoriteLocal,
     setReadingProgressLocal,
     liveFor,

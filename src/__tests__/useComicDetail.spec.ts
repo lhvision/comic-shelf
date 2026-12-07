@@ -9,7 +9,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, ref } from 'vue'
 import { useLibraryStore } from '@/stores/library'
 import { useComicDetail, type UseComicDetailOptions } from '@/composables/useComicDetail'
-import { api, clearApiDetailCache } from '@/api/client'
+import { api, ApiError, clearApiDetailCache } from '@/api/client'
+import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail, LibrarySummary } from '@/types'
 
 function mountUseComicDetail(options: UseComicDetailOptions) {
@@ -242,5 +243,43 @@ describe('useComicDetail placeholder & error handling', () => {
       globalThis.fetch = originalFetch
       clearApiDetailCache()
     }
+  })
+
+  it('skips offline fallback and evicts stale detail cache on 403/404/401 ApiError', async () => {
+    const store = useLibraryStore()
+    const real = makeRealDetail()
+    store.items = [makeSummary()]
+    store.setDetail(real)
+
+    const offlineSpy = vi.spyOn(store, 'getOrFetchOfflineDetail').mockResolvedValue(real)
+    const removeSpy = vi.spyOn(store, 'removeDetail')
+    const deleteIdbSpy = vi.spyOn(offlineDb, 'deleteCachedComicDetail').mockResolvedValue()
+    vi.spyOn(api, 'detail').mockRejectedValueOnce(new ApiError(403, '仅馆长可见'))
+
+    const onError = vi.fn<(err: unknown) => void>()
+    const { detail, isPlaceholder, loadError, load, unmount } = mountUseComicDetail({
+      source: ref('jm'),
+      sourceId: ref('286368'),
+      onError,
+    })
+
+    await load()
+
+    expect(offlineSpy).not.toHaveBeenCalled()
+    expect(removeSpy).toHaveBeenCalledWith('jm', '286368')
+    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', '286368')
+    expect(detail.value).toBeNull()
+    expect(isPlaceholder.value).toBe(false)
+    expect(loadError.value).toBe('仅馆长可见')
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 403 }))
+
+    // 401 同样不得降级读取离线缓存，但保留 IDB 离线数据
+    deleteIdbSpy.mockClear()
+    vi.spyOn(api, 'detail').mockRejectedValueOnce(new ApiError(401, '未授权'))
+    await load()
+    expect(offlineSpy).not.toHaveBeenCalled()
+    expect(deleteIdbSpy).not.toHaveBeenCalled()
+    expect(detail.value).toBeNull()
+    unmount()
   })
 })

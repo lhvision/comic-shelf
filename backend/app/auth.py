@@ -103,11 +103,9 @@ def extract_token(request: Request) -> str:
     scope = getattr(request, "scope", None)
     if not isinstance(scope, dict) or scope.get("query_string"):
         qp = request.query_params
-        raw_q = qp.get("token") or qp.get("temp_token")
+        raw_q = (qp.get("token") or "").strip() or (qp.get("temp_token") or "").strip()
         if raw_q:
-            stripped_q = raw_q.strip()
-            if stripped_q:
-                return stripped_q
+            return raw_q
 
     return ""
 
@@ -430,7 +428,7 @@ def check_hotlink_protection(request: Request) -> None:
             return
 
         host = (headers.get("host") or "").strip().lower()
-        xf_host = (headers.get("x-forwarded-host") or "").strip().lower()
+        xf_host = (headers.get("x-forwarded-host") or "").strip().lower() if TRUST_FORWARDED_HEADERS else ""
         allowed_hosts: set[str] = set(_DEV_ALLOWED_HOSTS)
         for raw_h in (host, xf_host):
             if not raw_h:

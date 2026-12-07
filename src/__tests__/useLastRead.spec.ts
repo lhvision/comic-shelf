@@ -255,4 +255,69 @@ describe('useLastRead LWW synchronization', () => {
 
     vi.useRealTimers()
   })
+
+  it('does not overwrite lastUpdated or echo-POST on server LWW sync or reactive key switches, and skips writing defaults', async () => {
+    vi.useFakeTimers()
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 25,
+      total_pages: 50,
+      updated_at: 5000,
+    })
+
+    // Pre-populate comic B in localStorage with older known timestamp 1200
+    localStorage.setItem('comic-shelf:last-read:default:jm/book-b', '18')
+    localStorage.setItem('comic-shelf:last-read:default:jm/book-b:ts', '1200')
+
+    vi.spyOn(api, 'getReadingProgress')
+      .mockResolvedValueOnce({
+        ok: true,
+        last_page: 25,
+        total_pages: 50,
+        updated_at: 2000,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        last_page: 18,
+        total_pages: 50,
+        updated_at: 1200,
+      })
+
+    const source = ref('jm')
+    const sourceId = ref('book-a')
+
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    // writeDefaults: false -> unvisited book-a must not have '0' persisted before sync
+    expect(localStorage.getItem('comic-shelf:last-read:default:jm/book-a')).toBeNull()
+
+    await flushPromises()
+    expect(lastReadRef?.value).toBe(25)
+    // Server timestamp 2000 must be preserved (NOT overwritten with Date.now()/1000)
+    expect(localStorage.getItem('comic-shelf:last-read:default:jm/book-a:ts')).toBe('2000')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saveSpy).not.toHaveBeenCalled()
+
+    // Reactive comic switch to book-b must NOT overwrite book-b's timestamp or echo-POST
+    sourceId.value = 'book-b'
+    await flushPromises()
+    expect(lastReadRef?.value).toBe(18)
+    expect(localStorage.getItem('comic-shelf:last-read:default:jm/book-b:ts')).toBe('1200')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saveSpy).not.toHaveBeenCalled()
+
+    // Subsequent genuine page turn on book-b DOES report to server
+    if (lastReadRef) lastReadRef.value = 19
+    await vi.advanceTimersByTimeAsync(800)
+    expect(saveSpy).toHaveBeenCalledExactlyOnceWith('jm', 'book-b', 19)
+
+    scope.stop()
+    vi.useRealTimers()
+  })
 })

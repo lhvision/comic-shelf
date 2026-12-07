@@ -268,10 +268,11 @@ describe('ReaderViewport', () => {
     expect(img2.attributes('width')).toBe('800')
     expect(img2.attributes('height')).toBe('3200')
 
-    // Frame passes --quiescent-ratio & numeric --quiescent-ratio-num without locking inline aspect-ratio
+    // Frame passes --quiescent-ratio, numeric --quiescent-ratio-num & natural --quiescent-w without locking inline aspect-ratio
     const frame2El = wrapper.find('#page-2 .page-frame').element as HTMLElement
     expect(frame2El.style.getPropertyValue('--quiescent-ratio')).toBe('800 / 3200')
     expect(frame2El.style.getPropertyValue('--quiescent-ratio-num')).toBe('0.25')
+    expect(frame2El.style.getPropertyValue('--quiescent-w')).toBe('800px')
     expect(frame2El.style.aspectRatio).toBe('')
 
     // Fit-height & paged modes size .comic-page-img-frame deterministically at T=0 via --page-w & ratio-num
@@ -432,6 +433,32 @@ describe('ReaderViewport', () => {
     )
     expect(readerSpreadSource).toContain('height: var(--page-footer-h);')
     expect(readerSpreadSource).toContain('line-height: var(--page-footer-h);')
+  })
+
+  it('maintains 0px fit="height" hydration parity across quiescent, loading, error, and ready frames and scopes zoom animation outside if()', () => {
+    const quiescentRule = readerViewportSource.match(
+      /\.reader-scroll\[data-mode='vertical-continuous'\]\s*:deep\(\.page-frame\[data-fit='height'\]\s+\.quiescent-paper\)\s*\{([^}]*)\}/,
+    )
+    expect(quiescentRule).not.toBeNull()
+    expect(quiescentRule?.[1]).toContain('var(--quiescent-w, 100%)')
+    expect(quiescentRule?.[1]).toContain(
+      'calc(var(--_fit-max-h) * var(--quiescent-ratio-num, 0.72))',
+    )
+
+    const loadingErrorRule = readerViewportSource.match(
+      /\.reader-scroll\[data-mode='vertical-continuous'\]\s*:deep\(\.page-frame\[data-fit='height'\]\s+\.comic-page-image\[data-state='loading'\]\),\s*\.reader-scroll\[data-mode='vertical-continuous'\]\s*:deep\(\.page-frame\[data-fit='height'\]\s+\.comic-page-image\[data-state='error'\]\)\s*\{([^}]*)\}/,
+    )
+    expect(loadingErrorRule).not.toBeNull()
+    expect(loadingErrorRule?.[1]).toContain('var(--page-w, var(--quiescent-w, 100%))')
+    expect(loadingErrorRule?.[1]).toContain(
+      'calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num, 0.72)))',
+    )
+
+    const spreadStyle = readerSpreadSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    const spreadCss = spreadStyle.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(spreadCss).not.toMatch(/animation:\s*if\(/)
+    expect(spreadCss).toContain('@media (prefers-reduced-motion: no-preference)')
+    expect(spreadCss).toContain('animation-name: zoom-supersampled-enter;')
   })
 
   it('isolates spreads via ReaderSpread so unchanged spreads keep identical props across scroll ticks and forwards page events', async () => {

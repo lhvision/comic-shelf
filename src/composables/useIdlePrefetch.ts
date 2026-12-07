@@ -35,6 +35,15 @@ interface PrioritizedScheduler {
   ) => Promise<unknown>
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  )
+}
+
 /**
  * 将非关键后台任务调度至低优先级队列（MWG `schedule-tasks-by-priority`）。
  *
@@ -60,7 +69,10 @@ export function scheduleBackgroundTask(
         delay: delay > 0 ? delay : undefined,
         signal: controller.signal,
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || isAbortError(err)) return
+        console.error('[scheduleBackgroundTask] task failed:', err)
+      })
     return () => controller.abort()
   }
 

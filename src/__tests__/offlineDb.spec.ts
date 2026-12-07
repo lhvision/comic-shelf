@@ -1,5 +1,6 @@
-import { describe, expect, it, beforeEach } from 'vite-plus/test'
+import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
 import {
+  openOfflineDb,
   saveShelfSnapshot,
   getShelfSnapshot,
   saveComicDetail,
@@ -536,5 +537,51 @@ describe('offlineDb utils', () => {
     // 4. getAllCachedComicDetails for guest excludes hidden comics and does not cross-tenant fallback
     const guestAll = await getAllCachedComicDetails('guest:user-123')
     expect(guestAll).toHaveLength(0)
+  })
+
+  it('rejects saving shelf snapshots for direct-pass user keys and keeps DB_VERSION at 1', async () => {
+    const db = await openOfflineDb()
+    expect(db?.version).toBe(1)
+
+    await saveShelfSnapshot('direct:jm:42', {
+      items: [],
+      facets: null,
+    })
+
+    const rawDb = mockDatabases.get('comic-shelf-meta')
+    const shelfStore = rawDb?.stores.get('shelf_snapshots')
+    expect(shelfStore?.data.has('shelf_direct:jm:42')).toBe(false)
+  })
+
+  it('closes late IDB handle cleanly if onsuccess fires after onblocked', async () => {
+    await clearAllMetadataDb()
+    const closeSpy = vi.fn<() => void>()
+    const lateDb = {
+      close: closeSpy,
+      onversionchange: null,
+      onclose: null,
+    } as unknown as IDBDatabase
+    const req = new MockIDBRequest() as MockIDBRequest & { onblocked?: (() => void) | null }
+
+    const prevIdb = globalThis.indexedDB
+    ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = {
+      open: () => {
+        queueMicrotask(() => {
+          req.onblocked?.()
+          req.result = lateDb
+          req.onsuccess?.({ target: req })
+        })
+        return req
+      },
+      deleteDatabase: (name: string) => mockIndexedDB.deleteDatabase(name),
+    }
+
+    try {
+      const opened = await openOfflineDb()
+      expect(opened).toBeNull()
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = prevIdb
+    }
   })
 })

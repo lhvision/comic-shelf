@@ -1,15 +1,24 @@
 import { describe, it, expect, beforeEach } from 'vite-plus/test'
 import { nextTick } from 'vue'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
 import {
   useShelfState,
   DEFAULT_SHELF_BATCH,
   SHELF_PREFERENCES_KEY,
+  getShelfPreferencesStorageKey,
 } from '@/composables/useShelfState'
 
 describe('useShelfState composable', () => {
   const shelf = useShelfState()
 
   beforeEach(() => {
+    localStorage.clear()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
     shelf.resetAllShelfState()
   })
 
@@ -210,6 +219,55 @@ describe('useShelfState composable', () => {
       expect(parsed.readingStatus).toBe('all')
       expect(parsed.favoritesOnly).toBe(false)
       expect(parsed.source).toBe('')
+    })
+
+    it('preserves persisted preferences across transient session reset and isolates multi-user preferences', () => {
+      const { authRequired, authenticated, role, userId } = useAuth()
+      authRequired.value = true
+      authenticated.value = true
+      role.value = 'admin'
+      userId.value = 'curator'
+
+      shelf.sortBy.value = 'pages'
+      shelf.favoritesOnly.value = true
+      shelf.persistedSource.value = 'jm'
+
+      const curatorKey = getShelfPreferencesStorageKey('curator', 'admin', true)
+      expect(JSON.parse(localStorage.getItem(curatorKey)!)).toMatchObject({
+        sortBy: 'pages',
+        favoritesOnly: true,
+        source: 'jm',
+      })
+
+      // Session reset (401 / logout) clears in-memory state WITHOUT wiping saved localStorage preferences
+      notifySessionReset()
+      authenticated.value = false
+      role.value = 'unauthorized'
+      userId.value = ''
+      expect(shelf.sortBy.value).toBe('recent')
+      expect(shelf.favoritesOnly.value).toBe(false)
+      expect(JSON.parse(localStorage.getItem(curatorKey)!)).toMatchObject({
+        sortBy: 'pages',
+        favoritesOnly: true,
+        source: 'jm',
+      })
+
+      // Guest login sees clean isolated preferences
+      authenticated.value = true
+      role.value = 'guest'
+      userId.value = 'guest:5'
+      notifyAuthSuccess()
+      expect(shelf.sortBy.value).toBe('recent')
+      expect(shelf.favoritesOnly.value).toBe(false)
+
+      // Curator re-login restores saved preferences
+      role.value = 'admin'
+      userId.value = 'curator'
+      notifySessionReset()
+      notifyAuthSuccess()
+      expect(shelf.sortBy.value).toBe('pages')
+      expect(shelf.favoritesOnly.value).toBe(true)
+      expect(shelf.persistedSource.value).toBe('jm')
     })
   })
 })

@@ -3,7 +3,7 @@ import { tryOnScopeDispose, useDebounceFn, useEventListener, useLocalStorage } f
 import type { MaybeRefOrGetter } from 'vue'
 import { toValue } from 'vue'
 import { api, ApiError, onSessionReset } from '@/api/client'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 
 const LAST_READ_SAVE_DEBOUNCE_MS = 800
@@ -21,11 +21,11 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   const { recordOfflineAction } = useOfflineSync()
   const s = computed(() => toValue(source))
   const sid = computed(() => toValue(sourceId))
-  const uid = computed(() => userId.value.trim() || 'default')
+  const uid = computed(() => normalizeStorageUserKey(userId.value))
   const key = computed(() => `comic-shelf:last-read:${uid.value}:${s.value}/${sid.value}`)
-  const storage = useLocalStorage<number>(key, 0)
+  const storage = useLocalStorage<number>(key, 0, { writeDefaults: false, flush: 'sync' })
   const timeKey = computed(() => `${key.value}:ts`)
-  const lastUpdated = useLocalStorage<number>(timeKey, 0)
+  const lastUpdated = useLocalStorage<number>(timeKey, 0, { writeDefaults: false, flush: 'sync' })
   let sessionEpoch = 0
 
   const isSessionValid = (capturedEpoch: number, capturedUid: string) =>
@@ -90,6 +90,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
           const serverTime = prog.updated_at || 0
           const localTime = lastUpdated.value || 0
           // 仅在服务端记录严格晚于端侧最后翻页时间，或端侧尚无有效时间戳记录时对齐服务端进度；
+          // 直接写入内部 storage，绝不经由对外 setter 覆盖 lastUpdated 或触发回声上报；
           // 若端侧最后更新晚于服务端（如故意从头重读、刚离线翻页或网络延迟），坚守端侧真理源并触发补报
           if (serverTime > localTime || localTime === 0) {
             storage.value = prog.last_page
@@ -105,14 +106,21 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     { immediate: true },
   )
 
-  watch(storage, (newPage, oldPage) => {
-    if (newPage > 0 && newPage !== oldPage) {
-      const nowSec = Math.floor(Date.now() / 1000)
-      if (lastUpdated.value !== nowSec) {
-        lastUpdated.value = nowSec
+  // 对外暴露可写计算 Ref：仅当调用方主动写入新页码时更新时间戳并防抖上报，
+  // 彻底隔离服务端 LWW 回写、切作品/切用户切键重载与跨标签页 storage 同步，杜绝回声 POST 与时间戳污染
+  const lastRead = computed<number>({
+    get: () => storage.value,
+    set: (newPage: number) => {
+      const oldPage = storage.value
+      storage.value = newPage
+      if (newPage > 0 && newPage !== oldPage) {
+        const nowSec = Math.floor(Date.now() / 1000)
+        if (lastUpdated.value !== nowSec) {
+          lastUpdated.value = nowSec
+        }
+        scheduleReport(newPage)
       }
-      scheduleReport(newPage)
-    }
+    },
   })
 
   const flushProgress = () => {
@@ -142,5 +150,5 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     flushProgress()
   })
 
-  return storage
+  return lastRead
 }

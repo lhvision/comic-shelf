@@ -99,7 +99,7 @@ function parseRatioNumber(ratio: string): number | null {
 
 const pageFrames = computed<PageFrameState[]>(() =>
   props.group.pages.map((page) => {
-    // 仅向下传递 --quiescent-ratio 与数值 --quiescent-ratio-num CSS 变量供静默占位 (.quiescent-paper) 与加载态画框继承，
+    // 仅向下传递 --quiescent-ratio、数值 --quiescent-ratio-num 与已知原宽 --quiescent-w 供静默占位 (.quiescent-paper) 与加载态画框继承，
     // 绝不在 .page-frame 上写死 aspect-ratio，既保证异构比例加载后自由撑开，又避免批量解码触发父级重算
     const rec = props.pageRecords?.get(page)
     const hasMetaDims = Boolean(rec?.w && rec?.h && rec.w > 0 && rec.h > 0)
@@ -109,6 +109,7 @@ const pageFrames = computed<PageFrameState[]>(() =>
       ? ({
           '--quiescent-ratio': ratio,
           ...(ratioNum ? { '--quiescent-ratio-num': String(Number(ratioNum.toFixed(6))) } : {}),
+          ...(hasMetaDims ? { '--quiescent-w': `${rec!.w}px` } : {}),
         } as CSSProperties)
       : undefined
     let style = baseStyle
@@ -249,10 +250,16 @@ function getPagePriority(pageIndexInGroup: number): 'high' | 'default' | undefin
   max-width: none !important;
   max-height: none !important;
   transform: translate(-50%, -50%);
-  animation: if(
-    media(prefers-reduced-motion: reduce): none; else: zoom-supersampled-enter var(--duration-2)
-      var(--ease-out) forwards
-  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-frame[data-zoomed='true'] :deep(.comic-page-img-frame) {
+    /* animation-name 独立声明于 if() 之外，确保 Vue scoped CSS 正确重写 @keyframes 哈希 */
+    animation-name: zoom-supersampled-enter;
+    animation-duration: var(--duration-2);
+    animation-timing-function: var(--ease-out);
+    animation-fill-mode: forwards;
+  }
 }
 
 @keyframes zoom-supersampled-enter {

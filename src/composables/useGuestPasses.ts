@@ -11,8 +11,15 @@ const creating = ref(false)
 const operatingId = ref<number | null>(null)
 const fetchError = ref<string | null>(null)
 const modalVisible = ref(false)
+let sessionEpoch = 0
+let fetchAbortController: AbortController | null = null
 
 onSessionReset(() => {
+  sessionEpoch += 1
+  if (fetchAbortController) {
+    fetchAbortController.abort()
+    fetchAbortController = null
+  }
   passes.value = []
   loading.value = false
   creating.value = false
@@ -26,52 +33,74 @@ export function useGuestPasses() {
   const { toast } = useToast()
 
   async function fetchPasses() {
+    const epoch = sessionEpoch
+    if (fetchAbortController) {
+      fetchAbortController.abort()
+    }
+    const controller = new AbortController()
+    fetchAbortController = controller
     loading.value = true
     fetchError.value = null
     try {
-      passes.value = await api.getCuratorPasses()
+      const data = await api.getCuratorPasses({ signal: controller.signal })
+      if (epoch !== sessionEpoch || fetchAbortController !== controller) return
+      passes.value = data
     } catch (err: unknown) {
+      if (controller.signal.aborted || epoch !== sessionEpoch) return
       const msg = err instanceof Error ? err.message : '获取访客通行证列表失败'
       fetchError.value = msg
       toast(msg, 'error')
     } finally {
-      loading.value = false
+      if (epoch === sessionEpoch && fetchAbortController === controller) {
+        loading.value = false
+        fetchAbortController = null
+      }
     }
   }
 
   async function createPass(payload: CreateGuestPassPayload): Promise<GuestPass | null> {
     if (creating.value) return null
+    const epoch = sessionEpoch
     creating.value = true
     try {
       const newPass = await api.createCuratorPass(payload)
+      if (epoch !== sessionEpoch) return null
       passes.value.unshift(newPass)
       toast(`已为「${newPass.username}」印发通行证`, 'success')
       return newPass
     } catch (err: unknown) {
+      if (epoch !== sessionEpoch) return null
       const msg = err instanceof Error ? err.message : '派发失败'
       toast(msg, 'error')
       return null
     } finally {
-      creating.value = false
+      if (epoch === sessionEpoch) {
+        creating.value = false
+      }
     }
   }
 
   async function updatePass(passId: number, payload: UpdateGuestPassPayload): Promise<boolean> {
     if (operatingId.value !== null) return false
+    const epoch = sessionEpoch
     operatingId.value = passId
     try {
       const updated = await api.updateCuratorPass(passId, payload)
+      if (epoch !== sessionEpoch) return false
       const idx = passes.value.findIndex((p) => p.id === passId)
       if (idx !== -1) {
         passes.value[idx] = updated
       }
       return true
     } catch (err: unknown) {
+      if (epoch !== sessionEpoch) return false
       const msg = err instanceof Error ? err.message : '更新通行证失败'
       toast(msg, 'error')
       return false
     } finally {
-      operatingId.value = null
+      if (epoch === sessionEpoch) {
+        operatingId.value = null
+      }
     }
   }
 
@@ -105,24 +134,31 @@ export function useGuestPasses() {
 
   async function removePass(passId: number): Promise<void> {
     if (operatingId.value !== null) return
+    const epoch = sessionEpoch
     operatingId.value = passId
     try {
       await api.deleteCuratorPass(passId)
+      if (epoch !== sessionEpoch) return
       passes.value = passes.value.filter((p) => p.id !== passId)
       toast('已注销该访客通行证', 'info')
     } catch (err: unknown) {
+      if (epoch !== sessionEpoch) return
       const msg = err instanceof Error ? err.message : '注销失败'
       toast(msg, 'error')
     } finally {
-      operatingId.value = null
+      if (epoch === sessionEpoch) {
+        operatingId.value = null
+      }
     }
   }
 
   async function removeDevice(passId: number, deviceId: number): Promise<boolean> {
     if (operatingId.value !== null) return false
+    const epoch = sessionEpoch
     operatingId.value = passId
     try {
       await api.deleteCuratorPassDevice(passId, deviceId)
+      if (epoch !== sessionEpoch) return false
       const pass = passes.value.find((p) => p.id === passId)
       if (pass && pass.devices) {
         pass.devices = pass.devices.filter((d) => d.id !== deviceId)
@@ -138,11 +174,14 @@ export function useGuestPasses() {
       toast('已移除该设备，该端已被踢下线', 'info')
       return true
     } catch (err: unknown) {
+      if (epoch !== sessionEpoch) return false
       const msg = err instanceof Error ? err.message : '移除设备失败'
       toast(msg, 'error')
       return false
     } finally {
-      operatingId.value = null
+      if (epoch === sessionEpoch) {
+        operatingId.value = null
+      }
     }
   }
 

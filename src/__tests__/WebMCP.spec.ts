@@ -14,7 +14,7 @@ import { useReaderWebMCP } from '@/composables/useReaderWebMCP'
 import { useShelfWebMCP } from '@/composables/useShelfWebMCP'
 import { useComicDetailWebMCP } from '@/composables/useComicDetailWebMCP'
 import { useDiscoveryWebMCP } from '@/composables/useDiscoveryWebMCP'
-import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
+import { hasWebMCPSupport, useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useShelfState } from '@/composables/useShelfState'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
 import { createPinia, setActivePinia } from 'pinia'
@@ -1386,6 +1386,108 @@ describe('WebMCP Composables', () => {
         auth.checking.value = prevChecking
         // @ts-expect-error restore
         window.document.modelContext = originalModelContext
+      }
+    })
+
+    it('hasWebMCPSupport only accepts document.modelContext.registerTool and ignores deprecated navigator.modelContext', () => {
+      const docHost = document as unknown as { modelContext?: unknown }
+      const navHost = navigator as unknown as { modelContext?: unknown }
+      const originalDocContext = docHost.modelContext
+      const originalNavContext = navHost.modelContext
+
+      try {
+        docHost.modelContext = undefined
+        navHost.modelContext = { registerTool: vi.fn<() => void>() }
+        expect(hasWebMCPSupport()).toBe(false)
+
+        // Incomplete document.modelContext without registerTool function is rejected
+        docHost.modelContext = {}
+        expect(hasWebMCPSupport()).toBe(false)
+
+        docHost.modelContext = { registerTool: vi.fn<() => void>() }
+        expect(hasWebMCPSupport()).toBe(true)
+      } finally {
+        docHost.modelContext = originalDocContext
+        navHost.modelContext = originalNavContext
+      }
+    })
+
+    it('useLazyWebMCP notifies waitForToolsUntil with loading promise and cleans up partial scope when setup throws', async () => {
+      const { useAuth } = await import('@/composables/useAuth')
+      const auth = useAuth()
+      const prevAuthRequired = auth.authRequired.value
+      const prevRole = auth.role.value
+      const prevAuth = auth.authenticated.value
+      const prevUserId = auth.userId.value
+      const prevChecking = auth.checking.value
+
+      const docHost = document as unknown as { modelContext?: unknown }
+      const originalModelContext = docHost.modelContext
+
+      const waitForToolsUntilMock = vi.fn<(p: Promise<unknown>) => void>()
+      docHost.modelContext = {
+        registerTool: vi.fn<() => void>(),
+        waitForToolsUntil: waitForToolsUntilMock,
+      }
+
+      let setupAttempts = 0
+      let partialDisposedCount = 0
+      let shouldThrow = true
+      const loader = vi.fn<() => Promise<{ tag: string }>>().mockResolvedValue({ tag: 'ok' })
+
+      try {
+        auth.authRequired.value = true
+        auth.authenticated.value = true
+        auth.role.value = 'guest'
+        auth.userId.value = 'guest:1'
+        auth.checking.value = false
+
+        const scope = effectScope()
+        scope.run(() => {
+          useLazyWebMCP(loader, () => {
+            setupAttempts += 1
+            onScopeDispose(() => {
+              partialDisposedCount += 1
+            })
+            if (shouldThrow) {
+              throw new Error('partial registration failure')
+            }
+          })
+        })
+
+        expect(waitForToolsUntilMock).toHaveBeenCalledTimes(1)
+        const waitedPromise = waitForToolsUntilMock.mock.calls[0]?.[0]
+        expect(waitedPromise).toBeInstanceOf(Promise)
+        await waitedPromise
+
+        // Initial load threw inside setup -> partial scope must be cleaned up immediately
+        expect(setupAttempts).toBe(1)
+        expect(partialDisposedCount).toBe(1)
+
+        // Reactive re-mount (cached loadedMod) throws -> must not leak scope or crash watcher
+        auth.role.value = 'admin'
+        auth.userId.value = 'curator'
+        await nextTick()
+        expect(setupAttempts).toBe(2)
+        expect(partialDisposedCount).toBe(2)
+
+        // Subsequent clean re-mount succeeds and stays mounted until outer scope stops
+        shouldThrow = false
+        auth.role.value = 'guest'
+        auth.userId.value = 'guest:2'
+        await nextTick()
+        expect(setupAttempts).toBe(3)
+        expect(partialDisposedCount).toBe(2)
+
+        scope.stop()
+        expect(partialDisposedCount).toBe(3)
+      } finally {
+        auth.authRequired.value = prevAuthRequired
+        auth.role.value = prevRole
+        auth.authenticated.value = prevAuth
+        auth.userId.value = prevUserId
+        auth.checking.value = prevChecking
+        docHost.modelContext = originalModelContext
       }
     })
   })

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
+import { createPinia, setActivePinia } from 'pinia'
 import { api } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
 import {
   BROADCAST_CHANNEL_NAME,
   MAX_SSE_RETRY_ATTEMPTS,
@@ -10,7 +12,13 @@ import {
 
 describe('useSystemEvents composable', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     vi.useFakeTimers()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
   })
 
   afterEach(() => {
@@ -222,6 +230,139 @@ describe('useSystemEvents composable', () => {
       expect(isConnected.value).toBe(false)
     } finally {
       globalThis.EventSource = originalEventSource
+    }
+  })
+
+  it('guards handleLibraryChanged and reconcileState when unauthenticated or in direct-pass sandbox, and resets throttle on disconnect', async () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const {
+      handleLibraryChanged,
+      reconcileState,
+      lastLibraryEvent,
+      beginTask,
+      hasActiveTasks,
+      disconnect,
+    } = useSystemEvents()
+    disconnect()
+
+    // 1. Unauthenticated blocks handleLibraryChanged & reconcileState
+    authRequired.value = true
+    authenticated.value = false
+    role.value = 'unauthorized'
+    userId.value = ''
+
+    handleLibraryChanged({ action: 'import', source: 'jm', source_id: 'secret-1', timestamp: 1 })
+    expect(lastLibraryEvent.value).toBeNull()
+
+    await reconcileState()
+    expect(lastLibraryEvent.value).toBeNull()
+
+    // 2. Direct-pass sandbox also blocks handleLibraryChanged & reconcileState
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'direct:jm:42'
+
+    handleLibraryChanged({ action: 'import', source: 'jm', source_id: 'secret-2', timestamp: 2 })
+    expect(lastLibraryEvent.value).toBeNull()
+
+    await reconcileState()
+    expect(lastLibraryEvent.value).toBeNull()
+
+    // 3. Authenticated curator can reconcile, and disconnect() resets lastReconcileTime throttle
+    role.value = 'admin'
+    userId.value = 'curator'
+    beginTask(getTaskId.cache('jm', '777'))
+    vi.spyOn(api, 'cacheJobs').mockResolvedValue([])
+    await reconcileState()
+    expect(lastLibraryEvent.value?.action).toBe('reconcile')
+    expect(hasActiveTasks.value).toBe(false)
+
+    // Immediate second reconcileState is throttled (no change), but after disconnect() it runs immediately
+    const firstTs = lastLibraryEvent.value?.timestamp
+    vi.advanceTimersByTime(500)
+    await reconcileState()
+    expect(lastLibraryEvent.value?.timestamp).toBe(firstTs)
+
+    disconnect()
+    expect(lastLibraryEvent.value).toBeNull()
+    vi.advanceTimersByTime(500)
+    await reconcileState()
+    expect(lastLibraryEvent.value?.action).toBe('reconcile')
+    disconnect()
+  })
+
+  it('stamps sessionIdentity on outgoing BroadcastChannel payloads and ignores missing or mismatched identities', async () => {
+    vi.useRealTimers()
+    expect(typeof BroadcastChannel).toBe('function')
+
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:5'
+
+    const { broadcastLocalChange, lastLibraryEvent, disconnect } = useSystemEvents()
+    disconnect()
+
+    const peer = new BroadcastChannel(BROADCAST_CHANNEL_NAME)
+    const received: unknown[] = []
+    peer.onmessage = (e) => received.push(e.data)
+
+    try {
+      // 1. Outgoing broadcast carries normalized sessionIdentity
+      broadcastLocalChange({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: '100',
+        favorite: true,
+        timestamp: 1001,
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(received).toHaveLength(1)
+      expect(received[0]).toMatchObject({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: '100',
+        sessionIdentity: 'guest:guest:5',
+      })
+
+      // 2. Incoming broadcast without sessionIdentity or from curator is ignored by guest
+      peer.postMessage({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: 'secret-999',
+        favorite: true,
+        timestamp: 1002,
+      })
+      peer.postMessage({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: 'secret-999',
+        favorite: true,
+        timestamp: 1003,
+        sessionIdentity: 'admin:curator',
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(lastLibraryEvent.value).toBeNull()
+
+      // 3. Incoming broadcast with matching guest identity is accepted
+      peer.postMessage({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: 'public-200',
+        favorite: true,
+        timestamp: 1004,
+        sessionIdentity: 'guest:guest:5',
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(lastLibraryEvent.value).toMatchObject({
+        action: 'favorite_changed',
+        source_id: 'public-200',
+        sessionIdentity: 'guest:guest:5',
+      })
+    } finally {
+      peer.close()
+      disconnect()
     }
   })
 })

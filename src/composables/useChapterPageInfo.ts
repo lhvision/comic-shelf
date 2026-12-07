@@ -7,12 +7,13 @@
  * 承载当前激活话的起止范围计算、阅读进度换算、相邻话导航及阅读器直达。
  */
 
-import { computed, ref, triggerRef, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
+import { useAuth } from '@/composables/useAuth'
+import { toggleComicFavorite } from '@/composables/useComicDetailActions'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
 import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
-import { api } from '@/api/client'
 import type { Chapter, ComicDetail } from '@/types'
 
 export interface UseChapterPageInfoOptions {
@@ -26,10 +27,8 @@ export interface UseChapterPageInfoOptions {
   chapters: Ref<Chapter[]>
   /** 漫画完整详情数据引用 */
   detail: Ref<ComicDetail | null>
-  /** 上次阅读的全局页码进度（推荐） */
+  /** 上次阅读的全局页码进度 */
   lastReadPage?: Ref<number>
-  /** @deprecated 请优先使用语义明确的 `lastReadPage` */
-  progressEl?: Ref<number>
   /** 是否正在缓存 */
   caching?: Ref<boolean>
   /** 正在缓存的章节 ID */
@@ -43,8 +42,9 @@ export interface UseChapterPageInfoOptions {
 export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
   const { source, sourceId, chapterId, chapters, detail, caching, runningChapterId, cacheChapter } =
     options
-  const lastReadPage = options.lastReadPage ?? options.progressEl ?? ref(0)
+  const lastReadPage = options.lastReadPage ?? ref(0)
   const router = useRouter()
+  const { userId } = useAuth()
   const { goToChapter: switchActiveChapter, goUpFromChapter } = useHierarchicalNavigation()
 
   const activeChapter = computed(() => chapters.value.find((c) => c.id === chapterId.value) ?? null)
@@ -66,14 +66,13 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
           router,
           cacheChapter,
           activeChapterId: computed(() => activeChapter.value?.id),
-          toggleFavorite: async () => {
-            if (detail.value) {
-              const nextFav = !detail.value.meta.favorite
-              detail.value.meta.favorite = nextFav
-              triggerRef(detail)
-              await api.setFavorite(source.value, sourceId.value, nextFav)
-            }
-          },
+          toggleFavorite: () =>
+            toggleComicFavorite({
+              source: source.value,
+              sourceId: sourceId.value,
+              detail,
+              userId: userId.value,
+            }),
         }),
     )
   }
@@ -129,7 +128,7 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
 
   const chapterRange = computed(() => {
     const c = activeChapter.value
-    if (!c) return ''
+    if (!c || c.page_count <= 0) return ''
     const end = c.start + c.page_count - 1
     return `全书第 ${c.start}–${end} 页`
   })

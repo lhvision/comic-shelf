@@ -235,13 +235,7 @@ export const useOfflineStorage = createGlobalState(() => {
 
     try {
       const keys = await caches.keys()
-      const imageCaches = keys.filter(
-        (k) =>
-          k.includes('manga-images') ||
-          k.includes('images') ||
-          k.includes('illustration') ||
-          k.includes('illustrations'),
-      )
+      const imageCaches = keys.filter((k) => k.includes('images') || k.includes('illustration'))
 
       await Promise.all(imageCaches.map((name) => caches.delete(name)))
 
@@ -325,7 +319,7 @@ export const useOfflineStorage = createGlobalState(() => {
       }
 
       tasks.push(clearAllMetadataDb())
-      await Promise.all(tasks)
+      await Promise.allSettled(tasks)
 
       mangaCoverCount.value = 0
       mangaImageBytes.value = 0

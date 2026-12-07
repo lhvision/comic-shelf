@@ -10,6 +10,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from .media import read_image_size
 from .pdf import detect_pdf_chapters, is_pdf_file, unpack_pdf
 from .utils import (
     _NATURAL_SPLIT,
+    _PROJ_ROOT_RESOLVED,
     CURRENT_DECODE_VERSION,
     IMAGE_EXTS,
     _is_path_allowed,
@@ -64,63 +66,55 @@ def _slice_extracted_range(
     return [item for item in extracted_pages if c_start <= item[0] < c_start + c_count]
 
 
-def _list_dir_images(directory: Path) -> list[Path]:
+def _list_dir_entries(
+    directory: Path,
+    *,
+    want_dir: bool,
+    name_filter: Callable[[str], bool],
+) -> list[Path]:
+    """List naturally sorted allowed files or subdirs, safely skipping symlink loops (ELOOP) and unreadable entries."""
     dir_allowed = _is_path_allowed(directory)
-    imgs: list[Path] = []
-    with os.scandir(directory) as it:
-        for entry in it:
-            name = entry.name
-            dot = name.rfind(".")
-            if dot <= 0 or name[dot:].lower() not in IMAGE_EXTS:
+    results: list[Path] = []
+    try:
+        it = os.scandir(directory)
+    except OSError:
+        return results
+    with it as entries:
+        for entry in entries:
+            if not name_filter(entry.name):
                 continue
-            if entry.is_symlink():
+            try:
+                is_link = entry.is_symlink()
+                matches_kind = (
+                    entry.is_dir(follow_symlinks=is_link) if want_dir else entry.is_file(follow_symlinks=is_link)
+                )
+                if not matches_kind:
+                    continue
                 p = Path(entry.path)
-                if entry.is_file() and _is_path_allowed(p.resolve(), already_resolved=True):
-                    imgs.append(p)
-            elif entry.is_file(follow_symlinks=False):
-                p = Path(entry.path)
-                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
-                    imgs.append(p)
-    imgs.sort(key=lambda f: _natural_key(f.name))
-    return imgs
+                if (is_link or not dir_allowed) and not _is_path_allowed(p.resolve(), already_resolved=True):
+                    continue
+                results.append(p)
+            except OSError:
+                continue
+    results.sort(key=lambda f: _natural_key(f.name))
+    return results
+
+
+def _is_image_filename(name: str) -> bool:
+    dot = name.rfind(".")
+    return dot > 0 and name[dot:].lower() in IMAGE_EXTS
+
+
+def _list_dir_images(directory: Path) -> list[Path]:
+    return _list_dir_entries(directory, want_dir=False, name_filter=_is_image_filename)
 
 
 def _list_dir_pdfs(directory: Path) -> list[Path]:
-    dir_allowed = _is_path_allowed(directory)
-    pdfs: list[Path] = []
-    with os.scandir(directory) as it:
-        for entry in it:
-            if not is_pdf_file(entry.name):
-                continue
-            if entry.is_symlink():
-                p = Path(entry.path)
-                if entry.is_file() and _is_path_allowed(p.resolve(), already_resolved=True):
-                    pdfs.append(p)
-            elif entry.is_file(follow_symlinks=False):
-                p = Path(entry.path)
-                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
-                    pdfs.append(p)
-    pdfs.sort(key=lambda f: _natural_key(f.name))
-    return pdfs
+    return _list_dir_entries(directory, want_dir=False, name_filter=is_pdf_file)
 
 
 def _list_dir_subdirs(directory: Path) -> list[Path]:
-    dir_allowed = _is_path_allowed(directory)
-    subdirs: list[Path] = []
-    with os.scandir(directory) as it:
-        for entry in it:
-            if entry.name.startswith("."):
-                continue
-            if entry.is_symlink():
-                p = Path(entry.path)
-                if entry.is_dir() and _is_path_allowed(p.resolve(), already_resolved=True):
-                    subdirs.append(p)
-            elif entry.is_dir(follow_symlinks=False):
-                p = Path(entry.path)
-                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
-                    subdirs.append(p)
-    subdirs.sort(key=lambda d: _natural_key(d.name))
-    return subdirs
+    return _list_dir_entries(directory, want_dir=True, name_filter=lambda name: not name.startswith("."))
 
 
 def _unpack_server_pdf(
@@ -235,10 +229,9 @@ class ComicStoreLocalMixin:
         """Resolve a user-specified server path relative to project root or cwd and verify security allowlists."""
         raw_path = Path(server_path).expanduser()
         if not raw_path.is_absolute():
-            proj_root = Path(__file__).resolve().parents[3]
-            cand1 = proj_root / raw_path
+            cand1 = (_PROJ_ROOT_RESOLVED / raw_path) if _PROJ_ROOT_RESOLVED is not None else None
             cand2 = Path.cwd() / raw_path
-            raw_path = cand1 if cand1.exists() else cand2
+            raw_path = cand1 if (cand1 is not None and cand1.exists()) else cand2
 
         if not raw_path.exists():
             raise HTTPException(status_code=400, detail=f"指定路径不存在：{server_path}")
@@ -1197,9 +1190,12 @@ class ComicStoreLocalMixin:
 
                 meta.custom_pages = True
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                self.save_fetched(fetched, refresh=False)
                 if old_pages_for_thumbs:
+                    self.save_fetched(fetched, refresh=False, commit_cache=False)
                     self._reindex_chapter_thumbs(source, source_id, old_pages_for_thumbs, meta.pages)
+                    self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
+                else:
+                    self.save_fetched(fetched, refresh=False)
                 return meta
             finally:
                 for d in pdf_temp_dirs:
@@ -1451,7 +1447,7 @@ class ComicStoreLocalMixin:
                     meta.custom_pages = True
 
                     meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                    self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
+                    self.save_fetched(fetched, refresh=False, backup_dir=backup_dir, commit_cache=False)
 
                     chap_thumbs_dir = self.thumbs_dir(source, source_id) / self._safe(target_chapter)
                     if chap_thumbs_dir.exists():
@@ -1463,6 +1459,7 @@ class ComicStoreLocalMixin:
                         meta.pages,
                         skipped_chapters={target_chapter},
                     )
+                    self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
 
                     try:
                         self.ensure_webp_chapter_cover(meta, fetched, target_ch)
@@ -1572,7 +1569,7 @@ class ComicStoreLocalMixin:
                 meta.cover_count = min(4, meta.page_count)
                 meta.cover_indices = []
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
-                self.save_fetched(fetched, refresh=False, backup_dir=backup_dir)
+                self.save_fetched(fetched, refresh=False, backup_dir=backup_dir, commit_cache=False)
 
                 thumbs_dir = self.thumbs_dir(source, source_id)
                 covers_dir = self.covers_dir(source, source_id)
@@ -1580,6 +1577,7 @@ class ComicStoreLocalMixin:
                 shutil.rmtree(covers_dir, ignore_errors=True)
                 thumbs_dir.mkdir(parents=True, exist_ok=True)
                 covers_dir.mkdir(parents=True, exist_ok=True)
+                self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
 
                 if meta.chapters:
                     for ch in meta.chapters:

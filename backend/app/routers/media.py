@@ -17,6 +17,7 @@ from .common import (
     _client_accepts_webp,
     _guess_media_type,
     _image_cache_headers,
+    _is_direct_pass_request,
     _prefetch_worker,
     _require_known_source,
     _require_meta,
@@ -107,7 +108,10 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
     if index < 1 or index > meta.page_count:
         raise HTTPException(status_code=404, detail=f"页 {index} 不存在")
 
-    headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest)
+    headers = _image_cache_headers(
+        hidden_from_guest=meta.hidden_from_guest,
+        is_direct=_is_direct_pass_request(request),
+    )
     page_path = store.page_path(meta, index)
     page_st = _stat_nonempty(page_path)
     if page_st is not None:
@@ -152,7 +156,11 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
     target_ext = "webp" if wants_webp else "jpg"
     media_type = "image/webp" if wants_webp else "image/jpeg"
 
-    headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest, vary_accept=True)
+    headers = _image_cache_headers(
+        hidden_from_guest=meta.hidden_from_guest,
+        vary_accept=True,
+        is_direct=_is_direct_pass_request(request),
+    )
     thumb_path = store.page_thumb_path(meta, index, ext=target_ext)
     thumb_st = _stat_nonempty(thumb_path)
     if thumb_st is not None:

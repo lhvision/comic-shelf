@@ -10,10 +10,11 @@
  * 5. 全面防御 SSR/无私有沙盒环境与事务超时异常。
  */
 
+import { normalizeStorageUserKey } from '@/composables/useAuth'
 import type { ComicDetail, LibraryFacetsResponse, LibrarySummary, ProviderInfo } from '@/types'
 
 const DB_NAME = 'comic-shelf-meta'
-const DB_VERSION = 2
+const DB_VERSION = 1
 
 const STORE_SHELF = 'shelf_snapshots'
 const STORE_DETAILS = 'comic_details'
@@ -99,8 +100,26 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
       }
     }
 
+    let settled = false
+    const settle = (db: IDBDatabase | null) => {
+      if (settled) return
+      settled = true
+      if (dbOpeningPromise === promise) {
+        dbOpeningPromise = null
+      }
+      resolve(db)
+    }
+
     request.onsuccess = () => {
-      dbInstance = request.result
+      const opened = request.result
+      // 若此前因 onblocked 已提前降级返回，或已有其他活跃连接，立即关闭多余句柄防止阻塞与泄漏
+      if (settled || dbInstance) {
+        if (opened && opened !== dbInstance) {
+          opened.close()
+        }
+        return
+      }
+      dbInstance = opened
       dbInstance.onversionchange = () => {
         dbInstance?.close()
         dbInstance = null
@@ -108,29 +127,28 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
       dbInstance.onclose = () => {
         dbInstance = null
       }
-      resolve(dbInstance)
-      dbOpeningPromise = null
+      settle(dbInstance)
     }
 
     request.onerror = () => {
-      resolve(null)
-      dbOpeningPromise = null
+      settle(null)
     }
 
     request.onblocked = () => {
-      resolve(null)
-      dbOpeningPromise = null
+      settle(null)
     }
   } catch {
+    if (dbOpeningPromise === promise) {
+      dbOpeningPromise = null
+    }
     resolve(null)
-    dbOpeningPromise = null
   }
 
   return promise
 }
 
 function getEffectiveUserKey(userId?: string): string {
-  return userId && userId.trim() ? userId.trim() : 'default'
+  return normalizeStorageUserKey(userId)
 }
 
 /**
@@ -158,10 +176,13 @@ export async function saveShelfSnapshot(
     providers?: ProviderInfo[]
   },
 ): Promise<void> {
+  const userKey = getEffectiveUserKey(userId)
+  // 单本直达沙箱用户禁止写入任何书架快照
+  if (isDirectPassUserKey(userKey)) return
+
   const db = await openOfflineDb()
   if (!db) return
 
-  const userKey = getEffectiveUserKey(userId)
   const record: ShelfSnapshotData = {
     key: `shelf_${userKey}`,
     items: data.items,

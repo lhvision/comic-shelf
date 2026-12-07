@@ -222,4 +222,22 @@ describe('useSearchHistory', () => {
     notifyAuthSuccess()
     expect(history.value.map((i) => i.query)).toEqual(['私密藏书关键词'])
   })
+
+  it('preserves legacy search history key across cold-start userId hydration in no-auth single-user mode', () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { history, addHistory } = useSearchHistory()
+
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
+
+    addHistory('单人模式历史词')
+    expect(localStorage.getItem(SEARCH_HISTORY_KEY)).toContain('单人模式历史词')
+
+    // Cold-start authStatus hydrates userId from '' -> 'curator' while authRequired stays false
+    userId.value = 'curator'
+    expect(getSearchHistoryStorageKey('curator', 'admin', false)).toBe(SEARCH_HISTORY_KEY)
+    expect(history.value.map((i) => i.query)).toEqual(['单人模式历史词'])
+  })
 })

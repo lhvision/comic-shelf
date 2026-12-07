@@ -154,14 +154,33 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     async () => {
       if (isPollingProgress) return
       isPollingProgress = true
+      const reqSource = source.value
+      const reqSourceId = sourceId.value
+      const currentChapterId = activeChapterId?.value
       try {
-        const currentChapterId = activeChapterId?.value
         const [progress, job] = await Promise.all([
           currentChapterId
-            ? api.chapterCacheProgress(source.value, sourceId.value, currentChapterId)
-            : api.cacheProgress(source.value, sourceId.value),
-          api.cacheJob(source.value, sourceId.value),
+            ? api.chapterCacheProgress(reqSource, reqSourceId, currentChapterId)
+            : api.cacheProgress(reqSource, reqSourceId),
+          api.cacheJob(reqSource, reqSourceId),
         ])
+
+        const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+        const isFinished = currentChapterId
+          ? !job.running || (job.chapter_id === currentChapterId && progress.complete)
+          : !job.running || progress.complete
+
+        if (isFinished) {
+          endTask(getTaskId.cache(reqSource, reqSourceId))
+          if (job.chapter_id) {
+            endTask(getTaskId.chapter(reqSource, reqSourceId, job.chapter_id))
+          }
+          if (currentChapterId) {
+            endTask(getTaskId.chapter(reqSource, reqSourceId, currentChapterId))
+          }
+        }
+
+        if (!isSameComic) return
 
         const wasCaching = caching.value
         caching.value = job.running
@@ -172,24 +191,19 @@ export function useChapterCache(options: UseChapterCacheOptions) {
             detail.value.cached_pages = Math.max(detail.value.cached_pages, progress.cached)
             detail.value.cache_complete = progress.complete
             triggerRef(detail)
+            const existingSummary = store.byId?.(reqSource, reqSourceId)
+            store.setCachedPagesLocal?.(
+              reqSource,
+              reqSourceId,
+              Math.max(existingSummary?.cached_pages ?? 0, progress.cached),
+            )
           }
           markPagesCached(job, progress.complete, currentChapterId)
         }
 
-        const isFinished = currentChapterId
-          ? !job.running || (job.chapter_id === currentChapterId && progress.complete)
-          : !job.running || progress.complete
-
         if (isFinished) {
           caching.value = false
           runningChapterId.value = null
-          endTask(getTaskId.cache(source.value, sourceId.value))
-          if (job.chapter_id) {
-            endTask(getTaskId.chapter(source.value, sourceId.value, job.chapter_id))
-          }
-          if (currentChapterId) {
-            endTask(getTaskId.chapter(source.value, sourceId.value, currentChapterId))
-          }
           pauseProgressPolling()
           if (wasCaching) {
             if (progress.complete) {
@@ -248,13 +262,35 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    */
   async function cacheAll(): Promise<void> {
     if (!detail.value || caching.value) return
+    const reqSource = source.value
+    const reqSourceId = sourceId.value
     caching.value = true
     runningChapterId.value = null
-    const taskId = getTaskId.cache(source.value, sourceId.value)
+    const taskId = getTaskId.cache(reqSource, reqSourceId)
     beginTask(taskId)
     startProgressPolling()
     try {
-      const progress = await api.cacheAll(source.value, sourceId.value)
+      const progress = await api.cacheAll(reqSource, reqSourceId)
+      const existingSummary = store.byId?.(reqSource, reqSourceId)
+      store.setCachedPagesLocal?.(
+        reqSource,
+        reqSourceId,
+        Math.max(existingSummary?.cached_pages ?? 0, progress.cached),
+      )
+
+      const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+      if (!isSameComic || !detail.value) {
+        if (progress.complete) {
+          endTask(taskId)
+          void store.load(true)
+        }
+        if (isSameComic) {
+          pauseProgressPolling()
+          caching.value = false
+        }
+        return
+      }
+
       detail.value.cached_pages = progress.cached
       detail.value.cache_complete = progress.complete
       if (progress.complete && detail.value.meta?.pages) {
@@ -263,10 +299,6 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         }
       }
       triggerRef(detail)
-      const existingSummary = store.byId?.(source.value, sourceId.value)
-      if (existingSummary) {
-        existingSummary.cached_pages = Math.max(existingSummary.cached_pages, progress.cached)
-      }
       toast(progress.complete ? '已全部存档' : '后台存档进行中，进度会自动更新', 'info')
       if (progress.complete) {
         endTask(taskId)
@@ -281,9 +313,11 @@ export function useChapterCache(options: UseChapterCacheOptions) {
       }
     } catch (e) {
       endTask(taskId)
-      pauseProgressPolling()
-      caching.value = false
-      toast(e instanceof Error ? e.message : String(e), 'error')
+      if (source.value === reqSource && sourceId.value === reqSourceId) {
+        pauseProgressPolling()
+        caching.value = false
+        toast(e instanceof Error ? e.message : String(e), 'error')
+      }
     }
   }
 
@@ -292,13 +326,28 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    */
   async function cacheChapter(chapterId: string): Promise<void> {
     if (!detail.value || caching.value) return
+    const reqSource = source.value
+    const reqSourceId = sourceId.value
     caching.value = true
     runningChapterId.value = chapterId
-    const taskId = getTaskId.chapter(source.value, sourceId.value, chapterId)
+    const taskId = getTaskId.chapter(reqSource, reqSourceId, chapterId)
     beginTask(taskId)
     startProgressPolling()
     try {
-      const progress = await api.cacheChapter(source.value, sourceId.value, chapterId)
+      const progress = await api.cacheChapter(reqSource, reqSourceId, chapterId)
+      const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+      if (!isSameComic || !detail.value) {
+        if (progress.complete) {
+          endTask(taskId)
+        }
+        if (isSameComic) {
+          pauseProgressPolling()
+          caching.value = false
+          runningChapterId.value = null
+        }
+        return
+      }
+
       const ch = chapters.value.find((c) => c.id === chapterId)
       if (ch && detail.value.meta?.pages && progress.complete) {
         forEachChapterPage(detail.value.meta.pages, ch, (p) => {
@@ -322,10 +371,12 @@ export function useChapterCache(options: UseChapterCacheOptions) {
       }
     } catch (e) {
       endTask(taskId)
-      pauseProgressPolling()
-      caching.value = false
-      runningChapterId.value = null
-      toast(e instanceof Error ? e.message : String(e), 'error')
+      if (source.value === reqSource && sourceId.value === reqSourceId) {
+        pauseProgressPolling()
+        caching.value = false
+        runningChapterId.value = null
+        toast(e instanceof Error ? e.message : String(e), 'error')
+      }
     }
   }
 

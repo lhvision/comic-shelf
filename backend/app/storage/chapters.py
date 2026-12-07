@@ -66,7 +66,7 @@ class ComicStoreChapterMixin:
             if chapter is None:
                 raise HTTPException(status_code=404, detail=f"未找到章节：{chapter_id}")
 
-            meta = meta.model_copy(update={"chapters": [c.model_copy() for c in meta.chapters]})
+            meta = meta.model_copy(deep=True)
             chapter = next(c for c in meta.chapters if c.id == chapter_id)
             chapter.title = new_title.strip() or f"第 {chapter.index} 话"
             if source != "local":
@@ -139,7 +139,8 @@ class ComicStoreChapterMixin:
                     "page_count": len(reindexed_pages),
                     "custom_pages": True,
                     "updated_at": _next_monotonic_timestamp(fetched.meta.updated_at),
-                }
+                },
+                deep=True,
             )
 
             album_path = self.album_path(source, source_id)
@@ -158,7 +159,6 @@ class ComicStoreChapterMixin:
             except Exception:
                 self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
                 raise
-            self._commit_written_meta(meta, remote_pages=reindexed_remote)
             if chap_dir.exists():
                 shutil.rmtree(chap_dir, ignore_errors=True)
             if thumb_dir.exists():
@@ -171,4 +171,5 @@ class ComicStoreChapterMixin:
                 skipped_chapters={chapter_id},
             )
             self._unlink_chapter_cover_variants(meta, chapter)
+            self._commit_written_meta(meta, remote_pages=reindexed_remote)
             return meta

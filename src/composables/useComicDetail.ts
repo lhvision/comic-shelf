@@ -15,11 +15,12 @@
  */
 
 import { onBeforeUnmount, ref, shallowRef, triggerRef, watch, type Ref, type ShallowRef } from 'vue'
-import { api, peekCachedDetail } from '@/api/client'
+import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
+import { deleteCachedComicDetail } from '@/utils/offlineDb'
 import type { CacheJob, ComicDetail } from '@/types'
 
 /**
@@ -88,6 +89,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
    * @param bypassCache 是否强制绕过客户端内存缓存重查后端
    */
   async function load(silent = false, bypassCache = false): Promise<void> {
+    const reqSource = source.value
+    const reqSourceId = sourceId.value
     if (loadAbortController) {
       loadAbortController.abort()
     }
@@ -102,12 +105,10 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     try {
       // 并行拉取详情与后台缓存任务状态，消除串行等待一个完整 RTT
       const jobPromise = onSyncJobState
-        ? api
-            .cacheJob(source.value, sourceId.value, { signal: controller.signal })
-            .catch(() => null)
+        ? api.cacheJob(reqSource, reqSourceId, { signal: controller.signal }).catch(() => null)
         : Promise.resolve(null)
 
-      const data = await api.detail(source.value, sourceId.value, {
+      const data = await api.detail(reqSource, reqSourceId, {
         signal: controller.signal,
         bypassCache,
       })
@@ -129,10 +130,30 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     } catch (err) {
       if (controller.signal.aborted) return
 
+      // 401/403/404 属于鉴权失效、越权隔离或作品已删除：严禁回退离线缓存，403/404 须同步驱逐陈旧缓存
+      const isAuthOrMissingError =
+        err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)
+      if (isAuthOrMissingError) {
+        if (err.status === 403 || err.status === 404) {
+          store.removeDetail(reqSource, reqSourceId)
+          clearApiDetailCache(reqSource, reqSourceId)
+          void deleteCachedComicDetail(reqSource, reqSourceId)
+        }
+        detail.value = null
+        isPlaceholder.value = false
+        loadError.value = err.message
+        if (onError) {
+          onError(err)
+        } else {
+          toast(err.message, 'error')
+        }
+        return
+      }
+
       // 离线容错降级：仅命中真实 IndexedDB 完整离线详情时才静默接管，绝不静默卡死在假 0 页占位态
       const offlineDetail = await store.getOrFetchOfflineDetail(
-        source.value,
-        sourceId.value,
+        reqSource,
+        reqSourceId,
         userId.value,
       )
       if (controller.signal.aborted) return

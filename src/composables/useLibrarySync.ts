@@ -7,7 +7,7 @@
  * 2. 内存单例驱动，零路由污染，杜绝滥用路由 replace 导致顶栏导航被中断取消；
  * 3. 首屏加载与离散筛选点击（来源、标签、喜欢、阅读状态、排序、以图搜图）0ms 立即请求，仅对文本搜索输入做防抖；
  * 4. `/api/library` 与 `/api/library/facets` 并行请求，且仅在来源变化、尚未拉取或数据变更时刷新 facets；
- * 5. 监听跨标签/跨设备 SSE 事件（import, delete, reconcile, metadata_changed）自动同步。
+ * 5. 监听跨标签/跨设备 SSE 事件（import, delete, reconcile, update_metadata）自动同步。
  */
 
 import { watch, type Ref } from 'vue'
@@ -199,7 +199,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
       event.action === 'import' ||
       event.action === 'delete' ||
       event.action === 'reconcile' ||
-      event.action === 'metadata_changed'
+      event.action === 'update_metadata'
     ) {
       void executeFetch(true, true, true)
     }

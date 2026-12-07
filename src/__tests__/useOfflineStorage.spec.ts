@@ -315,4 +315,66 @@ describe('useOfflineStorage composable', () => {
       }
     }
   })
+
+  it('still resets counters and refreshes estimate in resetAllStorage when one browser API rejects', async () => {
+    const storage = useOfflineStorage()
+    storage.mangaCoverCount.value = 50
+    storage.mangaImageBytes.value = 5 * 1024 * 1024
+    storage.coreAssetBytes.value = 1024 * 1024
+    storage.usage.value = 6 * 1024 * 1024
+
+    const originalCaches = globalThis.caches
+    const originalSwDescriptor = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    let estimateCalled = false
+
+    try {
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.reject(new Error('CacheStorage blocked')),
+        },
+        configurable: true,
+      })
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          getRegistrations: () => Promise.reject(new Error('SW denied')),
+        },
+        configurable: true,
+      })
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () => {
+            estimateCalled = true
+            return Promise.resolve({ usage: 0, quota: 1000 })
+          },
+        },
+        configurable: true,
+      })
+
+      const prev = await storage.resetAllStorage()
+      expect(prev).toBe(6 * 1024 * 1024)
+      expect(storage.mangaCoverCount.value).toBe(0)
+      expect(storage.mangaImageBytes.value).toBe(0)
+      expect(storage.coreAssetBytes.value).toBe(0)
+      expect(storage.usage.value).toBe(0)
+      expect(estimateCalled).toBe(true)
+    } finally {
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+      if (originalSwDescriptor) {
+        Object.defineProperty(navigator, 'serviceWorker', originalSwDescriptor)
+      } else {
+        delete (navigator as unknown as { serviceWorker?: unknown }).serviceWorker
+      }
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+    }
+  })
 })

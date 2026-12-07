@@ -24,7 +24,7 @@ from app.db import (
     set_dialogue_db_path,
     upsert_comic_index,
 )
-from app.main import auth_and_security_middleware, store
+from app.main import AuthAndSecurityMiddleware, store
 from app.models import ComicMeta
 from app.routers.mcp import (
     execute_tool,
@@ -620,98 +620,118 @@ def test_http_direct_rpc_and_sandbox_middleware():
         assert login_resp.user_id == "direct:local:mcp_test_comic"
         assert login_resp.username == "临时单本读者"
 
-        # 2b. Requesting allowed comic detail with temp_token -> 200 OK (passed through middleware)
-        next_called = False
+        # 2b. Requesting allowed comic detail with temp_token -> 200 OK (passed through AuthAndSecurityMiddleware)
+        async def _call_mw(
+            path: str,
+            method: str = "GET",
+            headers: dict[str, str] | None = None,
+            query_params: dict[str, str] | None = None,
+        ) -> tuple[int, bytes, bool]:
+            from urllib.parse import urlencode
 
-        async def dummy_call_next(r):
-            nonlocal next_called
-            next_called = True
-            from fastapi.responses import JSONResponse
+            called = False
 
-            return JSONResponse({"status": "ok"})
+            async def _downstream(_scope, _receive, send):
+                nonlocal called
+                called = True
+                await send({"type": "http.response.start", "status": 200, "headers": []})
+                await send({"type": "http.response.body", "body": b'{"status":"ok"}'})
 
-        req_ok = make_mock_request(
-            path="/api/library/local/mcp_test_comic",
-            query_params={"temp_token": temp_token},
+            status = 0
+            body = bytearray()
+
+            async def _receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(msg):
+                nonlocal status
+                if msg["type"] == "http.response.start":
+                    status = msg["status"]
+                elif msg["type"] == "http.response.body":
+                    body.extend(msg.get("body", b""))
+
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": method,
+                "scheme": "http",
+                "path": path,
+                "raw_path": path.encode("utf-8"),
+                "query_string": urlencode(query_params or {}).encode("utf-8"),
+                "headers": [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+                "state": {},
+            }
+            await AuthAndSecurityMiddleware(_downstream)(scope, _receive, _send)
+            return status, bytes(body), called
+
+        status_ok, _body_ok, next_called = asyncio.run(
+            _call_mw("/api/library/local/mcp_test_comic", query_params={"temp_token": temp_token})
         )
-        asyncio.run(auth_and_security_middleware(req_ok, dummy_call_next))
-        assert next_called is True
+        assert status_ok == 200 and next_called is True
 
         # 2b-2. Requesting metadata outside single-book sandbox (e.g. /api/providers) -> 403 Forbidden
-        next_called = False
-        req_providers = make_mock_request(
-            path="/api/providers",
-            query_params={"temp_token": temp_token},
+        status_prov, _body_prov, next_called = asyncio.run(
+            _call_mw("/api/providers", query_params={"temp_token": temp_token})
         )
-        resp_providers = asyncio.run(auth_and_security_middleware(req_providers, dummy_call_next))
-        assert next_called is False
-        assert resp_providers.status_code == 403
+        assert next_called is False and status_prov == 403
 
         # 2c. Requesting shelf index /api/library with temp_token -> 403 Forbidden (Blocked from seeing full library)
-        next_called = False
-        req_blocked_shelf = make_mock_request(
-            path="/api/library",
-            query_params={"temp_token": temp_token},
+        status_blocked, body_blocked, next_called = asyncio.run(
+            _call_mw("/api/library", query_params={"temp_token": temp_token})
         )
-        resp_blocked = asyncio.run(auth_and_security_middleware(req_blocked_shelf, dummy_call_next))
-        assert next_called is False
-        assert resp_blocked.status_code == 403
-        blocked_json = json.loads(resp_blocked.body.decode("utf-8"))
+        assert next_called is False and status_blocked == 403
+        blocked_json = json.loads(body_blocked.decode("utf-8"))
         assert "临时直达通行证仅限阅读指定画集" in blocked_json.get("detail", "")
 
         # 2d. Requesting other comic with temp_token -> 403 Forbidden
-        next_called = False
-        req_blocked_other = make_mock_request(
-            path="/api/library/jm/999999",
-            query_params={"temp_token": temp_token},
+        status_other, _body_other, next_called = asyncio.run(
+            _call_mw("/api/library/jm/999999", query_params={"temp_token": temp_token})
         )
-        asyncio.run(auth_and_security_middleware(req_blocked_other, dummy_call_next))
+        assert next_called is False and status_other == 403
+
         # 2e. Direct pass rate limiting on reading page binary endpoint (/file)
         from app.abuse import _guest_rate_buckets
 
-        req_file = make_mock_request(
-            path="/api/library/local/mcp_test_comic/pages/1/file",
-            query_params={"temp_token": temp_token},
+        status_file, _body_file, next_called = asyncio.run(
+            _call_mw("/api/library/local/mcp_test_comic/pages/1/file", query_params={"temp_token": temp_token})
         )
-        next_called = False
-        resp_file = asyncio.run(auth_and_security_middleware(req_file, dummy_call_next))
-        assert next_called is True
-        assert resp_file.status_code == 200
+        assert next_called is True and status_file == 200
 
         # Simulate exhausted rate-limiting token bucket for this direct reader
         rate_key = "direct:local:mcp_test_comic:127.0.0.1"
         assert rate_key in _guest_rate_buckets
         _guest_rate_buckets[rate_key].tokens = 0.0
-        next_called = False
-        resp_limited = asyncio.run(auth_and_security_middleware(req_file, dummy_call_next))
-        assert next_called is False
-        assert resp_limited.status_code == 429
+        status_limited, _body_limited, next_called = asyncio.run(
+            _call_mw("/api/library/local/mcp_test_comic/pages/1/file", query_params={"temp_token": temp_token})
+        )
+        assert next_called is False and status_limited == 429
 
         # 3. Machine token least-privilege write permission tests
         config_mod.MACHINE_TOKEN = "dedicated-machine-key"
         auth_mod.MACHINE_TOKEN = "dedicated-machine-key"
         try:
             # 3a. Allowed write: local create
-            next_called = False
-            req_machine_write_ok = make_mock_request(
-                path="/api/library/local/create",
-                method="POST",
-                headers={"X-Machine-Token": "dedicated-machine-key"},
+            status_write_ok, _body_w, next_called = asyncio.run(
+                _call_mw(
+                    "/api/library/local/create",
+                    method="POST",
+                    headers={"X-Machine-Token": "dedicated-machine-key"},
+                )
             )
-            resp_write_ok = asyncio.run(auth_and_security_middleware(req_machine_write_ok, dummy_call_next))
-            assert next_called is True
-            assert resp_write_ok.status_code == 200
+            assert next_called is True and status_write_ok == 200
 
             # 3b. Disallowed write: DELETE library comic -> 403 Forbidden
-            next_called = False
-            req_machine_delete_blocked = make_mock_request(
-                path="/api/library/local/mcp_test_comic",
-                method="DELETE",
-                headers={"X-Machine-Token": "dedicated-machine-key"},
+            status_del, _body_d, next_called = asyncio.run(
+                _call_mw(
+                    "/api/library/local/mcp_test_comic",
+                    method="DELETE",
+                    headers={"X-Machine-Token": "dedicated-machine-key"},
+                )
             )
-            resp_delete_blocked = asyncio.run(auth_and_security_middleware(req_machine_delete_blocked, dummy_call_next))
-            assert next_called is False
-            assert resp_delete_blocked.status_code == 403
+            assert next_called is False and status_del == 403
         finally:
             auth_mod.MACHINE_TOKEN = ""
             config_mod.MACHINE_TOKEN = ""
@@ -1274,6 +1294,133 @@ def test_mcp_http_rpc_notifications_return_empty_204():
         auth_mod.AUTH_SECRET = old_secret
 
 
+def test_mcp_auth_async_safe_json_and_sort_schema():
+    """验证 _require_mcp_auth_async 零 SQLite 快路径与隔离锁、畸形 JSON 列安全降级、以及 query_shelf sort schema 对齐。"""
+    from fastapi import HTTPException
+
+    import app.abuse as abuse_mod
+    from app.db import index as index_mod
+    from app.db import passes as passes_mod
+
+    tmp_dir = setup_test_env()
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    orig_mcp = mcp_mod.MCP_TOKEN
+    ip = "203.0.113.55"
+
+    try:
+        # 1. query_shelf sort enum strictly matches index._SORT_PRIMARY_CLAUSES
+        query_shelf_tool = next(t for t in mcp_mod.MCP_TOOLS if t["name"] == "query_shelf")
+        sort_enum = query_shelf_tool["inputSchema"]["properties"]["sort"]["enum"]
+        assert sort_enum == ["recent", "title", "pages", "cached"]
+        assert set(sort_enum) == set(index_mod._SORT_PRIMARY_CLAUSES)
+
+        # 2. _require_mcp_auth_async: MCP_TOKEN fast-path triggers zero SQLite reads
+        auth_mod.AUTH_SECRET = "async-curator-secret"
+        config_mod.AUTH_SECRET = "async-curator-secret"
+        mcp_mod.MCP_TOKEN = "async-mcp-token"
+        clear_ip_login_failures(f"mcp:{ip}")
+        clear_ip_login_failures(ip)
+
+        req_mcp_tok = make_mock_request(
+            path="/api/mcp/rpc",
+            method="POST",
+            headers={"Authorization": "Bearer async-mcp-token"},
+        )
+        req_mcp_tok.client = type("Client", (), {"host": ip})()
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("MCP_TOKEN fast-path must not hit SQLite")):
+            asyncio.run(mcp_mod._require_mcp_auth_async(req_mcp_tok))
+
+        # Curator session token succeeds via get_user_context_async (cold DB -> warm cache)
+        curator_sess = db_mod.create_curator_session(client_ip=ip, current_secret="async-curator-secret")
+        req_sess_cold = make_mock_request(
+            path="/api/mcp/rpc",
+            method="POST",
+            headers={"Authorization": f"Bearer {curator_sess}"},
+        )
+        req_sess_cold.client = type("Client", (), {"host": ip})()
+        asyncio.run(mcp_mod._require_mcp_auth_async(req_sess_cold))
+
+        req_sess_warm = make_mock_request(
+            path="/api/mcp/rpc",
+            method="POST",
+            headers={"Authorization": f"Bearer {curator_sess}"},
+        )
+        req_sess_warm.client = type("Client", (), {"host": ip})()
+        with patch.object(passes_mod, "get_db", side_effect=AssertionError("Warm curator session must hit cache")):
+            asyncio.run(mcp_mod._require_mcp_auth_async(req_sess_warm))
+
+        # Guest device token is rejected with 401 and isolated into mcp:<ip> bucket
+        gp = db_mod.create_guest_pass("McpGuest", expires_days=7)
+        dev = db_mod.register_guest_device(gp["id"], user_agent="TestUA", ip=ip)
+        req_guest = make_mock_request(
+            path="/api/mcp/rpc",
+            method="POST",
+            headers={"X-Device-Token": dev["device_token"]},
+        )
+        req_guest.client = type("Client", (), {"host": ip})()
+        try:
+            asyncio.run(mcp_mod._require_mcp_auth_async(req_guest))
+            assert False, "Guest device must be rejected by _require_mcp_auth_async"
+        except HTTPException as exc:
+            assert exc.status_code == 401
+        assert len(abuse_mod._login_failed_history.get(f"mcp:{ip}", [])) == 1
+        assert ip not in abuse_mod._login_failed_history
+
+        # 3. Malformed JSON in authors_json / tags_json safely falls back to [] across MCP tools & resources
+        assert mcp_mod._safe_json_str_list("{corrupt") == []
+        assert mcp_mod._safe_json_str_list('{"not": "a list"}') == []
+        assert mcp_mod._safe_json_str_list('[123, null, "", "合法标签"]') == ["123", "合法标签"]
+
+        with db_mod.get_db() as conn:
+            conn.execute(
+                "UPDATE comics_index SET authors_json = '{corrupt', tags_json = '{\"bad\": 1}' "
+                "WHERE source = 'local' AND source_id = 'mcp_test_comic'"
+            )
+            conn.commit()
+
+        q_res = asyncio.run(execute_tool("query_shelf", {"limit": 10}))
+        assert q_res["isError"] is False
+        q_item = json.loads(q_res["content"][0]["text"])["items"][0]
+        assert q_item["authors"] == [] and q_item["tags"] == []
+
+        rec_res = asyncio.run(execute_tool("recommend_unread", {"limit": 5}))
+        assert rec_res["isError"] is False
+        rec_item = json.loads(rec_res["content"][0]["text"])["recommendations"][0]
+        assert rec_item["authors"] == [] and rec_item["tags"] == []
+
+        recent_res = asyncio.run(mcp_mod.read_resource("shelf://recent"))
+        recent_items = json.loads(recent_res["contents"][0]["text"])
+        assert recent_items[0]["authors"] == [] and recent_items[0]["tags"] == []
+
+        from app.models import ImageSearchItem
+
+        with (
+            patch("app.routers.mcp.check_imsearch_status", return_value={"available": True}),
+            patch(
+                "app.routers.mcp.search_imsearch",
+                return_value=[
+                    ImageSearchItem(source="local", source_id="mcp_test_comic", page_index=1, is_cover=True, score=0.9)
+                ],
+            ),
+        ):
+            img_res = asyncio.run(
+                execute_tool("search_by_image", {"image_base64": base64.b64encode(b"\xff\xd8\xff\xe0fake").decode()})
+            )
+            assert img_res["isError"] is False
+            assert json.loads(img_res["content"][0]["text"])["hits"][0]["authors"] == []
+
+        print("  ✓ MCP async auth, safe JSON list fallback, and sort schema passed")
+    finally:
+        clear_ip_login_failures(f"mcp:{ip}")
+        clear_ip_login_failures(ip)
+        db_mod.invalidate_auth_session_cache()
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+        mcp_mod.MCP_TOKEN = orig_mcp
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     print("Running MCP Server unit tests...")
     test_mcp_protocol_initialize_and_tools()
@@ -1295,4 +1442,5 @@ if __name__ == "__main__":
     test_mcp_http_rpc_notifications_return_empty_204()
     test_mcp_search_by_meaning_forwards_reason()
     test_mcp_tool_rate_limiting()
+    test_mcp_auth_async_safe_json_and_sort_schema()
     print("All MCP Server tests passed successfully!")

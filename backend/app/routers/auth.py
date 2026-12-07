@@ -77,6 +77,7 @@ def _calc_pass_cookie_ttl(pass_item: dict[str, Any]) -> int:
 @router.get("/api/auth/status", response_model=AuthStatusResponse)
 def auth_status(request: Request, response: Response) -> AuthStatusResponse:
     """Returns the current authentication and permission status of the calling client."""
+    response.headers["Cache-Control"] = "no-store"
     auth_req = is_auth_required()
     user_id, username, role = get_user_context(request)
     curator = role == "admin"
@@ -120,6 +121,7 @@ def auth_status(request: Request, response: Response) -> AuthStatusResponse:
 @router.post("/api/auth/login", response_model=LoginResponse)
 def auth_login(req: LoginRequest, request: Request, response: Response) -> LoginResponse:
     """Authenticates curator secret or guest pass token with PIN and device binding."""
+    response.headers["Cache-Control"] = "no-store"
     if not is_auth_required():
         return LoginResponse(ok=True, token="", role="admin", username="馆长", user_id="curator")
 
@@ -181,6 +183,8 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
         # Case A: Unclaimed pass -> requires setting PIN
         if not pass_item["is_claimed"]:
             if not req.pin or not req.pin.strip():
+                clear_auth_cookie(response, secure=is_sec)
+                clear_device_cookie(response, secure=is_sec)
                 return LoginResponse(
                     ok=False,
                     token=pass_item["token"],
@@ -238,6 +242,8 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
             )
 
         if not req.pin or not req.pin.strip():
+            clear_auth_cookie(response, secure=is_sec)
+            clear_device_cookie(response, secure=is_sec)
             return LoginResponse(
                 ok=False,
                 token=pass_item["token"],
@@ -294,6 +300,7 @@ def auth_claim(req: ClaimGuestPassRequest, request: Request, response: Response)
 @router.post("/api/auth/logout")
 def auth_logout(request: Request, response: Response, all: bool = False) -> dict[str, bool]:
     """Clears client session cookies and revokes active device session token."""
+    response.headers["Cache-Control"] = "no-store"
     all_devices = all or request.query_params.get("all") in ("1", "true") or request.headers.get("x-logout-all") == "1"
     if all_devices:
         require_curator(request)

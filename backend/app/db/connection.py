@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import weakref
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,18 +19,19 @@ _DIALOGUE_DB_PATH: Path = DEFAULT_DIALOGUE_DB_PATH
 # 16 MiB SQLite page cache & 256 MiB shared mmap per persistent thread-local connection
 _SQLITE_CACHE_SIZE_KB = -16000
 _SQLITE_MMAP_SIZE_BYTES = 268435456
+_SQLITE_BUSY_TIMEOUT_MS = 15_000
 
 
 class _PooledSlot:
     """Thread-owned SQLite connection handle with generation tracking for safe invalidation."""
 
-    __slots__ = ("closed", "conn", "gen", "in_use", "path", "pool")
+    __slots__ = ("__weakref__", "closed", "conn", "conn_seq", "gen", "in_use", "path")
 
-    def __init__(self, pool: _ConnectionPool, conn: sqlite3.Connection, path: Path, gen: int) -> None:
-        self.pool = pool
+    def __init__(self, conn: sqlite3.Connection, path: Path, gen: int, conn_seq: int) -> None:
         self.conn = conn
         self.path = path
         self.gen = gen
+        self.conn_seq = conn_seq
         self.in_use = False
         self.closed = False
 
@@ -40,9 +42,10 @@ class _PooledSlot:
             pass
 
     def __del__(self) -> None:
-        # 自动回收已结束工作线程遗留的连接，防止临时线程泄漏文件描述符
+        # 自动回收已结束工作线程遗留的连接，且不拿 pool._lock 避免 GC 在持锁期重入死锁
         if not self.closed:
-            self.pool.close_slot(self)
+            self.closed = True
+            self._close_conn()
 
 
 class _ConnectionPool:
@@ -52,9 +55,10 @@ class _ConnectionPool:
         self._ensure_parent_dir = ensure_parent_dir
         self._lock = threading.Lock()
         self._local = threading.local()
-        self._slots: set[_PooledSlot] = set()
+        self._slots: weakref.WeakSet[_PooledSlot] = weakref.WeakSet()
         self._gen = 0
         self._write_gen = 0
+        self._conn_seq = 0
 
     def write_gen(self) -> int:
         return self._write_gen
@@ -63,13 +67,29 @@ class _ConnectionPool:
         with self._lock:
             self._write_gen += 1
 
-    def close_slot(self, slot: _PooledSlot) -> None:
+    def _next_conn_seq(self) -> int:
         with self._lock:
-            self._slots.discard(slot)
-            if slot.closed:
-                return
-            slot.closed = True
-        slot._close_conn()
+            self._conn_seq += 1
+            return self._conn_seq
+
+    def _active_seqs(self) -> dict[int, int]:
+        seqs: dict[int, int] | None = getattr(self._local, "active_seqs", None)
+        if seqs is None:
+            seqs = {}
+            self._local.active_seqs = seqs
+        return seqs
+
+    def active_conn_seq(self, conn: sqlite3.Connection | None = None) -> int:
+        """返回指定（或当前线程活跃）连接的单调递增序号，用于缓存键隔离。"""
+        if conn is None:
+            return int(getattr(self._local, "active_conn_seq", 0))
+        seqs: dict[int, int] | None = getattr(self._local, "active_seqs", None)
+        if seqs is not None and (seq := seqs.get(id(conn))) is not None:
+            return seq
+        slot: _PooledSlot | None = getattr(self._local, "slot", None)
+        if slot is not None and slot.conn is conn:
+            return slot.conn_seq
+        return -id(conn)
 
     def close_all(self) -> None:
         """Invalidate and close all idle pooled connections across threads (active ones close on exit)."""
@@ -89,40 +109,39 @@ class _ConnectionPool:
     def _open_connection(self, path: Path, *, fresh: bool) -> sqlite3.Connection:
         if self._ensure_parent_dir:
             path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, timeout=15.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute(f"PRAGMA mmap_size = {_SQLITE_MMAP_SIZE_BYTES}")
-        conn.execute(f"PRAGMA cache_size = {_SQLITE_CACHE_SIZE_KB}")
-        if not fresh:
-            conn.execute("PRAGMA temp_store = MEMORY")
+        conn = sqlite3.connect(path, timeout=_SQLITE_BUSY_TIMEOUT_MS / 1000.0, check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute(f"PRAGMA busy_timeout = {_SQLITE_BUSY_TIMEOUT_MS}")
+            conn.execute(f"PRAGMA mmap_size = {_SQLITE_MMAP_SIZE_BYTES}")
+            conn.execute(f"PRAGMA cache_size = {_SQLITE_CACHE_SIZE_KB}")
+            if not fresh:
+                conn.execute("PRAGMA temp_store = MEMORY")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     @contextmanager
     def acquire(self, path: Path, *, fresh: bool = False) -> Generator[sqlite3.Connection]:
-        if fresh:
-            conn = self._open_connection(path, fresh=True)
-            before_changes = conn.total_changes
-            try:
-                with conn:
-                    yield conn
-            finally:
-                if conn.total_changes != before_changes:
-                    self.bump_write_gen()
-                conn.close()
-            return
-
         slot: _PooledSlot | None = getattr(self._local, "slot", None)
-        if slot is not None and slot.in_use:
-            # 同线程重入（嵌套 with get_db()）：独立短连接隔离事务边界，防内层 commit 提前提交外层
+        if fresh or (slot is not None and slot.in_use):
+            # fresh=True 或同线程重入（嵌套 with get_db()）：独立短连接隔离事务边界，防内层 commit 提前提交外层
             conn = self._open_connection(path, fresh=True)
+            conn_seq = self._next_conn_seq()
+            active_seqs = self._active_seqs()
+            prev_seq = getattr(self._local, "active_conn_seq", 0)
+            active_seqs[id(conn)] = conn_seq
+            self._local.active_conn_seq = conn_seq
             before_changes = conn.total_changes
             try:
                 with conn:
                     yield conn
             finally:
+                active_seqs.pop(id(conn), None)
+                self._local.active_conn_seq = prev_seq
                 if conn.total_changes != before_changes:
                     self.bump_write_gen()
                 conn.close()
@@ -151,18 +170,25 @@ class _ConnectionPool:
         if slot is None:
             conn = self._open_connection(path, fresh=False)
             with self._lock:
-                slot = _PooledSlot(self, conn, path, open_gen)
+                self._conn_seq += 1
+                slot = _PooledSlot(conn, path, open_gen, self._conn_seq)
                 slot.in_use = True
                 self._slots.add(slot)
             self._local.slot = slot
 
         conn = slot.conn
+        active_seqs = self._active_seqs()
+        prev_seq = getattr(self._local, "active_conn_seq", 0)
+        active_seqs[id(conn)] = slot.conn_seq
+        self._local.active_conn_seq = slot.conn_seq
         before_changes = conn.total_changes
         should_close = False
         try:
             with conn:
                 yield conn
         finally:
+            active_seqs.pop(id(conn), None)
+            self._local.active_conn_seq = prev_seq
             if conn.in_transaction:
                 try:
                     conn.rollback()
@@ -207,6 +233,11 @@ def close_all_db_connections() -> None:
 def get_dialogue_write_gen() -> int:
     """返回本进程台词库的写变更代数，供状态缓存感知任意事务/裸 SQL 改动。"""
     return _dialogue_pool.write_gen()
+
+
+def get_active_dialogue_conn_seq(conn: sqlite3.Connection | None = None) -> int:
+    """返回台词库连接的单调递增序号，消除 fresh 连接地址复用导致的线程缓存键碰撞。"""
+    return _dialogue_pool.active_conn_seq(conn)
 
 
 def get_data_dir() -> Path:

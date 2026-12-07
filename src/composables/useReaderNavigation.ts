@@ -1055,13 +1055,24 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }, ADJACENT_PAGE_PREFETCH_DEBOUNCE_MS)
 
   watch(
-    [source, sourceId, () => scopeId?.value, () => pageCacheVersion?.value],
+    [source, sourceId, () => pageCacheVersion?.value],
     () => {
       preloadAround.cancel?.()
       clearPredecodePool()
     },
     { flush: 'sync' },
   )
+
+  // 切话时仅取消上一话尚未触发的防抖预加载定时器，保留刚预热解码的下一话画页位图池
+  if (scopeId) {
+    watch(
+      scopeId,
+      () => {
+        preloadAround.cancel?.()
+      },
+      { flush: 'sync' },
+    )
+  }
 
   /** 切换章节作用域、对齐当前页码并替换当前路由 URL 查询参数 */
   function setScope(id: string, page: number) {

@@ -4,7 +4,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
-import { api, ApiError } from '@/api/client'
+import { api, ApiError, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 
 describe('useOfflineSync', () => {
@@ -335,5 +335,71 @@ describe('useOfflineSync', () => {
     await Promise.resolve()
     expect(isOnline.value).toBe(true)
     expect(loadSpy).not.toHaveBeenCalled()
+  })
+
+  it('rescans newly enqueued actions that arrive while a flush is in progress and resets lastSyncTime on session reset', async () => {
+    const firstBatchDone = Promise.withResolvers<{
+      ok: boolean
+      last_page: number
+      total_pages: number
+      updated_at: number
+    }>()
+
+    const queue: Array<{
+      id: number
+      userId: string
+      type: 'reading_progress'
+      payload: { source: string; sourceId: string; page: number }
+      timestamp: number
+    }> = [
+      {
+        id: 101,
+        userId: 'default',
+        type: 'reading_progress',
+        payload: { source: 'jm', sourceId: 'first', page: 3 },
+        timestamp: 1000,
+      },
+    ]
+
+    vi.spyOn(offlineDb, 'getOfflineActions').mockImplementation(async () => [...queue])
+    vi.spyOn(offlineDb, 'enqueueOfflineAction').mockImplementation(async (action) => {
+      const nextId = 102
+      queue.push({
+        id: nextId,
+        userId: action.userId ?? 'default',
+        type: 'reading_progress',
+        payload: action.payload as { source: string; sourceId: string; page: number },
+        timestamp: 2000,
+      })
+      return nextId
+    })
+    vi.spyOn(offlineDb, 'removeOfflineAction').mockImplementation(async (id) => {
+      const idx = queue.findIndex((item) => item.id === id)
+      if (idx !== -1) queue.splice(idx, 1)
+    })
+
+    const progressSpy = vi
+      .spyOn(api, 'saveReadingProgress')
+      .mockReturnValueOnce(firstBatchDone.promise)
+      .mockResolvedValueOnce({ ok: true, last_page: 9, total_pages: 20, updated_at: 2000 })
+
+    const { flushPendingActions, recordOfflineAction, lastSyncTime, isSyncing } = useOfflineSync()
+    const firstFlush = flushPendingActions()
+    await Promise.resolve()
+    expect(isSyncing.value).toBe(true)
+
+    // Enqueue a second action while the first flush is actively syncing
+    await recordOfflineAction('reading_progress', { source: 'jm', sourceId: 'second', page: 9 })
+
+    firstBatchDone.resolve({ ok: true, last_page: 3, total_pages: 20, updated_at: 1000 })
+    await firstFlush
+
+    expect(progressSpy).toHaveBeenCalledTimes(2)
+    expect(progressSpy).toHaveBeenNthCalledWith(1, 'jm', 'first', 3, undefined)
+    expect(progressSpy).toHaveBeenNthCalledWith(2, 'jm', 'second', 9, undefined)
+    expect(lastSyncTime.value).not.toBeNull()
+
+    notifySessionReset()
+    expect(lastSyncTime.value).toBeNull()
   })
 })

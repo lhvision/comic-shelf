@@ -11,8 +11,10 @@ import logging
 import os
 import posixpath
 import threading
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -118,7 +120,6 @@ def sync_library_index(store: ComicStore) -> None:
                                 if not raw_imp or " " in str(raw_imp):
                                     raw_data["imported_at"] = meta.imported_at
                                     _write_json_atomic(album_path, raw_data)
-                                    mtime = album_path.stat().st_mtime
                                     store._invalidate_cache(source, source_id)
                                     healed_persisted = True
                             except Exception as exc:
@@ -234,14 +235,6 @@ app.add_middleware(
     compresslevel=4,
     exclude_content_types=_GZIP_EXCLUDED_CONTENT_TYPES,
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 PUBLIC_AUTH_PATHS = frozenset(
     {
@@ -268,9 +261,20 @@ def _is_public_or_passthrough_path(path: str) -> bool:
     )
 
 
+def _blocked_response(
+    status_code: int,
+    detail: Any,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    """统一构造带 Cache-Control: no-store 的拦截 JSON 响应，避免 401/403/429 与 Set-Cookie 被缓存。"""
+    merged = dict(headers) if headers else {}
+    merged.setdefault("Cache-Control", "no-store")
+    return JSONResponse(status_code=status_code, content={"detail": detail}, headers=merged)
+
+
 def _unauthorized(request: Request, detail: str) -> JSONResponse:
     """401 时顺手清掉失效的登录 Cookie：浏览器否则会带着它把每张画页都当一次失败尝试，几秒就锁死本 IP。"""
-    resp = JSONResponse(status_code=401, content={"detail": detail}, headers={"WWW-Authenticate": "Bearer"})
+    resp = _blocked_response(401, detail, {"WWW-Authenticate": "Bearer"})
     if request.cookies.get(COOKIE_NAME):
         clear_auth_cookie(resp, secure=is_request_secure(request))
     return resp
@@ -281,7 +285,7 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
     try:
         await resolve_request_auth_async(request)
     except HTTPException as exc:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
+        return _blocked_response(exc.status_code, exc.detail, exc.headers)
 
     uid, _name, role = get_user_context(request)
 
@@ -295,11 +299,13 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
         try:
             check_hotlink_protection(request)
         except HTTPException as exc:
-            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+            return _blocked_response(exc.status_code, exc.detail)
 
         # Rate limiting for guest readers on reading page binary endpoints (180 P/min + 100 P burst)
-        # Note: /cover is excluded to prevent bookshelf grid loading from false-positive rate limiting
-        if role == "guest" and stem in _RATE_LIMITED_MEDIA_STEMS:
+        # Note: /covers/{index}/file* and /chapters/*/cover* are excluded so bookshelf grid loading won't trip rate limit
+        path_tail = path.rsplit("/", 3)
+        is_cover_file = len(path_tail) >= 3 and path_tail[-3] == "covers"
+        if role == "guest" and stem in _RATE_LIMITED_MEDIA_STEMS and not is_cover_file:
             rate_key: int | str | None = None
             if uid.startswith("guest:"):
                 try:
@@ -310,10 +316,10 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
                 rate_key = f"{uid}:{get_client_ip(request)}"
 
             if rate_key is not None and not check_guest_rate_limit(rate_key):
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "阅读翻页速率异常（超过 180 页/分钟），请稍憩数秒"},
-                    headers={"Retry-After": "5"},
+                return _blocked_response(
+                    429,
+                    "阅读翻页速率异常（超过 180 页/分钟），请稍憩数秒",
+                    {"Retry-After": "5"},
                 )
 
     method = request.method
@@ -333,14 +339,14 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
                     path == "/api/library/local/create" or path.endswith(("/upload-pages", "/replace-pages"))
                 ) and method != "DELETE"
                 if not is_machine_allowed_write:
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "机器密钥仅限执行作品创作入库与画页上传，禁止执行全站管理或删除操作"},
+                    return _blocked_response(
+                        403,
+                        "机器密钥仅限执行作品创作入库与画页上传，禁止执行全站管理或删除操作",
                     )
             elif role == "guest":
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "访客模式下禁止执行修改操作，请先解锁馆长权限"},
+                return _blocked_response(
+                    403,
+                    "访客模式下禁止执行修改操作，请先解锁馆长权限",
                 )
             else:
                 return _unauthorized(request, "未授权访问，需要提供有效的通行口令")
@@ -354,18 +360,12 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
         if uid.startswith("direct:"):
             parts = uid.split(":", 2)
             if len(parts) < 3 or not parts[1] or not parts[2]:
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "临时直达通行证格式非法"},
-                )
+                return _blocked_response(403, "临时直达通行证格式非法")
             allowed_src, allowed_sid = parts[1], parts[2]
             norm_path = posixpath.normpath(path)
             allowed_prefix = f"/api/library/{allowed_src}/{allowed_sid}"
             if norm_path != allowed_prefix and not norm_path.startswith(f"{allowed_prefix}/"):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": "临时直达通行证仅限阅读指定画集，禁止访问书库全景"},
-                )
+                return _blocked_response(403, "临时直达通行证仅限阅读指定画集，禁止访问书库全景")
 
     return None
 
@@ -394,37 +394,27 @@ class AuthAndSecurityMiddleware:
 
         async def send_with_cache_control(message: Message) -> None:
             if message["type"] == "http.response.start":
-                raw_headers = message.get("headers")
-                if raw_headers is None:
-                    raw_headers = []
-                    message["headers"] = raw_headers
-                elif not isinstance(raw_headers, list):
-                    raw_headers = list(raw_headers)
-                    message["headers"] = raw_headers
+                raw_headers: list[tuple[bytes, bytes]] | tuple[tuple[bytes, bytes], ...] = message.get("headers") or ()
                 if not any(k.lower() == b"cache-control" for k, _ in raw_headers):
-                    raw_headers.append((b"cache-control", b"no-store"))
+                    headers: list[tuple[bytes, bytes]] = list(raw_headers)
+                    headers.append((b"cache-control", b"no-store"))
+                    message = {**message, "headers": headers}
             await send(message)
 
         await self.app(scope, receive, send_with_cache_control)
 
 
+# Starlette 中间件按 LIFO 包裹：CORSMiddleware 必须晚于 AuthAndSecurityMiddleware 注册，
+# 使其位于最外层，保证跨域预检 OPTIONS 放行且 401/403/429 拦截响应带 Access-Control-Allow-Origin。
 app.add_middleware(AuthAndSecurityMiddleware)
-
-
-async def auth_and_security_middleware(request: Request, call_next):
-    """向后兼容直接调用入口（供单元测试直接验证中间件拦截矩阵），与生产纯 ASGI 中间件共享同一裁决函数。"""
-    path = request.url.path
-    if _is_public_or_passthrough_path(path):
-        return await call_next(request)
-
-    blocked = await _enforce_auth_and_security(request, path)
-    if blocked is not None:
-        return blocked
-
-    response = await call_next(request)
-    if "cache-control" not in response.headers:
-        response.headers["Cache-Control"] = "no-store"
-    return response
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # ----------------------------------------------------------------------
@@ -505,9 +495,9 @@ if _DIST_DIR.exists() and (_DIST_DIR / "index.html").exists():
 
 # Re-export public symbols for backward-compatibility with tests and external consumers
 __all__ = [
+    "AuthAndSecurityMiddleware",
     "SPAStaticFiles",
     "app",
-    "auth_and_security_middleware",
     "auth_login",
     "chapter_cover",
     "cover_file",

@@ -13,11 +13,11 @@ import { useEventListener } from '@vueuse/core'
 
 /**
  * 现代轻量气泡提示组件（Modern AppTooltip）。
- * - 结合 HTML Popover API (popover="hint") 与 CSS Anchor Positioning
- * - 智能检测视口碰撞自适应纠正实际展示方位（actualSide）与箭头指向
+ * - 结合 HTML Popover API (`popover="hint"`) 与逻辑关键字 CSS Anchor Positioning
+ * - 纯 CSS `@container anchored(fallback: ...)` 驱动视口碰撞翻转与小三角/悬停安全桥自适应（零 JS 滚动重排）
  * - 支持 top / right / bottom / left 与 start / center / end 对齐
- * - 支持 hover / focus-within 唤起与无障碍 aria-describedby
- * - 零空闲开销架构：无 CSS `v-bind`（零 `useCssVars`）、惰性注册 `anchor-name`、仅展开时挂载 rAF 节流窗口监听
+ * - 支持 hover / focus-within 唤起、Escape 关闭（WCAG 1.4.13）与挂载态 `aria-describedby`
+ * - 零空闲开销架构：无 CSS `v-bind`（零 `useCssVars`）、惰性注册 `anchor-name`、仅展开时挂载 Escape 监听
  */
 const props = withDefaults(
   defineProps<{
@@ -56,18 +56,18 @@ const props = withDefaults(
 )
 
 const AREA_MAP: Record<string, string> = {
-  'top start': 'top span-right',
-  'top center': 'top',
-  'top end': 'top span-left',
-  'bottom start': 'bottom span-right',
-  'bottom center': 'bottom',
-  'bottom end': 'bottom span-left',
-  'left start': 'left span-bottom',
-  'left center': 'left',
-  'left end': 'left span-top',
-  'right start': 'right span-bottom',
-  'right center': 'right',
-  'right end': 'right span-top',
+  'top start': 'block-start span-inline-end',
+  'top center': 'block-start',
+  'top end': 'block-start span-inline-start',
+  'bottom start': 'block-end span-inline-end',
+  'bottom center': 'block-end',
+  'bottom end': 'block-end span-inline-start',
+  'left start': 'inline-start span-block-end',
+  'left center': 'inline-start',
+  'left end': 'inline-start span-block-start',
+  'right start': 'inline-end span-block-end',
+  'right center': 'inline-end',
+  'right end': 'inline-end span-block-start',
 }
 
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
@@ -76,12 +76,6 @@ const tipId = `tip-${uid}`
 
 const isVisible = ref(false)
 const tipElement = useTemplateRef<HTMLElement>('tipElement')
-const triggerElement = useTemplateRef<HTMLElement>('triggerElement')
-const sideOverride = ref<'top' | 'right' | 'bottom' | 'left' | null>(null)
-const alignOverride = ref<'start' | 'center' | 'end' | null>(null)
-
-const actualSide = computed(() => sideOverride.value ?? props.side)
-const actualAlign = computed(() => alignOverride.value ?? props.align)
 
 /** 仅在气泡实际挂载或显式非懒加载时绑定 anchor-name 与几何变量，消除大量空闲卡片的 CSS 锚点表膨胀 */
 const isTipMounted = computed(() => !props.lazy || isVisible.value)
@@ -111,82 +105,63 @@ const tipStyle = computed(() => {
     '--_tip-anchor': anchorName,
     '--_tip-width': props.width,
     '--_tip-max-height': props.maxHeight,
-    '--_tip-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'top',
+    '--_tip-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'block-start',
     '--_tip-justify': justifySelf,
     '--_tip-align': alignSelf,
   }
 })
 
-function updateActualSide() {
-  const trigger = triggerElement.value
-  const tip = tipElement.value
-  if (!trigger || !tip) return
-  const triggerRect = trigger.getBoundingClientRect()
-  const tipRect = tip.getBoundingClientRect()
-
-  if (tipRect.width === 0 && tipRect.height === 0) return
-
-  if (props.side === 'top' || props.side === 'bottom') {
-    sideOverride.value = tipRect.top >= triggerRect.top ? 'bottom' : 'top'
-
-    // 横向对齐碰撞自适应：当浮层在视口边缘发生水平翻转（flip-inline）时，
-    // 动态调整箭头方位（start/end），确保指示小三角始终精准对齐触发源！
-    const triggerMidX = triggerRect.left + triggerRect.width / 2
-    const tipMidX = tipRect.left + tipRect.width / 2
-    const threshold = Math.max(16, tipRect.width * 0.15)
-
-    if (triggerMidX > tipMidX + threshold) {
-      alignOverride.value = 'end'
-    } else if (triggerMidX < tipMidX - threshold) {
-      alignOverride.value = 'start'
-    } else {
-      alignOverride.value = 'center'
+function showNativePopover() {
+  const el = tipElement.value
+  if (!el || typeof el.showPopover !== 'function') return
+  try {
+    if (!el.matches(':popover-open')) {
+      el.showPopover()
     }
-  } else if (props.side === 'left' || props.side === 'right') {
-    sideOverride.value = tipRect.left >= triggerRect.left ? 'right' : 'left'
+  } catch {
+    // 忽略不支持或已展开情况
+  }
+}
+
+function hideNativePopover() {
+  const el = tipElement.value
+  if (!el || typeof el.hidePopover !== 'function') return
+  try {
+    if (el.matches(':popover-open')) {
+      el.hidePopover()
+    }
+  } catch {
+    // 忽略不支持或已收起情况
   }
 }
 
 function executeShow() {
   if (props.disabled) return
   isVisible.value = true
-  try {
-    if (tipElement.value && typeof tipElement.value.showPopover === 'function') {
-      if (!tipElement.value.matches(':popover-open')) {
-        tipElement.value.showPopover()
-      }
-    }
-  } catch {
-    // 忽略不支持或已展开情况
+  if (props.lazy) {
+    nextTick(() => {
+      if (!isVisible.value || props.disabled) return
+      showNativePopover()
+    })
+    return
   }
-
-  updateActualSide()
-  nextTick(() => {
-    if (props.lazy && tipElement.value && typeof tipElement.value.showPopover === 'function') {
-      try {
-        if (!tipElement.value.matches(':popover-open')) {
-          tipElement.value.showPopover()
-        }
-      } catch {
-        // 忽略不支持或已展开情况
-      }
-    }
-    updateActualSide()
-  })
+  showNativePopover()
 }
 
 function executeHide() {
   isVisible.value = false
-  sideOverride.value = null
-  alignOverride.value = null
-  try {
-    if (tipElement.value && typeof tipElement.value.hidePopover === 'function') {
-      if (tipElement.value.matches(':popover-open')) {
-        tipElement.value.hidePopover()
-      }
-    }
-  } catch {
-    // 忽略不支持或已收起情况
+  hideNativePopover()
+}
+
+function onNativeToggle(e: Event) {
+  const toggleEvent = e as Event & { newState?: 'open' | 'closed' }
+  if (toggleEvent.newState === 'closed' && isVisible.value) {
+    cancelShow()
+    cancelHide()
+    isVisible.value = false
+  } else if (toggleEvent.newState === 'open' && !props.disabled && !isVisible.value) {
+    cancelHide()
+    isVisible.value = true
   }
 }
 
@@ -234,36 +209,33 @@ function hide() {
   }, props.hideDelay)
 }
 
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (!disabled) return
+    cancelShow()
+    cancelHide()
+    executeHide()
+  },
+)
+
+/* WCAG 1.4.13：仅在气泡展开时挂载 Escape 监听，兜底 Chrome/Android 139–150 popover="hint" 降级为 manual 无法原生 Esc 退出，休眠期 0 监听 */
+watch(isVisible, (visible) => {
+  if (!visible) return
+  const stopEscape = useEventListener(document, 'keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    cancelShow()
+    cancelHide()
+    executeHide()
+  })
+  onWatcherCleanup(() => {
+    stopEscape()
+  })
+})
+
 onBeforeUnmount(() => {
   cancelShow()
   cancelHide()
-})
-
-/* 性能铁律：仅在气泡真正可见时动态挂载 rAF 节流窗口监听器，休眠时 0 监听器开销 */
-watch(isVisible, (val) => {
-  if (!val) return
-  let rafId: number | null = null
-  const scheduleUpdate = () => {
-    if (rafId !== null) return
-    if (typeof requestAnimationFrame === 'function') {
-      rafId = requestAnimationFrame(() => {
-        rafId = null
-        if (isVisible.value) updateActualSide()
-      })
-    } else if (isVisible.value) {
-      updateActualSide()
-    }
-  }
-  const stopScroll = useEventListener(window, 'scroll', scheduleUpdate, { passive: true })
-  const stopResize = useEventListener(window, 'resize', scheduleUpdate, { passive: true })
-  onWatcherCleanup(() => {
-    stopScroll()
-    stopResize()
-    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafId)
-      rafId = null
-    }
-  })
 })
 
 defineExpose({
@@ -274,24 +246,22 @@ defineExpose({
 </script>
 
 <template>
-  <span
+  <div
     class="tooltip-wrapper"
     @mouseenter="show"
     @mouseleave="hide"
     @focusin="show"
     @focusout="hide"
   >
-    <span
-      ref="triggerElement"
+    <div
       class="tooltip__trigger"
       :style="triggerStyle"
-      :aria-describedby="disabled ? undefined : tipId"
-      :interestfor="disabled ? undefined : tipId"
+      :aria-describedby="!disabled && isTipMounted ? tipId : undefined"
     >
       <slot />
-    </span>
+    </div>
 
-    <span
+    <div
       v-if="isTipMounted"
       :id="tipId"
       ref="tipElement"
@@ -301,12 +271,13 @@ defineExpose({
       :class="{
         'is-visible': isVisible,
         'has-arrow': arrow,
-        [`side-${actualSide}`]: true,
-        [`align-${actualAlign}`]: true,
+        [`side-${side}`]: true,
+        [`align-${align}`]: true,
       }"
       :style="tipStyle"
-      :data-side="actualSide"
-      :data-align="actualAlign"
+      :data-side="side"
+      :data-align="align"
+      @toggle="onNativeToggle"
       @mouseenter="onTipEnter"
       @mouseleave="onTipLeave"
       @click.stop
@@ -316,8 +287,8 @@ defineExpose({
           {{ tip }}
         </slot>
       </div>
-    </span>
-  </span>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -331,7 +302,6 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   anchor-name: var(--_tip-anchor, none);
-  interest-delay: 100ms 150ms;
 }
 
 .tooltip__tip {
@@ -364,10 +334,13 @@ defineExpose({
   /* CSS Anchor 定位与顶层 */
   position: fixed;
   position-anchor: var(--_tip-anchor);
-  position-area: var(--_tip-area, top);
+  position-area: var(--_tip-area, block-start);
   justify-self: var(--_tip-justify, anchor-center);
   align-self: var(--_tip-align, auto);
-  position-try-fallbacks: flip-block, flip-inline;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
   container-type: anchored;
 
   /* 进退场与离散动画 */
@@ -383,6 +356,8 @@ defineExpose({
 }
 
 .tooltip__content {
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
   max-height: var(--_tip-max-height, 16rem);
@@ -391,31 +366,26 @@ defineExpose({
   border-radius: calc(var(--radius-2) - 1px);
 }
 
-/* 各方位默认位移动效 */
+/* 各方位默认位移动效与逻辑边距（CSS Anchor 碰撞翻转时自动镜像对应逻辑边距） */
 .tooltip__tip[data-side='top'] {
   translate: 0 -4px;
-  margin-bottom: var(--space-1-5);
+  margin-block-end: var(--space-1-5);
 }
 .tooltip__tip[data-side='bottom'] {
   translate: 0 4px;
-  margin-top: var(--space-1-5);
+  margin-block-start: var(--space-1-5);
 }
 .tooltip__tip[data-side='left'] {
   translate: -4px 0;
-  margin-right: var(--space-1-5);
+  margin-inline-end: var(--space-1-5);
 }
 .tooltip__tip[data-side='right'] {
   translate: 4px 0;
-  margin-left: var(--space-1-5);
+  margin-inline-start: var(--space-1-5);
 }
 
-/* 激活态（结合 JS is-visible、:popover-open 或原生 :interest-target，采用 :is 宽恕列表规避跨浏览器丢弃整条规则） */
-:is(
-  .tooltip__tip.is-visible,
-  .tooltip__tip:popover-open,
-  .tooltip__tip:interest-target,
-  .tooltip-wrapper:focus-within .tooltip__tip
-) {
+/* 激活态（JS is-visible 与原生 :popover-open 统一驱动，确保 Escape 立即退场不受残留 hover/focus 阻塞） */
+:is(.tooltip__tip.is-visible, .tooltip__tip:popover-open) {
   opacity: 1;
   visibility: visible;
   translate: 0 0;
@@ -425,101 +395,98 @@ defineExpose({
     visibility var(--duration-1) step-start;
 }
 
-@media (hover: hover) {
-  .tooltip-wrapper:hover .tooltip__tip {
-    opacity: 1;
-    visibility: visible;
-    translate: 0 0;
-    transition:
-      opacity var(--duration-1) var(--ease-out),
-      translate var(--duration-1) var(--ease-out),
-      visibility var(--duration-1) step-start;
-  }
-}
-
 /* 现代 @starting-style 原生离散入场补间 */
 @starting-style {
-  :is(
-    .tooltip__tip.is-visible,
-    .tooltip__tip:popover-open,
-    .tooltip__tip:interest-target,
-    .tooltip-wrapper:focus-within .tooltip__tip
-  ) {
+  :is(.tooltip__tip.is-visible, .tooltip__tip:popover-open) {
     opacity: 0;
     visibility: hidden;
   }
-  .tooltip__tip[data-side='top']:is(.is-visible, :popover-open, :interest-target) {
+  .tooltip__tip[data-side='top']:is(.is-visible, :popover-open) {
     translate: 0 -4px;
   }
-  .tooltip__tip[data-side='bottom']:is(.is-visible, :popover-open, :interest-target) {
+  .tooltip__tip[data-side='bottom']:is(.is-visible, :popover-open) {
     translate: 0 4px;
   }
-  .tooltip__tip[data-side='left']:is(.is-visible, :popover-open, :interest-target) {
+  .tooltip__tip[data-side='left']:is(.is-visible, :popover-open) {
     translate: -4px 0;
   }
-  .tooltip__tip[data-side='right']:is(.is-visible, :popover-open, :interest-target) {
+  .tooltip__tip[data-side='right']:is(.is-visible, :popover-open) {
     translate: 4px 0;
   }
 }
 
-/* 锚点容器查询：视口碰撞翻转时自适应反转悬停安全桥（小三角由 .anchored-arrow 统一管理） */
-@container anchored (fallback: flip-block) {
-  .tooltip__tip[data-side='top']::after {
-    bottom: auto;
-    top: calc(-1 * var(--space-2));
-  }
-
-  .tooltip__tip[data-side='bottom']::after {
-    top: auto;
-    bottom: calc(-1 * var(--space-2));
-  }
-}
-
-@container anchored (fallback: flip-inline) {
-  .tooltip__tip[data-side='left']::after {
-    right: auto;
-    left: calc(-1 * var(--space-2));
-  }
-
-  .tooltip__tip[data-side='right']::after {
-    left: auto;
-    right: calc(-1 * var(--space-2));
-  }
-}
-
-/* 悬停安全桥（Hover Bridge）：透明扩展触控区，连接触发元素与气泡，防止跨空隙时失焦 */
+/* 悬停安全桥（Hover Bridge）：透明扩展触控区，置于 .tooltip__content 下层，连接触发元素与气泡防止跨空隙失焦 */
 .tooltip__tip::after {
   content: '';
   position: absolute;
+  z-index: -1;
   pointer-events: auto;
 }
 
 .tooltip__tip[data-side='top']::after {
-  left: 0;
-  right: 0;
-  bottom: calc(-1 * var(--space-2));
-  height: var(--space-2);
+  inset-inline: 0;
+  inset-block-end: calc(-1 * var(--space-2));
+  block-size: var(--space-2);
 }
 
 .tooltip__tip[data-side='bottom']::after {
-  left: 0;
-  right: 0;
-  top: calc(-1 * var(--space-2));
-  height: var(--space-2);
+  inset-inline: 0;
+  inset-block-start: calc(-1 * var(--space-2));
+  block-size: var(--space-2);
 }
 
 .tooltip__tip[data-side='left']::after {
-  top: 0;
-  bottom: 0;
-  right: calc(-1 * var(--space-2));
-  width: var(--space-2);
+  inset-block: 0;
+  inset-inline-end: calc(-1 * var(--space-2));
+  inline-size: var(--space-2);
 }
 
 .tooltip__tip[data-side='right']::after {
-  top: 0;
-  bottom: 0;
-  left: calc(-1 * var(--space-2));
-  width: var(--space-2);
+  inset-block: 0;
+  inset-inline-start: calc(-1 * var(--space-2));
+  inline-size: var(--space-2);
+}
+
+/* 锚点容器查询：视口碰撞翻转时自适应反转悬停安全桥（小三角由 main.css .anchored-arrow 统一管理） */
+@container anchored((fallback: flip-block) or (fallback: flip-block flip-inline)) {
+  .tooltip__tip[data-side='top']::after {
+    inset-block-end: auto;
+    inset-block-start: calc(-1 * var(--space-2));
+  }
+
+  .tooltip__tip[data-side='bottom']::after {
+    inset-block-start: auto;
+    inset-block-end: calc(-1 * var(--space-2));
+  }
+}
+
+@container anchored((fallback: flip-inline) or (fallback: flip-block flip-inline)) {
+  .tooltip__tip[data-side='left']::after {
+    inset-inline-end: auto;
+    inset-inline-start: calc(-1 * var(--space-2));
+  }
+
+  .tooltip__tip[data-side='right']::after {
+    inset-inline-start: auto;
+    inset-inline-end: calc(-1 * var(--space-2));
+  }
+}
+
+/* 不支持 @container anchored 的引擎（Safari 27.3 / Chrome 139–142）：对称双向扩展安全桥（置于内容下层不拦截点击选字） */
+@supports not (container-type: anchored) {
+  .tooltip__tip[data-side='top']::after,
+  .tooltip__tip[data-side='bottom']::after {
+    inset-inline: 0;
+    inset-block: calc(-1 * var(--space-2));
+    block-size: auto;
+  }
+
+  .tooltip__tip[data-side='left']::after,
+  .tooltip__tip[data-side='right']::after {
+    inset-block: 0;
+    inset-inline: calc(-1 * var(--space-2));
+    inline-size: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

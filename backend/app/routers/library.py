@@ -491,6 +491,7 @@ def import_comic(req: ImportRequest) -> ImportResult:
     broadcast_event(
         "library_changed",
         {"action": "import", "source": req.source, "source_id": source_id, "timestamp": time.time()},
+        curator_only=bool(fetched.meta.hidden_from_guest),
     )
 
     cover_count = fetched.meta.cover_count if req.prefetch_all else (req.prefetch_covers or fetched.meta.cover_count)
@@ -530,11 +531,14 @@ def comic_detail(source: str, source_id: str, request: Request) -> ComicDetail:
 def delete_comic(source: str, source_id: str) -> DeleteResponse:
     """Permanently deletes a comic from the local library, purging FTS dialogues, index, and cached images."""
     _require_known_source(source)
+    cover_meta = store.load_cover_meta(source, source_id)
+    was_hidden = bool(cover_meta[0]) if cover_meta is not None else False
     ok = store.delete(source, source_id)
     if ok:
         broadcast_event(
             "library_changed",
             {"action": "delete", "source": source, "source_id": source_id, "timestamp": time.time()},
+            curator_only=was_hidden,
         )
     return DeleteResponse(ok=ok, source=source, source_id=source_id)
 
@@ -543,11 +547,14 @@ def delete_comic(source: str, source_id: str) -> DeleteResponse:
 def update_comic_metadata(source: str, source_id: str, req: MetadataUpdateRequest, request: Request) -> ComicDetail:
     """Updates editable metadata fields (title, authors, tags, works, actors) of a comic."""
     _require_known_source(source)
+    cover_meta = store.load_cover_meta(source, source_id)
+    was_hidden = bool(cover_meta[0]) if cover_meta is not None else False
     updates = req.model_dump(exclude_unset=True)
     meta = store.update_metadata(source, source_id, updates)
     broadcast_event(
         "library_changed",
         {"action": "update_metadata", "source": source, "source_id": source_id, "timestamp": time.time()},
+        curator_only=was_hidden and bool(meta.hidden_from_guest),
     )
     return _detail_for_reader(store.detail(meta), request)
 

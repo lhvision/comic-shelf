@@ -222,18 +222,24 @@ const progressStyle = computed(() => {
     transparent 80%
   );
   translate: -100% 0;
-  animation: if(
-    media(prefers-reduced-motion: reduce): none; else: app-progress-shimmer 1.6s var(--ease-out)
-      infinite;
-  );
 }
 
-/* 拟真非线性加载（先快后慢模拟等待） */
-.app-progress-bar.is-indeterminate .app-progress-bar__fill {
-  animation: if(
-    media(prefers-reduced-motion: reduce): none; else: app-progress-simulate 10s
-      var(--ease-progress) forwards;
-  );
+/* animation-name 独立声明于 if() 之外并由 @media 门控，确保 Vue scoped CSS 正确重写 @keyframes 哈希 */
+@media (prefers-reduced-motion: no-preference) {
+  .app-progress-bar.is-animated .app-progress-bar__fill::after {
+    animation-name: app-progress-shimmer;
+    animation-duration: 1.6s;
+    animation-timing-function: var(--ease-out);
+    animation-iteration-count: infinite;
+  }
+
+  /* 拟真非线性加载（先快后慢模拟等待） */
+  .app-progress-bar.is-indeterminate .app-progress-bar__fill {
+    animation-name: app-progress-simulate;
+    animation-duration: 10s;
+    animation-timing-function: var(--ease-progress);
+    animation-fill-mode: forwards;
+  }
 }
 
 @keyframes app-progress-simulate {

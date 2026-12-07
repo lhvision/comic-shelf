@@ -513,14 +513,34 @@ defineExpose({
 }
 
 .reader-scroll[data-mode='vertical-continuous']
-  :deep(.page-frame[data-fit='height'] .quiescent-paper),
+  :deep(.page-frame[data-fit='height'] .quiescent-paper) {
+  --_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
+  /* 与注水就绪态 .comic-page-img-frame 采用同一确定性宽度公式，消除自然高度矮于视口时的脱水/注水 CLS 跳变 */
+  width: min(
+    100%,
+    var(--quiescent-w, 100%),
+    calc(var(--_fit-max-h) * var(--quiescent-ratio-num, 0.72))
+  );
+  height: auto;
+  min-height: 0;
+  max-width: 100%;
+  max-height: var(--_fit-max-h);
+}
+
 .reader-scroll[data-mode='vertical-continuous']
   :deep(.page-frame[data-fit='height'] .comic-page-image[data-state='loading']),
 .reader-scroll[data-mode='vertical-continuous']
   :deep(.page-frame[data-fit='height'] .comic-page-image[data-state='error']) {
+  --_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
+  width: min(
+    100%,
+    var(--page-w, var(--quiescent-w, 100%)),
+    calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num, 0.72)))
+  );
   height: auto;
   min-height: 0;
-  max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v));
+  max-width: 100%;
+  max-height: var(--_fit-max-h);
 }
 
 .reader-scroll[data-mode='vertical-continuous']
@@ -529,7 +549,7 @@ defineExpose({
   /* 已知宽高比时在 T=0 即锁定与就绪态 100% 相同的精确盒宽，消除加载期 auto/100% 环状依赖导致的 71×40 塌陷与 CLS；无比例时经 IACVT 回落 width: auto */
   width: min(
     100%,
-    var(--page-w, 100%),
+    var(--page-w, var(--quiescent-w, 100%)),
     calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))
   );
   height: auto;

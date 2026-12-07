@@ -127,6 +127,7 @@ def run_auto_update_cycle(
                         "new_chapters": max(0, new_chapters_count),
                         "timestamp": time.time(),
                     },
+                    curator_only=bool(saved_meta.hidden_from_guest),
                 )
 
                 # Auto-prefetch new pages if previously fully cached
