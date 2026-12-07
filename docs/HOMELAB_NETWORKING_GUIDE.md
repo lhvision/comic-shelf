@@ -381,7 +381,7 @@ _原理：虽然未鉴权的访客无法通过口令进入主界面，但若合�
 
 ### 6.8 配置 Cloudflare 专属源站通信印章与 NPM 准入门禁（彻底封杀公网 IP 嗅探直连，实现零信任闭环）
 
-> ⚠️ **公网部署必配，不是可选加固。** 纸间的登录与 MCP 失败锁按客户端 IP 记账，而 IP 取自 `CF-Connecting-IP` / `X-Forwarded-For`（`COMIC_SHELF_TRUST_FORWARDED_HEADERS` 默认开启）。源站只要能被直连，这两个头就能随手伪造：每次换一个 IP，锁永远不触发；或者冒用馆长的 IP，把馆长锁在门外。只有保证回源流量全部经过 Cloudflare（它会覆写这两个头），记下的 IP 才可信。
+> ⚠️ **公网部署必配，不是可选加固。** 纸间的登录与 MCP 失败锁按客户端 IP 记账：走 Cloudflare 橙云 → NPM 两层反代时，NPM 追加到 `X-Forwarded-For` 最右端的是 Cloudflare 边缘节点 IP，需在纸间 `.env` 显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）才会优先读取 `CF-Connecting-IP` 获取真实访客 IP（内网直连无该头时会自动回落到 `X-Forwarded-For` 最右端）。源站只要能被直连，这两个头就能随手伪造：每次换一个 IP，锁永远不触发；或者冒用馆长的 IP，把馆长锁在门外。只有保证公网回源流量全部经过 Cloudflare（它会覆写 `CF-Connecting-IP`）并经 NPM 校验印章放行，记下的 IP 才可信。
 
 _原理：虽然公网域名 `comic.yourdomain.com` 受到 Cloudflare 严密保护，但家庭宽带的公网 IP 若曾被网络扫描器（如 Shodan/Censys）记录，攻击者可能尝试直接扫描 `https://<家庭公网IP>:38443` 绕过 Cloudflare WAF。通过利用 Cloudflare Transform Rules 在向源站转发时注入私有请求头（`X-Origin-Secret`），并在 NPM 代理主机的 Advanced 选项卡中进行印章与内网白名单校验，即可实现：**仅放行持合法印章的回源流量与家庭局域网 Wi-Fi 直连，一切外部公网 IP 直连探测在 NPM 网关层直接返回 403 Forbidden 击落**。_
 
@@ -425,6 +425,16 @@ if ($origin_auth_ok = 0) {
 ```
 
 4. 点击 **Save** 保存。
+
+#### 步骤 3：在纸间 `.env` 中显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE`
+
+完成上述印章校验（确认公网流量只能经 Cloudflare 回源）后，在纸间的 `.env`（或容器环境变量）中添加：
+
+```env
+COMIC_SHELF_TRUST_CLOUDFLARE=true
+```
+
+重启后端后，公网请求将通过 `CF-Connecting-IP` 识别真实访客 IP，家庭局域网直连 NPM 的请求则自动回落至 `X-Forwarded-For` 最右端识别内网设备 IP。
 
 > 💡 **架构优势**：
 >
