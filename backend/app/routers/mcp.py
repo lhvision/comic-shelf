@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+import pydantic_core
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -24,10 +25,11 @@ from ..abuse import (
     is_ip_login_locked,
     record_ip_login_failure_and_check_lock,
 )
-from ..auth import extract_token, get_client_ip, is_curator, safe_compare_digest
+from ..auth import extract_token, get_client_ip, get_user_context_async, is_curator, safe_compare_digest
 from ..config import MCP_TOKEN, PUBLIC_URL
 from ..db import (
     MAX_PAGE_BOXES,
+    batch_get_comic_briefs,
     create_direct_pass,
     get_library_facets,
     get_story_context,
@@ -53,8 +55,10 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "paper-room-mcp"
 SERVER_VERSION = "0.1.0"
 _MAX_MCP_SESSIONS = 50
-# 台词两条腿的查询长度上限，与 REST 出口的 `q` 一致
+# 查询关键词长度上限（台词检索与书架检索），与 REST 出口的 `q` 一致
 _MAX_QUERY_CHARS = 200
+_MAX_MCP_BATCH_SIZE = 20
+_MAX_MCP_BATCH_CONCURRENCY = 4
 
 # ----------------------------------------------------------------------
 # In-memory SSE session queues for bidirectional MCP over SSE
@@ -413,17 +417,27 @@ def _tool_search_by_image(arguments: dict[str, Any]) -> dict[str, Any]:
             }
         raw_results = search_imsearch(img_bytes)
 
+    top_items = raw_results[:limit]
+    briefs = batch_get_comic_briefs([(item.source, item.source_id) for item in top_items])
     hits = []
-    for item in raw_results[:limit]:
-        meta = store.load_meta(item.source, item.source_id)
-        if not meta:
-            continue
+    for item in top_items:
+        brief = briefs.get((item.source, item.source_id))
+        if brief is not None:
+            title = str(brief["title"])
+            raw_authors = brief.get("authors_json")
+            authors = [] if (not raw_authors or raw_authors == "[]") else pydantic_core.from_json(raw_authors)
+        else:
+            meta = store.load_meta(item.source, item.source_id)
+            if not meta:
+                continue
+            title = meta.title
+            authors = meta.authors
         hits.append(
             {
                 "source": item.source,
                 "source_id": item.source_id,
-                "title": meta.title,
-                "authors": meta.authors,
+                "title": title,
+                "authors": authors,
                 "page_index": item.page_index,
                 "is_cover": item.is_cover,
                 "similarity_score": round(item.score, 4),
@@ -574,7 +588,15 @@ def _tool_search_by_meaning(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_query_shelf(arguments: dict[str, Any]) -> dict[str, Any]:
-    keyword = arguments.get("keyword")
+    raw_keyword = arguments.get("keyword")
+    if raw_keyword is None:
+        keyword: str | None = None
+    elif not isinstance(raw_keyword, str):
+        raise ValueError("keyword 必须是字符串")
+    else:
+        if len(raw_keyword) > _MAX_QUERY_CHARS:
+            raise ValueError(f"keyword 不能超过 {_MAX_QUERY_CHARS} 字")
+        keyword = raw_keyword.strip()
     scope = arguments.get("scope", "all")
     tag = arguments.get("tag")
     tags = arguments.get("tags")
@@ -603,8 +625,10 @@ def _tool_query_shelf(arguments: dict[str, Any]) -> dict[str, Any]:
 
     summaries = []
     for item in items:
-        authors = json.loads(item["authors_json"]) if item.get("authors_json") else []
-        tags_list = json.loads(item["tags_json"]) if item.get("tags_json") else []
+        raw_a = item.get("authors_json")
+        raw_t = item.get("tags_json")
+        authors = [] if (not raw_a or raw_a == "[]") else pydantic_core.from_json(raw_a)
+        tags_list = [] if (not raw_t or raw_t == "[]") else pydantic_core.from_json(raw_t)
         summaries.append(
             {
                 "source": item["source"],
@@ -718,8 +742,10 @@ def _tool_recommend_unread(arguments: dict[str, Any]) -> dict[str, Any]:
 
     results = []
     for item in items:
-        authors = json.loads(item["authors_json"]) if item.get("authors_json") else []
-        tags_list = json.loads(item["tags_json"]) if item.get("tags_json") else []
+        raw_a = item.get("authors_json")
+        raw_t = item.get("tags_json")
+        authors = [] if (not raw_a or raw_a == "[]") else pydantic_core.from_json(raw_a)
+        tags_list = [] if (not raw_t or raw_t == "[]") else pydantic_core.from_json(raw_t)
         results.append(
             {
                 "source": item["source"],
@@ -969,8 +995,12 @@ def _read_shelf_recent() -> dict[str, Any]:
             "source": item["source"],
             "source_id": item["source_id"],
             "title": item["title"],
-            "authors": json.loads(item["authors_json"]) if item.get("authors_json") else [],
-            "tags": json.loads(item["tags_json"]) if item.get("tags_json") else [],
+            "authors": []
+            if (not item.get("authors_json") or item["authors_json"] == "[]")
+            else pydantic_core.from_json(item["authors_json"]),
+            "tags": []
+            if (not item.get("tags_json") or item["tags_json"] == "[]")
+            else pydantic_core.from_json(item["tags_json"]),
             "page_count": item["page_count"],
         }
         for item in items
@@ -993,12 +1023,19 @@ RESOURCE_HANDLERS: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
+class _McpRateLimitError(Exception):
+    pass
+
+
 async def read_resource(uri: str | None) -> dict[str, Any]:
     """Reads the contents of an MCP resource by URI."""
     # 缺 `params.uri`（None）或类型不对时，与未注册的 URI 一样报 Resource not found
     handler = RESOURCE_HANDLERS.get(uri) if isinstance(uri, str) else None
     if not handler:
         raise ValueError(f"Resource not found: {uri}")
+    if not check_guest_rate_limit("mcp"):
+        logger.warning("MCP rate limit exceeded for resource '%s'", uri)
+        raise _McpRateLimitError("MCP 资源读取频次超限，请稍后重试 (Rate limit exceeded)")
     # 同 execute_tool：资源读取也是同步 SQLite 查询，不能占着事件循环
     return await asyncio.to_thread(handler)
 
@@ -1115,6 +1152,8 @@ async def _process_single_jsonrpc_request(req_data: Any) -> dict[str, Any] | Non
                 return _jsonrpc_result(msg_id, await read_resource(params.get("uri")))
             except ValueError as err:
                 return _jsonrpc_error(msg_id, -32602, str(err))
+            except _McpRateLimitError as err:
+                return _jsonrpc_error(msg_id, -32000, str(err))
             except Exception:
                 logger.exception("Unexpected MCP resource read error for '%s'", params.get("uri"))
                 return _jsonrpc_error(msg_id, -32603, "Internal error")
@@ -1135,14 +1174,42 @@ async def process_jsonrpc_request(req_data: Any) -> Any:
     if isinstance(req_data, list):
         if not req_data:
             return _jsonrpc_error(None, -32600, "Invalid Request: empty batch")
-        results = []
-        for single_req in req_data:
-            res = await _process_single_jsonrpc_request(single_req)
-            if res is not None:
-                results.append(res)
+        if len(req_data) > _MAX_MCP_BATCH_SIZE:
+            return _jsonrpc_error(
+                None,
+                -32600,
+                f"Invalid Request: batch size exceeds limit of {_MAX_MCP_BATCH_SIZE}",
+            )
+        sem = asyncio.Semaphore(_MAX_MCP_BATCH_CONCURRENCY)
+
+        async def _run_bounded(single_req: Any) -> dict[str, Any] | None:
+            async with sem:
+                return await _process_single_jsonrpc_request(single_req)
+
+        raw_results = await asyncio.gather(*(_run_bounded(single_req) for single_req in req_data))
+        results = [res for res in raw_results if res is not None]
         return results if results else None
 
     return await _process_single_jsonrpc_request(req_data)
+
+
+def _finalize_mcp_auth(request: Request, *, granted: bool, key: str, token: str) -> None:
+    if not granted and MCP_TOKEN:
+        granted = bool(token) and safe_compare_digest(token, MCP_TOKEN)
+
+    if granted:
+        # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
+        # 就用自己的凭据成功一次把计数清掉，可以无限试下去
+        return
+
+    # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
+    record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}")
+    raise HTTPException(
+        status_code=401,
+        # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据
+        detail="未授权访问：MCP 接口需要馆长口令或 MCP 凭据 (Curator or MCP Credential Required)",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _require_mcp_auth(request: Request) -> None:
@@ -1168,22 +1235,27 @@ def _require_mcp_auth(request: Request) -> None:
 
     granted = is_curator(request)
     token = extract_token(request)
-    if not granted and MCP_TOKEN:
-        granted = bool(token) and safe_compare_digest(token, MCP_TOKEN)
+    _finalize_mcp_auth(request, granted=granted, key=key, token=token)
 
-    if granted:
-        # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
-        # 就用自己的凭据成功一次把计数清掉，可以无限试下去
+
+async def _require_mcp_auth_async(request: Request) -> None:
+    """异步 MCP 鉴权入口：避免在事件循环线程同步触发 SQLite 会话校验。"""
+    ip = get_client_ip(request)
+    key = f"mcp:{ip}" if ip else ""
+    if is_ip_login_locked(key):
+        raise HTTPException(
+            status_code=429,
+            detail="MCP 凭据尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
+            headers={"Retry-After": "300"},
+        )
+
+    token = extract_token(request)
+    # 先快速检查独立 MCP_TOKEN（纯内存常量比较，避免无关 SQLite 查询）
+    if MCP_TOKEN and token and safe_compare_digest(token, MCP_TOKEN):
         return
-
-    # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
-    record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}")
-    raise HTTPException(
-        status_code=401,
-        # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据
-        detail="未授权访问：MCP 接口需要馆长口令或 MCP 凭据 (Curator or MCP Credential Required)",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    # 用 get_user_context_async 而非 resolve_request_auth_async：MCP 失败计数必须与网页登录 IP 桶严格隔离
+    _uid, _name, role = await get_user_context_async(request)
+    _finalize_mcp_auth(request, granted=(role == "admin"), key=key, token=token)
 
 
 # ----------------------------------------------------------------------
@@ -1199,7 +1271,7 @@ async def mcp_sse_endpoint(request: Request) -> StreamingResponse:
     2. Emits an initial 'endpoint' event with the message delivery URL;
     3. Streams JSON-RPC 2.0 messages from the session queue to the client.
     """
-    _require_mcp_auth(request)
+    await _require_mcp_auth_async(request)
     async with _sessions_lock:
         if len(_mcp_sessions) >= _MAX_MCP_SESSIONS:
             raise HTTPException(
@@ -1271,7 +1343,7 @@ async def _read_bounded_mcp_json(request: Request, max_bytes: int | None = None)
         buf.extend(chunk)
         if len(buf) > ceiling:
             raise _McpBodyTooLargeError
-    return json.loads(bytes(buf))
+    return pydantic_core.from_json(buf)
 
 
 @router.post("/api/mcp/messages")
@@ -1313,9 +1385,9 @@ async def mcp_messages_endpoint(
 
 @router.post("/api/mcp/rpc")
 @router.post("/mcp")
-async def mcp_direct_rpc_endpoint(request: Request) -> JSONResponse:
+async def mcp_direct_rpc_endpoint(request: Request) -> Response:
     """Direct HTTP JSON-RPC 2.0 endpoint for stateless or simple MCP tool callers."""
-    _require_mcp_auth(request)
+    await _require_mcp_auth_async(request)
     try:
         payload = await _read_bounded_mcp_json(request)
     except _McpBodyTooLargeError:
@@ -1325,5 +1397,5 @@ async def mcp_direct_rpc_endpoint(request: Request) -> JSONResponse:
 
     resp = await process_jsonrpc_request(payload)
     if resp is None:
-        return JSONResponse(status_code=204, content=None)
+        return Response(status_code=204)
     return JSONResponse(content=resp)

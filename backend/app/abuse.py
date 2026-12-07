@@ -94,7 +94,6 @@ _rate_mutex = threading.RLock()
 
 def check_guest_rate_limit(pass_id: int | str) -> bool:
     """Returns True if allowed, False if rate limited."""
-    now = time.time()
     with _rate_mutex:
         bucket = _guest_rate_buckets.get(pass_id)
         if bucket is None:
@@ -103,7 +102,7 @@ def check_guest_rate_limit(pass_id: int | str) -> bool:
 
         allowed = bucket.consume(1.0)
         if not allowed:
-            _guest_rate_limited_until[pass_id] = now + 30.0  # flag as limited for 30s
+            _guest_rate_limited_until[pass_id] = time.time() + 30.0  # flag as limited for 30s
         return allowed
 
 

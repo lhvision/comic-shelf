@@ -8,12 +8,15 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
+import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from ..auth import get_current_user_id, is_curator, require_curator
 from ..db import (
+    batch_existing_comic_keys,
     batch_find_comic_mirrors,
     find_comic_mirrors,
     get_library_facets,
@@ -54,62 +57,49 @@ SUPPORTED_DISCOVERY_SOURCES = ("jm", "picacg")
 DISCOVERY_SOURCE_PATTERN = f"^({'|'.join(SUPPORTED_DISCOVERY_SOURCES)})$"
 
 
+@lru_cache(maxsize=4096)
+def _cover_version_tag(updated_at: str) -> str:
+    return f"?v={hashlib.md5(updated_at.encode()).hexdigest()[:8]}"
+
+
+def _parse_json_list(raw: str | None) -> list[Any]:
+    if not raw or raw == "[]":
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
 def _row_to_library_summary(row: dict[str, Any]) -> LibrarySummary:
     """Transforms an indexed SQLite row into a strongly typed LibrarySummary schema."""
     source = row["source"]
     source_id = row["source_id"]
     page_count = int(row["page_count"])
     cover_count = int(row["cover_count"])
-    try:
-        cover_indices = json.loads(row.get("cover_indices_json") or "[]")
-    except Exception:
-        cover_indices = []
+    cover_indices = _parse_json_list(row.get("cover_indices_json"))
     updated_at = row.get("updated_at") or ""
 
     count = len(cover_indices) if cover_indices else min(cover_count, page_count)
-    v_tag = ""
-    if updated_at:
-        v_tag = f"?v={hashlib.md5(updated_at.encode()).hexdigest()[:8]}"
+    v_tag = _cover_version_tag(updated_at) if updated_at else ""
     cover_paths = (
         [f"/api/library/{source}/{source_id}/covers/{index}/file.webp{v_tag}" for index in range(1, max(1, count) + 1)]
         if page_count > 0
         else []
     )
-
-    try:
-        authors = json.loads(row["authors_json"])
-    except Exception:
-        authors = []
-    try:
-        works = json.loads(row["works_json"])
-    except Exception:
-        works = []
-    try:
-        actors = json.loads(row["actors_json"])
-    except Exception:
-        actors = []
-    try:
-        tags = json.loads(row["tags_json"])
-    except Exception:
-        tags = []
-    try:
-        chapter_titles = json.loads(row["chapter_titles_json"])
-    except Exception:
-        chapter_titles = []
-
+    interval_raw = row.get("auto_update_interval_days")
     return LibrarySummary(
         source=source,
         source_id=source_id,
         display_id=row["display_id"],
         title=row["title"],
-        authors=authors,
-        works=works,
-        actors=actors,
-        tags=tags,
-        chapter_titles=chapter_titles,
-        auto_update_interval_days=int(row["auto_update_interval_days"])
-        if row.get("auto_update_interval_days") is not None
-        else 15,
+        authors=_parse_json_list(row["authors_json"]),
+        works=_parse_json_list(row["works_json"]),
+        actors=_parse_json_list(row["actors_json"]),
+        tags=_parse_json_list(row["tags_json"]),
+        chapter_titles=_parse_json_list(row["chapter_titles_json"]),
+        auto_update_interval_days=int(interval_raw) if interval_raw is not None else 15,
         page_count=page_count,
         cached_pages=int(row["cached_pages"]),
         cover_count=cover_count,
@@ -129,14 +119,14 @@ def _row_to_library_summary(row: dict[str, Any]) -> LibrarySummary:
 
 
 @router.get("/api/library", response_model=LibraryPageResponse)
-def library(
+async def library(
     request: Request,
     page: int = Query(default=1, ge=1, description="当前页码"),
     page_size: int = Query(default=24, ge=1, le=120, description="每页条数"),
     status: str = Query(default="all", pattern="^(all|reading|completed|unread)$", description="阅读状态"),
     favorite: bool = Query(default=False, description="只看喜欢"),
     source: str | None = Query(default=None, description="来源过滤 (jm, picacg, local)"),
-    q: str | None = Query(default=None, description="标题/作者/标签过滤"),
+    q: str | None = Query(default=None, max_length=200, description="标题/作者/标签过滤"),
     scope: str = Query(
         default="all",
         pattern="^(all|title_id|id|author|tag)$",
@@ -151,21 +141,23 @@ def library(
     """Queries indexed library items with multi-dimensional filtering, pagination, and sorting."""
     user_id = get_current_user_id(request)
     is_cur = is_curator(request)
-    rows, total = query_library_index(
-        user_id=user_id,
-        is_curator=is_cur,
-        page=page,
-        page_size=page_size,
-        status=status,
-        favorite=favorite,
-        source=source,
-        q=q,
-        scope=scope,
-        tag=tag,
-        tags=tags,
-        sort=sort,
-        ids=ids,
-        offset=offset,
+    rows, total = await anyio.to_thread.run_sync(
+        lambda: query_library_index(
+            user_id=user_id,
+            is_curator=is_cur,
+            page=page,
+            page_size=page_size,
+            status=status,
+            favorite=favorite,
+            source=source,
+            q=q,
+            scope=scope,
+            tag=tag,
+            tags=tags,
+            sort=sort,
+            ids=ids,
+            offset=offset,
+        )
     )
     items = [_row_to_library_summary(r) for r in rows]
     actual_offset = offset if offset is not None else (page - 1) * page_size
@@ -180,7 +172,7 @@ def library(
 
 
 @router.get("/api/library/facets", response_model=LibraryFacetsResponse)
-def library_facets(
+async def library_facets(
     request: Request,
     source: str | None = Query(default=None, description="来源过滤"),
     bypass_cache: bool = Query(default=False, description="是否跳过进程内存缓存强制重算"),
@@ -190,7 +182,9 @@ def library_facets(
         _require_known_source(source)
     is_cur = is_curator(request)
     can_bypass = is_cur and bypass_cache
-    data = get_library_facets(is_curator=is_cur, source=source, bypass_cache=can_bypass)
+    data = await anyio.to_thread.run_sync(
+        lambda: get_library_facets(is_curator=is_cur, source=source, bypass_cache=can_bypass)
+    )
     return LibraryFacetsResponse(
         stats=LibraryStats(**data["stats"]),
         top_tags=data["top_tags"],
@@ -248,12 +242,16 @@ def discovery_ranking(
             if not item.cover_url:
                 item.cover_url = provider.format_cover_url(item.source_id)
 
-    # Populate in_library status for current library and cross-source mirror match
+    # Populate in_library status via single batch SQL check (eliminating N+1 load_cover_meta queries)
     cur_is_curator = is_curator(request)
+    existing_keys = batch_existing_comic_keys([(item.source, item.source_id) for item in feed.items])
     missing_items: list[tuple[str, str, str]] = []
     for item in feed.items:
-        item.in_library = store.load_cover_meta(item.source, item.source_id) is not None
-        if not item.in_library:
+        in_lib = (item.source, item.source_id) in existing_keys or store.album_path(
+            item.source, item.source_id
+        ).is_file()
+        item.in_library = in_lib
+        if not in_lib:
             missing_items.append((item.source, item.source_id, item.title))
 
     if missing_items:

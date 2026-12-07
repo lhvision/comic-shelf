@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import html as html_lib
 import ipaddress
 import json
@@ -10,6 +11,8 @@ import re
 import tempfile
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,7 +31,7 @@ from ..config import (
 from ..diagnostics import log_import_diag
 from ..formatting import format_count
 from ..gate import download_gate
-from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, RemotePage
+from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, PageRecord, RemotePage
 from .base import ComicProvider, is_valid_image, safe_get_with_redirects
 
 if TYPE_CHECKING:
@@ -115,6 +118,7 @@ def _format_addtime(val: object) -> str:
         return ""
 
 
+@functools.lru_cache(maxsize=1024)
 def _is_safe_remote_domain(domain: str) -> bool:
     """Validate that a domain is a safe public hostname.
 
@@ -237,6 +241,23 @@ class JMProvider(ComicProvider):
         self._domain_cache_file = DATA_DIR / "jm_html_domain.json"
         self._session_cache_file = DATA_DIR / "jm_session.json"
         self._last_login_attempt_ts: float = 0.0
+        self._fetch_pool: ThreadPoolExecutor | None = None
+
+    def _get_fetch_pool(self) -> ThreadPoolExecutor:
+        pool = self._fetch_pool
+        if pool is not None:
+            return pool
+        with self._lock:
+            if self._fetch_pool is None:
+                self._fetch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="jm-fetch")
+            return self._fetch_pool
+
+    def shutdown(self) -> None:
+        with self._lock:
+            pool = self._fetch_pool
+            self._fetch_pool = None
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
     # ------------------------------------------------------------------
     # proxy & network routing helpers
@@ -700,10 +721,14 @@ class JMProvider(ComicProvider):
         )
 
         photo_cache: dict[str, tuple[Any, str]] = {}
+        photo_cache_lock = threading.Lock()
+        client_lock = threading.Lock()
 
         def _get_photo_detail(client, photo_id: str) -> tuple[Any, str]:
-            if photo_id in photo_cache:
-                return photo_cache[photo_id]
+            with photo_cache_lock:
+                cached_entry = photo_cache.get(photo_id)
+                if cached_entry is not None:
+                    return cached_entry
             try:
                 if hasattr(client, "API_CHAPTER") and callable(getattr(client, "req_api", None)):
                     url = client.append_params_to_url(client.API_CHAPTER, {"id": photo_id})
@@ -720,7 +745,8 @@ class JMProvider(ComicProvider):
                         ep_date = _format_addtime(p_data.get("addtime"))
                         res = (photo_obj, ep_date)
                         if getattr(photo_obj, "page_arr", None):
-                            photo_cache[photo_id] = res
+                            with photo_cache_lock:
+                                photo_cache[photo_id] = res
                         return res
             except JmcomicException:
                 raise
@@ -731,39 +757,53 @@ class JMProvider(ComicProvider):
             photo_obj.from_album = detail
             res = (photo_obj, str(getattr(photo_obj, "pub_date", "") or ""))
             if getattr(photo_obj, "page_arr", None):
-                photo_cache[photo_id] = res
+                with photo_cache_lock:
+                    photo_cache[photo_id] = res
             return res
 
-        # 尽力式从网页端提取真实的 (上架日期, 更新日期)，弥补禁漫 API 在漫画修改后 addtime 漂移为更新日期的缺陷
+        # 并发启动网页端双日期探测，与多章节 API 拉取重叠执行以隐藏最多 5 秒的网络探测耗时
         api_album_date = album_pub_date
-        html_pub, html_upd = self._try_extract_html_dates(jm_id)
-        if html_pub:
-            album_pub_date = html_pub
-        else:
-            # 网页受限时，若缺少 HTML 首发日期，尝试从首话 addtime 辅助校准首发时间（首话创建时间往往先于整本被修改时间）
+        html_dates_fut: Future[tuple[str, str]] = self._get_fetch_pool().submit(self._try_extract_html_dates, jm_id)
+
+        def _resolve_dates_after_episodes(first_photo: Any) -> None:
+            nonlocal album_pub_date
             try:
-                first_pid = str(detail.episode_list[0][0]) if episodes_cnt > 0 else jm_id
-                _, first_ep_date = _get_photo_detail(api_client, first_pid)
+                html_pub, html_upd = html_dates_fut.result()
+            except Exception:
+                html_pub, html_upd = "", ""
+
+            if html_pub:
+                album_pub_date = html_pub
+            else:
+                # 网页受限时，优先复用已拉取的首话 addtime 校准首发时间，仅当首话未拉取时才发起单次请求
+                first_ep_date = ""
+                if first_photo is not None:
+                    first_ep_date = str(getattr(first_photo, "pub_date", "") or "").strip()
+                if not first_ep_date:
+                    try:
+                        first_pid = str(detail.episode_list[0][0]) if episodes_cnt > 0 else jm_id
+                        _, first_ep_date = _get_photo_detail(api_client, first_pid)
+                    except Exception:
+                        first_ep_date = ""
                 if first_ep_date and (not album_pub_date or first_ep_date < album_pub_date):
                     album_pub_date = first_ep_date
-            except Exception:
-                pass
 
-        if album_pub_date:
-            detail.pub_date = album_pub_date
-            if not (existing and existing.meta.updated_at):
-                detail.update_date = max(album_pub_date, api_album_date)
-        if html_upd:
-            detail.update_date = html_upd
-        if album_page_count:
-            detail.page_count = album_page_count
+            if album_pub_date:
+                detail.pub_date = album_pub_date
+                if not (existing and existing.meta.updated_at):
+                    detail.update_date = max(album_pub_date, api_album_date)
+            if html_upd:
+                detail.update_date = html_upd
+            if album_page_count:
+                detail.page_count = album_page_count
 
         def fetch_photo_api(pid: str):
             nonlocal api_client
             t_ep = time.perf_counter()
 
             try:
-                photo, ep_date = _get_photo_detail(api_client, pid)
+                cur_client = api_client
+                photo, ep_date = _get_photo_detail(cur_client, pid)
                 if ep_date:
                     photo.pub_date = ep_date
                 ep_ms = int((time.perf_counter() - t_ep) * 1000)
@@ -772,10 +812,13 @@ class JMProvider(ComicProvider):
             except MissingAlbumPhotoException as e_ep_missing:
                 if JM_USERNAME and JM_PASSWORD:
                     logger.info("检测到单话 %s 在 API 端受限或缺失，尝试自愈刷新重登...", pid)
-                    photo_cache.pop(pid, None)
-                    api_client = self._make_api_client(force_refresh_session=True)
+                    with photo_cache_lock:
+                        photo_cache.pop(pid, None)
+                    with client_lock:
+                        api_client = self._make_api_client(force_refresh_session=True)
+                        refreshed_client = api_client
                     try:
-                        photo, ep_date = _get_photo_detail(api_client, pid)
+                        photo, ep_date = _get_photo_detail(refreshed_client, pid)
                         if ep_date:
                             photo.pub_date = ep_date
                         ep_ms = int((time.perf_counter() - t_ep) * 1000)
@@ -798,14 +841,20 @@ class JMProvider(ComicProvider):
         html_domain = self._cached_html_domain() or "18comic.vip"
         source_url = f"https://{html_domain}/album/{jm_id}"
 
-        return self._assemble_fetched_comic(
-            jm_id=jm_id,
-            detail=detail,
-            fetch_photo=fetch_photo_api,
-            existing=existing,
-            uploader=None,
-            source_url=source_url,
-        )
+        try:
+            return self._assemble_fetched_comic(
+                jm_id=jm_id,
+                detail=detail,
+                fetch_photo=fetch_photo_api,
+                existing=existing,
+                uploader=None,
+                source_url=source_url,
+                resolve_dates=_resolve_dates_after_episodes,
+                parallel_episodes=True,
+            )
+        finally:
+            if not html_dates_fut.done():
+                html_dates_fut.cancel()
 
     def _fetch_via_html(
         self,
@@ -909,6 +958,9 @@ class JMProvider(ComicProvider):
         existing: FetchedComic | None = None,
         uploader: str | None = None,
         source_url: str = "",
+        *,
+        resolve_dates: Callable[[Any], None] | None = None,
+        parallel_episodes: bool = False,
     ) -> FetchedComic:
         episodes = [(str(ep[0]), (ep[2] if len(ep) > 2 else "").strip()) for ep in (detail.episode_list or [])]
         if not episodes:
@@ -960,27 +1012,29 @@ class JMProvider(ComicProvider):
         now = datetime.now(UTC).isoformat()
 
         if all_ids_match or single_match:
-            remote_pages = [RemotePage.model_validate(p.model_dump()) for p in existing.remote_pages]
+            assert existing is not None
+            remote_pages = [p.model_copy(deep=True) for p in existing.remote_pages]
             for i, page in enumerate(remote_pages, start=1):
                 page.index = i
-            chapters = [Chapter.model_validate(c.model_dump()) for c in existing.meta.chapters]
+            chapters = [c.model_copy() for c in existing.meta.chapters]
             page_count = len(remote_pages)
             image_domain = str((existing.meta.raw or {}).get("image_domain", "") or "")
         else:
+            referer_url = source_url or f"https://18comic.vip/album/{jm_id}"
+            default_ua = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0 Safari/537.36"
+            )
 
-            def _fetch_episode(pid: str, ptitle: str, ordinal: int):
-                nonlocal first_photo, latest_ep_date
+            def _fetch_episode(pid: str, ptitle: str, ordinal: int) -> tuple[Any, list[RemotePage], str, str]:
                 photo = fetch_photo(pid)
                 page_arr = getattr(photo, "page_arr", None) or []
                 if not page_arr:
                     raise RuntimeError(f"禁漫话数 {pid} 未返回有效画页列表（可能上游节点数据不完整）")
                 if getattr(photo, "data_original_0", None):
                     photo.data_original_query_params = photo.get_data_original_query_params(photo.data_original_0)
-                if first_photo is None:
-                    first_photo = photo
                 ep_pub = str(getattr(photo, "pub_date", "") or "").strip()
-                if ep_pub and ep_pub != "0" and ep_pub > latest_ep_date:
-                    latest_ep_date = ep_pub
 
                 ep_pages: list[RemotePage] = []
                 for index in range(len(page_arr)):
@@ -994,18 +1048,11 @@ class JMProvider(ComicProvider):
                             ext=image.img_file_suffix,
                             scramble_id=str(photo.scramble_id or ""),
                             chapter=pid if multi else "",
-                            headers={
-                                "Referer": source_url or f"https://18comic.vip/album/{jm_id}",
-                                "User-Agent": (
-                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                                    "Chrome/124.0 Safari/537.36"
-                                ),
-                            },
+                            headers={"Referer": referer_url, "User-Agent": default_ua},
                         )
                     )
                 chap_title = ptitle or str(getattr(photo, "name", None) or f"第 {ordinal} 話")
-                return ep_pages, chap_title
+                return photo, ep_pages, chap_title, ep_pub
 
             def _append_episode(ep_pages: list[RemotePage], pid: str, chap_title: str, ordinal: int) -> None:
                 start = len(remote_pages) + 1
@@ -1023,6 +1070,8 @@ class JMProvider(ComicProvider):
                         )
                     )
 
+            to_fetch: list[tuple[int, str, str]] = []
+            reusable: dict[int, tuple[list[RemotePage], str]] = {}
             for ordinal, (pid, ptitle) in enumerate(episodes, start=1):
                 cached_pages = existing_pages_by_chap.get(pid)
                 cached_chap = existing_chapter_map.get(pid)
@@ -1037,15 +1086,42 @@ class JMProvider(ComicProvider):
                         or (existing and not existing.meta.chapters and ordinal == 1)
                     )
                 )
-
                 if can_reuse_chap and cached_pages is not None:
-                    copied = [RemotePage.model_validate(p.model_dump()) for p in cached_pages]
+                    copied = [p.model_copy(deep=True) for p in cached_pages]
                     for p in copied:
                         p.chapter = pid if multi else ""
                     chap_title = ptitle or (cached_chap.title if cached_chap else f"第 {ordinal} 話")
+                    reusable[ordinal] = (copied, chap_title)
+                else:
+                    to_fetch.append((ordinal, pid, ptitle))
+
+            fetched_map: dict[int, tuple[Any, list[RemotePage], str, str]] = {}
+            if parallel_episodes and len(to_fetch) > 1:
+                pool = self._get_fetch_pool()
+                future_to_ord = {
+                    pool.submit(_fetch_episode, pid, ptitle, ordinal): ordinal for ordinal, pid, ptitle in to_fetch
+                }
+                try:
+                    for fut in as_completed(future_to_ord):
+                        fetched_map[future_to_ord[fut]] = fut.result()
+                except Exception:
+                    for fut in future_to_ord:
+                        fut.cancel()
+                    raise
+            else:
+                for ordinal, pid, ptitle in to_fetch:
+                    fetched_map[ordinal] = _fetch_episode(pid, ptitle, ordinal)
+
+            for ordinal, (pid, _ptitle) in enumerate(episodes, start=1):
+                if ordinal in reusable:
+                    copied, chap_title = reusable[ordinal]
                     _append_episode(copied, pid, chap_title, ordinal)
                 else:
-                    ep_pages, chap_title = _fetch_episode(pid, ptitle, ordinal)
+                    photo, ep_pages, chap_title, ep_pub = fetched_map[ordinal]
+                    if first_photo is None:
+                        first_photo = photo
+                    if ep_pub and ep_pub != "0" and ep_pub > latest_ep_date:
+                        latest_ep_date = ep_pub
                     _append_episode(ep_pages, pid, chap_title, ordinal)
 
             page_count = len(remote_pages)
@@ -1056,6 +1132,9 @@ class JMProvider(ComicProvider):
                 if existing
                 else ""
             )
+
+        if resolve_dates is not None:
+            resolve_dates(first_photo)
 
         # 防御性不变量守卫：确保任何分支都不可能落盘 0 页残缺作品或空章节
         if not remote_pages:
@@ -1117,13 +1196,15 @@ class JMProvider(ComicProvider):
             cover_count=min(COVER_COUNT, page_count) if page_count else COVER_COUNT,
             source_url=source_url or f"https://18comic.vip/album/{jm_id}",
             pages=[
-                {
-                    "index": page.index,
-                    "file": page.file,
-                    "ext": page.ext,
-                    "cached": False,
-                    "chapter": page.chapter,
-                }
+                PageRecord.model_construct(
+                    index=page.index,
+                    file=page.file,
+                    ext=page.ext,
+                    cached=False,
+                    chapter=page.chapter,
+                    w=None,
+                    h=None,
+                )
                 for page in remote_pages
             ],
             chapters=chapters,

@@ -107,7 +107,9 @@ def is_blank_or_solid_page(img_bytes: bytes) -> bool:
         from PIL import Image
 
         with Image.open(io.BytesIO(img_bytes)) as im:
-            thumb = im.convert("RGB").resize((32, 32))
+            if im.format == "JPEG":
+                im.draft("RGB", (64, 64))
+            thumb = im.convert("RGB").resize((32, 32), Image.Resampling.BILINEAR, reducing_gap=3.0)
             # getextrema() 的返回类型按波段数二选一；RGB 恒为每波段一个 (min, max)，isinstance 仅用于收窄联合类型
             extrema = [band for band in thumb.getextrema() if isinstance(band, tuple)]
             is_near_uniform = all((high - low) <= 15 for low, high in extrema)
@@ -213,7 +215,7 @@ def _extract_chapters_from_ocr(
     try:
         # rapidocr 3.x（PP-OCRv6 small 是其包内默认）：目录页与扉页多为繁体/日文汉字，
         # 旧 rapidocr-onnxruntime 的字符表会把它们认成形似汉字的乱码，分话因此漏判。
-        # 按设计的可选依赖（ADR 0024）：未安装时由下方 except 兜底跳过 OCR 探测轨
+        # 按设计的可选依赖（ADR 0024）：未安装时由 except 兜底跳过 OCR 探测轨
         from rapidocr import RapidOCR  # ty: ignore[import-not-found]
 
         ocr = RapidOCR()
@@ -235,19 +237,29 @@ def _extract_chapters_from_ocr(
 
     splits: dict[int, str] = {}
     contents_page_found = False
+    ocr_cache: dict[int, list[str]] = {}
 
-    # 1. Fast probe early pages (1..15) for a Table of Contents (Contents / 目录)
-    toc_limit = min(15, total_pages)
-    for pno in range(toc_limit):
+    def _get_page_ocr_lines(pno: int) -> list[str]:
+        cached_lines = ocr_cache.get(pno)
+        if cached_lines is not None:
+            return cached_lines
         page = doc[pno]
         imgs = page.get_images()
         if not imgs:
-            continue
+            ocr_cache[pno] = []
+            return []
         try:
             base_img = doc.extract_image(imgs[0][0])
             lines = _ocr_lines(ocr, base_img["image"])
         except Exception:
-            continue
+            lines = []
+        ocr_cache[pno] = lines
+        return lines
+
+    # 1. Fast probe early pages (1..15) for a Table of Contents (Contents / 目录)
+    toc_limit = min(15, total_pages)
+    for pno in range(toc_limit):
+        lines = _get_page_ocr_lines(pno)
         if not lines:
             continue
 
@@ -283,7 +295,7 @@ def _extract_chapters_from_ocr(
             break
 
     # 2. If table of contents gave us >= 2 chapters, we are done! No need to blind-scan all pages.
-    # Otherwise, scan candidate pages (up to 40 pages maximum) to discover standalone chapter title cards.
+    # Otherwise, scan candidate pages (up to 40 pages maximum) reusing cached step-1 OCR lines.
     if len(splits) < 2:
         max_ocr_pages = min(40, total_pages)
         if total_pages <= max_ocr_pages:
@@ -299,14 +311,8 @@ def _extract_chapters_from_ocr(
             if contents_page_found and page_idx <= toc_limit and page_idx not in splits:
                 continue
 
-            page = doc[pno]
-            imgs = page.get_images()
-            if not imgs:
-                continue
-            try:
-                base_img = doc.extract_image(imgs[0][0])
-                lines = _ocr_lines(ocr, base_img["image"])
-            except Exception:
+            lines = _get_page_ocr_lines(pno)
+            if not lines:
                 continue
 
             for t in lines:

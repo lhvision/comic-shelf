@@ -1172,6 +1172,108 @@ def test_mcp_query_shelf_unhashable_args_fallback():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_mcp_batch_limits_and_query_shelf_keyword_cap():
+    """MCP 批量请求受条数上限（<=20）与并发闸门（<=4）保护；resources/read 共享频控；query_shelf 限制 keyword 长度。"""
+    from app.abuse import clear_rate_limit
+
+    tmp_dir = setup_test_env()
+    try:
+        clear_rate_limit("mcp")
+
+        # 1. Batch at exact cap (20) succeeds
+        batch_ok = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(mcp_mod._MAX_MCP_BATCH_SIZE)]
+        res_ok = asyncio.run(process_jsonrpc_request(batch_ok))
+        assert isinstance(res_ok, list) and len(res_ok) == mcp_mod._MAX_MCP_BATCH_SIZE
+
+        # 2. Batch exceeding cap (>20) is rejected with -32600 without executing items
+        batch_over = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(mcp_mod._MAX_MCP_BATCH_SIZE + 1)]
+        with patch("app.routers.mcp._process_single_jsonrpc_request", new_callable=AsyncMock) as spy_single:
+            res_over = asyncio.run(process_jsonrpc_request(batch_over))
+            assert isinstance(res_over, dict)
+            assert res_over["id"] is None
+            assert res_over["error"]["code"] == -32600
+            assert spy_single.call_count == 0
+
+        # 3. Batch execution concurrency is bounded by _MAX_MCP_BATCH_CONCURRENCY (4)
+        active = 0
+        max_active = 0
+
+        async def _slow_single(req: Any) -> dict[str, Any]:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            try:
+                await asyncio.sleep(0.01)
+                return {"jsonrpc": "2.0", "id": req["id"], "result": {}}
+            finally:
+                active -= 1
+
+        with patch("app.routers.mcp._process_single_jsonrpc_request", side_effect=_slow_single):
+            batch_conc = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(12)]
+            res_conc = asyncio.run(process_jsonrpc_request(batch_conc))
+            assert isinstance(res_conc, list) and len(res_conc) == 12
+            assert 1 <= max_active <= mcp_mod._MAX_MCP_BATCH_CONCURRENCY
+
+        # 4. resources/read enforces shared MCP rate limit
+        with patch("app.routers.mcp.check_guest_rate_limit", return_value=False):
+            res_rl = asyncio.run(
+                process_jsonrpc_request(
+                    {"jsonrpc": "2.0", "id": 77, "method": "resources/read", "params": {"uri": "shelf://stats"}}
+                )
+            )
+            assert isinstance(res_rl, dict)
+            assert res_rl["error"]["code"] == -32000
+
+        # 5. query_shelf caps keyword length at _MAX_QUERY_CHARS (200) and rejects non-string keyword
+        res_kw_ok = asyncio.run(execute_tool("query_shelf", {"keyword": "a" * mcp_mod._MAX_QUERY_CHARS}))
+        assert res_kw_ok["isError"] is False, res_kw_ok
+
+        res_kw_over = asyncio.run(execute_tool("query_shelf", {"keyword": "a" * (mcp_mod._MAX_QUERY_CHARS + 1)}))
+        assert res_kw_over["isError"] is True
+        assert str(mcp_mod._MAX_QUERY_CHARS) in res_kw_over["content"][0]["text"]
+
+        res_kw_type = asyncio.run(execute_tool("query_shelf", {"keyword": ["bad"]}))
+        assert res_kw_type["isError"] is True
+        assert "字符串" in res_kw_type["content"][0]["text"]
+
+        print("  ✓ MCP batch cap, concurrency semaphore, resource rate limit, and keyword cap passed")
+    finally:
+        clear_rate_limit("mcp")
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_mcp_http_rpc_notifications_return_empty_204():
+    """HTTP JSON-RPC 通知与纯通知批量请求必须返回真正空体 204（禁止 JSONResponse 序列化 b'null' 触发 h11 协议错）。"""
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+
+    old_secret = auth_mod.AUTH_SECRET
+    auth_mod.AUTH_SECRET = "super-secret-curator-key"
+    client = TestClient(main_mod.app)
+    headers = {"Authorization": "Bearer super-secret-curator-key"}
+
+    try:
+        single_notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        batch_notifications = [
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled"},
+        ]
+
+        for endpoint in ("/api/mcp/rpc", "/mcp"):
+            resp_single = client.post(endpoint, json=single_notification, headers=headers)
+            assert resp_single.status_code == 204, (endpoint, resp_single.status_code, resp_single.content)
+            assert resp_single.content == b"", (endpoint, resp_single.content)
+
+            resp_batch = client.post(endpoint, json=batch_notifications, headers=headers)
+            assert resp_batch.status_code == 204, (endpoint, resp_batch.status_code, resp_batch.content)
+            assert resp_batch.content == b"", (endpoint, resp_batch.content)
+
+        print("  ✓ MCP HTTP RPC 204 empty-body notifications passed")
+    finally:
+        auth_mod.AUTH_SECRET = old_secret
+
+
 if __name__ == "__main__":
     print("Running MCP Server unit tests...")
     test_mcp_protocol_initialize_and_tools()
@@ -1189,6 +1291,8 @@ if __name__ == "__main__":
     test_mcp_handlers_run_off_event_loop()
     test_mcp_malformed_params_are_protocol_errors_not_crashes()
     test_mcp_query_shelf_unhashable_args_fallback()
+    test_mcp_batch_limits_and_query_shelf_keyword_cap()
+    test_mcp_http_rpc_notifications_return_empty_204()
     test_mcp_search_by_meaning_forwards_reason()
     test_mcp_tool_rate_limiting()
     print("All MCP Server tests passed successfully!")

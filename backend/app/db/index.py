@@ -11,6 +11,7 @@ from typing import Any
 from ..config import LIBRARY_DIR
 from ..formatting import is_comic_completed, normalize_title
 from ..storage.utils import _write_json_atomic
+from ..zh_conv import expand_search_variants, to_simplified
 from .connection import _escape_like, get_db
 from .dialogues import delete_comic_dialogues
 
@@ -23,6 +24,122 @@ _facets_cache: dict[tuple[bool, str | None], tuple[float, dict[str, Any]]] = {}
 _facets_cache_lock = threading.Lock()
 _facets_compute_lock = threading.Lock()
 _last_facets_invalidated_at: float = 0.0
+
+
+def _parse_json_str_list(raw: str | None) -> list[str]:
+    if not raw or raw == "[]":
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(x) for x in parsed if x is not None and str(x)]
+    except Exception:
+        pass
+    return []
+
+
+def _json_list_to_search_text(raw: str | None) -> str:
+    items = _parse_json_str_list(raw)
+    if not items:
+        return ""
+    return to_simplified("\n".join(items))
+
+
+def _sync_comic_search_and_tags(
+    conn: sqlite3.Connection,
+    rowid: int,
+    source: str,
+    source_id: str,
+    item: dict[str, Any],
+    *,
+    old_tags: set[str] | None = None,
+    is_update: bool = False,
+) -> None:
+    """事务内增量同步 comic_tags 归一化表与 comics_search_fts 全文索引。"""
+    new_tags = set(_parse_json_str_list(item.get("tags_json")))
+    if old_tags is None:
+        conn.execute("DELETE FROM comic_tags WHERE source = ? AND source_id = ?", (source, source_id))
+        if new_tags:
+            conn.executemany(
+                "INSERT OR IGNORE INTO comic_tags (tag, source, source_id) VALUES (?, ?, ?)",
+                ((t, source, source_id) for t in new_tags),
+            )
+    elif new_tags != old_tags:
+        removed = old_tags - new_tags
+        added = new_tags - old_tags
+        if removed:
+            conn.executemany(
+                "DELETE FROM comic_tags WHERE tag = ? AND source = ? AND source_id = ?",
+                ((t, source, source_id) for t in removed),
+            )
+        if added:
+            conn.executemany(
+                "INSERT OR IGNORE INTO comic_tags (tag, source, source_id) VALUES (?, ?, ?)",
+                ((t, source, source_id) for t in added),
+            )
+
+    title_s = to_simplified(str(item.get("title") or ""))
+    display_s = to_simplified(str(item.get("display_id") or ""))
+    sid_s = to_simplified(source_id)
+    authors_s = _json_list_to_search_text(item.get("authors_json"))
+    works_s = _json_list_to_search_text(item.get("works_json"))
+    actors_s = _json_list_to_search_text(item.get("actors_json"))
+    tags_s = to_simplified("\n".join(new_tags)) if new_tags else ""
+    chaps_s = _json_list_to_search_text(item.get("chapter_titles_json"))
+
+    if is_update:
+        conn.execute("DELETE FROM comics_search_fts WHERE rowid = ?", (rowid,))
+    conn.execute(
+        """
+        INSERT INTO comics_search_fts (
+            rowid, title, display_id, source_id_idx, authors, works, actors, tags, chapter_titles
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (rowid, title_s, display_s, sid_s, authors_s, works_s, actors_s, tags_s, chaps_s),
+    )
+
+
+def rebuild_comics_search_and_tags(conn: sqlite3.Connection) -> None:
+    """全量基于 comics_index 重建 comic_tags 与 comics_search_fts（冷升级迁移时调用一次）。"""
+    conn.execute("DELETE FROM comic_tags")
+    conn.execute("DELETE FROM comics_search_fts")
+    rows = conn.execute(
+        """
+        SELECT rowid, source, source_id, display_id, title,
+               authors_json, works_json, actors_json, tags_json, chapter_titles_json
+        FROM comics_index
+        """
+    ).fetchall()
+    if not rows:
+        return
+    tag_rows: list[tuple[str, str, str]] = []
+    fts_rows: list[tuple[int, str, str, str, str, str, str, str, str]] = []
+    for r in rows:
+        rid = int(r["rowid"])
+        source = str(r["source"])
+        source_id = str(r["source_id"])
+        tags = set(_parse_json_str_list(r["tags_json"]))
+        for t in tags:
+            tag_rows.append((t, source, source_id))
+        title_s = to_simplified(str(r["title"] or ""))
+        display_s = to_simplified(str(r["display_id"] or ""))
+        sid_s = to_simplified(source_id)
+        authors_s = _json_list_to_search_text(r["authors_json"])
+        works_s = _json_list_to_search_text(r["works_json"])
+        actors_s = _json_list_to_search_text(r["actors_json"])
+        tags_s = to_simplified("\n".join(tags)) if tags else ""
+        chaps_s = _json_list_to_search_text(r["chapter_titles_json"])
+        fts_rows.append((rid, title_s, display_s, sid_s, authors_s, works_s, actors_s, tags_s, chaps_s))
+    if tag_rows:
+        conn.executemany("INSERT OR IGNORE INTO comic_tags (tag, source, source_id) VALUES (?, ?, ?)", tag_rows)
+    conn.executemany(
+        """
+        INSERT INTO comics_search_fts (
+            rowid, title, display_id, source_id_idx, authors, works, actors, tags, chapter_titles
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        fts_rows,
+    )
 
 
 def invalidate_facets_cache(force: bool = False) -> None:
@@ -44,94 +161,79 @@ def rebuild_facets_snapshot(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM library_stats_snapshot")
     conn.execute("DELETE FROM library_tag_counts")
 
-    # 1. 馆长全库与分源统计
-    conn.execute(
+    # 确保归一化标签表与全文表与 comics_index 一致（应对外部批量 SQL 灌库或冷升级）
+    comics_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_index").fetchone()[0])
+    fts_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_search_fts_docsize").fetchone()[0])
+    if fts_cnt != comics_cnt:
+        rebuild_comics_search_and_tags(conn)
+
+    # 1. 馆长全库与分源统计（单次 GROUP BY 扫描替代 4 次独立全表扫描）
+    rows = conn.execute(
         """
-        INSERT INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at)
-        SELECT 'admin:all', COUNT(*), COALESCE(SUM(page_count), 0), COALESCE(SUM(cached_pages), 0), ?
-        FROM comics_index
-        """,
-        (now_ts,),
-    )
-    conn.execute(
-        """
-        INSERT INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at)
-        SELECT 'admin:' || source, COUNT(*), COALESCE(SUM(page_count), 0), COALESCE(SUM(cached_pages), 0), ?
+        SELECT source,
+               COUNT(*) AS cnt_all,
+               COALESCE(SUM(page_count), 0) AS pages_all,
+               COALESCE(SUM(cached_pages), 0) AS cached_all,
+               SUM(CASE WHEN hidden_from_guest = 0 THEN 1 ELSE 0 END) AS cnt_guest,
+               COALESCE(SUM(CASE WHEN hidden_from_guest = 0 THEN page_count ELSE 0 END), 0) AS pages_guest,
+               COALESCE(SUM(CASE WHEN hidden_from_guest = 0 THEN cached_pages ELSE 0 END), 0) AS cached_guest
         FROM comics_index
         GROUP BY source
-        """,
-        (now_ts,),
+        """
+    ).fetchall()
+
+    admin_books = admin_pages = admin_cached = 0
+    guest_books = guest_pages = guest_cached = 0
+    snap_rows: list[tuple[str, int, int, int, float]] = []
+    for r in rows:
+        src = str(r["source"])
+        ab, ap, ac = int(r["cnt_all"] or 0), int(r["pages_all"] or 0), int(r["cached_all"] or 0)
+        gb, gp, gc = int(r["cnt_guest"] or 0), int(r["pages_guest"] or 0), int(r["cached_guest"] or 0)
+        admin_books += ab
+        admin_pages += ap
+        admin_cached += ac
+        guest_books += gb
+        guest_pages += gp
+        guest_cached += gc
+        snap_rows.append((f"admin:{src}", ab, ap, ac, now_ts))
+        if gb > 0:
+            snap_rows.append((f"guest:{src}", gb, gp, gc, now_ts))
+    snap_rows.append(("admin:all", admin_books, admin_pages, admin_cached, now_ts))
+    snap_rows.append(("guest:all", guest_books, guest_pages, guest_cached, now_ts))
+    conn.executemany(
+        "INSERT INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        snap_rows,
     )
 
-    # 2. 访客全库与分源统计 (hidden_from_guest = 0)
-    conn.execute(
+    # 2. 标签统计：单次扫描 comic_tags 聚合，消除 4 轮重复扫表与 json_each 全量解析
+    tag_agg = conn.execute(
         """
-        INSERT INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at)
-        SELECT 'guest:all', COUNT(*), COALESCE(SUM(page_count), 0), COALESCE(SUM(cached_pages), 0), ?
-        FROM comics_index
-        WHERE hidden_from_guest = 0
-        """,
-        (now_ts,),
-    )
-    conn.execute(
+        SELECT ct.source, ct.tag,
+               COUNT(*) AS cnt_all,
+               SUM(CASE WHEN ci.hidden_from_guest = 0 THEN 1 ELSE 0 END) AS cnt_guest
+        FROM comic_tags ct
+        JOIN comics_index ci ON ci.source = ct.source AND ci.source_id = ct.source_id
+        GROUP BY ct.source, ct.tag
         """
-        INSERT INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at)
-        SELECT 'guest:' || source, COUNT(*), COALESCE(SUM(page_count), 0), COALESCE(SUM(cached_pages), 0), ?
-        FROM comics_index
-        WHERE hidden_from_guest = 0
-        GROUP BY source
-        """,
-        (now_ts,),
-    )
-
-    # 确保兜底基础行存在
-    conn.execute(
-        """
-        INSERT OR IGNORE INTO library_stats_snapshot (scope, total_books, total_pages, cached_pages, updated_at)
-        VALUES ('admin:all', 0, 0, 0, ?), ('guest:all', 0, 0, 0, ?)
-        """,
-        (now_ts, now_ts),
-    )
-
-    # 3. 标签统计：馆长全库与分源
-    conn.execute(
-        """
-        INSERT INTO library_tag_counts (scope, tag, cnt)
-        SELECT 'admin:all', value, COUNT(*)
-        FROM comics_index ci, json_each(ci.tags_json)
-        WHERE value IS NOT NULL AND value != ''
-        GROUP BY value
-        """
-    )
-    conn.execute(
-        """
-        INSERT INTO library_tag_counts (scope, tag, cnt)
-        SELECT 'admin:' || source, value, COUNT(*)
-        FROM comics_index ci, json_each(ci.tags_json)
-        WHERE value IS NOT NULL AND value != ''
-        GROUP BY source, value
-        """
-    )
-
-    # 4. 标签统计：访客全库与分源
-    conn.execute(
-        """
-        INSERT INTO library_tag_counts (scope, tag, cnt)
-        SELECT 'guest:all', value, COUNT(*)
-        FROM comics_index ci, json_each(ci.tags_json)
-        WHERE hidden_from_guest = 0 AND value IS NOT NULL AND value != ''
-        GROUP BY value
-        """
-    )
-    conn.execute(
-        """
-        INSERT INTO library_tag_counts (scope, tag, cnt)
-        SELECT 'guest:' || source, value, COUNT(*)
-        FROM comics_index ci, json_each(ci.tags_json)
-        WHERE hidden_from_guest = 0 AND value IS NOT NULL AND value != ''
-        GROUP BY source, value
-        """
-    )
+    ).fetchall()
+    admin_all_tags: dict[str, int] = {}
+    guest_all_tags: dict[str, int] = {}
+    tag_insert: list[tuple[str, str, int]] = []
+    for r in tag_agg:
+        src, tag = str(r[0]), str(r[1])
+        ca, cg = int(r[2] or 0), int(r[3] or 0)
+        tag_insert.append((f"admin:{src}", tag, ca))
+        admin_all_tags[tag] = admin_all_tags.get(tag, 0) + ca
+        if cg > 0:
+            tag_insert.append((f"guest:{src}", tag, cg))
+            guest_all_tags[tag] = guest_all_tags.get(tag, 0) + cg
+    for tag, cnt in admin_all_tags.items():
+        tag_insert.append(("admin:all", tag, cnt))
+    for tag, cnt in guest_all_tags.items():
+        tag_insert.append(("guest:all", tag, cnt))
+    if tag_insert:
+        conn.executemany("INSERT INTO library_tag_counts (scope, tag, cnt) VALUES (?, ?, ?)", tag_insert)
 
 
 def _apply_facets_delta(
@@ -318,13 +420,15 @@ def upsert_comic_index(item: dict[str, Any]) -> None:
         merged_item["normalized_title"] = normalize_title(str(merged_item.get("title") or ""))
 
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         old_row = conn.execute(
-            "SELECT page_count, cached_pages, hidden_from_guest, tags_json FROM comics_index WHERE source = ? AND source_id = ?",
+            "SELECT rowid, page_count, cached_pages, hidden_from_guest, tags_json "
+            "FROM comics_index WHERE source = ? AND source_id = ?",
             (source, source_id),
         ).fetchone()
         old_item = dict(old_row) if old_row else None
 
-        conn.execute(
+        rid_row = conn.execute(
             """
             INSERT INTO comics_index (
                 source, source_id, display_id, title,
@@ -363,9 +467,22 @@ def upsert_comic_index(item: dict[str, Any]) -> None:
                 auto_update_interval_days = excluded.auto_update_interval_days,
                 last_auto_checked_at = excluded.last_auto_checked_at,
                 normalized_title = excluded.normalized_title
+            RETURNING rowid
             """,
             merged_item,
-        )
+        ).fetchone()
+        rowid = int(rid_row[0]) if rid_row else (int(old_row["rowid"]) if old_row is not None else 0)
+        old_tags = set(_parse_json_str_list(old_row["tags_json"])) if old_row is not None else None
+        if rowid > 0:
+            _sync_comic_search_and_tags(
+                conn,
+                rowid,
+                source,
+                source_id,
+                merged_item,
+                old_tags=old_tags,
+                is_update=old_row is not None,
+            )
         _apply_facets_delta(conn, source, old_item, merged_item)
         conn.commit()
     invalidate_facets_cache()
@@ -381,11 +498,18 @@ def purge_comic_db_records(source: str, source_id: str) -> bool:
     """
     purged = False
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         old_row = conn.execute(
-            "SELECT page_count, cached_pages, hidden_from_guest, tags_json FROM comics_index WHERE source = ? AND source_id = ?",
+            "SELECT rowid, page_count, cached_pages, hidden_from_guest, tags_json "
+            "FROM comics_index WHERE source = ? AND source_id = ?",
             (source, source_id),
         ).fetchone()
         old_item = dict(old_row) if old_row else None
+
+        if old_row is not None:
+            rid = int(old_row["rowid"])
+            conn.execute("DELETE FROM comics_search_fts WHERE rowid = ?", (rid,))
+            conn.execute("DELETE FROM comic_tags WHERE source = ? AND source_id = ?", (source, source_id))
 
         c1 = conn.execute(
             "DELETE FROM comics_index WHERE source = ? AND source_id = ?",
@@ -813,6 +937,48 @@ def batch_find_comic_mirrors(
     return res
 
 
+def batch_existing_comic_keys(keys: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """单次主键批量查询指定 (source, source_id) 集合哪些已入库，消除榜单/搜图循环 N+1。"""
+    if not keys:
+        return set()
+    unique_keys = list(dict.fromkeys(keys))
+    found: set[tuple[str, str]] = set()
+    with get_db() as conn:
+        # 分块防极端入参超出变量数
+        for start in range(0, len(unique_keys), 250):
+            chunk = unique_keys[start : start + 250]
+            placeholders = ", ".join("(?, ?)" for _ in chunk)
+            flat = [part for k in chunk for part in k]
+            rows = conn.execute(
+                f"SELECT source, source_id FROM comics_index WHERE (source, source_id) IN (VALUES {placeholders})",
+                flat,
+            ).fetchall()
+            for r in rows:
+                found.add((str(r["source"]), str(r["source_id"])))
+    return found
+
+
+def batch_get_comic_briefs(keys: list[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """批量获取标题、作者与隐藏标记（供 MCP 以图搜图等避免逐本解析 album.json）。"""
+    if not keys:
+        return {}
+    unique_keys = list(dict.fromkeys(keys))
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    with get_db() as conn:
+        for start in range(0, len(unique_keys), 250):
+            chunk = unique_keys[start : start + 250]
+            placeholders = ", ".join("(?, ?)" for _ in chunk)
+            flat = [part for k in chunk for part in k]
+            rows = conn.execute(
+                "SELECT source, source_id, title, authors_json, hidden_from_guest "
+                f"FROM comics_index WHERE (source, source_id) IN (VALUES {placeholders})",
+                flat,
+            ).fetchall()
+            for r in rows:
+                out[(str(r["source"]), str(r["source_id"]))] = dict(r)
+    return out
+
+
 _STATUS_FILTER_CLAUSES: dict[str, str] = {
     "reading": "COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0",
     "completed": "COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0",
@@ -826,6 +992,14 @@ _SEARCH_SCOPE_COLUMNS: dict[str, tuple[str, ...]] = {
     "title_id": ("ci.title", "ci.display_id"),
 }
 
+_FTS_SCOPE_FILTERS: dict[str, str] = {
+    "id": "{display_id source_id_idx}",
+    "author": "authors",
+    "tag": "tags",
+    "title_id": "{title display_id}",
+    "all": "{title display_id authors works actors tags chapter_titles}",
+}
+
 _DEFAULT_SEARCH_COLUMNS: tuple[str, ...] = (
     "ci.title",
     "ci.display_id",
@@ -836,31 +1010,84 @@ _DEFAULT_SEARCH_COLUMNS: tuple[str, ...] = (
     "ci.chapter_titles_json",
 )
 
-_RECENT_TIER_ORDER = """CASE
+_COMIC_INDEX_SELECT_COLS = """
+            ci.source,
+            ci.source_id,
+            ci.display_id,
+            ci.title,
+            ci.authors_json,
+            ci.works_json,
+            ci.actors_json,
+            ci.tags_json,
+            ci.chapter_titles_json,
+            ci.page_count,
+            ci.cached_pages,
+            ci.cover_count,
+            ci.cover_indices_json,
+            ci.views,
+            ci.likes,
+            ci.uploaded_at,
+            ci.published_at,
+            ci.updated_at,
+            ci.imported_at,
+            ci.hidden_from_guest,
+            ci.auto_update_interval_days,
+            COALESCE(uf.user_id IS NOT NULL, 0) as is_favorite,
+            COALESCE(urp.last_page, 0) as last_page,
+            COALESCE(urp.total_pages, 0) as read_total_pages,
+            COALESCE(urp.updated_at, 0) as read_updated_at
+"""
+
+_RECENT_TIER_ORDER_PARAM = """CASE
                 WHEN COALESCE(urp.total_pages, 0) > 0 AND ci.page_count > COALESCE(urp.total_pages, 0) THEN 0
                 WHEN COALESCE(urp.last_page, 0) > 0 AND COALESCE(urp.last_page, 0) < ci.page_count AND ci.page_count > 0
-                     AND ci.source || '/' || ci.source_id = (
-                         SELECT u.source || '/' || u.source_id
-                         FROM user_reading_progress u
-                         JOIN comics_index c ON c.source = u.source AND c.source_id = u.source_id
-                         WHERE u.user_id = :user_id
-                           AND (:source IS NULL OR u.source = :source)
-                           AND (:is_curator = 1 OR c.hidden_from_guest = 0)
-                           AND COALESCE(u.last_page, 0) > 0
-                           AND COALESCE(u.last_page, 0) < c.page_count
-                         ORDER BY COALESCE(u.updated_at, 0) DESC, c.imported_at DESC, u.source ASC, u.source_id ASC
-                         LIMIT 1
-                     ) THEN 1
+                     AND :tier1_source != '' AND ci.source = :tier1_source AND ci.source_id = :tier1_sid THEN 1
                 WHEN COALESCE(urp.last_page, 0) >= ci.page_count AND ci.page_count > 0 THEN 3
                 ELSE 2
             END ASC"""
 
 _SORT_PRIMARY_CLAUSES: dict[str, str] = {
-    "recent": _RECENT_TIER_ORDER,
+    "recent": _RECENT_TIER_ORDER_PARAM,
     "title": "ci.title COLLATE NOCASE ASC",
     "pages": "ci.page_count DESC",
     "cached": "(CAST(ci.cached_pages AS REAL) / MAX(ci.page_count, 1)) DESC",
 }
+
+
+def _find_tier1_key(
+    conn: sqlite3.Connection,
+    *,
+    user_id: str,
+    is_curator: bool,
+    source: str | None,
+) -> tuple[str, str]:
+    """通过 idx_user_progress_recent 一次查出唯一手边在读作品主键，取代 ORDER BY 内嵌子查询。"""
+    conds = [
+        "u.user_id = :user_id",
+        "COALESCE(u.last_page, 0) > 0",
+        "COALESCE(u.last_page, 0) < c.page_count",
+    ]
+    params: dict[str, Any] = {"user_id": user_id}
+    if source:
+        conds.append("u.source = :source")
+        params["source"] = source
+    if not is_curator:
+        conds.append("c.hidden_from_guest = 0")
+    row = conn.execute(
+        f"""
+        SELECT u.source, u.source_id
+        FROM user_reading_progress u
+        CROSS JOIN comics_index c
+            ON c.source = u.source AND c.source_id = u.source_id
+        WHERE {" AND ".join(conds)}
+        ORDER BY COALESCE(u.updated_at, 0) DESC, c.imported_at DESC, u.source ASC, u.source_id ASC
+        LIMIT 1
+        """,
+        params,
+    ).fetchone()
+    if not row:
+        return "", ""
+    return str(row["source"]), str(row["source_id"])
 
 
 def query_library_index(
@@ -891,34 +1118,17 @@ def query_library_index(
         source: Optional provider filter (e.g., 'jm', 'local', 'picacg').
         q: Optional search query matched against title, authors, works, actors, and tags.
         scope: Search scope ('all', 'title_id', 'id', 'author', 'tag').
-        tag: Optional exact tag filter evaluated via json_each(tags_json).
+        tag: Optional exact tag filter evaluated via indexed comic_tags.
         tags: Optional comma-separated or list of tags for multi-tag compound AND filtering.
-        sort: Sort mode ('recent', 'uploaded', 'views', 'likes', 'pages', 'alpha').
-        ids: Optional comma-separated list of "source/source_id" keys to filter to.
+        sort: Sort mode ('recent', 'title', 'pages', 'cached').
+        ids: Optional comma-separated list of "source:source_id" keys to filter to.
         offset: Explicit SQL offset override, bypassing page * page_size calculation.
 
     Returns:
         A tuple of (matching_comic_dictionaries, total_matched_count).
     """
-    conditions: list[str] = []
-    params: dict[str, Any] = {
-        "user_id": user_id,
-        "source": source or None,
-        "is_curator": 1 if is_curator else 0,
-    }
-
-    if not is_curator:
-        conditions.append("ci.hidden_from_guest = 0")
-
-    if source:
-        conditions.append("ci.source = :source")
-        params["source"] = source
-
-    if favorite:
-        conditions.append("uf.user_id IS NOT NULL")
-
-    if isinstance(status, str) and (status_clause := _STATUS_FILTER_CLAUSES.get(status)):
-        conditions.append(status_clause)
+    actual_offset = max(0, offset) if offset is not None else max(0, (page - 1) * page_size)
+    raw_q = q.strip() if q else ""
 
     # Multi-Tag Compound Filter: Collect all tags for AND-intersection filtering
     all_tags: list[str] = []
@@ -940,114 +1150,267 @@ def query_library_index(
     # 限制多标签交集最大数量（最多 5 个），防范极端查询导致 SQLite 变量耗尽与 CPU 算力耗尽
     all_tags = all_tags[:5]
 
-    for i, t in enumerate(all_tags):
-        param_name = f"tag_{i}"
-        conditions.append(f"EXISTS (SELECT 1 FROM json_each(ci.tags_json) WHERE value = :{param_name})")
-        params[param_name] = t
-
-    if q and q.strip():
-        raw_q = q.strip()
-        # 汉化组元数据简繁混用、无法规范，书架检索只能在查询侧展开简繁变体（ADR 0017 2026-09-23 修订）
-        from ..zh_conv import expand_search_variants
-
-        scope_columns = (
-            _SEARCH_SCOPE_COLUMNS.get(scope, _DEFAULT_SEARCH_COLUMNS)
-            if isinstance(scope, str)
-            else _DEFAULT_SEARCH_COLUMNS
-        )
-        groups = []
-        for i, v in enumerate(v for v in expand_search_variants(raw_q) if v):
-            p_key = f"needle_{i}"
-            params[p_key] = f"%{_escape_like(v)}%"
-            clause = " OR ".join(f"{col} LIKE :{p_key} ESCAPE '\\'" for col in scope_columns)
-            groups.append(f"({clause})")
-        if groups:
-            conditions.append("(" + " OR ".join(groups) + ")")
-
-    if ids and ids.strip():
+    raw_ids_present = bool(ids and ids.strip())
+    id_pairs: list[tuple[str, str]] = []
+    if raw_ids_present and ids is not None:
         id_list = [item.strip() for item in ids.split(",") if item.strip()][:120]
         if id_list:
-            placeholders = []
-            for i, val in enumerate(id_list):
-                p_key = f"target_id_{i}"
-                placeholders.append(f":{p_key}")
-                params[p_key] = val
-            conditions.append(f"(ci.source || ':' || ci.source_id) IN ({', '.join(placeholders)})")
+            for val in id_list:
+                if ":" in val:
+                    s_part, sid_part = val.split(":", 1)
+                    id_pairs.append((s_part, sid_part))
+            if not id_pairs:
+                return [], 0
 
-    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-
-    order_parts: list[str] = []
-    if q and q.strip() and scope == "all" and "needle_0" in params:
-        params["exact_q"] = raw_q
-        order_parts.append(
-            """CASE
-            WHEN ci.title = :exact_q COLLATE NOCASE OR ci.display_id = :exact_q COLLATE NOCASE OR ci.source_id = :exact_q COLLATE NOCASE THEN 0
-            WHEN ci.title LIKE :needle_0 ESCAPE '\\' THEN 1
-            WHEN ci.authors_json LIKE :needle_0 ESCAPE '\\' THEN 2
-            ELSE 3
-        END ASC"""
-        )
-    if isinstance(sort, str) and (primary_order := _SORT_PRIMARY_CLAUSES.get(sort)):
-        order_parts.append(primary_order)
-    order_parts.append("ci.imported_at DESC, ci.source ASC, ci.source_id ASC")
-    order_sql = "ORDER BY " + ", ".join(order_parts)
-
-    count_sql = f"""
-        SELECT COUNT(*) as cnt
-        FROM comics_index ci
-        LEFT JOIN user_favorites uf
-            ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = :user_id
-        LEFT JOIN user_reading_progress urp
-            ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id
-        {where_sql}
-    """
-
-    actual_offset = max(0, offset) if offset is not None else max(0, (page - 1) * page_size)
-    params["limit"] = page_size
-    params["offset"] = actual_offset
-
-    data_sql = f"""
-        SELECT
-            ci.source,
-            ci.source_id,
-            ci.display_id,
-            ci.title,
-            ci.authors_json,
-            ci.works_json,
-            ci.actors_json,
-            ci.tags_json,
-            ci.chapter_titles_json,
-            ci.page_count,
-            ci.cached_pages,
-            ci.cover_count,
-            ci.cover_indices_json,
-            ci.views,
-            ci.likes,
-            ci.uploaded_at,
-            ci.published_at,
-            ci.updated_at,
-            ci.imported_at,
-            ci.hidden_from_guest,
-            ci.auto_update_interval_days,
-            COALESCE(uf.user_id IS NOT NULL, 0) as is_favorite,
-            COALESCE(urp.last_page, 0) as last_page,
-            COALESCE(urp.total_pages, 0) as read_total_pages,
-            COALESCE(urp.updated_at, 0) as read_updated_at
-        FROM comics_index ci
-        LEFT JOIN user_favorites uf
-            ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = :user_id
-        LEFT JOIN user_reading_progress urp
-            ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id
-        {where_sql}
-        {order_sql}
-        LIMIT :limit OFFSET :offset
-    """
+    status_clause = _STATUS_FILTER_CLAUSES.get(status) if isinstance(status, str) else None
 
     with get_db() as conn:
-        total_row = conn.execute(count_sql, params).fetchone()
-        total = int(total_row["cnt"]) if total_row else 0
-        rows = conn.execute(data_sql, params).fetchall()
-        return [dict(r) for r in rows], total
+        # 多标签按最稀缺标签优先排序，减少驱动表扫描行数
+        ordered_tags = list(all_tags)
+        if len(ordered_tags) > 1:
+            t_scope = f"{'admin' if is_curator else 'guest'}:{source if source else 'all'}"
+            t_placeholders = ", ".join("?" for _ in ordered_tags)
+            cnt_rows = conn.execute(
+                f"SELECT tag, cnt FROM library_tag_counts WHERE scope = ? AND tag IN ({t_placeholders})",
+                [t_scope, *ordered_tags],
+            ).fetchall()
+            cnt_map = {str(r[0]): int(r[1]) for r in cnt_rows}
+            ordered_tags.sort(key=lambda t: cnt_map.get(t, 0))
+
+        conditions: list[str] = []
+        params: dict[str, Any] = {
+            "user_id": user_id,
+            "source": source or None,
+            "is_curator": 1 if is_curator else 0,
+        }
+
+        if not is_curator:
+            conditions.append("ci.hidden_from_guest = 0")
+
+        if source:
+            conditions.append("ci.source = :source")
+            params["source"] = source
+
+        if status_clause:
+            conditions.append(status_clause)
+
+        tag_drive_join = ""
+        if ordered_tags:
+            params["tag_0"] = ordered_tags[0]
+            tag_drive_join = (
+                "INNER JOIN comic_tags ct0 "
+                "ON ct0.tag = :tag_0 AND ct0.source = ci.source AND ct0.source_id = ci.source_id"
+            )
+            for i, t in enumerate(ordered_tags[1:], start=1):
+                param_name = f"tag_{i}"
+                conditions.append(
+                    f"EXISTS (SELECT 1 FROM comic_tags ct "
+                    f"WHERE ct.tag = :{param_name} AND ct.source = ci.source AND ct.source_id = ci.source_id)"
+                )
+                params[param_name] = t
+
+        def _build_like_fallback() -> str:
+            scope_columns = (
+                _SEARCH_SCOPE_COLUMNS.get(scope, _DEFAULT_SEARCH_COLUMNS)
+                if isinstance(scope, str)
+                else _DEFAULT_SEARCH_COLUMNS
+            )
+            groups = []
+            for i, v in enumerate(v for v in expand_search_variants(raw_q) if v):
+                p_key = f"needle_{i}"
+                params[p_key] = f"%{_escape_like(v)}%"
+                clause = " OR ".join(f"{col} LIKE :{p_key} ESCAPE '\\'" for col in scope_columns)
+                groups.append(f"({clause})")
+            return ("(" + " OR ".join(groups) + ")") if groups else ""
+
+        use_fts_search = False
+        if raw_q:
+            # 始终准备 needle_0 供相关度排序与降级路径复用
+            params["needle_0"] = f"%{_escape_like(raw_q)}%"
+            needle_simp = to_simplified(raw_q)
+            fts_col = (
+                _FTS_SCOPE_FILTERS.get(scope, _FTS_SCOPE_FILTERS["all"])
+                if isinstance(scope, str)
+                else _FTS_SCOPE_FILTERS["all"]
+            )
+            if len(needle_simp) >= 3:
+                escaped_fts = needle_simp.replace('"', '""')
+                params["fts_query"] = f'{fts_col} : "{escaped_fts}"'
+                use_fts_search = True
+            else:
+                fb = _build_like_fallback()
+                if fb:
+                    conditions.append(fb)
+
+        if id_pairs:
+            val_placeholders = []
+            for i, (s_part, sid_part) in enumerate(id_pairs):
+                ps, pi = f"id_s_{i}", f"id_i_{i}"
+                val_placeholders.append(f"(:{ps}, :{pi})")
+                params[ps] = s_part
+                params[pi] = sid_part
+            conditions.append(f"(ci.source, ci.source_id) IN (VALUES {', '.join(val_placeholders)})")
+
+        # 构建最小化 JOIN 集：COUNT 仅连接过滤条件真正依赖的表，favorite/reading/completed 改用 INNER JOIN 驱动
+        base_filter_joins: list[str] = [tag_drive_join] if tag_drive_join else []
+
+        count_joins: list[str] = list(base_filter_joins)
+        if favorite:
+            count_joins.append(
+                "INNER JOIN user_favorites uf "
+                "ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = :user_id"
+            )
+        if status in ("reading", "completed"):
+            count_joins.append(
+                "INNER JOIN user_reading_progress urp "
+                "ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id"
+            )
+        elif status == "unread":
+            count_joins.append(
+                "LEFT JOIN user_reading_progress urp "
+                "ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id"
+            )
+
+        sort_joins: list[str] = list(base_filter_joins)
+        if favorite:
+            sort_joins.append(
+                "INNER JOIN user_favorites uf "
+                "ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = :user_id"
+            )
+        if status in ("reading", "completed"):
+            sort_joins.append(
+                "INNER JOIN user_reading_progress urp "
+                "ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id"
+            )
+        elif status == "unread" or sort == "recent":
+            sort_joins.append(
+                "LEFT JOIN user_reading_progress urp "
+                "ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = :user_id"
+            )
+
+        def _exec_filtered(cond_list: list[str], *, fts_join: bool = False) -> tuple[list[dict[str, Any]], int]:
+            # 对 FTS5 与短词搜索等重过滤，单次查询用 COUNT(*) OVER() 合并计数与延迟物化分页，
+            # 彻底避免重复执行 FTS5 MATCH / LIKE 扫描与把宽 JSON 列塞进 Temp B-Tree 排序器
+            extra_join = (
+                "INNER JOIN (SELECT rowid AS fts_rid FROM comics_search_fts WHERE comics_search_fts MATCH :fts_query) fts "
+                "ON fts.fts_rid = ci.rowid"
+                if fts_join
+                else ""
+            )
+            where_sql = ("WHERE " + " AND ".join(cond_list)) if cond_list else ""
+
+            order_parts: list[str] = []
+            if raw_q and scope == "all":
+                params["exact_q"] = raw_q
+                order_parts.append(
+                    """CASE
+                    WHEN ci.title = :exact_q COLLATE NOCASE OR ci.display_id = :exact_q COLLATE NOCASE OR ci.source_id = :exact_q COLLATE NOCASE THEN 0
+                    WHEN ci.title LIKE :needle_0 ESCAPE '\\' THEN 1
+                    WHEN ci.authors_json LIKE :needle_0 ESCAPE '\\' THEN 2
+                    ELSE 3
+                END ASC"""
+                )
+            if isinstance(sort, str) and (primary_order := _SORT_PRIMARY_CLAUSES.get(sort)):
+                if sort == "recent":
+                    if status in ("unread", "completed"):
+                        params["tier1_source"] = ""
+                        params["tier1_sid"] = ""
+                    else:
+                        t1_src, t1_sid = _find_tier1_key(
+                            conn,
+                            user_id=user_id,
+                            is_curator=is_curator,
+                            source=source or None,
+                        )
+                        params["tier1_source"] = t1_src
+                        params["tier1_sid"] = t1_sid
+                order_parts.append(primary_order)
+            order_parts.append("ci.imported_at DESC, ci.source ASC, ci.source_id ASC")
+            order_sql = "ORDER BY " + ", ".join(order_parts)
+
+            params["limit"] = page_size
+            params["offset"] = actual_offset
+
+            # 仅对关键词搜索用 COUNT(*) OVER() 避免重复执行 FTS5/LIKE；其余高选择率索引过滤分离 COUNT 与 LIMIT，
+            # 避开 SQLite 窗口函数物化协程开销，延迟回表仍只取 <= page_size 行宽列
+            s_joins_sql = " ".join(j for j in (extra_join, *sort_joins) if j)
+            if raw_q:
+                page_rows = conn.execute(
+                    f"""
+                    SELECT ci.rowid AS rid, COUNT(*) OVER() AS total_cnt
+                    FROM comics_index ci
+                    {s_joins_sql}
+                    {where_sql}
+                    {order_sql}
+                    LIMIT :limit OFFSET :offset
+                    """,
+                    params,
+                ).fetchall()
+                if not page_rows:
+                    if actual_offset == 0:
+                        return [], 0
+                    c_joins_sql = " ".join(j for j in (extra_join, *count_joins) if j)
+                    total_row = conn.execute(
+                        f"SELECT COUNT(*) as cnt FROM comics_index ci {c_joins_sql} {where_sql}",
+                        params,
+                    ).fetchone()
+                    return [], int(total_row["cnt"]) if total_row else 0
+                total = int(page_rows[0]["total_cnt"])
+                ordered_rids = [int(r["rid"]) for r in page_rows]
+            else:
+                c_joins_sql = " ".join(j for j in (extra_join, *count_joins) if j)
+                total_row = conn.execute(
+                    f"SELECT COUNT(*) as cnt FROM comics_index ci {c_joins_sql} {where_sql}",
+                    params,
+                ).fetchone()
+                total = int(total_row["cnt"]) if total_row else 0
+                if total == 0 or actual_offset >= total:
+                    return [], total
+                page_rows = conn.execute(
+                    f"""
+                    SELECT ci.rowid AS rid
+                    FROM comics_index ci
+                    {s_joins_sql}
+                    {where_sql}
+                    {order_sql}
+                    LIMIT :limit OFFSET :offset
+                    """,
+                    params,
+                ).fetchall()
+                ordered_rids = [int(r["rid"]) for r in page_rows]
+                if not ordered_rids:
+                    return [], total
+            rid_placeholders = ", ".join("?" for _ in ordered_rids)
+            vis_clause = "" if is_curator else " AND ci.hidden_from_guest = 0"
+            full_rows = conn.execute(
+                f"""
+                SELECT ci.rowid AS _rid, {_COMIC_INDEX_SELECT_COLS}
+                FROM comics_index ci
+                LEFT JOIN user_favorites uf
+                    ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = ?
+                LEFT JOIN user_reading_progress urp
+                    ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = ?
+                WHERE ci.rowid IN ({rid_placeholders}){vis_clause}
+                """,
+                [user_id, user_id, *ordered_rids],
+            ).fetchall()
+            by_rid: dict[int, dict[str, Any]] = {}
+            for r in full_rows:
+                d = dict(r)
+                rid_val = int(d.pop("_rid"))
+                by_rid[rid_val] = d
+            return [by_rid[rid] for rid in ordered_rids if rid in by_rid], total
+
+        if use_fts_search:
+            try:
+                return _exec_filtered(conditions, fts_join=True)
+            except sqlite3.OperationalError:
+                fb = _build_like_fallback()
+                fallback_conds = list(conditions)
+                if fb:
+                    fallback_conds.append(fb)
+                return _exec_filtered(fallback_conds, fts_join=False)
+        return _exec_filtered(conditions, fts_join=False)
 
 
 def _compute_library_facets(is_curator: bool, source: str | None = None) -> dict[str, Any]:
@@ -1110,10 +1473,9 @@ def get_library_facets(
 
     if not bypass_cache:
         with _facets_cache_lock:
-            if key in _facets_cache:
-                cached_at, cached_data = _facets_cache[key]
-                if cached_at >= _last_facets_invalidated_at:
-                    return _copy_facets(cached_data)
+            entry = _facets_cache.get(key)
+            if entry is not None and entry[0] >= _last_facets_invalidated_at:
+                return _copy_facets(entry[1])
 
     with _facets_compute_lock:
         if bypass_cache:
@@ -1122,10 +1484,9 @@ def get_library_facets(
                 conn.commit()
         else:
             with _facets_cache_lock:
-                if key in _facets_cache:
-                    cached_at, cached_data = _facets_cache[key]
-                    if cached_at >= _last_facets_invalidated_at:
-                        return _copy_facets(cached_data)
+                entry = _facets_cache.get(key)
+                if entry is not None and entry[0] >= _last_facets_invalidated_at:
+                    return _copy_facets(entry[1])
 
         compute_started_at = time.monotonic()
         result = _compute_library_facets(is_curator=is_curator, source=source)

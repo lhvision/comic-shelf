@@ -65,6 +65,44 @@ def read_image_size(source: Path | bytes) -> tuple[int | None, int | None]:
         return (None, None)
 
 
+def _prepare_image_for_resize(img: Image.Image) -> Image.Image:
+    """Apply animated frame-0 seek, conditional EXIF transpose (skip copy on orientation 1), and RGB normalization."""
+    orientation = 1
+    try:
+        orientation = int(img.getexif().get(274, 1) or 1)
+    except OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, struct.error:
+        orientation = 1
+
+    if getattr(img, "is_animated", False):
+        img.seek(0)
+    if orientation in (2, 3, 4, 5, 6, 7, 8):
+        img = ImageOps.exif_transpose(img)
+    if img.mode not in {"RGB", "L"}:
+        img = img.convert("RGB")
+    return img
+
+
+def _resize_to_width(img: Image.Image, target_width: int | None) -> Image.Image:
+    if target_width is None:
+        return img
+    ratio = target_width / max(img.width, 1)
+    if ratio >= 1:
+        return img
+    size = (target_width, max(1, round(img.height * ratio)))
+    return img.resize(size, Image.Resampling.LANCZOS)
+
+
+def _atomic_save_pil(img: Image.Image, target: Path, tmp_suffix: str, save_kwargs: dict[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f"{target.name}{tmp_suffix}")
+    try:
+        img.save(tmp, **save_kwargs)
+        os.replace(tmp, target)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 class ComicStoreMediaMixin:
     """Provides Pillow image processing, WebP transcoding, and on-demand page/cover fetching."""
 
@@ -138,78 +176,109 @@ class ComicStoreMediaMixin:
         self._invalidate_cache(meta.source, meta.source_id)
 
     def _get_batch_state(self: Any, source: str, source_id: str) -> dict[str, Any] | None:
-        batches: dict[tuple[str, str], dict[str, Any]] | None = getattr(self._batch_local, "batches", None)
-        if not batches:
-            return None
-        return batches.get((source, source_id))
+        with self._batch_guard:
+            state = self._batch_states.get((source, source_id))
+            return state if (state is not None and state["depth"] > 0) else None
 
     @contextmanager
     def _batch_persist_context(self: Any, source: str, source_id: str) -> Generator[None]:
-        """后台批量存档期间合并 album.json 与 SQLite 刷盘（每 20 页 / 5 秒 + 退出兜底），避免每页双 fsync。"""
-        batches: dict[tuple[str, str], dict[str, Any]] | None = getattr(self._batch_local, "batches", None)
-        if batches is None:
-            batches = {}
-            self._batch_local.batches = batches
-        key = (source, source_id)
-        existing = batches.get(key)
-        if existing is not None:
-            existing["depth"] += 1
-            try:
-                yield
-            finally:
-                existing["depth"] -= 1
-            return
+        """后台批量存档期间合并 album.json 与 SQLite 刷盘（每 20 页 / 5 秒 + 退出兜底），避免每页双 fsync。
 
-        state: dict[str, Any] = {
-            "depth": 1,
-            "dims": {},
-            "cached": set(),
-            "count": 0,
-            "last_flush": time.monotonic(),
-        }
-        batches[key] = state
+        共享按书索引的批次状态，支持并发预取工作线程合并同一本漫画的刷盘；任一重入/并发上下文将
+        ``depth`` 递减归零时负责刷盘并在确认无活跃引用与待写缓冲后清理状态，杜绝泄漏与丢页。
+        """
+        key = (source, source_id)
+        with self._batch_guard:
+            existing = self._batch_states.get(key)
+            if existing is not None:
+                existing["depth"] += 1
+            else:
+                self._batch_states[key] = {
+                    "depth": 1,
+                    "dims": {},
+                    "cached": set(),
+                    "count": 0,
+                    "last_flush": time.monotonic(),
+                    "flush_lock": threading.Lock(),
+                }
         try:
             yield
         finally:
-            try:
-                self._flush_batch_persist(source, source_id)
-            finally:
-                batches.pop(key, None)
+            should_flush = False
+            with self._batch_guard:
+                cur = self._batch_states.get(key)
+                if cur is not None:
+                    cur["depth"] -= 1
+                    should_flush = cur["depth"] <= 0
+            if should_flush:
+                try:
+                    while True:
+                        ok = self._flush_batch_persist(source, source_id)
+                        with self._batch_guard:
+                            cur = self._batch_states.get(key)
+                            if cur is None or cur["depth"] > 0:
+                                break
+                            if not cur["dims"] and not cur["cached"]:
+                                self._batch_states.pop(key, None)
+                                break
+                            if not ok:
+                                self._batch_states.pop(key, None)
+                                break
+                except Exception:
+                    with self._batch_guard:
+                        cur = self._batch_states.get(key)
+                        if cur is not None and cur["depth"] <= 0:
+                            self._batch_states.pop(key, None)
+                    raise
 
-    def _flush_batch_persist(self: Any, source: str, source_id: str) -> None:
-        """将当前线程累积的已存档页标记与尺寸一次性原子合并写入 album.json 与 SQLite。"""
-        state = self._get_batch_state(source, source_id)
+    def _flush_batch_persist(self: Any, source: str, source_id: str, *, blocking: bool = True) -> bool:
+        """将当前累积的已存档页标记与尺寸一次性原子合并写入 album.json 与 SQLite。"""
+        with self._batch_guard:
+            state = self._batch_states.get((source, source_id))
         if state is None:
-            return
-        dims: dict[tuple[int, str, str], tuple[int, int]] = state["dims"]
-        cached_keys: set[tuple[int, str, str]] = state["cached"]
-        if not dims and not cached_keys:
-            state["count"] = 0
-            state["last_flush"] = time.monotonic()
-            return
-        dims_snapshot = dict(dims)
-        cached_snapshot = set(cached_keys)
-        dims.clear()
-        cached_keys.clear()
-        state["count"] = 0
-        state["last_flush"] = time.monotonic()
-        ok = self._persist_page_dimensions(source, source_id, dims_snapshot, cached_keys=cached_snapshot)
-        if not ok:
-            # 写盘遇瞬态 OSError 时把未落盘批次合回缓冲，留待后续刷盘或退出 finally 重试
-            for key, dim_val in dims_snapshot.items():
-                dims.setdefault(key, dim_val)
-            cached_keys.update(cached_snapshot)
-            state["count"] = max(state["count"], len(cached_keys))
+            return True
+        flush_lock: threading.Lock = state["flush_lock"]
+        if not flush_lock.acquire(blocking=blocking):
+            return True
+        try:
+            with self._batch_guard:
+                dims: dict[tuple[int, str, str], tuple[int, int]] = state["dims"]
+                cached_keys: set[tuple[int, str, str]] = state["cached"]
+                if not dims and not cached_keys:
+                    state["count"] = 0
+                    state["last_flush"] = time.monotonic()
+                    return True
+                dims_snapshot = dict(dims)
+                cached_snapshot = set(cached_keys)
+                dims.clear()
+                cached_keys.clear()
+                state["count"] = 0
+                state["last_flush"] = time.monotonic()
+            ok = self._persist_page_dimensions(source, source_id, dims_snapshot, cached_keys=cached_snapshot)
+            if not ok:
+                # 写盘遇瞬态 OSError 时把未落盘批次合回缓冲，留待后续刷盘或退出 finally 重试
+                with self._batch_guard:
+                    dims = state["dims"]
+                    cached_keys = state["cached"]
+                    for key, dim_val in dims_snapshot.items():
+                        dims.setdefault(key, dim_val)
+                    cached_keys.update(cached_snapshot)
+                    state["count"] = max(state["count"], len(cached_keys))
+            return bool(ok)
+        finally:
+            flush_lock.release()
 
     def _maybe_flush_batch_persist(self: Any, source: str, source_id: str) -> None:
-        state = self._get_batch_state(source, source_id)
-        if state is None:
-            return
-        if (
-            state["count"] >= _BATCH_FLUSH_PAGES
-            or (time.monotonic() - state["last_flush"]) >= _BATCH_FLUSH_INTERVAL_SEC
-        ):
-            self._flush_batch_persist(source, source_id)
+        with self._batch_guard:
+            state = self._batch_states.get((source, source_id))
+            if state is None:
+                return
+            should_flush = (
+                state["count"] >= _BATCH_FLUSH_PAGES
+                or (time.monotonic() - state["last_flush"]) >= _BATCH_FLUSH_INTERVAL_SEC
+            )
+        if should_flush:
+            self._flush_batch_persist(source, source_id, blocking=False)
 
     @staticmethod
     def _copy_meta_with_page_updates(
@@ -313,17 +382,22 @@ class ComicStoreMediaMixin:
             resolved_dims = read_image_size(self.page_path(meta, index))
 
         w, h = resolved_dims if (cached and resolved_dims is not None) else (None, None)
-        batch_state = self._get_batch_state(meta.source, meta.source_id) if cached else None
-        if batch_state is not None:
+        batched = False
+        page_key = (page.index, page.file, page.chapter)
+        if cached:
+            with self._batch_guard:
+                batch_state = self._batch_states.get((meta.source, meta.source_id))
+                if batch_state is not None and batch_state["depth"] > 0:
+                    batch_state["cached"].add(page_key)
+                    if w is not None and h is not None:
+                        batch_state["dims"][page_key] = (w, h)
+                    batch_state["count"] += 1
+                    batched = True
+        if batched:
             if can_mutate_caller:
                 page.cached = True
                 if w is not None and h is not None:
                     page.w, page.h = w, h
-            page_key = (page.index, page.file, page.chapter)
-            batch_state["cached"].add(page_key)
-            if w is not None and h is not None:
-                batch_state["dims"][page_key] = (w, h)
-            batch_state["count"] += 1
             # 原地刷新内存 _meta_cache（沿用当前磁盘 stamp），让进度接口零读盘零加锁实时可见
             with self._cache_guard:
                 cached_entry = self._meta_cache.get((meta.source, meta.source_id))
@@ -673,6 +747,15 @@ class ComicStoreMediaMixin:
                 self._dim_backfill_inflight.discard(key)
             return False
 
+    @staticmethod
+    def _scan_nonempty_filenames(parent_dir: Path) -> set[str]:
+        """Single-scandir listing of non-empty regular filenames without a separate is_dir() stat."""
+        try:
+            with os.scandir(parent_dir) as it:
+                return {entry.name for entry in it if entry.is_file() and entry.stat().st_size > 0}
+        except OSError:
+            return set()
+
     def reconcile_cached_pages(
         self: Any,
         meta: ComicMeta,
@@ -687,9 +770,9 @@ class ComicStoreMediaMixin:
         if not verify_existing:
             if backfill_dims:
                 if all(p.cached and p.w is not None and p.h is not None for p in meta.pages):
-                    return self.cached_page_count(meta)
+                    return len(meta.pages)
             elif all(p.cached for p in meta.pages):
-                return self.cached_page_count(meta)
+                return len(meta.pages)
 
         pages_base = self.pages_dir(meta.source, meta.source_id)
         if not pages_base.exists():
@@ -715,27 +798,22 @@ class ComicStoreMediaMixin:
         backfilled_dims: dict[tuple[int, str, str], tuple[int, int]] = {}
         flipped_cached_keys: set[tuple[int, str, str]] = set()
         cleared_cached_keys: set[tuple[int, str, str]] = set()
+        cached_count = 0
 
         for page in meta.pages:
             needs_dims = backfill_dims and (page.w is None or page.h is None)
             if page.cached and not needs_dims and not verify_existing:
+                cached_count += 1
                 continue
             parent_dir = pages_base / self._safe(page.chapter) if page.chapter else pages_base
-            if parent_dir not in existing_by_dir:
-                try:
-                    if parent_dir.is_dir():
-                        existing_by_dir[parent_dir] = {
-                            entry.name
-                            for entry in os.scandir(parent_dir)
-                            if entry.is_file() and entry.stat().st_size > 0
-                        }
-                    else:
-                        existing_by_dir[parent_dir] = set()
-                except OSError:
-                    existing_by_dir[parent_dir] = set()
+            dir_files = existing_by_dir.get(parent_dir)
+            if dir_files is None:
+                dir_files = self._scan_nonempty_filenames(parent_dir)
+                existing_by_dir[parent_dir] = dir_files
 
             page_name = Path(page.file).name
-            if page_name in existing_by_dir[parent_dir]:
+            if page_name in dir_files:
+                cached_count += 1
                 was_cached = page.cached
                 page.cached = True
                 if not was_cached:
@@ -750,6 +828,8 @@ class ComicStoreMediaMixin:
                 page.w = None
                 page.h = None
                 cleared_cached_keys.add((page.index, page.file, page.chapter))
+            elif page.cached:
+                cached_count += 1
 
         if (backfill_dims or persist_cached) and (backfilled_dims or flipped_cached_keys or cleared_cached_keys):
             self._persist_page_dimensions(
@@ -760,7 +840,7 @@ class ComicStoreMediaMixin:
                 cleared_cached_keys=cleared_cached_keys,
             )
 
-        return self.cached_page_count(meta)
+        return cached_count
 
     @staticmethod
     def _save_cover(
@@ -769,45 +849,74 @@ class ComicStoreMediaMixin:
         target_width: int | None = COVER_WIDTH,
         fmt: str = "JPEG",
         quality: int | None = None,
+        *,
+        also_thumb: tuple[Path, int] | None = None,
     ) -> None:
-        """Resize one finished page or raw image bytes into a JPEG or WEBP cover/thumbnail file."""
-        fmt_upper = fmt.upper()
-        if fmt_upper in ("WEBP", "IMAGE/WEBP") or target.suffix.lower() == ".webp":
-            save_quality = quality or COVER_WEBP_QUALITY
-            save_kwargs = {"format": "WEBP", "quality": save_quality, "method": 4}
-            tmp_suffix = f".tmp.{os.getpid()}.{threading.get_ident()}.webp"
-        else:
-            save_quality = quality or COVER_QUALITY
-            save_kwargs = {"format": "JPEG", "quality": save_quality, "optimize": True, "progressive": True}
-            tmp_suffix = f".tmp.{os.getpid()}.{threading.get_ident()}.jpg"
+        """Resize one finished page or raw image bytes into a JPEG or WEBP cover/thumbnail file.
+
+        Uses conditional EXIF transpose, LANCZOS resampling, high-quality WebP/progressive JPEG encoding,
+        and optional single-decode dual-size emission (e.g. 720px + 360px) to eliminate redundant decodes.
+        """
+        is_webp = fmt.upper() in ("WEBP", "IMAGE/WEBP") or target.suffix.lower() == ".webp"
+        pid = os.getpid()
+        tid = threading.get_ident()
 
         fp = io.BytesIO(source) if isinstance(source, bytes) else source
-        with Image.open(fp) as img:
-            img = ImageOps.exif_transpose(img)
-            if getattr(img, "is_animated", False):
-                img.seek(0)
-            if img.mode not in {"RGB", "L"}:
-                img = img.convert("RGB")
-            if target_width is not None:
-                ratio = target_width / max(img.width, 1)
-                if ratio < 1:
-                    size = (target_width, max(1, round(img.height * ratio)))
-                    resample_filter = (
-                        Image.Resampling.BILINEAR if target_width <= COVER_THUMB_WIDTH else Image.Resampling.LANCZOS
-                    )
-                    img = img.resize(size, resample_filter)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_suffix(tmp_suffix)
-            try:
-                img.save(tmp, **save_kwargs)
-                tmp.replace(target)
-            except Exception:
-                try:
-                    if tmp.exists():
-                        tmp.unlink()
-                except OSError:
-                    pass
-                raise
+        with Image.open(fp) as raw_img:
+            img = _prepare_image_for_resize(raw_img)
+            resized = _resize_to_width(img, target_width)
+            if is_webp:
+                save_quality = quality or COVER_WEBP_QUALITY
+                save_kwargs: dict[str, Any] = {"format": "WEBP", "quality": save_quality, "method": 4}
+                tmp_suffix = f".tmp.{pid}.{tid}.webp"
+            else:
+                save_quality = quality or COVER_QUALITY
+                save_kwargs = {"format": "JPEG", "quality": save_quality, "optimize": True, "progressive": True}
+                tmp_suffix = f".tmp.{pid}.{tid}.jpg"
+            _atomic_save_pil(resized, target, tmp_suffix, save_kwargs)
+
+            if also_thumb is not None:
+                thumb_target, thumb_width = also_thumb
+                if not _file_nonempty(thumb_target):
+                    thumb_img = _resize_to_width(resized, thumb_width)
+                    if is_webp:
+                        thumb_kwargs: dict[str, Any] = {
+                            "format": "WEBP",
+                            "quality": quality or COVER_WEBP_QUALITY,
+                            "method": 4,
+                        }
+                        thumb_suffix = f".tmp.{pid}.{tid}.webp"
+                    else:
+                        thumb_kwargs = {
+                            "format": "JPEG",
+                            "quality": quality or COVER_QUALITY,
+                            "optimize": True,
+                            "progressive": True,
+                        }
+                        thumb_suffix = f".tmp.{pid}.{tid}.jpg"
+                    _atomic_save_pil(thumb_img, thumb_target, thumb_suffix, thumb_kwargs)
+
+    @classmethod
+    def _save_cover_pair(
+        cls,
+        source: Path | bytes | BinaryIO,
+        base_target: Path,
+        thumb_target: Path,
+        *,
+        base_width: int = COVER_WIDTH,
+        thumb_width: int = COVER_THUMB_WIDTH,
+        fmt: str = "WEBP",
+        quality: int | None = None,
+    ) -> None:
+        """Single-decode generation of both full cover and thumbnail variants."""
+        cls._save_cover(
+            source,
+            base_target,
+            target_width=base_width,
+            fmt=fmt,
+            quality=quality,
+            also_thumb=(thumb_target, thumb_width),
+        )
 
     @staticmethod
     def _resolve_cover_page_index(meta: ComicMeta, index: int) -> int:
@@ -888,11 +997,15 @@ class ComicStoreMediaMixin:
             if not wants_webp and width and 0 < width <= COVER_THUMB_WIDTH:
                 base_cover = get_path("jpg", None)
                 if not _file_nonempty(base_cover):
-                    self._save_cover(page_path, base_cover)
+                    self._save_cover(page_path, base_cover, also_thumb=(target, width))
+                    return target
                 return self.scale_cover(base_cover, target, target_width=width)
             fmt = "WEBP" if wants_webp else "JPEG"
             target_width = width or COVER_WIDTH
-            self._save_cover(page_path, target, target_width=target_width, fmt=fmt)
+            also_thumb = (
+                (get_path("webp", COVER_THUMB_WIDTH), COVER_THUMB_WIDTH) if (wants_webp and width is None) else None
+            )
+            self._save_cover(page_path, target, target_width=target_width, fmt=fmt, also_thumb=also_thumb)
             return target
 
     def ensure_cover(
@@ -1003,41 +1116,29 @@ class ComicStoreMediaMixin:
         with self._lock_for_page(meta.source, meta.source_id, index), self._thumb_semaphore:
             if _file_nonempty(target):
                 return target
-            with Image.open(page_path) as img:
-                img = ImageOps.exif_transpose(img)
-                if getattr(img, "is_animated", False):
-                    img.seek(0)
-                if img.mode not in {"RGB", "L"}:
-                    img = img.convert("RGB")
-                ratio = PAGE_THUMB_WIDTH / max(img.width, 1)
-                if ratio < 1:
-                    size = (PAGE_THUMB_WIDTH, max(1, round(img.height * ratio)))
-                    img = img.resize(size, Image.Resampling.LANCZOS)
-                target.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(page_path) as raw_img:
+                img = _prepare_image_for_resize(raw_img)
+                img = _resize_to_width(img, PAGE_THUMB_WIDTH)
+                pid = os.getpid()
+                tid = threading.get_ident()
                 if clean_ext == "webp":
-                    tmp_target = target.with_name(f"{target.name}.tmp.{os.getpid()}.{threading.get_ident()}.webp")
-                    try:
-                        img.save(
-                            tmp_target,
-                            format="WEBP",
-                            quality=COVER_WEBP_QUALITY,
-                            method=4,
-                        )
-                        os.replace(tmp_target, target)
-                        try:
-                            legacy_jpg = self.page_thumb_path(meta, index, ext="jpg")
-                            legacy_jpg.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                    finally:
-                        tmp_target.unlink(missing_ok=True)
-                else:
-                    img.save(
+                    _atomic_save_pil(
+                        img,
                         target,
-                        format="JPEG",
-                        quality=PAGE_THUMB_QUALITY,
-                        optimize=True,
-                        progressive=True,
+                        f".tmp.{pid}.{tid}.webp",
+                        {"format": "WEBP", "quality": COVER_WEBP_QUALITY, "method": 4},
+                    )
+                    try:
+                        legacy_jpg = self.page_thumb_path(meta, index, ext="jpg")
+                        legacy_jpg.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                else:
+                    _atomic_save_pil(
+                        img,
+                        target,
+                        f".tmp.{pid}.{tid}.jpg",
+                        {"format": "JPEG", "quality": PAGE_THUMB_QUALITY, "optimize": True, "progressive": True},
                     )
 
             return target

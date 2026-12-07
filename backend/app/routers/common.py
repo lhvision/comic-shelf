@@ -2,24 +2,106 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
+import stat
 import time
 from collections.abc import Callable
+from datetime import UTC
+from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
-from ..auth import get_current_user_id, is_curator
+from ..auth import get_current_user_id, is_auth_required, is_curator
 from ..db import is_user_favorite
 from ..events import broadcast_event
 from ..models import ComicDetail, ComicMeta, FetchedComic
-from ..providers import provider_list
+from ..providers.registry import PROVIDERS
 from ..storage import ComicStore
-from ..storage.media import _file_nonempty
 
 logger = logging.getLogger(__name__)
+
+_MEDIA_TYPES: dict[str, str] = {
+    ".webp": "image/webp",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".avif": "image/avif",
+}
+
+_MEDIA_CHUNK_SIZE = 512 * 1024
+
+
+def _stat_nonempty(path: Path) -> os.stat_result | None:
+    """Single-syscall stat returning ``os.stat_result`` when ``path`` is a non-empty regular file."""
+    try:
+        st = path.stat()
+        return st if stat.S_ISREG(st.st_mode) and st.st_size > 0 else None
+    except OSError:
+        return None
+
+
+def _compute_etag(st: os.stat_result) -> str:
+    """Starlette-identical ETag derived from (mtime, size)."""
+    etag_base = f"{st.st_mtime}-{st.st_size}"
+    return f'"{hashlib.md5(etag_base.encode(), usedforsecurity=False).hexdigest()}"'
+
+
+def _is_not_modified(inm: str, ims: str, etag: str, mtime: float) -> bool:
+    """RFC 9110 conditional request check for If-None-Match / If-Modified-Since."""
+    if inm:
+        for raw_tag in inm.split(","):
+            tag = raw_tag.strip()
+            if tag == "*":
+                return True
+            if tag.startswith("W/"):
+                tag = tag[2:].strip()
+            if tag == etag:
+                return True
+        return False
+    if ims:
+        try:
+            ims_dt = parsedate_to_datetime(ims)
+            if ims_dt.tzinfo is None:
+                ims_dt = ims_dt.replace(tzinfo=UTC)
+            if int(mtime) <= int(ims_dt.timestamp()):
+                return True
+        except TypeError, ValueError, OverflowError:
+            pass
+    return False
+
+
+def _build_media_response(
+    path: Path,
+    st: os.stat_result | None,
+    request: Request | None,
+    *,
+    media_type: str,
+    headers: dict[str, str],
+) -> FileResponse | Response:
+    """Serve 304 Not Modified on conditional hit, or FileResponse reusing ``stat_result`` (zero duplicate stat)."""
+    if st is None:
+        st = _stat_nonempty(path)
+    if st is not None and request is not None:
+        inm = request.headers.get("if-none-match", "")
+        ims = request.headers.get("if-modified-since", "")
+        if inm or ims:
+            etag = _compute_etag(st)
+            if _is_not_modified(inm, ims, etag, st.st_mtime):
+                resp_headers = dict(headers)
+                resp_headers["ETag"] = etag
+                resp_headers["Last-Modified"] = formatdate(st.st_mtime, usegmt=True)
+                return Response(status_code=304, headers=resp_headers)
+    resp = FileResponse(path, media_type=media_type, headers=headers, stat_result=st)
+    resp.chunk_size = _MEDIA_CHUNK_SIZE
+    return resp
+
 
 _IMAGE_CACHE_HEADERS_PUBLIC = {
     "Cache-Control": "public, max-age=2592000, immutable",
@@ -28,6 +110,11 @@ _IMAGE_CACHE_HEADERS_PUBLIC = {
 _IMAGE_CACHE_HEADERS_PRIVATE = {
     "Cache-Control": "private, max-age=2592000, immutable",
     "X-Content-Type-Options": "nosniff",
+}
+_IMAGE_CACHE_HEADERS_HIDDEN = {
+    "Cache-Control": "private, max-age=2592000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "X-Paper-Room-Hidden": "1",
 }
 # Immutable cache control with Vary: Accept for WebP/JPEG content-negotiated responses
 CACHE_CONTROL_IMMUTABLE_VARY = {
@@ -40,13 +127,25 @@ _IMAGE_CACHE_HEADERS_PRIVATE_VARY = {
     "Vary": "Accept",
     "X-Content-Type-Options": "nosniff",
 }
+_IMAGE_CACHE_HEADERS_HIDDEN_VARY = {
+    "Cache-Control": "private, max-age=2592000, immutable",
+    "Vary": "Accept",
+    "X-Content-Type-Options": "nosniff",
+    "X-Paper-Room-Hidden": "1",
+}
 
 
 def _image_cache_headers(*, hidden_from_guest: bool = False, vary_accept: bool = False) -> dict[str, str]:
-    """Returns immutable image cache headers, forcing `private` for hidden comics to prevent CDN leaks."""
-    if vary_accept:
-        return _IMAGE_CACHE_HEADERS_PRIVATE_VARY if hidden_from_guest else CACHE_CONTROL_IMMUTABLE_VARY
-    return _IMAGE_CACHE_HEADERS_PRIVATE if hidden_from_guest else _IMAGE_CACHE_HEADERS_PUBLIC
+    """Returns immutable image cache headers, forcing `private` under auth or hidden comics.
+
+    Hidden comics also emit `X-Paper-Room-Hidden: 1` so PWA Workbox can exclude hidden covers
+    without conflating them with auth-gated non-hidden (`private`) covers.
+    """
+    if hidden_from_guest:
+        return _IMAGE_CACHE_HEADERS_HIDDEN_VARY if vary_accept else _IMAGE_CACHE_HEADERS_HIDDEN
+    if is_auth_required():
+        return _IMAGE_CACHE_HEADERS_PRIVATE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PRIVATE
+    return CACHE_CONTROL_IMMUTABLE_VARY if vary_accept else _IMAGE_CACHE_HEADERS_PUBLIC
 
 
 # Global singleton storage instance
@@ -54,8 +153,8 @@ store = ComicStore()
 
 
 def _require_known_source(source: str) -> None:
-    """Validates source provider key against registered provider list."""
-    if source not in {p["key"] for p in provider_list()}:
+    """Validates source provider key against registered provider map in O(1)."""
+    if source not in PROVIDERS:
         raise HTTPException(status_code=404, detail=f"未知来源：{source}")
 
 
@@ -83,15 +182,7 @@ def _detail_for_reader(detail: ComicDetail, request: Request) -> ComicDetail:
 
 def _guess_media_type(suffix: str) -> str:
     """Resolves standard MIME media type from image file suffix."""
-    return {
-        ".webp": "image/webp",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".gif": "image/gif",
-        ".bmp": "image/bmp",
-        ".avif": "image/avif",
-    }.get(suffix.lower(), "application/octet-stream")
+    return _MEDIA_TYPES.get(suffix.lower(), "application/octet-stream")
 
 
 def _client_accepts_webp(request: Request, ext: str | None = None) -> bool:
@@ -111,16 +202,20 @@ def _serve_negotiated_image(
     generate_image: Callable[[FetchedComic | None, str], Path],
     error_subject: str = "封面",
     hidden_from_guest: bool = False,
-) -> FileResponse:
-    """Serves a content-negotiated image (WebP or JPEG), generating it on-demand if missing."""
+    request: Request | None = None,
+) -> FileResponse | Response:
+    """Serves a content-negotiated image (WebP or JPEG) with 304 fast-path."""
     ext = "webp" if wants_webp else "jpg"
     media_type = "image/webp" if wants_webp else "image/jpeg"
     headers = _image_cache_headers(hidden_from_guest=hidden_from_guest, vary_accept=True)
 
     existing = get_path(ext)
-    if _file_nonempty(existing):
-        return FileResponse(
+    existing_st = _stat_nonempty(existing)
+    if existing_st is not None:
+        return _build_media_response(
             existing,
+            existing_st,
+            request,
             media_type=media_type,
             headers=headers,
         )
@@ -135,8 +230,10 @@ def _serve_negotiated_image(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"{error_subject}生成失败：{exc}") from exc
 
-    return FileResponse(
+    return _build_media_response(
         path,
+        _stat_nonempty(path),
+        request,
         media_type=media_type,
         headers=headers,
     )

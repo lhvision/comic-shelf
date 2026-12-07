@@ -397,6 +397,20 @@ def test_sniff_image_media_type_avif():
     assert _guess_media_type(".avif") == "image/avif"
 
 
+def test_library_query_q_max_length_validation():
+    from fastapi.testclient import TestClient
+
+    auth_mod.AUTH_SECRET = "admin-secret-123"
+    client = TestClient(main_mod.app)
+    headers = {"Authorization": "Bearer admin-secret-123"}
+
+    resp_ok = client.get("/api/library", params={"q": "a" * 200}, headers=headers)
+    assert resp_ok.status_code == 200, resp_ok.text
+
+    resp_too_long = client.get("/api/library", params={"q": "a" * 201}, headers=headers)
+    assert resp_too_long.status_code == 422, resp_too_long.text
+
+
 if __name__ == "__main__":
     test_visibility_filtering()
     test_detail_favorite_stays_per_reader()
@@ -406,4 +420,5 @@ if __name__ == "__main__":
     test_legacy_discovery_cache_migration()
     test_discovery_cover_router()
     test_sniff_image_media_type_avif()
+    test_library_query_q_max_length_validation()
     print("Visibility & Discovery unit tests passed successfully!")

@@ -26,6 +26,22 @@ from .db import (
 )
 
 _DEVICE_TOUCH_THROTTLE_SEC = 60
+_DEV_ALLOWED_HOSTS: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "localhost:5173",
+        "localhost:4173",
+        "localhost:8000",
+        "127.0.0.1",
+        "127.0.0.1:5173",
+        "127.0.0.1:4173",
+        "127.0.0.1:8000",
+        "0.0.0.0",
+        "0.0.0.0:5173",
+        "0.0.0.0:4173",
+        "0.0.0.0:8000",
+    }
+)
 
 
 class _AuthCacheMiss(Exception):
@@ -62,43 +78,65 @@ def get_client_ip(request: Request) -> str:
 
 def extract_token(request: Request) -> str:
     # 1. Bearer token in Authorization header
-    auth_header = request.headers.get("authorization", "").strip()
-    if auth_header.lower().startswith("bearer "):
-        return auth_header[7:].strip()
+    headers = request.headers
+    auth_header = headers.get("authorization")
+    if auth_header:
+        stripped = auth_header.strip()
+        if len(stripped) > 7 and stripped[:7].lower() == "bearer ":
+            return stripped[7:].strip()
 
     # 2. X-Auth-Token header
-    x_token = request.headers.get("x-auth-token", "").strip()
+    x_token = headers.get("x-auth-token")
     if x_token:
-        return x_token
+        stripped_x = x_token.strip()
+        if stripped_x:
+            return stripped_x
 
     # 3. Http Cookie (used by browser img tags and SPA)
-    cookie_token = request.cookies.get(COOKIE_NAME, "").strip()
+    cookie_token = request.cookies.get(COOKIE_NAME)
     if cookie_token:
-        return cookie_token
+        stripped_c = cookie_token.strip()
+        if stripped_c:
+            return stripped_c
 
-    # 4. Query param (?token=xxx or ?temp_token=xxx)
-    query_token = request.query_params.get("token", "").strip() or request.query_params.get("temp_token", "").strip()
-    if query_token:
-        return query_token
+    # 4. Query param (?token=xxx or ?temp_token=xxx) — skip parsing when query string is empty
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict) or scope.get("query_string"):
+        qp = request.query_params
+        raw_q = qp.get("token") or qp.get("temp_token")
+        if raw_q:
+            stripped_q = raw_q.strip()
+            if stripped_q:
+                return stripped_q
 
     return ""
 
 
 def extract_device_token(request: Request) -> str:
     # 1. Header X-Device-Token
-    x_dev = request.headers.get("x-device-token", "").strip()
+    x_dev = request.headers.get("x-device-token")
     if x_dev:
-        return x_dev
+        stripped_x = x_dev.strip()
+        if stripped_x:
+            return stripped_x
 
     # 2. Cookie
-    cookie_dev = request.cookies.get(DEVICE_COOKIE_NAME, "").strip()
+    cookie_dev = request.cookies.get(DEVICE_COOKIE_NAME)
     if cookie_dev:
-        return cookie_dev
+        stripped_c = cookie_dev.strip()
+        if stripped_c:
+            return stripped_c
 
     return ""
 
 
-def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tuple[str, str, str]:
+def _resolve_user_context(
+    request: Request,
+    *,
+    cache_only: bool = False,
+    _token: str | None = None,
+    _x_machine: str | None = None,
+) -> tuple[str, str, str]:
     """单一鉴权判定树；cache_only=True 时严格零 SQLite I/O，未命中抛出 _AuthCacheMiss。"""
     if hasattr(request.state, "user_context"):
         return request.state.user_context
@@ -108,14 +146,12 @@ def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tupl
         request.state.user_context = ctx
         return ctx
 
-    token = extract_token(request)
-    device_token = extract_device_token(request)
+    token = extract_token(request) if _token is None else _token
     # 带了凭据却对不上任何身份时记一笔，交给 enforce_credential_attempts 计 IP 失败：
     # 任何 /api 请求都会拿 token 比馆长口令与机器密钥，不计数就等于开放在线爆破
     request.state.bad_credential = False
 
-    # 1. Curator or Machine token check
-    x_machine = request.headers.get("x-machine-token", "").strip()
+    # 1. Curator or Machine token check (skip extracting device_token on curator/machine fast path)
     if token:
         if token.startswith("cs_curator_"):
             if cache_only:
@@ -133,6 +169,7 @@ def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tupl
             request.state.user_context = ctx
             return ctx
 
+    x_machine = (request.headers.get("x-machine-token") or "").strip() if _x_machine is None else _x_machine
     machine_by_token = bool(MACHINE_TOKEN and token and safe_compare_digest(token, MACHINE_TOKEN))
     machine_by_header = bool(MACHINE_TOKEN and x_machine and safe_compare_digest(x_machine, MACHINE_TOKEN))
     if x_machine and not machine_by_header:
@@ -146,6 +183,7 @@ def _resolve_user_context(request: Request, *, cache_only: bool = False) -> tupl
         return ctx
 
     # 2. Device token check (fast path for established device sessions)
+    device_token = extract_device_token(request)
     if device_token:
         dev = get_cached_device_by_token(device_token) if cache_only else get_device_by_token(device_token)
         if dev is None:
@@ -217,6 +255,14 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
     return _resolve_user_context(request, cache_only=False)
 
 
+async def get_user_context_async(request: Request) -> tuple[str, str, str]:
+    """事件循环直通零 SQLite 用户上下文解析（不计入网页登录 IP 失败桶，供 MCP 独立计锁复用）。"""
+    try:
+        return _resolve_user_context(request, cache_only=True)
+    except _AuthCacheMiss:
+        return await anyio.to_thread.run_sync(_resolve_user_context, request)
+
+
 def get_current_user_id(request: Request) -> str:
     return get_user_context(request)[0]
 
@@ -246,18 +292,20 @@ def can_read(request: Request) -> bool:
     return is_authenticated(request)
 
 
-def _enforce_credential_attempts(request: Request, *, cache_only: bool = False) -> None:
+def _enforce_credential_attempts(request: Request, *, cache_only: bool = False) -> tuple[str, str, str] | None:
     if not is_auth_required():
-        return
+        return None
     # Cookie 也要计数：请求头可以伪造，放过它等于开了爆破旁路
     token = extract_token(request)
-    x_machine = request.headers.get("x-machine-token", "").strip()
+    raw_xm = request.headers.get("x-machine-token")
+    x_machine = raw_xm.strip() if raw_xm else ""
     if not (token or x_machine):
-        return
+        return None
     ip = get_client_ip(request)
     locked = is_ip_login_locked(ip)
+    ctx: tuple[str, str, str] | None = None
     if not locked:
-        _resolve_user_context(request, cache_only=cache_only)
+        ctx = _resolve_user_context(request, cache_only=cache_only, _token=token, _x_machine=x_machine)
         locked = getattr(request.state, "bad_credential", False) and record_ip_login_failure_and_check_lock(
             ip, f"{token}\0{x_machine}"
         )
@@ -267,18 +315,23 @@ def _enforce_credential_attempts(request: Request, *, cache_only: bool = False) 
             detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
             headers={"Retry-After": "300"},
         )
+    return ctx
 
 
 def resolve_request_auth(request: Request) -> tuple[str, str, str]:
     """统一执行凭据防爆破校验并填充 request.state.user_context（供同步/线程池慢路径复用）。"""
-    _enforce_credential_attempts(request, cache_only=False)
+    ctx = _enforce_credential_attempts(request, cache_only=False)
+    if ctx is not None:
+        return ctx
     return _resolve_user_context(request, cache_only=False)
 
 
 async def resolve_request_auth_async(request: Request) -> tuple[str, str, str]:
     """事件循环直通零 SQLite 快路径；仅在缓存未命中或需写库时卸载至线程池。"""
     try:
-        _enforce_credential_attempts(request, cache_only=True)
+        ctx = _enforce_credential_attempts(request, cache_only=True)
+        if ctx is not None:
+            return ctx
         return _resolve_user_context(request, cache_only=True)
     except _AuthCacheMiss:
         return await anyio.to_thread.run_sync(resolve_request_auth, request)
@@ -351,57 +404,59 @@ def check_hotlink_protection(request: Request) -> None:
     if not ENABLE_HOTLINK_PROTECTION:
         return
 
+    headers = request.headers
     # 1. Sec-Fetch-Site check (Supported by modern browsers: Chrome, Safari, Firefox, Edge)
-    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
-    if sec_fetch_site == "cross-site":
+    sec_fetch_site = headers.get("sec-fetch-site")
+    if sec_fetch_site and sec_fetch_site.strip().lower() == "cross-site":
         raise HTTPException(
             status_code=403,
             detail="防盗链保护：禁止跨站直接引用图片资源 (Cross-site hotlinking blocked)",
         )
 
     # 2. Referer check
-    referer = request.headers.get("referer", "").strip()
-    if referer:
-        try:
-            ref_parsed = urlparse(referer)
-            ref_host = (ref_parsed.hostname or "").lower()
-            ref_netloc = ref_parsed.netloc.lower()
+    referer = headers.get("referer")
+    if not referer:
+        return
+    referer = referer.strip()
+    if not referer:
+        return
 
-            host = request.headers.get("host", "").strip().lower()
-            xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+    try:
+        ref_parsed = urlparse(referer)
+        ref_host = (ref_parsed.hostname or "").lower()
+        ref_netloc = ref_parsed.netloc.lower()
 
-            allowed_hosts: set[str] = set()
-            for raw_h in (host, xf_host):
-                if not raw_h:
-                    continue
-                for item in raw_h.split(","):
-                    h = item.strip()
-                    if h:
-                        allowed_hosts.add(h)
-                        if ":" in h:
-                            allowed_hosts.add(h.split(":", 1)[0])
+        if ref_netloc in _DEV_ALLOWED_HOSTS or ref_host in _DEV_ALLOWED_HOSTS:
+            return
 
-            for dev_host in ("localhost", "127.0.0.1", "0.0.0.0"):
-                allowed_hosts.add(dev_host)
-                allowed_hosts.add(f"{dev_host}:5173")
-                allowed_hosts.add(f"{dev_host}:4173")
-                allowed_hosts.add(f"{dev_host}:8000")
+        host = (headers.get("host") or "").strip().lower()
+        xf_host = (headers.get("x-forwarded-host") or "").strip().lower()
+        allowed_hosts: set[str] = set(_DEV_ALLOWED_HOSTS)
+        for raw_h in (host, xf_host):
+            if not raw_h:
+                continue
+            for item in raw_h.split(","):
+                h = item.strip()
+                if h:
+                    allowed_hosts.add(h)
+                    if ":" in h:
+                        allowed_hosts.add(h.split(":", 1)[0])
 
-            is_allowed = (
-                ref_netloc in allowed_hosts
-                or ref_host in allowed_hosts
-                or any(ref_netloc.startswith(f"{h}:") or ref_netloc == h for h in allowed_hosts)
+        is_allowed = (
+            ref_netloc in allowed_hosts
+            or ref_host in allowed_hosts
+            or any(ref_netloc.startswith(f"{h}:") or ref_netloc == h for h in allowed_hosts)
+        )
+
+        if not is_allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"防盗链保护：来源域名未经允许 ({ref_netloc})",
             )
-
-            if not is_allowed:
-                raise HTTPException(
-                    status_code=403,
-                    detail=f"防盗链保护：来源域名未经允许 ({ref_netloc})",
-                )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+    except HTTPException:
+        raise
+    except Exception:
+        pass
 
 
 def set_auth_cookie(

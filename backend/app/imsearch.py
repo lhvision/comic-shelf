@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 import re
 import struct
@@ -14,6 +13,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
+import pydantic_core
 from PIL import Image, ImageOps
 
 from .config import IMSEARCH_URL
@@ -126,9 +126,10 @@ _PAGE_PATTERN = re.compile(
 
 def parse_imsearch_path(raw_path: str) -> tuple[str, str, int, bool] | None:
     """Extract (source, source_id, page_index, is_cover) from an image file path."""
-    match = _COVER_PATTERN.search(raw_path)
-    if match:
-        return match.group("source"), match.group("source_id"), 1, True
+    if "/covers/" in raw_path or "\\covers\\" in raw_path:
+        match = _COVER_PATTERN.search(raw_path)
+        if match:
+            return match.group("source"), match.group("source_id"), 1, True
     match = _PAGE_PATTERN.search(raw_path)
     if match:
         return match.group("source"), match.group("source_id"), int(match.group("num")), False
@@ -194,7 +195,7 @@ def search_imsearch(image_bytes: bytes, base_url: str = IMSEARCH_URL) -> list[Im
             f"Content-Type: image/jpeg\r\n\r\n"
         ).encode()
         footer = f"\r\n--{boundary}--\r\n".encode()
-        body = header + image_bytes + footer
+        body = b"".join((header, image_bytes, footer))
 
         req = urllib.request.Request(
             f"{base_url}/search",
@@ -210,9 +211,9 @@ def search_imsearch(image_bytes: bytes, base_url: str = IMSEARCH_URL) -> list[Im
             if resp.status != 200:
                 logger.warning("imsearch returned status %s", resp.status)
                 return []
-            raw_text = resp.read().decode("utf-8")
+            raw_bytes = resp.read()
 
-        data = json.loads(raw_text)
+        data = pydantic_core.from_json(raw_bytes)
         raw_results = data.get("result", [])
 
         # Deduplicate matches per (source, source_id, page_index), retaining the highest score

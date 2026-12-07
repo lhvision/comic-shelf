@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import BaseModel, Field
 
 from ..config import (
     COVER_THUMB_WIDTH,
@@ -33,16 +34,23 @@ from ..models import (
     PageRecord,
     RemotePage,
 )
-from .media import _file_nonempty, read_image_size
+from .media import read_image_size
 from .utils import (
-    _SAFE,
     CURRENT_DECODE_VERSION,
     _find_page,
     _next_monotonic_timestamp,
+    _safe_name,
     _write_json_atomic,
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _RemoteManifest(BaseModel):
+    """Internal schema for single-pass Rust JSON parsing/serialization of ``remote.json``."""
+
+    decode_version: int = 1
+    remote_pages: list[RemotePage] = Field(default_factory=list)
 
 
 def _env_int(name: str, default: int, minimum: int) -> int:
@@ -79,7 +87,8 @@ class ComicStoreBase:
             tuple[str, str], tuple[tuple[int, int, int] | None, list[RemotePage], ComicMeta, FetchedComic]
         ] = OrderedDict()
         self._cache_guard = threading.RLock()
-        self._batch_local = threading.local()
+        self._batch_states: dict[tuple[str, str], dict[str, Any]] = {}
+        self._batch_guard = threading.Lock()
         self._cover_executor = ThreadPoolExecutor(
             max_workers=int(os.getenv("COMIC_SHELF_COVER_CONCURRENCY", "2")),
             thread_name_prefix="cover-worker",
@@ -102,7 +111,7 @@ class ComicStoreBase:
     # ------------------------------------------------------------------
     @staticmethod
     def _safe(value: str) -> str:
-        return _SAFE.sub("_", value).strip("._") or "_"
+        return _safe_name(value)
 
     def comic_dir(self, source: str, source_id: str) -> Path:
         return self.root / self._safe(source) / self._safe(source_id)
@@ -237,8 +246,19 @@ class ComicStoreBase:
     def cached_page_count(self, meta: ComicMeta) -> int:
         return sum(1 for page in meta.pages if page.cached)
 
-    def reconcile_cached_pages(self, meta: ComicMeta, *, backfill_dims: bool = True) -> int:
+    def reconcile_cached_pages(
+        self,
+        meta: ComicMeta,
+        *,
+        backfill_dims: bool = True,
+        verify_existing: bool = False,
+        persist_cached: bool = False,
+    ) -> int:
         return self.cached_page_count(meta)
+
+    @staticmethod
+    def _scan_nonempty_filenames(parent_dir: Path) -> set[str]:
+        return set()
 
     def schedule_dimension_backfill(self, source: str, source_id: str) -> bool:
         return False
@@ -675,6 +695,54 @@ class ComicStoreBase:
             return None
         return self._cover_meta_from_meta(meta)
 
+    def _commit_written_meta(
+        self,
+        meta: ComicMeta,
+        *,
+        remote_pages: list[RemotePage] | None = None,
+        keep_fetched: bool = False,
+    ) -> None:
+        """Populate in-memory caches and SQLite index directly after writing ``album.json`` without re-reading disk."""
+        source, source_id = meta.source, meta.source_id
+        key = (source, source_id)
+        album_path = self.album_path(source, source_id)
+        stat_res = self._stat_stamp_and_mtime(album_path)
+        with self._dim_backfill_guard:
+            self._dim_backfill_last_run.pop(key, None)
+
+        if stat_res is None:
+            self._invalidate_cache(source, source_id)
+            return
+
+        stamp, mtime = stat_res
+        # Isolate cached snapshot's mutable fields so caller-side mutations never alias _meta_cache
+        cached_meta = meta.model_copy(deep=True)
+        cached_meta.views = format_count(cached_meta.views)
+        cached_meta.likes = format_count(cached_meta.likes)
+        remote_stamp = self._stat_stamp(self.remote_path(source, source_id)) if remote_pages is not None else None
+        with self._cache_guard:
+            self._cache_meta_unlocked(source, source_id, stamp, cached_meta)
+            if remote_pages is not None:
+                cached_remote = [p.model_copy(deep=True) for p in remote_pages]
+                cached_fetched = FetchedComic.model_construct(meta=cached_meta, remote_pages=cached_remote)
+                self._cache_fetched_unlocked(
+                    source, source_id, remote_stamp, cached_remote, cached_meta, cached_fetched
+                )
+            elif keep_fetched:
+                existing_fetched = self._fetched_cache.get(key)
+                if existing_fetched is not None:
+                    rebound = FetchedComic.model_construct(meta=cached_meta, remote_pages=existing_fetched[1])
+                    self._cache_fetched_unlocked(
+                        source, source_id, existing_fetched[0], existing_fetched[1], cached_meta, rebound
+                    )
+            else:
+                self._fetched_cache.pop(key, None)
+
+        try:
+            self.upsert_index_row(cached_meta, mtime)
+        except Exception:
+            logger.exception("Failed to refresh comic index for %s/%s", source, source_id)
+
     def _invalidate_cache(self, source: str, source_id: str) -> None:
         with self._cache_guard:
             self._meta_cache.pop((source, source_id), None)
@@ -806,15 +874,22 @@ class ComicStoreBase:
                         if old_page.w is not None and old_page.h is not None:
                             key_chapter = old_page.chapter or migrated_chapter
                             existing_dims[(key_chapter, Path(old_page.file).name)] = (old_page.w, old_page.h)
+                    pages_base = self.pages_dir(meta.source, meta.source_id)
+                    existing_by_dir: dict[Path, set[str]] = {}
                     for page in meta.pages:
-                        target = self._chapter_page_path(meta, page)
-                        page.cached = _file_nonempty(target)
+                        parent_dir = pages_base / self._safe(page.chapter) if page.chapter else pages_base
+                        dir_files = existing_by_dir.get(parent_dir)
+                        if dir_files is None:
+                            dir_files = self._scan_nonempty_filenames(parent_dir)
+                            existing_by_dir[parent_dir] = dir_files
+                        page_name = Path(page.file).name or f"{page.index:05d}.webp"
+                        page.cached = page_name in dir_files
                         if page.cached and (page.w is None or page.h is None):
-                            dims = existing_dims.get((page.chapter, Path(page.file).name))
+                            dims = existing_dims.get((page.chapter, page_name))
                             if dims is not None:
                                 page.w, page.h = dims
                             else:
-                                w, h = read_image_size(target)
+                                w, h = read_image_size(parent_dir / page_name)
                                 if w is not None and h is not None:
                                     page.w, page.h = w, h
                         elif not page.cached:
@@ -833,7 +908,7 @@ class ComicStoreBase:
             except Exception:
                 self._rollback_metadata_backup(backup_dir, paths, meta.source, meta.source_id, moved)
                 raise
-            self._invalidate_cache(meta.source, meta.source_id)
+            self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
             return meta
 
     def retire_auto_update(self, source: str, source_id: str) -> bool:
@@ -954,7 +1029,7 @@ class ComicStoreBase:
                         return cached[1]
 
             try:
-                meta = ComicMeta.model_validate(json.loads(path.read_text(encoding="utf-8")))
+                meta = ComicMeta.model_validate_json(path.read_text(encoding="utf-8"))
             except Exception:
                 return None
 
@@ -1099,24 +1174,38 @@ class ComicStoreBase:
                         return rebound
 
             pages: list[RemotePage] = []
-            data: dict = {}
+            raw_bytes: bytes | None = None
+            version = 1
             if remote_stamp is not None:
                 try:
-                    data = json.loads(remote_path.read_text(encoding="utf-8"))
-                    pages = [RemotePage.model_validate(p) for p in data.get("remote_pages", [])]
+                    raw_bytes = remote_path.read_bytes()
+                    manifest = _RemoteManifest.model_validate_json(raw_bytes)
+                    pages = manifest.remote_pages
+                    version = int(manifest.decode_version or 1)
                 except Exception:
-                    data = {}
+                    raw_bytes = None
                     pages = []
+                    version = 1
 
+            filled_scramble = False
             if pages and any(not page.scramble_id for page in pages):
                 scramble_id = str((meta.raw or {}).get("album", {}).get("scramble_id") or "")
                 for page in pages:
                     if not page.scramble_id:
                         page.scramble_id = scramble_id
-                data["remote_pages"] = [page.model_dump() for page in pages]
+                filled_scramble = True
 
-            version = int(data.get("decode_version", 1) or 1)
             if version < CURRENT_DECODE_VERSION:
+                data: dict[str, Any] = {}
+                if raw_bytes is not None:
+                    try:
+                        parsed_raw = json.loads(raw_bytes)
+                        if isinstance(parsed_raw, dict):
+                            data = parsed_raw
+                    except Exception:
+                        data = {}
+                if filled_scramble:
+                    data["remote_pages"] = [page.model_dump() for page in pages]
                 self._migrate_decode_v2(meta, pages, remote_path, data)
                 remote_stamp = self._stat_stamp(remote_path)
 
@@ -1131,21 +1220,24 @@ class ComicStoreBase:
         from ..jobs import get_job
 
         active_job = get_job(meta_copy.source, meta_copy.source_id)
+        should_backfill = False
         if active_job is not None and active_job.get("running"):
             # 后台存档期间 _meta_cache 已按页原地实时推进，免去重复全目录 os.scandir 扫盘
             cached = prev_cached
         else:
             cached = self.reconcile_cached_pages(meta_copy, backfill_dims=False)
-            if cached > prev_cached or any(
+            should_backfill = cached > prev_cached or any(
                 page.cached and (page.w is None or page.h is None) for page in meta_copy.pages
-            ):
-                self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
-        return ComicDetail(
+            )
+        result = ComicDetail(
             meta=meta_copy,
             cached_pages=cached,
             cache_complete=cached >= meta_copy.page_count,
             cover_paths=meta_copy.cover_paths(),
         )
+        if should_backfill:
+            self.schedule_dimension_backfill(meta_copy.source, meta_copy.source_id)
+        return result
 
     def delete(self, source: str, source_id: str) -> bool:
         try:
@@ -1218,7 +1310,7 @@ class ComicStoreBase:
                         if f.is_file() and f.suffix.lower() in {".jpg", ".jpeg", ".webp"}:
                             f.unlink(missing_ok=True)
             _write_json_atomic(self.album_path(source, source_id), meta.model_dump())
-            self._invalidate_cache(source, source_id)
+            self._commit_written_meta(meta, keep_fetched=True)
         if "cover_indices" in updates and updates["cover_indices"] is not None:
             # Regenerate covers with active pre-warming (both 720px & 360px WEBP + JPEG)
             fetched = self.load_fetched(source, source_id)
@@ -1256,8 +1348,7 @@ class ComicStoreBase:
         if not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            feed = DiscoveryFeed.model_validate(data)
+            feed = DiscoveryFeed.model_validate_json(path.read_bytes())
             if legacy_migrated and legacy_path:
                 self.save_discovery_feed(feed)
                 try:

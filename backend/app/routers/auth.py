@@ -391,10 +391,11 @@ def curator_delete_pass_device(pass_id: int, device_id: int, request: Request) -
 def create_direct_pass_api(req: DirectPassCreateRequest, request: Request) -> DirectPassResponse:
     """Issues a sandboxed temporary direct pass for a single comic (Single-Book Sandbox)."""
     require_curator(request)
-    meta = store.load_meta(req.source, req.source_id)
-    if not meta:
+    cover_meta = store.load_cover_meta(req.source, req.source_id)
+    if cover_meta is None:
         raise HTTPException(status_code=404, detail=f"指定作品不存在: {req.source}/{req.source_id}")
-    safe_page = min(max(1, req.page_index), max(1, meta.page_count))
+    _hidden, page_count, _max_covers = cover_meta
+    safe_page = min(max(1, req.page_index), max(1, page_count))
     result = create_direct_pass(
         source=req.source,
         source_id=req.source_id,

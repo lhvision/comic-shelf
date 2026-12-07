@@ -15,23 +15,28 @@ _SECRET_QUERY = re.compile(r"([?&](?:token|temp_token|session_id)=)[^&]*")
 class QuietAccessLogFilter(logging.Filter):
     """Filter out noisy 200 OK access logs for high-frequency health probes and status checks."""
 
-    QUIET_PATHS = ("/api/health", "/api/search/image/status")
+    QUIET_PATHS = frozenset({"/api/health", "/api/search/image/status"})
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, (tuple, list)) and len(record.args) >= 5:
+            raw_path = str(record.args[2])
+            q_idx = raw_path.find("?")
+            path = raw_path if q_idx < 0 else raw_path[:q_idx]
             try:
                 # record.args: (client_addr, method, full_path, http_version, status_code)
-                path = str(record.args[2]).split("?")[0]
                 # args 元素的静态类型是 object；非数值形状按设计由下方 except 兜住
                 status_code = int(record.args[4])  # ty: ignore[invalid-argument-type]
                 if path in self.QUIET_PATHS and status_code in (200, 304):
                     return False
             except IndexError, ValueError, TypeError:
                 pass
-            # 访问日志默认记完整请求行并长期留存：凭据类参数的值打码，其余参数原样保留便于排障
-            args = list(record.args)
-            args[2] = _SECRET_QUERY.sub(r"\1***", str(args[2]))
-            record.args = tuple(args)
+            if q_idx >= 0:
+                # 访问日志默认记完整请求行并长期留存：凭据类参数的值打码，其余参数原样保留便于排障
+                masked = _SECRET_QUERY.sub(r"\1***", raw_path)
+                if masked != raw_path:
+                    args = list(record.args)
+                    args[2] = masked
+                    record.args = tuple(args)
         return True
 
 

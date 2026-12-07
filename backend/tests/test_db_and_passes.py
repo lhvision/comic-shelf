@@ -909,8 +909,91 @@ def test_curator_sessions_and_zero_exposure():
     assert not any(curator_secret in c for c in raw_cookie_headers)
 
 
+def test_query_library_index_guest_visibility_and_schema_cleanup():
+    temp_dir = tempfile.mkdtemp()
+    temp_db = Path(temp_dir) / "test_recent_vis.db"
+    db_mod.init_db(temp_db)
+
+    # Verify comics_search_norm and redundant indexes were removed/not created
+    with db_mod.get_db() as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
+        assert "comics_search_norm" not in tables
+        assert "comic_tags" in tables
+        assert "comics_search_fts" in tables
+        for dropped in (
+            "idx_comics_index_imported",
+            "idx_comics_index_source",
+            "idx_comics_index_title",
+            "idx_comics_index_pages",
+            "idx_comics_index_cached",
+            "idx_comics_progress_cover",
+        ):
+            assert dropped not in indexes, f"Redundant index still present: {dropped}"
+        assert "idx_user_progress_recent" in indexes
+
+    base = {
+        "source": "local",
+        "authors_json": '["Author"]',
+        "works_json": "[]",
+        "actors_json": "[]",
+        "tags_json": '["同人"]',
+        "chapter_titles_json": "[]",
+        "page_count": 20,
+        "cached_pages": 20,
+        "cover_count": 1,
+        "cover_indices_json": "[]",
+        "views": "0",
+        "likes": "0",
+        "uploaded_at": "2026-01-01",
+        "published_at": "2026-01-01",
+        "updated_at": "2026-01-01",
+        "imported_at": "2026-01-01T10:00:00Z",
+        "mtime": 100.0,
+        "auto_update_interval_days": 15,
+        "last_auto_checked_at": "",
+    }
+    db_mod.upsert_comic_index(
+        {**base, "source_id": "vis1", "display_id": "V1", "title": "Visible Book 頭髮", "hidden_from_guest": 0}
+    )
+    db_mod.upsert_comic_index(
+        {**base, "source_id": "hid1", "display_id": "H1", "title": "Hidden Book", "hidden_from_guest": 1}
+    )
+    db_mod.set_user_progress("guest:1", "local", "vis1", last_page=5, total_pages=20)
+    db_mod.set_user_progress("guest:1", "local", "hid1", last_page=10, total_pages=20)
+
+    # Guest queries enforce hidden_from_guest = 0 across unfiltered, tag, short-query, and FTS5 paths
+    for kwargs in (
+        {"sort": "recent"},
+        {"sort": "recent", "tag": "同人"},
+        {"sort": "title"},
+        {"sort": "recent", "q": "Bo"},
+        {"sort": "recent", "q": "Book"},
+    ):
+        rows, total = db_mod.query_library_index(user_id="guest:1", is_curator=False, **kwargs)
+        assert total == 1, (kwargs, total)
+        assert [r["source_id"] for r in rows] == ["vis1"], (kwargs, rows)
+
+    # 3+ char FTS5 trigram simplified query matches Traditional Chinese title
+    rows_fts, total_fts = db_mod.query_library_index(user_id="guest:1", is_curator=False, q="ook 头发")
+    assert total_fts == 1 and [r["source_id"] for r in rows_fts] == ["vis1"]
+
+    # Curator sees both visible and hidden comics
+    rows_cur, total_cur = db_mod.query_library_index(user_id="curator", is_curator=True, sort="recent")
+    assert total_cur == 2
+    assert {r["source_id"] for r in rows_cur} == {"vis1", "hid1"}
+
+    # Hiding vis1 immediately removes it from guest queries
+    with db_mod.get_db() as conn:
+        conn.execute("UPDATE comics_index SET hidden_from_guest = 1 WHERE source = 'local' AND source_id = 'vis1'")
+        conn.commit()
+    rows_after, total_after = db_mod.query_library_index(user_id="guest:1", is_curator=False, sort="recent")
+    assert total_after == 0 and rows_after == []
+
+
 if __name__ == "__main__":
     test_db_and_passes_crud()
     test_comics_index_and_pagination()
     test_curator_sessions_and_zero_exposure()
+    test_query_library_index_guest_visibility_and_schema_cleanup()
     print("Database and passes unit tests passed!")

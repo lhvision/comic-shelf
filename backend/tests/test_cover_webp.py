@@ -232,8 +232,67 @@ class TestWebPCover(unittest.TestCase):
 
         old_root = global_store.root
         old_secret = auth_mod.AUTH_SECRET
+
+        def _req(path: str, *, auth: bool, etag: str | None = None):
+            headers = {"accept": "image/webp,*/*"}
+            if auth:
+                headers["authorization"] = "Bearer curator-test-secret"
+            if etag:
+                headers["if-none-match"] = etag
+            return make_mock_request(path=path, headers=headers)
+
+        def _assert_headers(resp, *, status: int, cc: str, vary: bool, hidden: bool):
+            self.assertEqual(resp.status_code, status)
+            self.assertEqual(resp.headers.get("Cache-Control"), cc)
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            if vary:
+                self.assertEqual(resp.headers.get("Vary"), "Accept")
+            self.assertEqual(resp.headers.get("X-Paper-Room-Hidden"), "1" if hidden else None)
+
+        def _assert_all_media(source_id: str, *, auth: bool, private: bool, hidden: bool, check_hit: bool = False):
+            page_cc = "private, max-age=2592000, immutable" if private else "public, max-age=2592000, immutable"
+            vary_cc = "private, max-age=2592000, immutable" if private else "public, max-age=31536000, immutable"
+            endpoints = [
+                (
+                    f"/api/library/local/{source_id}/pages/1/file.jpg",
+                    lambda r: page_file(source="local", source_id=source_id, index=1, request=r, ext="jpg"),
+                    page_cc,
+                    False,
+                ),
+                (
+                    f"/api/library/local/{source_id}/pages/1/thumbnail.webp",
+                    lambda r: page_thumbnail(source="local", source_id=source_id, index=1, request=r, ext="webp"),
+                    vary_cc,
+                    True,
+                ),
+                (
+                    f"/api/library/local/{source_id}/covers/1/file.webp",
+                    lambda r: cover_file(source="local", source_id=source_id, index=1, request=r, ext="webp", w=360),
+                    vary_cc,
+                    True,
+                ),
+                (
+                    f"/api/library/local/{source_id}/chapters/ch1/cover.webp",
+                    lambda r: chapter_cover(
+                        source="local", source_id=source_id, chapter_id="ch1", request=r, ext="webp", w=360
+                    ),
+                    vary_cc,
+                    True,
+                ),
+            ]
+            for path, call, cc, vary in endpoints:
+                resp_200 = call(_req(path, auth=auth))
+                _assert_headers(resp_200, status=200, cc=cc, vary=vary, hidden=hidden)
+                if check_hit:
+                    resp_hit = call(_req(path, auth=auth))
+                    _assert_headers(resp_hit, status=200, cc=cc, vary=vary, hidden=hidden)
+                etag = resp_200.headers.get("etag")
+                self.assertTrue(etag, f"missing ETag for {path}")
+                resp_304 = call(_req(path, auth=auth, etag=etag))
+                _assert_headers(resp_304, status=304, cc=cc, vary=vary, hidden=hidden)
+                self.assertEqual(resp_304.headers.get("ETag"), etag)
+
         try:
-            auth_mod.AUTH_SECRET = "curator-test-secret"
             global_store.root = self.tmp_dir
             global_store._invalidate_cache("local", "hidden_c1")
             fetched = self._setup_sample_comic("local", "hidden_c1")
@@ -241,66 +300,67 @@ class TestWebPCover(unittest.TestCase):
             self.store.save_fetched(fetched)
             global_store._invalidate_cache("local", "hidden_c1")
 
-            req_curator = make_mock_request(
-                path="/api/library/local/hidden_c1/pages/1/file.jpg",
-                headers={
-                    "accept": "image/webp,*/*",
-                    "authorization": "Bearer curator-test-secret",
-                },
-            )
-            # Page file (cached hit)
-            resp_page = page_file(source="local", source_id="hidden_c1", index=1, request=req_curator, ext="jpg")
-            self.assertEqual(resp_page.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_page.headers.get("X-Content-Type-Options"), "nosniff")
-
-            # Page thumbnail (generate + cached hit)
-            resp_thumb_gen = page_thumbnail(
-                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp"
-            )
-            self.assertEqual(resp_thumb_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_thumb_gen.headers.get("Vary"), "Accept")
-            self.assertEqual(resp_thumb_gen.headers.get("X-Content-Type-Options"), "nosniff")
-            resp_thumb_hit = page_thumbnail(
-                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp"
-            )
-            self.assertEqual(resp_thumb_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_thumb_hit.headers.get("X-Content-Type-Options"), "nosniff")
-
-            # Comic cover (generate + cached hit)
-            resp_cover_gen = cover_file(
-                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp", w=360
-            )
-            self.assertEqual(resp_cover_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_cover_gen.headers.get("Vary"), "Accept")
-            self.assertEqual(resp_cover_gen.headers.get("X-Content-Type-Options"), "nosniff")
-            resp_cover_hit = cover_file(
-                source="local", source_id="hidden_c1", index=1, request=req_curator, ext="webp", w=360
-            )
-            self.assertEqual(resp_cover_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_cover_hit.headers.get("X-Content-Type-Options"), "nosniff")
-
-            # Chapter cover (generate + cached hit)
-            resp_chap_gen = chapter_cover(
-                source="local", source_id="hidden_c1", chapter_id="ch1", request=req_curator, ext="webp", w=360
-            )
-            self.assertEqual(resp_chap_gen.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_chap_gen.headers.get("Vary"), "Accept")
-            self.assertEqual(resp_chap_gen.headers.get("X-Content-Type-Options"), "nosniff")
-            resp_chap_hit = chapter_cover(
-                source="local", source_id="hidden_c1", chapter_id="ch1", request=req_curator, ext="webp", w=360
-            )
-            self.assertEqual(resp_chap_hit.headers.get("Cache-Control"), "private, max-age=2592000, immutable")
-            self.assertEqual(resp_chap_hit.headers.get("X-Content-Type-Options"), "nosniff")
-
-            # Public comic keeps public Cache-Control + nosniff
             self._setup_sample_comic("local", "public_c1")
             global_store._invalidate_cache("local", "public_c1")
-            resp_pub_page = page_file(source="local", source_id="public_c1", index=1, request=req_curator, ext="jpg")
-            self.assertEqual(resp_pub_page.headers.get("Cache-Control"), "public, max-age=2592000, immutable")
-            self.assertEqual(resp_pub_page.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Auth enabled: both hidden and non-hidden emit private; only hidden emits X-Paper-Room-Hidden: 1
+            auth_mod.AUTH_SECRET = "curator-test-secret"
+            _assert_all_media("hidden_c1", auth=True, private=True, hidden=True, check_hit=True)
+            _assert_all_media("public_c1", auth=True, private=True, hidden=False, check_hit=True)
+
+            # Auth disabled: non-hidden emits public (no hidden header); hidden stays private + X-Paper-Room-Hidden: 1
+            auth_mod.AUTH_SECRET = ""
+            _assert_all_media("public_c1", auth=False, private=False, hidden=False)
+            _assert_all_media("hidden_c1", auth=False, private=True, hidden=True)
         finally:
             global_store.root = old_root
             auth_mod.AUTH_SECRET = old_secret
+
+    def test_build_media_response_skips_early_etag_on_unconditional_200(self) -> None:
+        """Verify unconditional 200 responses do not compute duplicate ETag MD5 before FileResponse."""
+        from unittest.mock import patch
+
+        from fastapi.responses import FileResponse
+
+        from app.routers import common as common_router
+
+        img_path = self.tmp_dir / "sample_media.webp"
+        Image.new("RGB", (64, 64), (10, 20, 30)).save(img_path, format="WEBP")
+        st = img_path.stat()
+
+        req_unconditional = make_mock_request(path="/api/library/local/x/covers/1/file.webp")
+        with patch.object(common_router, "_compute_etag", wraps=common_router._compute_etag) as etag_spy:
+            resp_200 = common_router._build_media_response(
+                img_path,
+                st,
+                req_unconditional,
+                media_type="image/webp",
+                headers={"Cache-Control": "private, max-age=2592000, immutable"},
+            )
+            self.assertIs(type(resp_200), FileResponse)
+            self.assertEqual(resp_200.chunk_size, 512 * 1024)
+            etag_spy.assert_not_called()
+
+        etag = resp_200.headers.get("etag")
+        self.assertTrue(etag)
+        req_conditional = make_mock_request(
+            path="/api/library/local/x/covers/1/file.webp",
+            headers={"if-none-match": etag},
+        )
+        with patch.object(common_router, "_compute_etag", wraps=common_router._compute_etag) as etag_spy2:
+            resp_304 = common_router._build_media_response(
+                img_path,
+                st,
+                req_conditional,
+                media_type="image/webp",
+                headers={
+                    "Cache-Control": "private, max-age=2592000, immutable",
+                    "X-Paper-Room-Hidden": "1",
+                },
+            )
+            self.assertEqual(resp_304.status_code, 304)
+            self.assertEqual(resp_304.headers.get("X-Paper-Room-Hidden"), "1")
+            etag_spy2.assert_called_once()
 
 
 if __name__ == "__main__":

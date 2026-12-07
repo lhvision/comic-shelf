@@ -34,3 +34,9 @@ def provider_list() -> list[dict]:
         }
         for provider in PROVIDERS.values()
     ]
+
+
+def shutdown_providers() -> None:
+    """Release background resources (e.g., fetch thread pools) held by all registered providers."""
+    for provider in PROVIDERS.values():
+        provider.shutdown()

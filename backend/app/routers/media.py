@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from ..auth import is_curator
 from ..config import COVER_THUMB_WIDTH
@@ -13,14 +13,15 @@ from ..jobs import get_job, start_job
 from ..models import CacheProgress, FetchedComic, JobInfo, PageResponse
 from ..storage.utils import _find_page
 from .common import (
+    _build_media_response,
     _client_accepts_webp,
-    _file_nonempty,
     _guess_media_type,
     _image_cache_headers,
     _prefetch_worker,
     _require_known_source,
     _require_meta,
     _serve_negotiated_image,
+    _stat_nonempty,
     store,
 )
 
@@ -50,10 +51,15 @@ def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
     if fetched.meta.custom_pages:
         raise HTTPException(status_code=400, detail="该漫画画页已由馆长重新装订保护，禁止远端自动覆盖。")
 
+    prev_cached = store.cached_page_count(fetched.meta)
     meta_copy = fetched.meta.model_copy(deep=True)
-    prev_cached = store.cached_page_count(meta_copy)
     # 显式存档触发时双向核验并单次落盘：既把历史磁盘已有页记入 album.json/SQLite，又自愈断电遗留的 0 字节残页
-    cached = store.reconcile_cached_pages(meta_copy, backfill_dims=False, verify_existing=True, persist_cached=True)
+    cached = store.reconcile_cached_pages(
+        meta_copy,
+        backfill_dims=False,
+        verify_existing=True,
+        persist_cached=True,
+    )
     if cached >= meta_copy.page_count:
         if cached > prev_cached or any(page.cached and (page.w is None or page.h is None) for page in meta_copy.pages):
             store.schedule_dimension_backfill(source, source_id)
@@ -95,17 +101,20 @@ def page_info(source: str, source_id: str, index: int, request: Request) -> Page
 
 @router.get("/api/library/{source}/{source_id}/pages/{index}/file")
 @router.get("/api/library/{source}/{source_id}/pages/{index}/file.{ext}")
-def page_file(source: str, source_id: str, index: int, request: Request, ext: str | None = None) -> FileResponse:
-    """Streams original decoded page image with long-lived immutable caching."""
+def page_file(source: str, source_id: str, index: int, request: Request, ext: str | None = None) -> Response:
+    """Streams original decoded page image with 304 ETag fast-path and long-lived immutable caching."""
     meta = _require_meta(source, source_id, request)
     if index < 1 or index > meta.page_count:
         raise HTTPException(status_code=404, detail=f"页 {index} 不存在")
 
     headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest)
     page_path = store.page_path(meta, index)
-    if _file_nonempty(page_path):
-        return FileResponse(
+    page_st = _stat_nonempty(page_path)
+    if page_st is not None:
+        return _build_media_response(
             page_path,
+            page_st,
+            request,
             media_type=_guess_media_type(page_path.suffix),
             headers=headers,
         )
@@ -122,8 +131,10 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
         raise HTTPException(status_code=404, detail=f"页面文件不存在：{exc}") from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"页面下载失败：{exc}") from exc
-    return FileResponse(
+    return _build_media_response(
         path,
+        _stat_nonempty(path),
+        request,
         media_type=_guess_media_type(path.suffix),
         headers=headers,
     )
@@ -131,7 +142,7 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
 
 @router.get("/api/library/{source}/{source_id}/pages/{index}/thumbnail")
 @router.get("/api/library/{source}/{source_id}/pages/{index}/thumbnail.{ext}")
-def page_thumbnail(source: str, source_id: str, index: int, request: Request, ext: str | None = None) -> FileResponse:
+def page_thumbnail(source: str, source_id: str, index: int, request: Request, ext: str | None = None) -> Response:
     """Lightweight WebP/JPEG for the detail-page page-index grid (`ext` bound for CDN caching)."""
     meta = _require_meta(source, source_id, request)
     if index < 1 or index > meta.page_count:
@@ -143,9 +154,12 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
 
     headers = _image_cache_headers(hidden_from_guest=meta.hidden_from_guest, vary_accept=True)
     thumb_path = store.page_thumb_path(meta, index, ext=target_ext)
-    if _file_nonempty(thumb_path):
-        return FileResponse(
+    thumb_st = _stat_nonempty(thumb_path)
+    if thumb_st is not None:
+        return _build_media_response(
             thumb_path,
+            thumb_st,
+            request,
             media_type=media_type,
             headers=headers,
         )
@@ -162,8 +176,10 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
         raise HTTPException(status_code=404, detail=f"缩略图源文件不存在：{exc}") from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"页面缩略图生成失败：{exc}") from exc
-    return FileResponse(
+    return _build_media_response(
         path,
+        _stat_nonempty(path),
+        request,
         media_type=media_type,
         headers=headers,
     )
@@ -179,8 +195,8 @@ def cover_file(
     v: str | None = None,
     ext: str | None = None,
     w: int | None = None,
-) -> FileResponse:
-    """Streams comic cover thumbnail with WebP/JPEG negotiation and width adaptation."""
+) -> Response:
+    """Streams comic cover thumbnail with WebP/JPEG negotiation, 304 fast-path, and width adaptation."""
     _require_known_source(source)
     cover_meta = store.load_cover_meta(source, source_id)
     if cover_meta is None:
@@ -210,4 +226,5 @@ def cover_file(
         generate_image=_generate_cover,
         error_subject=f"封面 {index}",
         hidden_from_guest=hidden_from_guest,
+        request=request,
     )

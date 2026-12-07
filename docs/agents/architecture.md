@@ -37,7 +37,7 @@ flowchart TD
     end
 
     subgraph Gateway["网关与安全门禁层 (Security & Middleware)"]
-        AuthMiddleware["FastAPI 安全与鉴权中间件<br/>(auth_and_security_middleware)"]
+        AuthMiddleware["FastAPI 纯 ASGI 安全与鉴权中间件<br/>(AuthAndSecurityMiddleware)"]
         CuratorAuth["馆长口令认证<br/>(AUTH_SECRET / Session Token)"]
         MachineAuth["内网专属机器密钥<br/>(MACHINE_TOKEN)"]
         SandboxGuard["单本沙箱隔离守卫<br/>(Single-Book Sandbox Guard)"]
@@ -121,7 +121,7 @@ flowchart TD
 
 - **端侧 CacheStorage（PWA 离线运行）**：
   - `workbox-precache`：HTML/JS/CSS/WebP 应用外壳预缓存（严格控制在 ~1MB 预算内）；
-  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `private` / `no-store` 隐私封面）；
+  - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `X-Paper-Room-Hidden: 1` 隐藏封面与 `no-store` 响应，同时允许鉴权下的非隐藏 `private` 封面继续离线缓存）；
   - 正文画页不入持久 CacheStorage（阅后即走）：由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存，保证前后翻页零延迟的同时彻底规避客户端存储膨胀；
   - `illustration-pool-cache`：全站看板角色与加载插画运行时懒加载缓存（30 张上限）；
   - **API 离线缓存红线（PITFALLS #14）**：严禁在 Service Worker 中缓存任何 `/api/` 动态端点（防鉴权劫持与脏状态）；动态元数据统一走前端内存 SWR（`useMemoize`）直连后端；
@@ -315,7 +315,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
     - 所有非单本范围内的修改、删除、全本离线缓存等写操作一律拦截（HTTP 403）；仅放行针对该单本自身的阅读进度（`PUT /progress`）与喜欢标记（`PATCH /favorite`），且数据按 `direct:{source}:{source_id}` 用户隔离存储，绝不污染全局；
     - 客户端 WebMCP 上下文全部静默关停，顶栏 `fetchProviders` 静默阻断，杜绝外部 Agent 探测与控制台 403 噪音；
   - **防抓取与复合滑动窗口频控（Composite Rate Limiting Guard）**：
-    - 在全局中间件 `auth_and_security_middleware` 中，针对画页二进制端点（`/file`、`/thumbnail`）实施 180 页/分钟频控；
+    - 在全局纯 ASGI 中间件 `AuthAndSecurityMiddleware` 中，针对画页二进制端点（`/file`、`/thumbnail`）实施 180 页/分钟频控；
     - 针对 `direct:` 用户采用 `rate_key = f"{_uid}:{client_ip}"` 复合键，杜绝临时直达链接被公开分享到外部社区后，恶意爬虫多线程高并发刷取全本画页导致宿主机带宽与磁盘 I/O 耗尽。
 
 ### 4.9 官方发现与排行榜模块化架构（Discovery Multi-Source Architecture）
@@ -353,11 +353,12 @@ JmImageTool.decode_and_save(num, source_image, save_path)
     - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由 `_require_mcp_auth` 验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
     - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
   - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
-  - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
+  - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；对 JSON-RPC 通知与纯通知批次返回空响应体 `204 No Content`（`Response(status_code=204)`，避免序列化 `null` 触发 `h11` 协议错误）；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
   - **本地 Stdio 管道（`backend/app/mcp_server.py`）**：面向本地 IDE / 命令行 Agent，零网络端口暴露，跨进程管道直连。
 - **解耦注册表分发设计（Registry Dispatch Pattern）**：
   - 协议路由与具体工具/资源实现解耦：工具执行由 `TOOL_HANDLERS` 字典映射，资源读取由 `RESOURCE_HANDLERS` 字典映射，杜绝庞大单体 `if/elif` 堆砌；
-  - 支持完整的 JSON-RPC 2.0 批量请求数组（Batch Requests）及针对非法入参的标准化错误格式（`-32600 Invalid Request`）。
+  - 支持完整的 JSON-RPC 2.0 批量请求数组（Batch Requests）及针对非法入参的标准化错误格式（`-32600 Invalid Request`）：单批请求数量设硬上限 `_MAX_MCP_BATCH_SIZE = 20`（空数组或超过 20 条直接返回 `-32600`），批内并发受 `asyncio.Semaphore(4)`（`_MAX_MCP_BATCH_CONCURRENCY = 4`）约束；
+  - **统一频控守卫**：`tools/call` 与 `resources/read`（SSE、HTTP RPC 与 Stdio 全传输路径）共享 `check_guest_rate_limit("mcp")` 频控，超限时 `resources/read` 返回 JSON-RPC `-32000` 错误。
 
 ### 4.11 多章节自动追更巡检不变量（ADR 0029）
 
@@ -484,7 +485,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - `POST /api/library/{source}/{id}/chapters/{chapterId}/cache`（触发单章节后台异步离线下载任务）
 - `DELETE /api/library/{source}/{id}`
 
-页面 / 封面响应带 `Cache-Control: public, max-age=2592000, immutable`（30 天浏览器长效强缓存），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
+页面 / 封面响应在免密模式下带 `Cache-Control: public, max-age=2592000, immutable`（WebP/JPEG 协商响应为 `31536000` + `Vary: Accept`）；开启鉴权或作品对访客隐藏时统一收紧为 `private, max-age=2592000, immutable`（隐藏作品同时附加 `X-Paper-Room-Hidden: 1` 供 Workbox 精确排除离线缓存，200 与 304 响应保持一致），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
 
 ## 6. 以图搜图（imsearch）架构与工作流
 

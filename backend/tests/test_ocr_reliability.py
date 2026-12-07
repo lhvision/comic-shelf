@@ -358,7 +358,7 @@ class TestOCRReliability(unittest.TestCase):
         dialogues.sync_comic_dialogues("local", "budget", strict_vectors=True)
         before = self.records()
         for patch, texts in (
-            (mock.patch.object(assets, "MAX_SIDECAR_BYTES", 16), ["原有完整对白"]),
+            (mock.patch.object(assets, "MAX_SIDECAR_BYTES", 16), ["超过字节预算的新完整对白"]),
             (mock.patch.object(assets, "MAX_PAGE_BUBBLES", 1), ["一句完整对白", "第二句完整对白"]),
             (mock.patch.object(assets, "MAX_TEXT_CHARS", 4), ["这是一句超过预算的对白"]),
         ):

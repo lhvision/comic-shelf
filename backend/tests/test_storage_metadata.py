@@ -138,7 +138,10 @@ class TestStorageMetadata(unittest.TestCase):
         stale = self._write_pages()
         edited = stale.model_copy(update={"title": "Edited", "hidden_from_guest": True})
         self.path.write_text(edited.model_dump_json())
-        with patch("app.storage.media._write_json_atomic", side_effect=PermissionError) as write:
+        with (
+            patch("app.storage.media._write_json_atomic", side_effect=PermissionError) as write,
+            patch.object(self.store, "schedule_dimension_backfill"),
+        ):
             self.assertEqual(self.store.detail(stale).cached_pages, 2)
             write.assert_not_called()
         saved = ComicMeta.model_validate_json(self.path.read_text())
@@ -1903,6 +1906,7 @@ class TestStorageMetadata(unittest.TestCase):
 
                 resp_priv = media_router.cover_file("jm", "cover-fast-1", 1, req_curator, ext="webp", w=360)
                 self.assertTrue(resp_priv.headers.get("Cache-Control", "").startswith("private, "))
+                self.assertEqual(resp_priv.headers.get("X-Paper-Room-Hidden"), "1")
 
                 # 外部删掉 album.json 后，即使 _cover_meta_cache 热缓存存在也必须立刻失效返回 404
                 self.store.album_path("jm", "cover-fast-1").unlink()
@@ -1977,6 +1981,46 @@ class TestStorageMetadata(unittest.TestCase):
         assert after is not None
         self.assertEqual(after.last_auto_checked_at, "2026-12-06T12:00:00+00:00")
         self.assertIs(after.pages[0], before.pages[0])
+
+    def test_read_image_size_respects_png_post_idat_exif_orientation(self) -> None:
+        """Verify Pillow-backed read_image_size honors PNG eXIf chunks placed after IDAT (W3C PNG spec)."""
+        import io
+        import struct
+        import zlib
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (100, 200), (255, 0, 0)).save(buf, format="PNG")
+        raw_png = buf.getvalue()
+
+        exif = Image.Exif()
+        exif[274] = 6  # Rotate 90 CW -> display dimensions become (200, 100)
+        exif_payload = exif.tobytes()
+        if exif_payload.startswith(b"Exif\x00\x00"):
+            exif_payload = exif_payload[6:]
+        exif_chunk = (
+            struct.pack(">I", len(exif_payload))
+            + b"eXIf"
+            + exif_payload
+            + struct.pack(">I", zlib.crc32(b"eXIf" + exif_payload) & 0xFFFFFFFF)
+        )
+        # Splice eXIf directly before trailing 12-byte IEND chunk (guaranteed after IDAT)
+        png_with_post_idat_exif = raw_png[:-12] + exif_chunk + raw_png[-12:]
+        self.assertEqual(read_image_size(png_with_post_idat_exif), (200, 100))
+
+    def test_detail_returns_isolated_copy_of_cached_meta(self) -> None:
+        """Verify store.detail() isolates callers from _meta_cache so caller mutations cannot poison cache."""
+        cached_meta = self.store.load_meta("jm", "12345")
+        assert cached_meta is not None
+        detail = self.store.detail(cached_meta)
+        self.assertIsNot(detail.meta, cached_meta)
+        detail.meta.favorite = True
+        detail.meta.tags.append("mutated-by-caller")
+        reloaded = self.store.load_meta("jm", "12345")
+        assert reloaded is not None
+        self.assertFalse(reloaded.favorite)
+        self.assertNotIn("mutated-by-caller", reloaded.tags)
 
 
 if __name__ == "__main__":

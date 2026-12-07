@@ -18,17 +18,15 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .abuse import check_guest_rate_limit
 from .auth import (
-    can_read,
     check_hotlink_protection,
     clear_auth_cookie,
     get_client_ip,
     get_user_context,
-    is_curator,
-    is_guest,
-    is_machine,
     is_request_secure,
     resolve_request_auth_async,
 )
@@ -37,6 +35,7 @@ from .config import COOKIE_NAME, ENABLE_AUTO_UPDATE, ENABLE_DOCS, LIBRARY_DIR, v
 from .db import (
     clean_expired_curator_sessions,
     clean_expired_direct_passes,
+    close_all_db_connections,
     get_all_indexed_mtimes,
     init_db,
     list_suspect_corrupted_comics,
@@ -45,6 +44,7 @@ from .db import (
 from .events import router as events_router
 from .events import shutdown_events
 from .jobs import shutdown_jobs
+from .providers import shutdown_providers
 from .routers import (
     auth_router,
     chapters_router,
@@ -76,56 +76,63 @@ def sync_library_index(store: ComicStore) -> None:
         disk_keys: set[tuple[str, str]] = set()
         corrupted_display_ids: set[str] = set()
 
-        for source_dir in store.root.iterdir():
-            if not source_dir.is_dir() or source_dir.name.startswith("."):
-                continue
-            for comic_dir in source_dir.iterdir():
-                if not comic_dir.is_dir() or comic_dir.name.startswith("."):
+        with os.scandir(store.root) as src_entries:
+            for src_entry in src_entries:
+                if src_entry.name.startswith(".") or not src_entry.is_dir():
                     continue
-                source, source_id = source_dir.name, comic_dir.name
-                disk_keys.add((source, source_id))
-                album_path = store.album_path(source, source_id)
-                if not album_path.exists():
-                    continue
-                try:
-                    mtime = album_path.stat().st_mtime
-                except Exception:
-                    mtime = 0.0
+                source = src_entry.name
+                with os.scandir(src_entry.path) as comic_entries:
+                    for comic_entry in comic_entries:
+                        if comic_entry.name.startswith(".") or not comic_entry.is_dir():
+                            continue
+                        source_id = comic_entry.name
+                        key = (source, source_id)
+                        disk_keys.add(key)
+                        album_path = Path(comic_entry.path) / "album.json"
+                        try:
+                            mtime = os.stat(album_path).st_mtime
+                        except FileNotFoundError:
+                            continue
+                        except OSError:
+                            mtime = 0.0
 
-                if (source, source_id) in existing_mtimes and existing_mtimes[(source, source_id)] == mtime:
-                    continue
+                        prev_mtime = existing_mtimes.get(key)
+                        if prev_mtime is not None and prev_mtime == mtime:
+                            continue
 
-                meta = store.load_meta(source, source_id)
-                if meta is None:
-                    continue
-                if meta.source != "local" and (
-                    meta.page_count <= 0 or any(chapter.page_count <= 0 for chapter in meta.chapters)
-                ):
-                    corrupted_display_ids.add(f"{meta.source}/{meta.source_id} ({meta.display_id})")
+                        meta = store.load_meta(source, source_id)
+                        if meta is None:
+                            continue
+                        if meta.source != "local" and (
+                            meta.page_count <= 0 or any(chapter.page_count <= 0 for chapter in meta.chapters)
+                        ):
+                            corrupted_display_ids.add(f"{meta.source}/{meta.source_id} ({meta.display_id})")
 
-                # Auto-heal: If album.json on disk was missing imported_at or not normalized, persist healed value
-                healed_persisted = False
-                try:
-                    raw_data = json.loads(album_path.read_text(encoding="utf-8"))
-                    raw_imp = raw_data.get("imported_at")
-                    if not raw_imp or " " in str(raw_imp):
-                        raw_data["imported_at"] = meta.imported_at
-                        _write_json_atomic(album_path, raw_data)
-                        mtime = album_path.stat().st_mtime
-                        store._invalidate_cache(source, source_id)
-                        healed_persisted = True
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to persist healed imported_at in sync_library_index for %s/%s: %s",
-                        source,
-                        source_id,
-                        exc,
-                    )
+                        # 仅对未入库或被 get_all_indexed_mtimes 标记为脏时间戳 (-1.0) 的条目检查磁盘自愈，
+                        # 消除正常变更漫画的双重 album.json 读盘解析
+                        healed_persisted = False
+                        if prev_mtime is None or prev_mtime == -1.0:
+                            try:
+                                raw_data = json.loads(album_path.read_text(encoding="utf-8"))
+                                raw_imp = raw_data.get("imported_at")
+                                if not raw_imp or " " in str(raw_imp):
+                                    raw_data["imported_at"] = meta.imported_at
+                                    _write_json_atomic(album_path, raw_data)
+                                    mtime = album_path.stat().st_mtime
+                                    store._invalidate_cache(source, source_id)
+                                    healed_persisted = True
+                            except Exception as exc:
+                                logger.warning(
+                                    "Failed to persist healed imported_at in sync_library_index for %s/%s: %s",
+                                    source,
+                                    source_id,
+                                    exc,
+                                )
 
-                if healed_persisted:
-                    continue
+                        if healed_persisted:
+                            continue
 
-                store.upsert_index_row(meta, mtime)
+                        store.upsert_index_row(meta, mtime)
 
         for source, source_id in set(existing_mtimes.keys()) - disk_keys:
             purge_comic_db_records(source, source_id)
@@ -183,6 +190,8 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(auto_update_thread.join)
         await asyncio.to_thread(shutdown_jobs)
         await asyncio.to_thread(store.shutdown)
+        await asyncio.to_thread(shutdown_providers)
+        await asyncio.to_thread(close_all_db_connections)
         os.close(lock_fd)
         shutdown_events()
 
@@ -213,7 +222,18 @@ app.include_router(mcp_router)
 # ----------------------------------------------------------------------
 # Middlewares
 # ----------------------------------------------------------------------
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+_GZIP_EXCLUDED_CONTENT_TYPES = (
+    *DEFAULT_EXCLUDED_CONTENT_TYPES,
+    "image/bmp",
+    "application/octet-stream",
+)
+# compresslevel=4 比默认 9 快 ~2.5x，JSON 压缩率仅差 <0.6%，大幅减轻事件循环 CPU 占用
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=1000,
+    compresslevel=4,
+    exclude_content_types=_GZIP_EXCLUDED_CONTENT_TYPES,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -232,6 +252,20 @@ PUBLIC_AUTH_PATHS = frozenset(
         "/api/auth/logout",
     }
 )
+_PUBLIC_AUTH_PREFIXES = ("/api/events", "/api/mcp", "/mcp", "/docs", "/redoc")
+_BINARY_MEDIA_STEMS = frozenset({"file", "thumbnail", "cover"})
+_RATE_LIMITED_MEDIA_STEMS = frozenset({"file", "thumbnail"})
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_AUTHED_ROLES = frozenset({"admin", "guest", "machine"})
+
+
+def _is_public_or_passthrough_path(path: str) -> bool:
+    return (
+        not path.startswith("/api/")
+        or path in PUBLIC_AUTH_PATHS
+        or path.startswith(_PUBLIC_AUTH_PREFIXES)
+        or path == "/openapi.json"
+    )
 
 
 def _unauthorized(request: Request, detail: str) -> JSONResponse:
@@ -242,30 +276,22 @@ def _unauthorized(request: Request, detail: str) -> JSONResponse:
     return resp
 
 
-@app.middleware("http")
-async def auth_and_security_middleware(request: Request, call_next):
-    path = request.url.path
-
-    # Allow public endpoints, MCP endpoints, SSE events, and non-API static files
-    if (
-        not path.startswith("/api/")
-        or path in PUBLIC_AUTH_PATHS
-        or path.startswith(("/api/events", "/api/mcp", "/mcp", "/docs", "/redoc"))
-        or path == "/openapi.json"
-    ):
-        return await call_next(request)
-
+async def _enforce_auth_and_security(request: Request, path: str) -> JSONResponse | None:
+    """执行全站鉴权、防盗链、访客画页限流、角色矩阵与单本沙箱隔离；放行返回 None。"""
     try:
         await resolve_request_auth_async(request)
     except HTTPException as exc:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
+    uid, _name, role = get_user_context(request)
+
     # Check hotlink protection for image binary endpoints (including static extension aliases).
     # 路由的 `file.{ext}` / `thumbnail.{ext}` / `cover.{ext}` 接受任意后缀，故按末段首个 "." 之前判定，
     # 否则 `file.avif`、`file.webp.x` 之类可绕过防盗链与访客限速
-    head, _, last_segment = path.rpartition("/")
-    clean_stem = f"{head}/{last_segment.split('.', 1)[0]}"
-    if clean_stem.endswith(("/file", "/thumbnail", "/cover")):
+    last_segment = path.rsplit("/", 1)[-1]
+    dot_idx = last_segment.find(".")
+    stem = last_segment if dot_idx < 0 else last_segment[:dot_idx]
+    if stem in _BINARY_MEDIA_STEMS:
         try:
             check_hotlink_protection(request)
         except HTTPException as exc:
@@ -273,47 +299,45 @@ async def auth_and_security_middleware(request: Request, call_next):
 
         # Rate limiting for guest readers on reading page binary endpoints (180 P/min + 100 P burst)
         # Note: /cover is excluded to prevent bookshelf grid loading from false-positive rate limiting
-        if clean_stem.endswith(("/file", "/thumbnail")):
-            _uid, _name, role = get_user_context(request)
-            if role == "guest":
-                rate_key: int | str | None = None
-                if _uid.startswith("guest:"):
-                    try:
-                        rate_key = int(_uid.split(":", 1)[1])
-                    except ValueError, IndexError:
-                        pass
-                elif _uid.startswith("direct:"):
-                    client_ip = get_client_ip(request)
-                    rate_key = f"{_uid}:{client_ip}"
+        if role == "guest" and stem in _RATE_LIMITED_MEDIA_STEMS:
+            rate_key: int | str | None = None
+            if uid.startswith("guest:"):
+                try:
+                    rate_key = int(uid.split(":", 1)[1])
+                except ValueError, IndexError:
+                    pass
+            elif uid.startswith("direct:"):
+                rate_key = f"{uid}:{get_client_ip(request)}"
 
-                if rate_key is not None and not check_guest_rate_limit(rate_key):
-                    return JSONResponse(
-                        status_code=429,
-                        content={"detail": "阅读翻页速率异常（超过 180 页/分钟），请稍憩数秒"},
-                        headers={"Retry-After": "5"},
-                    )
+            if rate_key is not None and not check_guest_rate_limit(rate_key):
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "阅读翻页速率异常（超过 180 页/分钟），请稍憩数秒"},
+                    headers={"Retry-After": "5"},
+                )
 
+    method = request.method
     # Allow guest-permitted mutating operations (search, isolated favorite & reading progress)
     is_user_mutation = (
-        (request.method == "POST" and path == "/api/search/image")
-        or (request.method == "PATCH" and path.endswith("/favorite"))
-        or (request.method == "PUT" and path.endswith("/progress"))
+        (method == "POST" and path == "/api/search/image")
+        or (method == "PATCH" and path.endswith("/favorite"))
+        or (method == "PUT" and path.endswith("/progress"))
     )
 
-    is_write = request.method in ("POST", "PUT", "PATCH", "DELETE") and not is_user_mutation
+    is_write = method in _WRITE_METHODS and not is_user_mutation
     if is_write:
-        if not is_curator(request):
-            if is_machine(request):
+        if role != "admin":
+            if role == "machine":
                 # Machine token is strictly scoped to comic creation and page uploads (ADR 0008)
                 is_machine_allowed_write = (
                     path == "/api/library/local/create" or path.endswith(("/upload-pages", "/replace-pages"))
-                ) and request.method != "DELETE"
+                ) and method != "DELETE"
                 if not is_machine_allowed_write:
                     return JSONResponse(
                         status_code=403,
                         content={"detail": "机器密钥仅限执行作品创作入库与画页上传，禁止执行全站管理或删除操作"},
                     )
-            elif is_guest(request):
+            elif role == "guest":
                 return JSONResponse(
                     status_code=403,
                     content={"detail": "访客模式下禁止执行修改操作，请先解锁馆长权限"},
@@ -321,16 +345,14 @@ async def auth_and_security_middleware(request: Request, call_next):
             else:
                 return _unauthorized(request, "未授权访问，需要提供有效的通行口令")
     else:
-        # Read or guest-allowed mutation: require valid curator or guest token
-        if not can_read(request):
-            _uid, _name, role = get_user_context(request)
+        # Read or guest-allowed mutation: require valid curator, machine, or guest token
+        if role not in _AUTHED_ROLES:
             detail = "通行证已过期，请联系馆长续期" if role == "expired" else "未授权访问，需要提供有效的通行口令"
             return _unauthorized(request, detail)
 
         # Single-Book Sandbox constraint for temporary direct-pass readers
-        _uid, _name, role = get_user_context(request)
-        if _uid.startswith("direct:"):
-            parts = _uid.split(":", 2)
+        if uid.startswith("direct:"):
+            parts = uid.split(":", 2)
             if len(parts) < 3 or not parts[1] or not parts[2]:
                 return JSONResponse(
                     status_code=403,
@@ -345,11 +367,61 @@ async def auth_and_security_middleware(request: Request, call_next):
                     content={"detail": "临时直达通行证仅限阅读指定画集，禁止访问书库全景"},
                 )
 
+    return None
+
+
+class AuthAndSecurityMiddleware:
+    """Pure ASGI 鉴权与安全中间件：免去 BaseHTTPMiddleware 的 TaskGroup/内存流拷贝，保留 FileResponse pathsend 零拷贝。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path: str = scope.get("path", "")
+        if _is_public_or_passthrough_path(path):
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        blocked = await _enforce_auth_and_security(request, path)
+        if blocked is not None:
+            await blocked(scope, receive, send)
+            return
+
+        async def send_with_cache_control(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = message.get("headers")
+                if raw_headers is None:
+                    raw_headers = []
+                    message["headers"] = raw_headers
+                elif not isinstance(raw_headers, list):
+                    raw_headers = list(raw_headers)
+                    message["headers"] = raw_headers
+                if not any(k.lower() == b"cache-control" for k, _ in raw_headers):
+                    raw_headers.append((b"cache-control", b"no-store"))
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache_control)
+
+
+app.add_middleware(AuthAndSecurityMiddleware)
+
+
+async def auth_and_security_middleware(request: Request, call_next):
+    """向后兼容直接调用入口（供单元测试直接验证中间件拦截矩阵），与生产纯 ASGI 中间件共享同一裁决函数。"""
+    path = request.url.path
+    if _is_public_or_passthrough_path(path):
+        return await call_next(request)
+
+    blocked = await _enforce_auth_and_security(request, path)
+    if blocked is not None:
+        return blocked
+
     response = await call_next(request)
-    # 走到这里 = 已过鉴权的 /api 请求。这类响应的内容随身份而变（喜欢、阅读进度、台词检索的
-    # 个性化排序），不声明缓存头就等于允许任何前置共享缓存把一个人的视图端给另一个人。
-    # 处理器自己写过的（封面/画页的 private, max-age=3600、媒体的 immutable）一律不覆盖；
-    # SSE 与 /api/mcp 在本中间件顶部提前 return，不经过这里。
     if "cache-control" not in response.headers:
         response.headers["Cache-Control"] = "no-store"
     return response

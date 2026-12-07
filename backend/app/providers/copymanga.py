@@ -120,6 +120,24 @@ class CopyMangaProvider(ComicProvider):
 
     def __init__(self) -> None:
         self._tls = threading.local()
+        self._pool_lock = threading.Lock()
+        self._fetch_pool: ThreadPoolExecutor | None = None
+
+    def _get_fetch_pool(self) -> ThreadPoolExecutor:
+        pool = self._fetch_pool
+        if pool is not None:
+            return pool
+        with self._pool_lock:
+            if self._fetch_pool is None:
+                self._fetch_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="copymanga-fetch")
+            return self._fetch_pool
+
+    def shutdown(self) -> None:
+        with self._pool_lock:
+            pool = self._fetch_pool
+            self._fetch_pool = None
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
     @property
     def base_url(self) -> str:
@@ -498,19 +516,22 @@ class CopyMangaProvider(ComicProvider):
                 raise RuntimeError(f"拷贝漫画章节「{chap_item['name']}」未返回有效画页列表（可能上游数据不完整）")
             return chap_item, urls
 
-        # 12. Fetch all chapters with concurrency pool (3 polite workers)
+        # 12. Fetch chapters with persistent concurrency pool (3 polite workers preserving TLS Keep-Alive sessions)
         fetched_chapter_pages: dict[str, list[str]] = {}
-        pool = ThreadPoolExecutor(max_workers=3)
-        try:
-            future_to_ch = {pool.submit(_fetch_chapter_pages, ch): ch for ch in flattened_raw_chapters}
-            for fut in as_completed(future_to_ch):
-                ch_item, urls = fut.result()
-                fetched_chapter_pages[ch_item["id"]] = urls
-        except Exception:
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
+        if len(flattened_raw_chapters) == 1:
+            ch_item, urls = _fetch_chapter_pages(flattened_raw_chapters[0])
+            fetched_chapter_pages[ch_item["id"]] = urls
         else:
-            pool.shutdown(wait=True)
+            pool = self._get_fetch_pool()
+            future_to_ch = {pool.submit(_fetch_chapter_pages, ch): ch for ch in flattened_raw_chapters}
+            try:
+                for fut in as_completed(future_to_ch):
+                    ch_item, urls = fut.result()
+                    fetched_chapter_pages[ch_item["id"]] = urls
+            except Exception:
+                for fut in future_to_ch:
+                    fut.cancel()
+                raise
 
         # 13. Assemble final Chapter, RemotePage, PageRecord lists
         chapters: list[Chapter] = []

@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any
 
+from .. import config as _config_mod
 from ..abuse import (
     clear_cooling_lock,
     clear_pin_failures,
@@ -109,7 +110,7 @@ def has_cached_curator_session(token: str, current_secret: str | None = None) ->
 
 
 def get_cached_device_by_token(device_token: str) -> dict[str, Any] | None:
-    """无 SQLite 读取新鲜缓存的访客设备会话（未命中返回 None）。"""
+    """无 SQLite 读取新鲜缓存的访客设备会话（未命中返回 None；返回只读缓存视图避免热路径拷贝）。"""
     clean = device_token.strip() if device_token else ""
     if not clean:
         return None
@@ -118,7 +119,7 @@ def get_cached_device_by_token(device_token: str) -> dict[str, Any] | None:
         entry = _device_token_cache.get(clean)
         if entry is None or (now_mono - entry[0]) >= _AUTH_CACHE_TTL_SEC:
             return None
-        return dict(entry[1])
+        return entry[1]
 
 
 def get_cached_direct_pass(token: str) -> dict[str, Any] | None:
@@ -725,20 +726,21 @@ MAX_CURATOR_SESSIONS = 20
 CURATOR_SESSION_TTL_SECONDS = 2592000  # 30 days
 
 
-def _get_curator_secret_hash(current_secret: str | None = None) -> str:
-    """Computes a truncated sha256 fingerprint of current AUTH_SECRET to detect password rotations."""
-    if current_secret is not None:
-        secret = current_secret
-    else:
-        try:
-            from ..config import AUTH_SECRET
+_curator_secret_hash_cache: tuple[str, str] = ("", "")
 
-            secret = AUTH_SECRET
-        except Exception:
-            secret = ""
+
+def _get_curator_secret_hash(current_secret: str | None = None) -> str:
+    """Computes a cached truncated sha256 fingerprint of current AUTH_SECRET to detect password rotations."""
+    global _curator_secret_hash_cache
+    secret = _config_mod.AUTH_SECRET if current_secret is None else current_secret
     if not secret:
         return ""
-    return hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+    cached_secret, cached_hash = _curator_secret_hash_cache
+    if secret == cached_secret:
+        return cached_hash
+    digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+    _curator_secret_hash_cache = (secret, digest)
+    return digest
 
 
 def create_curator_session(

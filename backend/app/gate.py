@@ -117,7 +117,9 @@ _settings_lock = threading.Lock()
 def _read_settings_unlocked() -> dict:
     if _SETTINGS_FILE.exists():
         try:
-            return json.loads(_SETTINGS_FILE.read_text(encoding="utf-8"))
+            data = json.loads(_SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
         except Exception:
             return {}
     return {}

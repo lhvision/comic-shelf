@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 from ..ocr.classification import PARATEXT_KIND
-from .connection import get_data_dir, get_db, get_dialogue_db, set_data_dir, set_db_path, set_dialogue_db_path
+from .connection import (
+    close_all_db_connections,
+    get_data_dir,
+    get_db,
+    get_dialogue_db,
+    set_data_dir,
+    set_db_path,
+    set_dialogue_db_path,
+)
 from .dialogues import (
     DIALOGUE_KIND,
     MAX_PAGE_BOXES,
@@ -19,7 +27,9 @@ from .dialogues import (
     sync_comic_dialogues,
 )
 from .index import (
+    batch_existing_comic_keys,
     batch_find_comic_mirrors,
+    batch_get_comic_briefs,
     delete_comic_index,
     find_comic_mirrors,
     get_all_indexed_mtimes,
@@ -78,12 +88,15 @@ __all__ = [
     "PARATEXT_KIND",
     "STORY_CONTEXT_MAX_LINES",
     "_parse_metric_count",
+    "batch_existing_comic_keys",
     "batch_find_comic_mirrors",
+    "batch_get_comic_briefs",
     "claim_guest_pass",
     "classify_dialogue_kind",
     "clean_expired_curator_sessions",
     "clean_expired_direct_passes",
     "cleanup_orphan_comic_dialogues",
+    "close_all_db_connections",
     "create_curator_session",
     "create_direct_pass",
     "create_guest_pass",

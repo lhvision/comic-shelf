@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pydantic_core
+
 from ..file_io import file_stamp, read_json
 from ..ocr.assets import comic_asset_lock, normalize_box, read_sidecar, verify_source_image
 from ..ocr.classification import (
@@ -22,9 +24,78 @@ from ..ocr.classification import (
 )
 from ..ocr.files import image_extensions, normalize_library_name, scan_files
 from ..zh_conv import to_simplified
-from .connection import _escape_like, get_data_dir, get_db, get_dialogue_db, get_dialogue_db_path
+from .connection import (
+    _escape_like,
+    get_data_dir,
+    get_db,
+    get_dialogue_db,
+    get_dialogue_db_path,
+    get_dialogue_write_gen,
+)
 
 logger = logging.getLogger(__name__)
+
+_METRIC_COUNT_RE = re.compile(r"(\d+(?:\.\d+)?)([km]?)", re.IGNORECASE)
+
+
+_diag_sync_local = threading.local()
+
+
+def _dialogue_index_in_sync(conn: sqlite3.Connection) -> bool:
+    """按线程连接隔离、带写代数与 data_version 校验的 O(1) 一致性判定，避免跨线程 total_changes 抖动与全表计数。"""
+    db_path_str = str(get_dialogue_db_path())
+    data_version = int(conn.execute("PRAGMA data_version").fetchone()[0])
+    key = (id(conn), db_path_str, get_dialogue_write_gen(), data_version, conn.total_changes)
+    cached: tuple[tuple[Any, ...], bool] | None = getattr(_diag_sync_local, "entry", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    fts_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM comic_dialogues_fts_docsize").fetchone()
+    idx_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(fts_rowid), 0) FROM comic_dialogue_index").fetchone()
+    synced = int(fts_stats[0]) == int(idx_stats[0]) and int(fts_stats[1]) == int(idx_stats[1])
+    _diag_sync_local.entry = (key, synced)
+    return synced
+
+
+def rebuild_dialogue_row_index(conn: sqlite3.Connection) -> None:
+    """基于 comic_dialogues_fts 全量重建伴生 B-Tree 索引表 comic_dialogue_index（仅迁移/失步时调用）。"""
+    conn.execute("DELETE FROM comic_dialogue_index")
+    conn.execute(
+        """
+        INSERT INTO comic_dialogue_index (
+            fts_rowid, source, source_id, page_index, bubble_id, reading_order, kind, text_len
+        )
+        SELECT
+            rowid,
+            COALESCE(source, ''),
+            COALESCE(source_id, ''),
+            COALESCE(CAST(page_index AS INTEGER), 0),
+            COALESCE(bubble_id, ''),
+            COALESCE(CAST(reading_order AS INTEGER), 0),
+            COALESCE(kind, ''),
+            COALESCE(length(text), 0)
+        FROM comic_dialogues_fts
+        """
+    )
+
+
+def _delete_book_fts_rows(conn: sqlite3.Connection, source: str, source_id: str) -> None:
+    """优先借伴生行索引按 rowid 精准删除 FTS5 行（O(log N)），失步时安全退回原条件删除。"""
+    if _dialogue_index_in_sync(conn):
+        conn.execute(
+            "DELETE FROM comic_dialogues_fts WHERE rowid IN "
+            "(SELECT fts_rowid FROM comic_dialogue_index WHERE source = ? AND source_id = ?)",
+            (source, source_id),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM comic_dialogues_fts WHERE source = ? AND source_id = ?",
+            (source, source_id),
+        )
+    conn.execute(
+        "DELETE FROM comic_dialogue_index WHERE source = ? AND source_id = ?",
+        (source, source_id),
+    )
+
 
 # ----------------------------------------------------------------------
 # 台词全文索引（comic_dialogues_fts）同步与检索
@@ -181,8 +252,8 @@ def sync_comic_dialogues(
             if len(indices) == 1:
                 page_map[stem] = indices[0]
 
-    # temp_store=FILE：按页暂存，避免保留整本 Python 对象；临时表与连接一起释放。
-    with get_dialogue_db() as conn:
+    # temp_store=FILE：按页暂存，避免保留整本 Python 对象；使用独立短连接让临时表随连接释放。
+    with get_dialogue_db(fresh=True) as conn:
         conn.execute("PRAGMA temp_store = FILE")
         conn.execute("PRAGMA temp.cache_size = -2048")
         conn.execute(
@@ -246,10 +317,32 @@ def sync_comic_dialogues(
                 raise RuntimeError(f"同步期间索引已有新提交，请重试: {source}/{source_id}")
             if _ocr_source_state(data_resolved, comic_dir)[1] != source_signature:
                 raise RuntimeError(f"同步期间伴生资产、原图或页码映射发生变化，请重试: {source}/{source_id}")
-            conn.execute("DELETE FROM comic_dialogues_fts WHERE source = ? AND source_id = ?", (source, source_id))
+            _delete_book_fts_rows(conn, source, source_id)
+            prev_max_rowid = int(
+                conn.execute("SELECT COALESCE(MAX(id), 0) FROM comic_dialogues_fts_docsize").fetchone()[0]
+            )
             conn.execute(
                 "INSERT INTO comic_dialogues_fts (source, source_id, page_index, bubble_id, text, lang, box_json, "
                 "reading_order, kind, text_norm) SELECT * FROM staged_dialogues"
+            )
+            conn.execute(
+                """
+                INSERT INTO comic_dialogue_index (
+                    fts_rowid, source, source_id, page_index, bubble_id, reading_order, kind, text_len
+                )
+                SELECT
+                    rowid,
+                    source,
+                    source_id,
+                    CAST(page_index AS INTEGER),
+                    COALESCE(bubble_id, ''),
+                    CAST(reading_order AS INTEGER),
+                    kind,
+                    length(text)
+                FROM comic_dialogues_fts
+                WHERE rowid > ?
+                """,
+                (prev_max_rowid,),
             )
             conn.execute("DELETE FROM comic_dialogue_vectors WHERE source = ? AND source_id = ?", (source, source_id))
             _bump_vector_version(conn)
@@ -310,10 +403,7 @@ def delete_comic_dialogues(source: str, source_id: str) -> None:
     # 入参清洗与写入端对齐：调用方可能拿 URL 参数或 album.json 字段来删，不洗就删不掉
     source, source_id = _dialogue_key(source, source_id)
     with get_dialogue_db() as conn:
-        conn.execute(
-            "DELETE FROM comic_dialogues_fts WHERE source = ? AND source_id = ?",
-            (source, source_id),
-        )
+        _delete_book_fts_rows(conn, source, source_id)
         conn.execute(
             "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",
             (source, source_id),
@@ -334,7 +424,7 @@ def _dialogue_comics_meta_map(keys: list[tuple[str, str]], user_id: str) -> dict
     comics_map: dict[tuple[str, str], sqlite3.Row] = {}
     if not keys:
         return comics_map
-    where_or = " OR ".join(["(ci.source = ? AND ci.source_id = ?)"] * len(keys))
+    placeholders = ", ".join("(?, ?)" for _ in keys)
     flat_params: list[str] = [p for k in keys for p in k]
     sql_ci = f"""
         SELECT
@@ -356,7 +446,7 @@ def _dialogue_comics_meta_map(keys: list[tuple[str, str]], user_id: str) -> dict
             ON uf.source = ci.source AND uf.source_id = ci.source_id AND uf.user_id = ?
         LEFT JOIN user_reading_progress urp
             ON urp.source = ci.source AND urp.source_id = ci.source_id AND urp.user_id = ?
-        WHERE {where_or}
+        WHERE (ci.source, ci.source_id) IN (VALUES {placeholders})
     """
     with get_db() as shelf_conn:
         for row in shelf_conn.execute(sql_ci, [user_id, user_id, *flat_params]).fetchall():
@@ -373,7 +463,7 @@ def embed_comic_dialogues(source: str, source_id: str) -> int:
     if dim is None:
         return 0
     model_signature = embedding.model_signature()
-    with get_dialogue_db() as conn:
+    with get_dialogue_db(fresh=True) as conn:
         conn.execute("BEGIN")
         meta = conn.execute(
             "SELECT source_signature FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?", (source, source_id)
@@ -385,17 +475,32 @@ def embed_comic_dialogues(source: str, source_id: str) -> int:
         conn.execute(
             "CREATE TEMP TABLE staged_vectors (source, source_id, page_index, bubble_id, dim, vec, updated_at)"
         )
-        cursor = conn.execute(
-            "SELECT page_index, bubble_id, text FROM comic_dialogues_fts"
-            " WHERE source = :source AND source_id = :source_id AND kind = :kind"
-            "  AND length(text) >= :min_chars ORDER BY rowid",
-            {
-                "source": source,
-                "source_id": source_id,
-                "kind": DIALOGUE_KIND,
-                "min_chars": embedding.MIN_EMBED_CHARS,
-            },
-        )
+        if _dialogue_index_in_sync(conn):
+            cursor = conn.execute(
+                "SELECT f.page_index, f.bubble_id, f.text "
+                "FROM comic_dialogue_index idx "
+                "JOIN comic_dialogues_fts f ON f.rowid = idx.fts_rowid "
+                "WHERE idx.source = :source AND idx.source_id = :source_id AND idx.kind = :kind "
+                " AND length(f.text) >= :min_chars ORDER BY idx.fts_rowid",
+                {
+                    "source": source,
+                    "source_id": source_id,
+                    "kind": DIALOGUE_KIND,
+                    "min_chars": embedding.MIN_EMBED_CHARS,
+                },
+            )
+        else:
+            cursor = conn.execute(
+                "SELECT page_index, bubble_id, text FROM comic_dialogues_fts"
+                " WHERE source = :source AND source_id = :source_id AND kind = :kind"
+                "  AND length(text) >= :min_chars ORDER BY rowid",
+                {
+                    "source": source,
+                    "source_id": source_id,
+                    "kind": DIALOGUE_KIND,
+                    "min_chars": embedding.MIN_EMBED_CHARS,
+                },
+            )
         count = 0
         while rows := cursor.fetchmany(64):
             vectors = embedding.encode_documents([row["text"] for row in rows], expected_signature=model_signature)
@@ -453,10 +558,16 @@ def rebuild_dialogue_vectors() -> dict[str, Any]:
     if dim is None:
         return {"ok": False, "reason": "encoder_unavailable", "encoded": 0, "comics": 0}
     with get_dialogue_db() as conn:
-        books = conn.execute(
-            "SELECT DISTINCT source, source_id FROM comic_dialogues_fts WHERE kind = :kind",
-            {"kind": DIALOGUE_KIND},
-        ).fetchall()
+        if _dialogue_index_in_sync(conn):
+            books = conn.execute(
+                "SELECT DISTINCT source, source_id FROM comic_dialogue_index WHERE kind = :kind",
+                {"kind": DIALOGUE_KIND},
+            ).fetchall()
+        else:
+            books = conn.execute(
+                "SELECT DISTINCT source, source_id FROM comic_dialogues_fts WHERE kind = :kind",
+                {"kind": DIALOGUE_KIND},
+            ).fetchall()
     encoded = failed = 0
     for b in books:
         try:
@@ -474,19 +585,35 @@ def rebuild_dialogue_vectors() -> dict[str, Any]:
     }
 
 
+_vector_status_local = threading.local()
+
+
 def _vector_status(conn: sqlite3.Connection) -> tuple[dict[str, Any], tuple[Any, ...]]:
-    """复用调用方的读快照检查向量状态，缓存不跨向量提交版本复用。"""
+    """复用调用方的读快照检查向量状态；按线程连接隔离缓存并做写代数与 data_version 双重校验，零 BLOB 重复全扫。"""
     from .. import embedding
 
     dim = embedding.dim()
+    model_signature = embedding.model_signature()
+    db_path_str = str(get_dialogue_db_path())
+    version = int(conn.execute("SELECT version FROM comic_dialogue_vectors_version WHERE id = 1").fetchone()[0])
+    data_version = int(conn.execute("PRAGMA data_version").fetchone()[0])
+    write_gen = get_dialogue_write_gen()
+    cache_key = (id(conn), db_path_str, version, write_gen, data_version, conn.total_changes, model_signature, dim)
+
+    cached: tuple[tuple[Any, ...], dict[str, Any], tuple[Any, ...]] | None = getattr(
+        _vector_status_local, "entry", None
+    )
+    if cached is not None and cached[0] == cache_key:
+        return dict(cached[1]), cached[2]
+
+    # 走 idx_cdv_dim 覆盖索引：min(dim)/max(dim) 为 O(log N)，不触碰巨型 BLOB 数据页
     row = conn.execute(
-        "SELECT count(*) AS n, count(DISTINCT dim) AS dims, max(dim) AS dim,"
-        " (SELECT version FROM comic_dialogue_vectors_version WHERE id = 1) AS version"
-        " FROM comic_dialogue_vectors"
+        "SELECT count(*) AS n, min(dim) AS min_dim, max(dim) AS max_dim FROM comic_dialogue_vectors"
     ).fetchone()
     stored = int(row["n"] or 0)
-    stored_dim = int(row["dim"] or 0) if stored else 0
-    model_signature = embedding.model_signature()
+    min_dim = int(row["min_dim"] or 0) if stored else 0
+    max_dim = int(row["max_dim"] or 0) if stored else 0
+    stored_dim = max_dim
     mismatched_model = (
         stored
         and conn.execute(
@@ -501,14 +628,16 @@ def _vector_status(conn: sqlite3.Connection) -> tuple[dict[str, Any], tuple[Any,
         reason = "encoder_unavailable"
     elif stored == 0:
         reason = "vectors_missing"
-    elif row["dims"] > 1 or stored_dim != dim:
+    elif min_dim != max_dim or stored_dim != dim:
         reason = "dim_mismatch"
     elif mismatched_model:
         reason = "model_mismatch"
     else:
         reason = ""
     status = {"available": reason == "", "reason": reason, "vectors": stored, "dim": stored_dim or (dim or 0)}
-    return status, (str(get_dialogue_db_path()), row["version"], stored_dim, model_signature)
+    stamp = (db_path_str, version, stored_dim, model_signature)
+    _vector_status_local.entry = (cache_key, status, stamp)
+    return dict(status), stamp
 
 
 def dialogue_vector_status() -> dict[str, Any]:
@@ -518,10 +647,18 @@ def dialogue_vector_status() -> dict[str, Any]:
     with get_dialogue_db() as conn:
         conn.execute("BEGIN")
         status, stamp = _vector_status(conn)
+        if _dialogue_index_in_sync(conn):
+            eligible_cte = (
+                "WITH eligible AS (SELECT DISTINCT source, source_id FROM comic_dialogue_index "
+                "WHERE kind = ? AND text_len >= ?) "
+            )
+        else:
+            eligible_cte = (
+                "WITH eligible AS (SELECT DISTINCT source, source_id FROM comic_dialogues_fts "
+                "WHERE kind = ? AND length(text) >= ?) "
+            )
         progress = conn.execute(
-            "WITH eligible AS (SELECT DISTINCT source, source_id FROM comic_dialogues_fts "
-            "WHERE kind = ? AND length(text) >= ?) "
-            "SELECT count(*) AS eligible_comics, "
+            eligible_cte + "SELECT count(*) AS eligible_comics, "
             "coalesce(sum(m.vector_source_signature != m.source_signature OR m.vector_model_signature != ? "
             "OR m.source_signature IS NULL), 0) AS pending_comics, "
             "coalesce(sum(m.vector_error != ''), 0) AS failed_comics, "
@@ -547,7 +684,7 @@ def _bump_vector_version(conn: sqlite3.Connection) -> None:
 
 
 def _vector_chunks(conn: sqlite3.Connection, stamp: tuple[Any, ...], dim: int, count: int):
-    """小库缓存受预算约束，大库每次只读取一个块；不用全库 BLOB 副本和分数数组。"""
+    """小库缓存受预算约束，大库每次只读取一个块；单块拼接构建矩阵消除逐行 numpy 开销。"""
     import numpy as np
 
     global _VECTOR_CACHE
@@ -556,28 +693,30 @@ def _vector_chunks(conn: sqlite3.Connection, stamp: tuple[Any, ...], dim: int, c
         with _VECTOR_CACHE_LOCK:
             cache = _VECTOR_CACHE
             if cache is None or cache[0] != stamp:
-                keys = []
-                matrix = np.empty((count, dim), dtype=np.float32)
+                keys: list[tuple[int, tuple[str, str, int, str]]] = []
+                blobs: list[bytes] = []
                 cursor = conn.execute(
                     "SELECT rowid, source, source_id, page_index, bubble_id, vec FROM comic_dialogue_vectors "
                     "WHERE dim = ? ORDER BY rowid",
                     (dim,),
                 )
-                offset = 0
                 while rows := cursor.fetchmany(_VECTOR_SCAN_BATCH):
                     for row in rows:
                         keys.append(
                             (
-                                row["rowid"],
-                                (row["source"], row["source_id"], int(row["page_index"]), str(row["bubble_id"])),
+                                row[0],
+                                (row[1], row[2], int(row[3]), str(row[4])),
                             )
                         )
-                        matrix[offset] = np.frombuffer(row["vec"], dtype=np.float32)
-                        offset += 1
+                        blobs.append(row[5])
+                if blobs:
+                    matrix = np.frombuffer(b"".join(blobs), dtype=np.float32).reshape(len(blobs), dim).copy()
+                else:
+                    matrix = np.empty((0, dim), dtype=np.float32)
                 cache = stamp, keys, matrix
                 _VECTOR_CACHE = cache
-        for offset in range(0, count, _VECTOR_SCAN_BATCH):
-            yield cache[1][offset : offset + _VECTOR_SCAN_BATCH], cache[2][offset : offset + _VECTOR_SCAN_BATCH]
+        # 缓存命中直接一次返回整块矩阵，让 BLAS 单次矩阵乘完成全部点积
+        yield cache[1], cache[2]
         return
     with _VECTOR_CACHE_LOCK:
         _VECTOR_CACHE = None
@@ -587,11 +726,8 @@ def _vector_chunks(conn: sqlite3.Connection, stamp: tuple[Any, ...], dim: int, c
         (dim,),
     )
     while rows := cursor.fetchmany(_VECTOR_SCAN_BATCH):
-        keys = [
-            (row["rowid"], (row["source"], row["source_id"], int(row["page_index"]), str(row["bubble_id"])))
-            for row in rows
-        ]
-        matrix = np.stack([np.frombuffer(row["vec"], dtype=np.float32) for row in rows])
+        keys = [(row[0], (row[1], row[2], int(row[3]), str(row[4]))) for row in rows]
+        matrix = np.frombuffer(b"".join(row[5] for row in rows), dtype=np.float32).reshape(len(rows), dim)
         yield keys, matrix
 
 
@@ -607,6 +743,8 @@ def search_dialogues_semantic(
     状态、向量扫描及文字回表共享一个 SQLite 读快照，防止并发同步混用旧分数和新文字。
     仅缓存小库矩阵，权限每请求重新读取；大库以内存块及候选页预算换取额外磁盘读取。
     """
+    import numpy as np
+
     from .. import embedding
 
     with get_dialogue_db() as conn:
@@ -629,55 +767,107 @@ def search_dialogues_semantic(
         if is_guest:
             with get_db() as shelf:
                 allowed = {
-                    (row["source"], row["source_id"])
+                    (row[0], row[1])
                     for row in shelf.execute("SELECT source, source_id FROM comics_index WHERE hidden_from_guest = 0")
                 }
         candidates: dict[tuple[str, str, int], tuple[float, int, tuple[str, str, int, str]]] = {}
+        min_threshold = -math.inf
         for keys, matrix in _vector_chunks(conn, stamp, int(qv.shape[0]), status["vectors"]):
+            if len(keys) == 0:
+                continue
             scores = matrix @ qv
-            for (rowid, key), score in zip(keys, scores, strict=True):
+            if min_threshold > -math.inf:
+                indices = np.flatnonzero(scores >= min_threshold)
+                if len(indices) == 0:
+                    continue
+                iter_pairs = ((keys[int(i)], float(scores[int(i)])) for i in indices)
+            elif len(keys) > fetch_limit * 8 and not source and allowed is None:
+                # 整块矩阵无权限/源过滤时按降序分块早停：避免全量 Python 循环
+                order = np.argsort(-scores, kind="stable")
+                iter_pairs = ((keys[int(i)], float(scores[int(i)])) for i in order)
+                for (rowid, key), score in iter_pairs:
+                    if len(candidates) >= fetch_limit and score < min_threshold:
+                        break
+                    page_key = key[:3]
+                    item = score, rowid, key
+                    previous = candidates.get(page_key)
+                    if previous is None or (item[0], -item[1]) > (previous[0], -previous[1]):
+                        candidates[page_key] = item
+                        if len(candidates) == fetch_limit:
+                            min_threshold = min(v[0] for v in candidates.values())
+                if len(candidates) > fetch_limit:
+                    ranked_c = sorted(candidates.values(), key=lambda it: (-it[0], it[1]))[:fetch_limit]
+                    candidates = {it[2][:3]: it for it in ranked_c}
+                    min_threshold = ranked_c[-1][0]
+                continue
+            else:
+                iter_pairs = ((k, float(s)) for k, s in zip(keys, scores.tolist(), strict=True))
+
+            for (rowid, key), score in iter_pairs:
                 if source and key[0] != source:
                     continue
                 if allowed is not None and key[:2] not in allowed:
                     continue
-                item = float(score), rowid, key
-                previous = candidates.get(key[:3])
+                item = score, rowid, key
+                page_key = key[:3]
+                previous = candidates.get(page_key)
                 if previous is None or (item[0], -item[1]) > (previous[0], -previous[1]):
-                    candidates[key[:3]] = item
-            candidates = {
-                item[2][:3]: item
-                for item in sorted(candidates.values(), key=lambda item: (-item[0], item[1]))[:fetch_limit]
-            }
+                    candidates[page_key] = item
+
+            if len(candidates) > fetch_limit:
+                ranked_c = sorted(candidates.values(), key=lambda it: (-it[0], it[1]))[:fetch_limit]
+                candidates = {it[2][:3]: it for it in ranked_c}
+                min_threshold = ranked_c[-1][0]
+            elif len(candidates) == fetch_limit:
+                min_threshold = min(v[0] for v in candidates.values())
+
         hits = sorted(candidates.values(), key=lambda item: (-item[0], item[1]))
-        pages = {item[2][:3] for item in hits}
+        pages = list({item[2][:3] for item in hits})
         texts = {}
         if pages:
-            clause = " OR ".join(["(f.source = ? AND f.source_id = ? AND f.page_index = ?)"] * len(pages))
+            placeholders = ", ".join("(?, ?, ?)" for _ in pages)
             flat = [part for key in pages for part in key]
-            for row in conn.execute(
-                "SELECT f.source, f.source_id, f.page_index, f.bubble_id, f.text, f.lang, f.box_json "
-                f"FROM comic_dialogues_fts f WHERE ({clause}) AND f.kind = ?",
-                [*flat, DIALOGUE_KIND],
-            ):
+            if _dialogue_index_in_sync(conn):
+                sql_back = (
+                    "SELECT f.source, f.source_id, f.page_index, f.bubble_id, f.text, f.lang, f.box_json "
+                    "FROM comic_dialogue_index idx "
+                    "JOIN comic_dialogues_fts f ON f.rowid = idx.fts_rowid "
+                    f"WHERE (idx.source, idx.source_id, idx.page_index) IN (VALUES {placeholders}) "
+                    "AND idx.kind = ?"
+                )
+            else:
+                clause = " OR ".join(["(f.source = ? AND f.source_id = ? AND f.page_index = ?)"] * len(pages))
+                sql_back = (
+                    "SELECT f.source, f.source_id, f.page_index, f.bubble_id, f.text, f.lang, f.box_json "
+                    f"FROM comic_dialogues_fts f WHERE ({clause}) AND f.kind = ?"
+                )
+            for row in conn.execute(sql_back, [*flat, DIALOGUE_KIND]):
                 texts[(row["source"], row["source_id"], int(row["page_index"]), str(row["bubble_id"]))] = row
         comics_map = _dialogue_comics_meta_map(sorted({item[2][:2] for item in hits}), user_id)
+        book_fields_cache: dict[tuple[str, str], dict[str, Any]] = {}
         results = []
         for similarity, _, key in hits:
             row = texts.get(key)
             if row is None:
                 continue
-            ci = comics_map.get(key[:2])
+            book_key = key[:2]
+            ci = comics_map.get(book_key)
             if is_guest and (ci is None or ci["hidden_from_guest"]):
                 continue
+            bf = book_fields_cache.get(book_key)
+            if bf is None:
+                bf = _dialogue_book_fields(key[0], key[1], ci)
+                book_fields_cache[book_key] = bf
+            raw_box = row["box_json"]
             results.append(
                 {
                     "source": key[0],
                     "source_id": key[1],
-                    **_dialogue_book_fields(key[0], key[1], ci),
+                    **bf,
                     "page_index": key[2],
                     "bubble_id": row["bubble_id"],
                     "text": row["text"] or "",
-                    "box": json.loads(row["box_json"]),
+                    "box": [] if (not raw_box or raw_box == "[]") else pydantic_core.from_json(raw_box),
                     "lang": row["lang"] or "zh",
                     "similarity": round(similarity, 4),
                 }
@@ -689,10 +879,10 @@ def search_dialogues_semantic(
 
 def _safe_json_list(raw: Any) -> list[Any]:
     """元数据里的 JSON 数组字段：脏值一律退化成空表，不为了它把整次检索打断。"""
-    if not raw:
+    if not raw or raw == "[]":
         return []
     try:
-        value = json.loads(raw)
+        value = pydantic_core.from_json(raw) if isinstance(raw, (str, bytes)) else json.loads(raw)
     except Exception:
         return []
     return value if isinstance(value, list) else []
@@ -732,7 +922,7 @@ def cleanup_orphan_comic_dialogues(data_dir: Path | None = None) -> int:
 
     with get_dialogue_db() as conn:
         for src, sid in to_delete:
-            conn.execute("DELETE FROM comic_dialogues_fts WHERE source = ? AND source_id = ?", (src, sid))
+            _delete_book_fts_rows(conn, src, sid)
             conn.execute("DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?", (src, sid))
             conn.execute("DELETE FROM comic_dialogue_vectors WHERE source = ? AND source_id = ?", (src, sid))
             logger.info("Cleaned orphan dialogue index for deleted comic %s/%s", src, sid)
@@ -749,7 +939,7 @@ def _parse_metric_count(value: Any) -> int | None:
     text = str(value or "").strip().replace(",", "")
     if not text:
         return None
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", text, re.IGNORECASE)
+    m = _METRIC_COUNT_RE.fullmatch(text)
     if not m:
         return None
     multiplier = {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()]
@@ -809,40 +999,70 @@ def search_dialogues(
     fetch_limit = min(max(limit * 5, 50), 200)
 
     with get_dialogue_db() as conn:
+        source_filter = " AND f.source = :source" if source is not None else ""
         if len(needle) >= 3:
             # 只有走 MATCH 的这一支有 bm25 分数可用；trigram 索引键是三字窗口，
             # 故 2 字 needle 进不了倒排、只能走下面的 LIKE。3 字以上 MATCH 为空就是真没有：
             # trigram 覆盖全部三字子串，LIKE 再扫一遍全表也只会同样 0 行。
             # bm25 越相关越负，这里取负换成"越大越相关"，与 LIKE 那条同向，才能叠业务信号。
             # 命中的是归一列，摘要由 _make_snippet 在原文上定位，不用 SQL snippet()。
-            sql_match = """
-                SELECT
-                    f.source,
-                    f.source_id,
-                    f.page_index,
-                    f.bubble_id,
-                    f.text,
-                    f.text_norm,
-                    f.lang,
-                    f.box_json,
-                    -bm25(comic_dialogues_fts) AS rank_score
-                FROM comic_dialogues_fts f
-                WHERE f.text_norm MATCH :needle
-                  AND f.kind = :kind
-                  AND (:source IS NULL OR f.source = :source)
-                ORDER BY rank_score DESC, f.page_index, f.bubble_id
-                LIMIT :fetch_limit
-            """
+            match_params: dict[str, Any] = {
+                "needle": '"' + needle.replace('"', '""') + '"',
+                "kind": DIALOGUE_KIND,
+                "fetch_limit": fetch_limit,
+            }
+            if source is not None:
+                match_params["source"] = source
+            if _dialogue_index_in_sync(conn):
+                # 延迟物化：借助伴生 B-Tree 索引过滤 kind/source 并仅排序 rowid+rank+page+bubble，
+                # 避免把数千命中行的 text/text_norm/box_json 全部装进 Temp B-Tree 排序器
+                idx_src_filter = " AND idx.source = :source" if source is not None else ""
+                sql_match = f"""
+                    WITH top_hits AS (
+                        SELECT f.rowid AS rid, -f.rank AS rank_score, idx.page_index, idx.bubble_id
+                        FROM comic_dialogues_fts f
+                        JOIN comic_dialogue_index idx ON idx.fts_rowid = f.rowid
+                        WHERE f.text_norm MATCH :needle
+                          AND idx.kind = :kind
+                          {idx_src_filter}
+                        ORDER BY f.rank ASC, idx.page_index, idx.bubble_id
+                        LIMIT :fetch_limit
+                    )
+                    SELECT
+                        f.source,
+                        f.source_id,
+                        f.page_index,
+                        f.bubble_id,
+                        f.text,
+                        f.text_norm,
+                        f.lang,
+                        f.box_json,
+                        t.rank_score
+                    FROM top_hits t
+                    JOIN comic_dialogues_fts f ON f.rowid = t.rid
+                    ORDER BY t.rank_score DESC, t.page_index, t.bubble_id
+                """
+            else:
+                sql_match = f"""
+                    SELECT
+                        f.source,
+                        f.source_id,
+                        f.page_index,
+                        f.bubble_id,
+                        f.text,
+                        f.text_norm,
+                        f.lang,
+                        f.box_json,
+                        -f.rank AS rank_score
+                    FROM comic_dialogues_fts f
+                    WHERE f.text_norm MATCH :needle
+                      AND f.kind = :kind
+                      {source_filter}
+                    ORDER BY f.rank ASC, f.page_index, f.bubble_id
+                    LIMIT :fetch_limit
+                """
             try:
-                diag_rows = conn.execute(
-                    sql_match,
-                    {
-                        "needle": '"' + needle.replace('"', '""') + '"',
-                        "source": source,
-                        "kind": DIALOGUE_KIND,
-                        "fetch_limit": fetch_limit,
-                    },
-                ).fetchall()
+                diag_rows = conn.execute(sql_match, match_params).fetchall()
             except sqlite3.OperationalError:
                 # 含 NUL 这类 FTS5 解析不了的查询：当作无命中，不让检索端点 500
                 diag_rows = []
@@ -852,12 +1072,13 @@ def search_dialogues(
             params: dict[str, Any] = {
                 "like": f"%{_escape_like(needle)}%",
                 "term": needle.translate(_ASCII_LOWER),
-                "source": source,
                 "kind": DIALOGUE_KIND,
                 "fetch_limit": fetch_limit,
             }
+            if source is not None:
+                params["source"] = source
             # 2 字查询没有 bm25 可用，手工补上其中真正区分候选的两项：词频 ÷ 文本长度
-            # （IDF 对同一次查询是常数，省略）。词频按字符数计：length 差值 = 出现次数 × needle 长度。
+            # （IDF 对同一次查询是常数，省略）。ORDER BY 复用 rank_score 别名避免重复执行 replace(lower(...))。
             like_rank = (
                 "(CAST(length(f.text_norm) - length(replace(lower(f.text_norm), :term, '')) AS REAL)"
                 " / max(length(f.text_norm), 1))"
@@ -876,9 +1097,8 @@ def search_dialogues(
                 FROM comic_dialogues_fts f
                 WHERE (f.text_norm LIKE :like ESCAPE '\\')
                   AND f.kind = :kind
-                  AND (:source IS NULL OR f.source = :source)
-                ORDER BY {like_rank} DESC,
-                         f.page_index, f.bubble_id
+                  {source_filter}
+                ORDER BY rank_score DESC, f.page_index, f.bubble_id
                 LIMIT :fetch_limit
             """
             diag_rows = conn.execute(sql_like, params).fetchall()
@@ -894,10 +1114,12 @@ def search_dialogues(
     # bubble_count 因此是候选池（fetch_limit 行）内的计数，不是全库该页命中总数。
     # 这里不按 limit 收口：聚完的全部页才是排名的候选集，先截断再融合等于让 bm25 独裁。
     page_hits: dict[tuple[str, str, int], dict[str, Any]] = {}
+    book_fields_cache: dict[tuple[str, str], dict[str, Any]] = {}
     visible_scores: list[float] = []
     for r in diag_rows:
         src, sid = r["source"], r["source_id"]
-        ci = comics_map.get((src, sid))
+        book_key = (src, sid)
+        ci = comics_map.get(book_key)
         if is_guest and ci and ci["hidden_from_guest"]:
             continue
         if is_guest and not ci:
@@ -906,7 +1128,8 @@ def search_dialogues(
 
         page_idx = int(r["page_index"])
         # 唯一的写入口 sync_comic_dialogues 已把 box 归一成 4 个有限数值或空表，读侧不再重复校验
-        box: list[float] = json.loads(r["box_json"])
+        raw_box = r["box_json"]
+        box: list[float] = [] if (not raw_box or raw_box == "[]") else pydantic_core.from_json(raw_box)
 
         key = (src, sid, page_idx)
         hit = page_hits.get(key)
@@ -917,11 +1140,15 @@ def search_dialogues(
             if box and len(extra) < MAX_PAGE_BOXES - 1:
                 extra.append(box)
             continue
+        bf = book_fields_cache.get(book_key)
+        if bf is None:
+            bf = _dialogue_book_fields(src, sid, ci)
+            book_fields_cache[book_key] = bf
         raw_text = r["text"] or ""
         page_hits[key] = {
             "source": src,
             "source_id": sid,
-            **_dialogue_book_fields(src, sid, ci),
+            **bf,
             "page_index": page_idx,
             "bubble_id": r["bubble_id"],
             "bubble_count": 1,
@@ -1068,25 +1295,41 @@ def get_story_context(
     budget = max(1, min(int(budget_lines), STORY_CONTEXT_MAX_LINES))
 
     with get_dialogue_db() as conn:
-        rows = conn.execute(
-            """
-            SELECT page_index, bubble_id, reading_order, text, box_json
-            FROM comic_dialogues_fts
-            WHERE source = :source AND source_id = :source_id
-              AND page_index BETWEEN :p0 AND :p1
-              AND kind = :kind
-            ORDER BY page_index, reading_order, bubble_id
-            LIMIT :cap
-            """,
-            {
-                "source": source,
-                "source_id": source_id,
-                "p0": p0,
-                "p1": p1,
-                "kind": DIALOGUE_KIND,
-                "cap": budget + 1,
-            },
-        ).fetchall()
+        ctx_params = {
+            "source": source,
+            "source_id": source_id,
+            "p0": p0,
+            "p1": p1,
+            "kind": DIALOGUE_KIND,
+            "cap": budget + 1,
+        }
+        if _dialogue_index_in_sync(conn):
+            rows = conn.execute(
+                """
+                SELECT f.page_index, f.bubble_id, f.reading_order, f.text, f.box_json
+                FROM comic_dialogue_index idx
+                JOIN comic_dialogues_fts f ON f.rowid = idx.fts_rowid
+                WHERE idx.source = :source AND idx.source_id = :source_id
+                  AND idx.kind = :kind
+                  AND idx.page_index BETWEEN :p0 AND :p1
+                ORDER BY idx.page_index, idx.reading_order, idx.bubble_id
+                LIMIT :cap
+                """,
+                ctx_params,
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT page_index, bubble_id, reading_order, text, box_json
+                FROM comic_dialogues_fts
+                WHERE source = :source AND source_id = :source_id
+                  AND page_index BETWEEN :p0 AND :p1
+                  AND kind = :kind
+                ORDER BY page_index, reading_order, bubble_id
+                LIMIT :cap
+                """,
+                ctx_params,
+            ).fetchall()
 
     truncated = len(rows) > budget or pages_clamped
     lines: list[dict[str, Any]] = []
@@ -1102,7 +1345,8 @@ def get_story_context(
                 "text": r["text"],
             }
         )
-        box = json.loads(r["box_json"])
+        raw_box = r["box_json"]
+        box = [] if (not raw_box or raw_box == "[]") else pydantic_core.from_json(raw_box)
         if box:
             boxes.append({"line_id": line_id, "box": box})
 

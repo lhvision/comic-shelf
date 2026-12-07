@@ -38,9 +38,18 @@ logger = logging.getLogger(__name__)
 
 PICA_API_KEY = "C69BAF41DA5ABD1FFEDC6D2FEA56B"
 PICA_SECRET_KEY = "~d}$Q7$eIni=V)9\\RK/P.RM4;9[7|@/CA}b~OW!3?EV`:<>M7pddUBL5n|0/*Cn"
+_PICA_SECRET_KEY_BYTES = PICA_SECRET_KEY.encode("utf-8")
 PICA_APP_VERSION = "2.2.1.3.3.4"
 PICA_APP_BUILD_VERSION = "45"
 PICA_APP_PLATFORM = "android"
+
+_PICA_IMAGE_HEADERS = {
+    "User-Agent": "okhttp/3.8.1",
+    "Referer": "https://www.picacomic.com/",
+    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
+}
+_DATE_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+_NORMALIZE_ID_RE = re.compile(r"(?:(?:comic|comics)/|[Pp][Ii][Cc][Aa]:?|^|\b)([0-9a-fA-F]{24})\b")
 
 PICA_STORAGE_FALLBACKS = [
     "storage1.picacomic.com",
@@ -61,7 +70,7 @@ def calc_signature(path: str, nonce: str, time_str: str, method: str) -> str:
     clean_path = path.lstrip("/")
     raw = f"{clean_path}{time_str}{nonce}{method.upper()}{PICA_API_KEY}".lower()
     return hmac.new(
-        PICA_SECRET_KEY.encode("utf-8"),
+        _PICA_SECRET_KEY_BYTES,
         raw.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
@@ -72,7 +81,7 @@ def format_date(val: Any) -> str:
     if not val:
         return ""
     s = str(val).strip()
-    m = re.match(r"^(\d{4}-\d{2}-\d{2})", s)
+    m = _DATE_PREFIX_RE.match(s)
     return m.group(1) if m else s
 
 
@@ -185,7 +194,7 @@ class PicacgProvider(ComicProvider):
         prefixed strings (e.g. PICA:xxx), or web links (picawang.com, manhuabika.com, etc.).
         """
         cleaned = raw.strip()
-        m = re.search(r"(?:(?:comic|comics)/|[Pp][Ii][Cc][Aa]:?|^|\b)([0-9a-fA-F]{24})\b", cleaned)
+        m = _NORMALIZE_ID_RE.search(cleaned)
         if m is None:
             raise ValueError(
                 "哔咔车号格式不正确，支持24位Hex ID或网页分享链接（如 https://picawang.com/comic/5ebe89bf63918511c2c362a7）"
@@ -650,16 +659,11 @@ class PicacgProvider(ComicProvider):
             if fallback_host != original_host:
                 candidate_urls.append(parsed._replace(netloc=fallback_host).geturl())
 
-        headers = {
-            "User-Agent": "okhttp/3.8.1",
-            "Referer": "https://www.picacomic.com/",
-            "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-        }
         proxies: ProxySpec | None = {"http": PICA_PROXY, "https": PICA_PROXY} if PICA_PROXY else None
 
         for url in candidate_urls:
             try:
-                resp = self._get_image(url, headers=headers, proxies=proxies, timeout=15)
+                resp = self._get_image(url, headers=_PICA_IMAGE_HEADERS, proxies=proxies, timeout=15)
                 if (
                     resp.status_code == 200
                     and 100 <= len(resp.content) <= 10 * 1024 * 1024
@@ -686,11 +690,6 @@ class PicacgProvider(ComicProvider):
             if fallback_host != original_host:
                 candidate_urls.append(parsed._replace(netloc=fallback_host).geturl())
 
-        headers = {
-            "User-Agent": "okhttp/3.8.1",
-            "Referer": "https://www.picacomic.com/",
-            "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-        }
         proxies: ProxySpec | None = {"http": PICA_PROXY, "https": PICA_PROXY} if PICA_PROXY else None
 
         last_error: Exception | None = None
@@ -698,7 +697,7 @@ class PicacgProvider(ComicProvider):
             try:
                 # 闸门仅包裹单次远端 HTTP 取图，节流休眠与多 CDN 切换不占网络并发槽
                 with download_gate:
-                    resp = self._get_image(url, headers=headers, proxies=proxies, timeout=20)
+                    resp = self._get_image(url, headers=_PICA_IMAGE_HEADERS, proxies=proxies, timeout=20)
                 if resp.status_code == 200 and len(resp.content) >= 100:
                     if is_valid_image(resp.content):
                         if PICA_DOWNLOAD_PACING_MS > 0:

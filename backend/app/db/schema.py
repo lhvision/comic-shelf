@@ -7,6 +7,8 @@ from pathlib import Path
 from ..formatting import normalize_title
 from ..ocr.files import list_comics, scan_files
 from .connection import (
+    close_db_connections,
+    close_dialogue_db_connections,
     get_data_dir,
     get_db,
     get_db_path,
@@ -15,8 +17,8 @@ from .connection import (
     set_db_path,
     set_dialogue_db_path,
 )
-from .dialogues import sync_comic_dialogues
-from .index import rebuild_facets_snapshot
+from .dialogues import rebuild_dialogue_row_index, sync_comic_dialogues
+from .index import rebuild_comics_search_and_tags, rebuild_facets_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,8 @@ logger = logging.getLogger(__name__)
 def init_db(db_path: Path | None = None) -> None:
     if db_path is not None:
         set_db_path(db_path)
+    else:
+        close_db_connections()
 
     get_db_path().parent.mkdir(parents=True, exist_ok=True)
     with get_db() as conn:
@@ -65,6 +69,7 @@ def init_db(db_path: Path | None = None) -> None:
                 PRIMARY KEY (user_id, source, source_id)
             );
             CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorites(user_id);
+            CREATE INDEX IF NOT EXISTS idx_user_favorites_comic ON user_favorites(source, source_id);
 
             CREATE TABLE IF NOT EXISTS user_reading_progress (
                 user_id TEXT NOT NULL,
@@ -76,6 +81,8 @@ def init_db(db_path: Path | None = None) -> None:
                 PRIMARY KEY (user_id, source, source_id)
             );
             CREATE INDEX IF NOT EXISTS idx_user_progress_user ON user_reading_progress(user_id);
+            CREATE INDEX IF NOT EXISTS idx_user_progress_comic ON user_reading_progress(source, source_id);
+            CREATE INDEX IF NOT EXISTS idx_user_progress_recent ON user_reading_progress(user_id, updated_at DESC);
 
             CREATE TABLE IF NOT EXISTS comics_index (
                 source TEXT NOT NULL,
@@ -104,11 +111,53 @@ def init_db(db_path: Path | None = None) -> None:
                 normalized_title TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (source, source_id)
             );
-            CREATE INDEX IF NOT EXISTS idx_comics_index_imported ON comics_index(imported_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_comics_index_source ON comics_index(source);
-            CREATE INDEX IF NOT EXISTS idx_comics_index_title ON comics_index(title);
-            CREATE INDEX IF NOT EXISTS idx_comics_index_pages ON comics_index(page_count DESC);
-            CREATE INDEX IF NOT EXISTS idx_comics_index_cached ON comics_index(cached_pages DESC);
+            CREATE INDEX IF NOT EXISTS idx_comics_imported_order
+                ON comics_index(imported_at DESC, source ASC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_guest_imported
+                ON comics_index(hidden_from_guest, imported_at DESC, source ASC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_source_imported
+                ON comics_index(source, imported_at DESC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_source_guest_imported
+                ON comics_index(source, hidden_from_guest, imported_at DESC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_title_nocase
+                ON comics_index(title COLLATE NOCASE ASC, imported_at DESC, source ASC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_pages_order
+                ON comics_index(page_count DESC, imported_at DESC, source ASC, source_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_comics_cached_ratio
+                ON comics_index(
+                    (CAST(cached_pages AS REAL) / MAX(page_count, 1)) DESC,
+                    imported_at DESC,
+                    source ASC,
+                    source_id ASC
+                );
+            DROP INDEX IF EXISTS idx_comics_index_imported;
+            DROP INDEX IF EXISTS idx_comics_index_source;
+            DROP INDEX IF EXISTS idx_comics_index_title;
+            DROP INDEX IF EXISTS idx_comics_index_pages;
+            DROP INDEX IF EXISTS idx_comics_index_cached;
+            DROP INDEX IF EXISTS idx_comics_progress_cover;
+
+            CREATE TABLE IF NOT EXISTS comic_tags (
+                tag TEXT NOT NULL,
+                source TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                PRIMARY KEY (tag, source, source_id)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS idx_comic_tags_comic ON comic_tags(source, source_id);
+
+            DROP TABLE IF EXISTS comics_search_norm;
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS comics_search_fts USING fts5(
+                title,
+                display_id,
+                source_id_idx,
+                authors,
+                works,
+                actors,
+                tags,
+                chapter_titles,
+                tokenize='trigram'
+            );
 
             CREATE TABLE IF NOT EXISTS direct_passes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,6 +170,7 @@ def init_db(db_path: Path | None = None) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_direct_passes_token ON direct_passes(token);
             CREATE INDEX IF NOT EXISTS idx_direct_passes_expires ON direct_passes(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_direct_passes_comic ON direct_passes(source, source_id);
 
             CREATE TABLE IF NOT EXISTS curator_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,6 +219,11 @@ def init_db(db_path: Path | None = None) -> None:
         if "normalized_title" not in c_cols:
             conn.execute("ALTER TABLE comics_index ADD COLUMN normalized_title TEXT NOT NULL DEFAULT ''")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_comics_index_norm_title ON comics_index(normalized_title)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_comics_auto_update "
+            "ON comics_index(auto_update_interval_days, last_auto_checked_at ASC, imported_at ASC) "
+            "WHERE source != 'local' AND auto_update_interval_days > 0"
+        )
 
         # Ensure normalized_title is backfilled for any existing entries
         empty_norm_rows = conn.execute(
@@ -182,6 +237,14 @@ def init_db(db_path: Path | None = None) -> None:
         snap_count = conn.execute("SELECT COUNT(*) as cnt FROM library_stats_snapshot").fetchone()
         if not snap_count or int(snap_count["cnt"]) == 0:
             rebuild_facets_snapshot(conn)
+
+        # Backfill comic_tags and comics_search_fts once on schema upgrade or out-of-sync DB
+        user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        comics_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_index").fetchone()[0])
+        fts_cnt = int(conn.execute("SELECT COUNT(*) FROM comics_search_fts_docsize").fetchone()[0])
+        if user_ver < 3 or fts_cnt != comics_cnt:
+            rebuild_comics_search_and_tags(conn)
+            conn.execute("PRAGMA user_version = 3")
 
         conn.commit()
 
@@ -242,6 +305,7 @@ def _migrate_dialogue_schema(conn: sqlite3.Connection) -> bool:
     conn.execute("BEGIN")
     conn.execute("DROP TABLE comic_dialogues_fts")
     conn.execute(_CREATE_DIALOGUES_FTS)
+    conn.execute("DELETE FROM comic_dialogue_index")
     conn.execute("DELETE FROM comic_ocr_sync_meta")
     conn.commit()
     logger.warning(
@@ -275,6 +339,8 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
     """初始化独立的台词全文检索专库 (comic_dialogues.db)，整表重建后就地回填，新列为 NULL 的书按书重灌。"""
     if dialogue_db_path is not None:
         set_dialogue_db_path(dialogue_db_path)
+    else:
+        close_dialogue_db_connections()
 
     get_dialogue_db_path().parent.mkdir(parents=True, exist_ok=True)
     rebuilt = False
@@ -282,6 +348,21 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
         conn.executescript(
             f"""
             {_CREATE_DIALOGUES_FTS}
+
+            CREATE TABLE IF NOT EXISTS comic_dialogue_index (
+                fts_rowid INTEGER PRIMARY KEY,
+                source TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                page_index INTEGER NOT NULL,
+                bubble_id NOT NULL,
+                reading_order INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                text_len INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_cdi_book_page
+                ON comic_dialogue_index(source, source_id, kind, page_index, reading_order, bubble_id);
+            CREATE INDEX IF NOT EXISTS idx_cdi_kind_book_len
+                ON comic_dialogue_index(kind, source, source_id, text_len);
 
             CREATE TABLE IF NOT EXISTS comic_ocr_sync_meta (
                 source TEXT NOT NULL,
@@ -307,6 +388,7 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (source, source_id, page_index, bubble_id)
             );
+            CREATE INDEX IF NOT EXISTS idx_cdv_dim ON comic_dialogue_vectors(dim);
 
             CREATE TABLE IF NOT EXISTS comic_dialogue_vectors_version (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -322,14 +404,23 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
         if "unverified_pages" not in meta_columns:
             conn.execute("ALTER TABLE comic_ocr_sync_meta ADD COLUMN unverified_pages INTEGER NOT NULL DEFAULT 0")
         rebuilt = _migrate_dialogue_schema(conn)
-        # 列齐了不会触发重建，只能按行认出热重载用旧 INSERT 回填的半成品（错题本 #145）：清掉它们的元数据，下面逐本重灌
-        half_synced = conn.execute(
-            "SELECT DISTINCT source, source_id FROM comic_dialogues_fts WHERE kind IS NULL OR text_norm IS NULL"
-        ).fetchall()
-        conn.executemany(
-            "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",
-            [(r["source"], r["source_id"]) for r in half_synced],
-        )
+
+        # 快速 O(1) 一致性判定：仅当伴生行索引与 FTS5 不一致（冷升级或外部/热重载裸写）时才扫表并重建索引
+        fts_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM comic_dialogues_fts_docsize").fetchone()
+        idx_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(fts_rowid), 0) FROM comic_dialogue_index").fetchone()
+        in_sync = not rebuilt and int(fts_stats[0]) == int(idx_stats[0]) and int(fts_stats[1]) == int(idx_stats[1])
+        half_synced: list[sqlite3.Row] = []
+        if not in_sync:
+            # 列齐了不会触发重建，只能按行认出热重载用旧 INSERT 回填的半成品（错题本 #145）：清掉它们的元数据，下面逐本重灌
+            half_synced = conn.execute(
+                "SELECT DISTINCT source, source_id FROM comic_dialogues_fts WHERE kind IS NULL OR text_norm IS NULL"
+            ).fetchall()
+            if half_synced:
+                conn.executemany(
+                    "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",
+                    [(r["source"], r["source_id"]) for r in half_synced],
+                )
+            rebuild_dialogue_row_index(conn)
         conn.commit()
 
     if rebuilt:

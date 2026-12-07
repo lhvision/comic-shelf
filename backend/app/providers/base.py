@@ -14,7 +14,6 @@ from ..models import DiscoveryItem, FetchedComic, RemotePage
 
 logger = logging.getLogger("paper_room.provider.base")
 
-
 _AVIF_BRANDS = (b"avif", b"avis")
 _MAX_FTYP_BOX_SCAN = 4096
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
@@ -197,6 +196,9 @@ class ComicProvider(ABC):
     def format_cover_url(self, source_id: str) -> str:
         """Optional hook to synthesize a canonical remote cover URL for discovery."""
         return ""
+
+    def shutdown(self) -> None:
+        """Release any background resources (e.g. thread pools) held by the provider."""
 
     if TYPE_CHECKING:
         # 可选能力：仅向类型检查器声明签名，运行时基类上并不存在这两个方法，

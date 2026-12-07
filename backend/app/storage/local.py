@@ -47,20 +47,80 @@ def _natural_key(s: str) -> list[int | str]:
     return [int(text) if text.isdigit() else text.lower() for text in _NATURAL_SPLIT.split(s)]
 
 
+def _slice_extracted_range(
+    extracted_pages: list[tuple[int, Path, str]],
+    c_start: int,
+    c_count: int,
+) -> list[tuple[int, Path, str]]:
+    """O(1) contiguous slice when ``extracted_pages`` is 1..N ordered, with linear fallback."""
+    if c_count <= 0 or not extracted_pages:
+        return []
+    start_idx = c_start - 1
+    end_idx = start_idx + c_count
+    if 0 <= start_idx < end_idx <= len(extracted_pages):
+        cand = extracted_pages[start_idx:end_idx]
+        if cand[0][0] == c_start and cand[-1][0] == c_start + c_count - 1:
+            return cand
+    return [item for item in extracted_pages if c_start <= item[0] < c_start + c_count]
+
+
 def _list_dir_images(directory: Path) -> list[Path]:
-    imgs = [
-        f
-        for f in directory.iterdir()
-        if f.is_file() and f.suffix.lower() in IMAGE_EXTS and _is_path_allowed(f.resolve())
-    ]
+    dir_allowed = _is_path_allowed(directory)
+    imgs: list[Path] = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            name = entry.name
+            dot = name.rfind(".")
+            if dot <= 0 or name[dot:].lower() not in IMAGE_EXTS:
+                continue
+            if entry.is_symlink():
+                p = Path(entry.path)
+                if entry.is_file() and _is_path_allowed(p.resolve(), already_resolved=True):
+                    imgs.append(p)
+            elif entry.is_file(follow_symlinks=False):
+                p = Path(entry.path)
+                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
+                    imgs.append(p)
     imgs.sort(key=lambda f: _natural_key(f.name))
     return imgs
 
 
 def _list_dir_pdfs(directory: Path) -> list[Path]:
-    pdfs = [f for f in directory.iterdir() if f.is_file() and is_pdf_file(f) and _is_path_allowed(f.resolve())]
+    dir_allowed = _is_path_allowed(directory)
+    pdfs: list[Path] = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            if not is_pdf_file(entry.name):
+                continue
+            if entry.is_symlink():
+                p = Path(entry.path)
+                if entry.is_file() and _is_path_allowed(p.resolve(), already_resolved=True):
+                    pdfs.append(p)
+            elif entry.is_file(follow_symlinks=False):
+                p = Path(entry.path)
+                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
+                    pdfs.append(p)
     pdfs.sort(key=lambda f: _natural_key(f.name))
     return pdfs
+
+
+def _list_dir_subdirs(directory: Path) -> list[Path]:
+    dir_allowed = _is_path_allowed(directory)
+    subdirs: list[Path] = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            if entry.name.startswith("."):
+                continue
+            if entry.is_symlink():
+                p = Path(entry.path)
+                if entry.is_dir() and _is_path_allowed(p.resolve(), already_resolved=True):
+                    subdirs.append(p)
+            elif entry.is_dir(follow_symlinks=False):
+                p = Path(entry.path)
+                if dir_allowed or _is_path_allowed(p.resolve(), already_resolved=True):
+                    subdirs.append(p)
+    subdirs.sort(key=lambda d: _natural_key(d.name))
+    return subdirs
 
 
 def _unpack_server_pdf(
@@ -374,7 +434,7 @@ class ComicStoreLocalMixin:
                 self.remote_path("local", source_id),
                 {"decode_version": CURRENT_DECODE_VERSION, "remote_pages": []},
             )
-            self._invalidate_cache("local", source_id)
+            self._commit_written_meta(meta, remote_pages=[])
             return meta
 
     def _import_single_pdf(self: Any, pdf_path: Path, req: Any) -> ComicMeta:
@@ -419,7 +479,7 @@ class ComicStoreLocalMixin:
                         chap_pages_dir = target_pages_dir / self._safe(chap_id)
                         chap_pages_dir.mkdir(parents=True, exist_ok=True)
 
-                        chap_files = [item for item in extracted_pages if c_start <= item[0] < c_start + c_count]
+                        chap_files = _slice_extracted_range(extracted_pages, c_start, c_count)
                         if not chap_files:
                             continue
 
@@ -724,10 +784,7 @@ class ComicStoreLocalMixin:
                 return self._import_single_pdf(raw_path, req)
             raise HTTPException(status_code=400, detail=f"指定文件不是支持的漫画格式或 PDF：{raw_path.name}")
 
-        subdirs = [
-            d for d in raw_path.iterdir() if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
-        ]
-        subdirs.sort(key=lambda d: _natural_key(d.name))
+        subdirs = _list_dir_subdirs(raw_path)
 
         pdf_files = _list_dir_pdfs(raw_path)
         if pdf_files and not subdirs:
@@ -876,7 +933,7 @@ class ComicStoreLocalMixin:
             chap_dir = target_pages_dir / self._safe(new_chap_id)
             chap_dir.mkdir(parents=True, exist_ok=True)
 
-            chap_files = [item for item in all_page_files if c_start <= item[0] < c_start + c_count]
+            chap_files = _slice_extracted_range(all_page_files, c_start, c_count)
             if not chap_files:
                 continue
 
@@ -1069,9 +1126,11 @@ class ComicStoreLocalMixin:
             return []
 
         old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
-        chap_page_map: dict[str, list[PageRecord]] = {
-            ch.id: [p for p in meta.pages if p.chapter == ch.id] for ch in meta.chapters
-        }
+        chap_page_map: dict[str, list[PageRecord]] = {ch.id: [] for ch in meta.chapters}
+        for p in meta.pages:
+            bucket = chap_page_map.get(p.chapter)
+            if bucket is not None:
+                bucket.append(p)
         chap_page_map[chap_id].extend(
             PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=chap_id, w=w, h=h)
             for dest_name, ext, w, h in new_chap_pages
@@ -1189,7 +1248,7 @@ class ComicStoreLocalMixin:
                 c_id = self._alloc_unique_chapter_id(raw_id, idx, used_ids)
                 c_start = ch_spec.get("start", 1)
                 c_count = ch_spec.get("page_count", 0)
-                c_files = [item for item in pages if c_start <= item[0] < c_start + c_count]
+                c_files = _slice_extracted_range(pages, c_start, c_count)
                 groups.append((c_id, c_title, [(f_path.name, p_ext, f_path) for _pno, f_path, p_ext in c_files]))
             return groups
 
@@ -1245,14 +1304,7 @@ class ComicStoreLocalMixin:
             raise HTTPException(status_code=400, detail=f"指定路径不是有效的图片/PDF文件或目录：{server_path}")
 
         pdf_files = _list_dir_pdfs(raw_path)
-        candidate_subdirs = sorted(
-            (
-                d
-                for d in raw_path.iterdir()
-                if d.is_dir() and not d.name.startswith(".") and _is_path_allowed(d.resolve())
-            ),
-            key=lambda d: _natural_key(d.name),
-        )
+        candidate_subdirs = _list_dir_subdirs(raw_path)
         valid_chapter_subdirs: list[tuple[Path, list[Path]]] = []
         for d in candidate_subdirs:
             if sub_imgs := _list_dir_images(d):
@@ -1384,15 +1436,16 @@ class ComicStoreLocalMixin:
                         raise
 
                     old_pages_for_thumbs = [p.model_copy() for p in meta.pages]
-                    chap_page_map: dict[str, list[PageRecord]] = {}
-                    for ch in meta.chapters:
-                        if ch.id == target_chapter:
-                            chap_page_map[ch.id] = [
-                                PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=ch.id, w=w, h=h)
-                                for dest_name, ext, w, h in staged_names
-                            ]
-                        else:
-                            chap_page_map[ch.id] = [p for p in meta.pages if p.chapter == ch.id]
+                    chap_page_map: dict[str, list[PageRecord]] = {ch.id: [] for ch in meta.chapters}
+                    for p in meta.pages:
+                        if p.chapter != target_chapter:
+                            bucket = chap_page_map.get(p.chapter)
+                            if bucket is not None:
+                                bucket.append(p)
+                    chap_page_map[target_chapter] = [
+                        PageRecord(index=0, file=dest_name, ext=ext, cached=True, chapter=target_chapter, w=w, h=h)
+                        for dest_name, ext, w, h in staged_names
+                    ]
 
                     self._renumber_by_chapter(fetched, chap_page_map)
                     meta.custom_pages = True

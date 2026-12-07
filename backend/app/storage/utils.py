@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import functools
 import logging
 import os
 import re
@@ -21,11 +22,18 @@ logger = logging.getLogger(__name__)
 _SAFE = re.compile(r"[^a-zA-Z0-9._-]+")
 _NATURAL_SPLIT = re.compile(r"(\d+)")
 IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp"})
+_PROJ_ROOT_RESOLVED = Path(__file__).resolve().parents[3].resolve()
 
 # v1 stored raw JM images (scrambled). v2 stores de-scrambled images using
 # jmcomic's official JmImageTool algorithm. Existing v1 caches are migrated
 # locally, without re-downloading anything from the remote site.
 CURRENT_DECODE_VERSION = 2
+
+
+@functools.lru_cache(maxsize=4096)
+def _safe_name(value: str) -> str:
+    """Cached filesystem-safe identifier sanitizer."""
+    return _SAFE.sub("_", value).strip("._") or "_"
 
 
 class _IndexedPage(Protocol):
@@ -81,26 +89,43 @@ def _next_monotonic_timestamp(prev: str = "") -> str:
     return now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _is_path_allowed(path: Path) -> bool:
-    """Enforces strict path traversal security by checking against whitelisted root directories."""
-    proj_root = Path(__file__).resolve().parents[3]
-    allowed_bases = [
-        DATA_DIR.resolve(),
-        LIBRARY_DIR.resolve(),
-        TMP_DIR.resolve(),
-        proj_root.resolve(),
-        Path.cwd().resolve(),
+@functools.lru_cache(maxsize=32)
+def _cached_allowed_bases(
+    extra_env: str,
+    cwd_str: str,
+    data_str: str,
+    library_str: str,
+    tmp_str: str,
+) -> tuple[Path, ...]:
+    allowed_bases: list[Path] = [
+        Path(data_str).resolve(),
+        Path(library_str).resolve(),
+        Path(tmp_str).resolve(),
+        _PROJ_ROOT_RESOLVED,
+        Path(cwd_str).resolve(),
     ]
-    extra = os.getenv("COMIC_SHELF_ALLOWED_DIRS", "").strip()
-    if extra:
-        for p in extra.split(os.pathsep):
-            if p.strip():
+    if extra_env:
+        for p in extra_env.split(os.pathsep):
+            stripped = p.strip()
+            if stripped:
                 try:
-                    allowed_bases.append(Path(p.strip()).expanduser().resolve())
+                    allowed_bases.append(Path(stripped).expanduser().resolve())
                 except Exception as e:
                     logger.warning("Failed to parse allowed import path '%s': %s", p, e)
+    return tuple(allowed_bases)
+
+
+def _is_path_allowed(path: Path, *, already_resolved: bool = False) -> bool:
+    """Enforces strict path traversal security by checking against whitelisted root directories."""
+    allowed_bases = _cached_allowed_bases(
+        os.getenv("COMIC_SHELF_ALLOWED_DIRS", "").strip(),
+        os.getcwd(),
+        str(DATA_DIR),
+        str(LIBRARY_DIR),
+        str(TMP_DIR),
+    )
     try:
-        resolved = path.resolve()
+        resolved = path if already_resolved else path.resolve()
         return any(resolved == base or resolved.is_relative_to(base) for base in allowed_bases)
     except Exception:
         return False
