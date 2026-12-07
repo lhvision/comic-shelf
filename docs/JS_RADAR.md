@@ -211,7 +211,7 @@ export function notifyUnauthorized(): void {
 
 **MDN**：[AbortSignal.any()](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) · [AbortSignal.timeout()](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static)  
 **Baseline**：2024 · Chrome / Chrome Android 116+（`any`）/ 124+（`timeout`）· Firefox 124+ · Safari / iOS 17.4+（`any`）/ 16+（`timeout`）· Node.js 20.3+  
-**本项目落地位置**：`src/api/core/http.ts`（底层 HTTP 请求拦截与主动/超时联合取消）
+**本项目落地位置**：`src/api/core/http.ts`（底层 HTTP 请求拦截与主动/超时联合取消；消费侧 `useUploadQueue.ts`、`useChapterCache.ts`、`stores/library.ts` 等统一通过局部 `AbortController` 透传 `callerSignal`，在作用域销毁或新请求到达时主动中止在途请求）
 
 #### 为什么不裸用 `AbortSignal.timeout()`？（MDN 警示与架构权衡）
 
@@ -430,7 +430,7 @@ function getSearchText(item: LibrarySummary): string {
 - `src/composables/useReaderData.ts`（阅读器漫画元数据 `detail: ShallowRef<ComicDetail | null>` 杜绝百页漫画深度代理风暴）
 - `src/composables/useLibraryFilter.ts`（Worker 过滤结果 `workerFiltered: shallowRef`）与 `useDiscovery.ts`（精选流 `feed: shallowRef`）
 - `src/components/Modal.vue`（`open` 升级为 `defineModel`，`dialogEl` / `panel` 升级为 `useTemplateRef`，`useTimeoutFn` 托管微弹防误触）
-- `src/components/AppPopover.vue` 与 `src/components/AppTooltip.vue`（`open` 升级为 `defineModel`，`useTimeoutFn` 托管展开/收起延迟，Vue 3.5 `onWatcherCleanup` 动态挂载/注销 `window` 监听器，达成休眠期 0 监听器开销）
+- `src/components/AppPopover.vue`（`open` 升级为 `defineModel`，`useTimeoutFn` 托管悬停展开/收起延迟）与 `src/components/AppTooltip.vue`（`useTimeoutFn` 托管展开/收起延迟，`watch(isVisible)` 配合 Vue 3.5 `onWatcherCleanup` + `useEventListener` 仅在展开态挂载 `document` `Escape` 监听，达成休眠期 0 监听器开销）
 - `src/components/library/ComicGrid.vue` 与 `LibraryView.vue`（`archiveOpen`、`activeCount`、`archiveCount`、`unifiedCount` 统一升级为 `defineModel`，全站模板消灭所有 `@update:xxx` 手写事件）
 - 全站 20+ 核心组件模板 DOM 引用（`AppDropdown`、`AppHeader`、`ComicPageImage`、`CoverCarousel`、`ReaderViewport`、`ReaderFilmstrip`、`ReaderHoverPreview` 等）全面普及 `useTemplateRef`
 
@@ -446,8 +446,8 @@ function getSearchText(item: LibrarySummary): string {
    - ❌ **旧反模式**：对包含成百上千本漫画对象的数组（`LibrarySummary[]`）或百页漫画文档（`ComicDetail`）使用深层 `ref()`，Vue 递归代理每个对象及其内部嵌套数组，产生数以千计的 Proxy 实例，引发沉重的内存压力与 GC 掉帧；
    - ✅ **新范式**：对大体量且采用不可变引用置换更新的数据集合统一使用 `shallowRef`，只在顶层 `.value` 引用变化时触发渲染通知，内部属性保持纯净原生对象，渲染帧率与内存占用获得显著优化。
 4. **动态休眠与定时器安全生命周期（`onWatcherCleanup` & `useTimeoutFn`）**：
-   - ❌ **旧反模式**：在组件外层声明 `let timer = null`，在 `onBeforeUnmount` 中手工 `clearTimeout`；或在挂载时无条件为全局 `window` 绑定 `scroll` / `resize`，即使弹窗关闭休眠仍在空跑计算；
-   - ✅ **新范式**：使用 VueUse `useTimeoutFn` 自动关联组件作用域注销；使用 Vue 3.5 `onWatcherCleanup` 在 `watch(open)` 激活时动态绑定视口监听器、失活时立即自清理，达成真正的零开销休眠。
+   - ❌ **旧反模式**：在组件或 composable 外层声明 `let timer = null`，在 `onBeforeUnmount` / `onScopeDispose` 中手工 `clearTimeout`；或在挂载时无条件绑定全局键盘/视口监听器，即使浮层关闭休眠仍常驻监听；
+   - ✅ **新范式**：使用 VueUse `useTimeoutFn` 自动关联组件/EffectScope 注销（全仓组件与 composable 定时器如 `AppTooltip`、`ComicCard`、`useLibrarySync`、`useSystemEvents`、`usePageZoom`、`useReaderNavigation`、`stores/library` 已全面收敛；注意 `@vueuse/shared@15.1.0` 的 `useDebounceFn` 不会随作用域自动取消，须优先用 `useTimeoutFn` 或显式 `tryOnScopeDispose(cancel)`，见 `docs/agents/frontend.md` §10）；使用 Vue 3.5 `onWatcherCleanup` 在 `watch` 激活态动态绑定按需监听或帧调度（如 `AppTooltip` 展开态按需挂载 `Escape`、`ChapterSwitcher` 清理 rAF），失活时立即自清理，达成真正的零开销休眠。
 
 ---
 
@@ -788,7 +788,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
    - 离散翻页模式下小窗延续主阅读器「自动切换（Auto-turn）」配置与倒计时（主窗切换标签页至后台时小窗仍保持倒计时运行；底栏提供紧凑倒计时胶囊一键暂停/继续；打开选话/换书面板或停留在完读推荐页时自动挂起；到话末自动跨话，到达全书最终页停在末页画面不自动跳出推荐页）；
    - 借助同路由组件复用（`/comic/:source/:sourceId/read/:page?` 不重建 `ReaderView`），小窗内置 **多章节目录直选**、**末页「全卷完 · 接卷推荐」** 与 **顶栏「快捷换书」** 抽屉（遵循「单本直达链接」沙箱隐藏跨本切书并在源头置空 `libraryItems`；书目封面接入 `coverSrcset` + `sizes="120px"` 优先 360w 缩略图，快捷换书限制前 30 条），无需回主窗口即可连贯选话或无缝切换下一本（同时响应式同步小窗标题并退出完读页）；
    - 悬浮期间主窗口保持顶栏可唤醒并锁定主窗翻页热键（`Esc` 还原主窗）、隐藏 HUD / 胶片轨并渲染暗室占位提示，同时以 `v-show="!pipOpen"` + `:inert="pipOpen"` 保持 `<ReaderViewport>` 挂载（还原主窗 0ms 直出、零重挂载重解码闪烁）；
-   - `openPip()` 内置 `openingPromise` 并发防重入锁与 `isDisposed` 离场竞态兜底（等待授权期间若路由已离开则立即关闭新开窗口）；监听 `pipWindow` 的 `pagehide` 自动恢复主窗口定位，并在离开阅读器路由（`onScopeDispose`）时主动 `close()` 销毁小窗。
+   - `openPip()` 内置 `openingPromise` 并发防重入锁与 `isDisposed` 离场竞态兜底（等待授权期间若路由已离开则立即关闭新开窗口）；监听 `pipWindow` 的 `pagehide` 自动恢复主窗口定位，并在离开阅读器路由（`tryOnScopeDispose`）时主动 `close()` 销毁小窗。
 
 ---
 

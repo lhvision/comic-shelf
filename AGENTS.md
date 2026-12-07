@@ -6,7 +6,7 @@
 
 - 术语：`GLOSSARY.md`；架构决策：`docs/adr/`
 - 后端 / 存储 / Provider / 安全 / 后端测试：`docs/agents/architecture.md`
-- 前端 / 阅读器 / 路由 / VueUse / 契约注释：`docs/agents/frontend.md`
+- 前端 / 阅读器 / 路由 / VueUse / 契约注释：`docs/agents/frontend.md`；新增或重构 Vue 组件 / composable 前优先激活 `vueuse-functions` 技能
 - 新 UI 组件或视觉重构：`docs/agents/ui.md` + `DESIGN_NOTES.md`
 - 踩坑记录：`docs/PITFALLS.md`（按编号或关键词查，不必通读）
 - 引入新 CSS / JS 特性前：查阅 `docs/CSS_RADAR.md` / `docs/JS_RADAR.md`；架构重构优先激活 `modern-web-guidance` 并反哺雷达
@@ -24,7 +24,7 @@
 7. 图标只用 `src/components/icons/`（`IconXxx` / `<AppIcon>`），新增图标基于 `BaseIcon.vue`，不写 Unicode 伪图标或内联 `<svg>`。
 8. View Transitions 只用于跨页面跳转，阅读器内翻页、切话不用；`ready` / `finished` / `updateCallbackDone` 必须 catch；弹窗用 `<Transition>`。
 9. 仓库内不写宿主机绝对路径（跨文件引用走相对路径，落盘剥离 `file://` 协议）。
-10. 优先用 VueUse 和现有依赖，不造轮子。
+10. 优先用 VueUse 和现有依赖，不造轮子：编写或重构 Vue 组件与 composable 时，优先查阅 `vueuse-functions` 技能并使用 VueUse（如 `useTimeoutFn`、`useEventListener`、`useMediaQuery`、`useDropZone`、`useCountdown`、`tryOnScopeDispose` 等），避免手写裸定时器、DOM 事件监听、媒体查询与手工卸载样板（避坑细则见 `docs/agents/frontend.md` §10）。
 11. 命令契约统一走 Vite+：
     - 脚本执行：统一使用 `vpr <script>`（禁止 `pnpm run` / `npm run`）；
     - TS/JS 脚本运行：统一使用 `vpx <file.ts|js|mjs>`（禁止引入 `tsx` / `ts-node`）；文件监听重跑使用 `vpx --watch <file>`（取代 `tsx watch` / `nodemon`）；

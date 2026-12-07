@@ -428,16 +428,20 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 
-  let clickDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  const { start: startClickDebounce, stop: stopClickDebounce } = useTimeoutFn(
+    () => {
+      if (!isZoomed.value && !wasRecentlyToggled()) {
+        toggleChrome()
+      }
+    },
+    SINGLE_CLICK_DEBOUNCE_MS,
+    { immediate: false },
+  )
 
   tryOnScopeDispose(() => {
     cancelDeferredCapabilityProbe()
     setClarityComic(null)
     scheduleIdleZoomRuntimeCleanup()
-    if (clickDebounceTimer) {
-      clearTimeout(clickDebounceTimer)
-      clickDebounceTimer = null
-    }
   })
 
   function onReaderClick(event: MouseEvent) {
@@ -458,24 +462,12 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
 
     // 若本次点击是双击手势伴随产生的残余原生 click，直接静默阻断，杜绝切换
     if (wasRecentlyToggled()) {
-      if (clickDebounceTimer) {
-        clearTimeout(clickDebounceTimer)
-        clickDebounceTimer = null
-      }
+      stopClickDebounce()
       return
     }
 
     // 延迟 220ms 判定单击，避免双击时的第一次点击让顶栏闪烁
-    if (clickDebounceTimer) {
-      clearTimeout(clickDebounceTimer)
-      clickDebounceTimer = null
-    }
-    clickDebounceTimer = setTimeout(() => {
-      clickDebounceTimer = null
-      if (!isZoomed.value && !wasRecentlyToggled()) {
-        toggleChrome()
-      }
-    }, SINGLE_CLICK_DEBOUNCE_MS)
+    startClickDebounce()
   }
 
   function onSelectChapter(id: string) {

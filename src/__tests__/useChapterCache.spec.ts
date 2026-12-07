@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
-import { ref } from 'vue'
+import { effectScope, ref } from 'vue'
 import { useChapterCache } from '@/composables/useChapterCache'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { api, notifySessionReset } from '@/api/client'
@@ -420,5 +420,105 @@ describe('useChapterCache composable', () => {
     allDeferred.resolve({ cached: 6, total: 6, complete: true })
     await task
     expect(setCachedPagesLocalMock).not.toHaveBeenCalled()
+  })
+
+  it('aborts in-flight poll AbortSignal on pauseProgressPolling and scope disposal', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    // 1. pauseProgressPolling aborts in-flight poll requests
+    const progressSignals: Array<AbortSignal | undefined> = []
+    const jobSignals: Array<AbortSignal | undefined> = []
+    const progressDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    const jobDeferred = Promise.withResolvers<CacheJob>()
+
+    vi.spyOn(api, 'cacheProgress').mockImplementationOnce((_s, _id, options) => {
+      progressSignals.push(options?.signal)
+      return progressDeferred.promise
+    })
+    vi.spyOn(api, 'cacheJob').mockImplementationOnce((_s, _id, options) => {
+      jobSignals.push(options?.signal)
+      return jobDeferred.promise
+    })
+
+    const { startProgressPolling, pauseProgressPolling, caching } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+    })
+
+    caching.value = true
+    startProgressPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(progressSignals[0]).toBeInstanceOf(AbortSignal)
+    expect(jobSignals[0]).toBeInstanceOf(AbortSignal)
+    expect(progressSignals[0]?.aborted).toBe(false)
+    expect(jobSignals[0]?.aborted).toBe(false)
+
+    pauseProgressPolling()
+    expect(progressSignals[0]?.aborted).toBe(true)
+    expect(jobSignals[0]?.aborted).toBe(true)
+
+    // Late resolution after abort must be ignored without firing completion toast
+    progressDeferred.resolve({ cached: 6, total: 6, complete: true })
+    jobDeferred.resolve({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: null,
+      running: false,
+      done: true,
+      total: 6,
+      prefetched: 6,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: 0,
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(mockToast).not.toHaveBeenCalled()
+
+    // 2. Scope disposal aborts in-flight poll requests automatically
+    const scopeProgressDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    const scopeJobDeferred = Promise.withResolvers<CacheJob>()
+    vi.spyOn(api, 'cacheProgress').mockImplementationOnce((_s, _id, options) => {
+      progressSignals.push(options?.signal)
+      return scopeProgressDeferred.promise
+    })
+    vi.spyOn(api, 'cacheJob').mockImplementationOnce((_s, _id, options) => {
+      jobSignals.push(options?.signal)
+      return scopeJobDeferred.promise
+    })
+
+    const scope = effectScope()
+    const scoped = scope.run(() =>
+      useChapterCache({
+        source,
+        sourceId,
+        detail,
+        chapters,
+      }),
+    )!
+
+    scoped.startProgressPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSignals[1]?.aborted).toBe(false)
+    expect(jobSignals[1]?.aborted).toBe(false)
+
+    scope.stop()
+    expect(progressSignals[1]?.aborted).toBe(true)
+    expect(jobSignals[1]?.aborted).toBe(true)
   })
 })

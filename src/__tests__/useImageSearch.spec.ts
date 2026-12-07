@@ -246,4 +246,65 @@ describe('useImageSearch', () => {
     expect(await checkPromise).toBe(false)
     expect(isAvailable.value).toBe(false)
   })
+
+  it('cancels pending retry timer when resetState is called', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ available: false }),
+    } as unknown as Response)
+
+    const { checkStatus, resetState } = useImageSearch()
+    await checkStatus()
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    resetState()
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles DragEvent drop by picking first image only when image search is available', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => [],
+    } as unknown as Response)
+
+    const { isAvailable, handleDrop, searchImageFile } = useImageSearch()
+    const textFile = new File(['hello'], 'note.txt', { type: 'text/plain' })
+    const imageFile = new File(['img'], 'cover.png', { type: 'image/png' })
+
+    const createDropEvent = (files: File[] | null) => {
+      const preventDefault = vi.fn<() => void>()
+      const event = {
+        dataTransfer: files ? { files } : null,
+        preventDefault,
+      } as unknown as DragEvent
+      return { event, preventDefault }
+    }
+
+    // Unavailable: drop is ignored
+    isAvailable.value = false
+    const unavailableDrop = createDropEvent([imageFile])
+    handleDrop(unavailableDrop.event)
+    expect(searchImageFile.value).toBeNull()
+    expect(unavailableDrop.preventDefault).not.toHaveBeenCalled()
+
+    // Available: empty dataTransfer and non-image files are ignored
+    isAvailable.value = true
+    const emptyDrop = createDropEvent(null)
+    handleDrop(emptyDrop.event)
+    expect(searchImageFile.value).toBeNull()
+
+    const nonImageDrop = createDropEvent([textFile])
+    handleDrop(nonImageDrop.event)
+    expect(searchImageFile.value).toBeNull()
+    expect(nonImageDrop.preventDefault).not.toHaveBeenCalled()
+
+    // Available: first image picked from multi-file drop and prevents default
+    const mixedDrop = createDropEvent([textFile, imageFile])
+    handleDrop(mixedDrop.event)
+    expect(mixedDrop.preventDefault).toHaveBeenCalledTimes(1)
+    expect(searchImageFile.value).toBe(imageFile)
+  })
 })

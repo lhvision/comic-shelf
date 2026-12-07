@@ -73,6 +73,54 @@ describe('ReaderViewport', () => {
     expect(wrapper.emitted('readerClick')).toBeTruthy()
   })
 
+  it('dynamically switches wheel listener passive option on zoom/mode change and cleans up on unmount', async () => {
+    const addSpy = vi.spyOn(EventTarget.prototype, 'addEventListener')
+    const removeSpy = vi.spyOn(EventTarget.prototype, 'removeEventListener')
+    try {
+      const wrapper = mount(ReaderViewport, {
+        props: {
+          ...defaultProps,
+          settings: { ...DEFAULT_SETTINGS, mode: 'vertical-continuous' },
+          isZoomed: false,
+        },
+      })
+      await flushPromises()
+
+      const wheelAdds = () => addSpy.mock.calls.filter(([type]) => type === 'wheel')
+      const wheelRemoves = () => removeSpy.mock.calls.filter(([type]) => type === 'wheel')
+
+      expect(wheelAdds()).toHaveLength(1)
+      expect(wheelAdds()[0]?.[2]).toEqual({ passive: true })
+
+      // Entering zoom rebinds wheel as non-passive so preventDefault works
+      await wrapper.setProps({ isZoomed: true } as Record<string, unknown>)
+      expect(wheelRemoves()).toHaveLength(1)
+      expect(wheelAdds()).toHaveLength(2)
+      expect(wheelAdds()[1]?.[2]).toEqual({ passive: false })
+
+      // Exiting zoom in horizontal mode keeps wheel non-passive
+      await wrapper.setProps({
+        isZoomed: false,
+        settings: { ...DEFAULT_SETTINGS, mode: 'horizontal' },
+      } as Record<string, unknown>)
+      expect(wheelAdds().at(-1)?.[2]).toEqual({ passive: false })
+
+      // Switching back to vertical non-zoomed restores passive: true
+      await wrapper.setProps({
+        isZoomed: false,
+        settings: { ...DEFAULT_SETTINGS, mode: 'vertical-continuous' },
+      } as Record<string, unknown>)
+      expect(wheelAdds().at(-1)?.[2]).toEqual({ passive: true })
+
+      const removesBeforeUnmount = wheelRemoves().length
+      wrapper.unmount()
+      expect(wheelRemoves().length).toBe(removesBeforeUnmount + 1)
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
+  })
+
   it('renders ReaderEndCard at the end in non-RTL mode', () => {
     const wrapper = mount(ReaderViewport, {
       props: {

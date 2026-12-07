@@ -5,11 +5,11 @@
  * 遵循 docs/JS_RADAR.md §3.10 与渐进增强契约：
  * - 仅在 Secure Context + 支持 `window.documentPictureInPicture` 的桌面端激活，其余环境静默隐藏；
  * - 一次性通过 `DocumentFragment` 同步迁移主文档 `document.styleSheets`（外链 `<link>` 校验 `http:`/`https:`/`blob:` 协议并保留 `media`/`crossorigin`/`integrity`/`referrerpolicy`，内联 `<style>` 无损复制 `textContent`），保证暗室 Token 与 Scoped CSS 首开即生效；
- * - 监听小窗 `pagehide` 与组件作用域销毁（`onScopeDispose`），防止路由离开后残留孤儿小窗。
+ * - 监听小窗 `pagehide` 与组件作用域销毁（`tryOnScopeDispose`），防止路由离开后残留孤儿小窗。
  */
 
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
+import { computed, ref, watch, type Ref } from 'vue'
+import { tryOnScopeDispose, useMediaQuery } from '@vueuse/core'
 
 export interface UseReaderPipOptions {
   /** 外部受控的悬浮窗打开状态 Ref */
@@ -257,7 +257,7 @@ export function useReaderPip(options: UseReaderPipOptions = {}) {
     })
   }
 
-  onScopeDispose(() => {
+  tryOnScopeDispose(() => {
     isDisposed = true
     teardownPipWindow(false)
   })

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { tryOnScopeDispose } from '@vueuse/core'
 import { api } from '@/api/client'
 import { naturalSortFiles } from '@/composables/useFileStaging'
 import type { ComicDetail } from '@/types'
@@ -20,12 +21,15 @@ export function useUploadQueue() {
   const totalCount = ref(0)
   const currentFileName = ref('')
   const error = ref<string | null>(null)
-  let aborted = false
+  let activeAbortController: AbortController | null = null
 
   function cancel() {
-    aborted = true
+    activeAbortController?.abort()
+    activeAbortController = null
     isUploading.value = false
   }
+
+  tryOnScopeDispose(cancel)
 
   async function uploadFiles(
     sourceId: string,
@@ -42,8 +46,10 @@ export function useUploadQueue() {
     const sortedFiles = naturalSortFiles(files)
 
     const batchSize = options.batchSize ?? 25
+    activeAbortController?.abort()
+    const controller = new AbortController()
+    activeAbortController = controller
     isUploading.value = true
-    aborted = false
     error.value = null
     completedCount.value = 0
     totalCount.value = sortedFiles.length
@@ -135,7 +141,7 @@ export function useUploadQueue() {
     try {
       // Process chunks strictly sequentially to preserve 100% stable page ordering
       for (let currentIdx = 0; currentIdx < tasks.length; currentIdx++) {
-        if (aborted) break
+        if (controller.signal.aborted) break
         const task = tasks[currentIdx]
         if (!task || task.chunk.length === 0) continue
 
@@ -158,7 +164,10 @@ export function useUploadQueue() {
           titleParam = currentIdx === 0 ? newChapterTitle : ''
         }
 
-        const res = await api.uploadPages(source, sourceId, task.chunk, targetChap, titleParam)
+        const res = await api.uploadPages(source, sourceId, task.chunk, targetChap, titleParam, {
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) break
         latestDetail = res
         if (res?.meta?.chapters && res.meta.chapters.length > 0) {
           activeChapterId = res.meta.chapters.at(-1)?.id ?? activeChapterId
@@ -169,18 +178,24 @@ export function useUploadQueue() {
         options.onProgress?.(completedCount.value, totalCount.value)
       }
 
-      if (!aborted) {
-        progress.value = 100
+      if (controller.signal.aborted) {
+        return null
       }
+      progress.value = 100
       return latestDetail
     } catch (err) {
-      if (!aborted) {
-        error.value = err instanceof Error ? err.message : String(err)
-        throw err
+      const isAbortError =
+        (err instanceof DOMException || err instanceof Error) && err.name === 'AbortError'
+      if (controller.signal.aborted || isAbortError) {
+        return null
       }
-      return null
+      error.value = err instanceof Error ? err.message : String(err)
+      throw err
     } finally {
-      isUploading.value = false
+      if (activeAbortController === controller) {
+        activeAbortController = null
+        isUploading.value = false
+      }
     }
   }
 

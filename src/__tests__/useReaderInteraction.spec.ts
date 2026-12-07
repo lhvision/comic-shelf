@@ -70,6 +70,7 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
     const scrollToGroup = vi.fn<(groupIndex: number, behavior?: ScrollBehavior) => void>()
     const recalibrateTargetOffset = vi.fn<(groupIndex: number) => void>()
     const goToPage = vi.fn<(page: number, behavior?: ScrollBehavior) => void>()
+    const toggleChrome = mockNoop()
     const unlockProgrammaticScroll = mockNoop()
     const lockProgrammaticScroll = vi.fn<(durationMs?: number) => void>()
     const navGoNextChapter = vi.fn<() => void>(() => {
@@ -149,7 +150,7 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
             atFinalPage: computed(() => false),
           } as unknown as Parameters<typeof useReaderInteraction>[0]['paging'],
           chrome: {
-            toggleChrome: mockNoop(),
+            toggleChrome,
             showChromeTemporarily: mockNoop(),
             scheduleChromeHide: mockNoop(),
           } as unknown as Parameters<typeof useReaderInteraction>[0]['chrome'],
@@ -196,6 +197,7 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
       isSwitchingChapter,
       scrollToGroup,
       recalibrateTargetOffset,
+      toggleChrome,
       unlockProgrammaticScroll,
       navGoNextChapter,
       navGoPrevChapter,
@@ -495,5 +497,41 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
       userId.value = ''
       notifySessionReset()
     }
+  })
+
+  it('debounces single-click chrome toggle, cancels on recent zoom toggle, and cleans up on unmount', () => {
+    const ctx = setupInteraction()
+    const clickEvent = { button: 0, target: document.createElement('div') } as unknown as MouseEvent
+
+    // Single click waits 220ms before toggling chrome
+    ctx.interaction.onReaderClick(clickEvent)
+    vi.advanceTimersByTime(200)
+    expect(ctx.toggleChrome).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(30)
+    expect(ctx.toggleChrome).toHaveBeenCalledTimes(1)
+
+    // Click followed by zoom toggle cancels pending chrome toggle
+    ctx.interaction.onReaderClick(clickEvent)
+    vi.advanceTimersByTime(100)
+    const imgTarget = document.createElement('img')
+    imgTarget.className = 'comic-page-img'
+    ctx.interaction.onPageDblClick(1, {
+      clientX: 100,
+      clientY: 100,
+      target: imgTarget,
+      currentTarget: imgTarget,
+    } as unknown as MouseEvent)
+    // Residual click right after double-click zoom is suppressed and cancels pending timer
+    ctx.interaction.onReaderClick(clickEvent)
+    vi.advanceTimersByTime(300)
+    expect(ctx.toggleChrome).toHaveBeenCalledTimes(1)
+
+    // Exit zoom and wait out zoom cooldown, then verify unmount cancels pending debounce timer
+    ctx.interaction.resetZoom()
+    vi.advanceTimersByTime(500)
+    ctx.interaction.onReaderClick(clickEvent)
+    ctx.wrapper.unmount()
+    vi.advanceTimersByTime(300)
+    expect(ctx.toggleChrome).toHaveBeenCalledTimes(1)
   })
 })

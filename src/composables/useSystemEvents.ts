@@ -87,7 +87,20 @@ export const useSystemEvents = createGlobalState(() => {
   }
 
   let eventSource: EventSource | null = null
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  const reconnectDelay = ref(SSE_RETRY_BASE_DELAY_MS)
+  const {
+    isPending: isReconnectPending,
+    start: startReconnectTimer,
+    stop: stopReconnectTimer,
+  } = useTimeoutFn(
+    () => {
+      if (shouldBeConnected.value) {
+        startEventSource()
+      }
+    },
+    reconnectDelay,
+    { immediate: false },
+  )
   let retryAttempts = 0
   let hasConnectedOnce = false
   let lastReconcileTime = 0
@@ -147,7 +160,7 @@ export const useSystemEvents = createGlobalState(() => {
       activeTasks.value = next
     }
     // 防死锁自愈：若当前满足连接意图，但此前重试耗尽导致 eventSource 已经为 null 且无重试定时器，主动自愈拉起
-    if (shouldBeConnected.value && !eventSource && !reconnectTimer) {
+    if (shouldBeConnected.value && !eventSource && !isReconnectPending.value) {
       retryAttempts = 0
       startEventSource()
     }
@@ -355,7 +368,7 @@ export const useSystemEvents = createGlobalState(() => {
       }
 
       // 若对齐后仍应连接但此前由于离线/重试耗尽处于断开状态，自愈拉起
-      if (shouldBeConnected.value && !eventSource && !reconnectTimer) {
+      if (shouldBeConnected.value && !eventSource && !isReconnectPending.value) {
         retryAttempts = 0
         startEventSource()
       }
@@ -393,10 +406,7 @@ export const useSystemEvents = createGlobalState(() => {
         isConnected.value = true
         isSleeping.value = false
         retryAttempts = 0
-        if (reconnectTimer) {
-          clearTimeout(reconnectTimer)
-          reconnectTimer = null
-        }
+        stopReconnectTimer()
         // 如果此前已成功连过且处于重新唤醒阶段，执行静默状态补齐
         if (hasConnectedOnce) {
           void reconcileState()
@@ -424,19 +434,18 @@ export const useSystemEvents = createGlobalState(() => {
           eventSource = null
         }
         // 指数平滑退避自动重连（仅在仍应连接时重试）
-        if (shouldBeConnected.value && !reconnectTimer && retryAttempts < MAX_SSE_RETRY_ATTEMPTS) {
-          const delay = Math.min(
+        if (
+          shouldBeConnected.value &&
+          !isReconnectPending.value &&
+          retryAttempts < MAX_SSE_RETRY_ATTEMPTS
+        ) {
+          reconnectDelay.value = Math.min(
             SSE_RETRY_MAX_DELAY_MS,
             SSE_RETRY_BASE_DELAY_MS * SSE_RETRY_BACKOFF_MULTIPLIER ** retryAttempts +
               Math.random() * SSE_RETRY_JITTER_MS,
           )
           retryAttempts += 1
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null
-            if (shouldBeConnected.value) {
-              startEventSource()
-            }
-          }, delay)
+          startReconnectTimer()
         }
       }
     } catch {
@@ -445,10 +454,7 @@ export const useSystemEvents = createGlobalState(() => {
   }
 
   function teardownEventSource(sleeping = false): void {
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer)
-      reconnectTimer = null
-    }
+    stopReconnectTimer()
     if (eventSource) {
       eventSource.close()
       eventSource = null

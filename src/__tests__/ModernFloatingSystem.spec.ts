@@ -365,6 +365,51 @@ describe('Modern Floating System', () => {
       wrapper.unmount()
       lazyWrapper.unmount()
     })
+
+    it('respects dynamic delay/hideDelay prop updates and cancels pending timers on unmount', async () => {
+      const wrapper = mount(AppTooltip, {
+        props: {
+          tip: '动态延时提示',
+          delay: 100,
+          hideDelay: 100,
+          lazy: false,
+        },
+        slots: {
+          default: '<button class="trigger">按钮</button>',
+        },
+      })
+
+      await wrapper.setProps({ delay: 300, hideDelay: 250 } as Record<string, unknown>)
+
+      const root = wrapper.find('.tooltip-wrapper')
+      const tip = wrapper.find('.tooltip__tip')
+
+      await root.trigger('mouseenter')
+      vi.advanceTimersByTime(150)
+      await nextTick()
+      expect(tip.classes()).not.toContain('is-visible')
+
+      vi.advanceTimersByTime(150)
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+
+      await root.trigger('mouseleave')
+      vi.advanceTimersByTime(150)
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+
+      vi.advanceTimersByTime(100)
+      await nextTick()
+      expect(tip.classes()).not.toContain('is-visible')
+
+      // Schedule a pending show timer then unmount before it fires
+      await root.trigger('mouseenter')
+      const vm = wrapper.vm as unknown as { isVisible: boolean }
+      wrapper.unmount()
+      vi.advanceTimersByTime(500)
+      await nextTick()
+      expect(vm.isVisible).toBe(false)
+    })
   })
 
   describe('AppPopover', () => {

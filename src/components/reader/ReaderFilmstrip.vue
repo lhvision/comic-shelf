@@ -20,7 +20,7 @@
  */
 
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { useDebounceFn, useResizeObserver, useTimeoutFn } from '@vueuse/core'
+import { useResizeObserver, useTimeoutFn } from '@vueuse/core'
 import { pageThumbUrl } from '@/api/client'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import type { Chapter } from '@/types'
@@ -256,9 +256,13 @@ function centerActiveTile(smooth = true) {
   centerTile('[data-group-active="true"]', smooth)
 }
 
-const debouncedCenterActiveTile = useDebounceFn((smooth: boolean) => {
-  centerActiveTile(smooth)
-}, ACTIVE_TILE_CENTER_DEBOUNCE_MS)
+const { start: scheduleCenterActiveTile, stop: cancelCenterActiveTile } = useTimeoutFn(
+  () => {
+    centerActiveTile(true)
+  },
+  ACTIVE_TILE_CENTER_DEBOUNCE_MS,
+  { immediate: false },
+)
 
 let cachedContainerRect: { left: number; width: number } | null = null
 
@@ -280,11 +284,10 @@ useResizeObserver(containerEl, () => {
 watch(
   () => props.open,
   (isOpen) => {
+    cachedContainerRect = null
+    cancelCenterActiveTile()
     if (isOpen) {
-      cachedContainerRect = null
       centerActiveTile(false)
-    } else {
-      cachedContainerRect = null
     }
   },
   { immediate: true },
@@ -294,7 +297,7 @@ watch(
   () => props.currentGroupIndex,
   () => {
     if (props.open && !isClickNavigating) {
-      debouncedCenterActiveTile(true)
+      scheduleCenterActiveTile()
     }
   },
 )

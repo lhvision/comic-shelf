@@ -349,4 +349,78 @@ describe('useAutoTurn Composable - Discrete Paged AutoTurn State Machine', () =>
     await nextTick()
     expect(onScheduleChromeHide).toHaveBeenCalledTimes(1)
   })
+
+  it('ticks down, advances and resets sub-second phase cleanly on resetAutoTurnCountdown and stops on scope dispose', async () => {
+    const { useAutoTurn } = await import('@/composables/useAutoTurn')
+    const { computed, effectScope, reactive, ref } = await import('vue')
+    const { vi } = await import('vite-plus/test')
+
+    vi.useFakeTimers()
+    try {
+      const settings = reactive<ReaderSettings>({
+        ...DEFAULT_SETTINGS,
+        mode: 'vertical-paged',
+        autoTurn: true,
+        autoTurnInterval: 3,
+      })
+      const currentGroupIndex = ref(0)
+      const onAdvance = vi.fn<() => void>(() => {
+        currentGroupIndex.value += 1
+      })
+
+      const scope = effectScope()
+      const auto = scope.run(() =>
+        useAutoTurn({
+          settings,
+          currentGroupIndex,
+          lastGroupIndex: computed(() => 2),
+          settingsOpen: ref(false),
+          onAdvance,
+        }),
+      )!
+
+      auto.startAutoTurnCountdown()
+      expect(auto.autoTurnRemaining.value).toBe(3)
+
+      // Advance 1s -> remaining drops to 2
+      vi.advanceTimersByTime(1000)
+      expect(auto.autoTurnRemaining.value).toBe(2)
+
+      // Advance 600ms mid-second, then reset: sub-second phase must restart from 0
+      vi.advanceTimersByTime(600)
+      auto.resetAutoTurnCountdown()
+      expect(auto.autoTurnRemaining.value).toBe(3)
+
+      // 500ms after reset must NOT tick (would have ticked at 400ms if phase leaked)
+      vi.advanceTimersByTime(500)
+      expect(auto.autoTurnRemaining.value).toBe(3)
+
+      // Remaining 500ms completes first full second -> 2, then 2000ms completes countdown & advances
+      vi.advanceTimersByTime(2500)
+      expect(onAdvance).toHaveBeenCalledTimes(1)
+      expect(currentGroupIndex.value).toBe(1)
+      expect(auto.autoTurnRemaining.value).toBe(3)
+
+      // Next full cycle reaches lastGroupIndex (2) and stops cleanly without further ticks
+      vi.advanceTimersByTime(3000)
+      expect(onAdvance).toHaveBeenCalledTimes(2)
+      expect(currentGroupIndex.value).toBe(2)
+      expect(auto.autoTurnRemaining.value).toBe(3)
+
+      vi.advanceTimersByTime(5000)
+      expect(onAdvance).toHaveBeenCalledTimes(2)
+
+      // Disposing scope stops any active countdown and resets remaining
+      currentGroupIndex.value = 0
+      auto.startAutoTurnCountdown()
+      vi.advanceTimersByTime(1000)
+      expect(auto.autoTurnRemaining.value).toBe(2)
+      scope.stop()
+      expect(auto.autoTurnRemaining.value).toBe(3)
+      vi.advanceTimersByTime(5000)
+      expect(onAdvance).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

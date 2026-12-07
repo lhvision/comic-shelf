@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import { createGlobalState, tryOnMounted, tryOnScopeDispose } from '@vueuse/core'
+import { createGlobalState, tryOnMounted, tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
 import { api, onAuthSuccess, onSessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
@@ -17,7 +17,6 @@ export const useImageSearch = createGlobalState(() => {
   const searchImageFile = shallowRef<File | null>(null)
   const searchImagePreviewUrl = ref('')
   const searchResults = shallowRef<ImageSearchResultItem[] | null>(null)
-  let retryTimer: ReturnType<typeof setTimeout> | null = null
   let cancelInitialProbe: (() => void) | null = null
   let statusAbortController: AbortController | null = null
   let searchAbortController: AbortController | null = null
@@ -27,11 +26,16 @@ export const useImageSearch = createGlobalState(() => {
   let isManualRequested = false
   let stateEpoch = 0
 
+  const { start: startRetryTimer, stop: stopRetryTimer } = useTimeoutFn(
+    () => {
+      void checkStatus()
+    },
+    RETRY_INTERVAL_MS,
+    { immediate: false },
+  )
+
   const clearRetryTimer = () => {
-    if (retryTimer) {
-      clearTimeout(retryTimer)
-      retryTimer = null
-    }
+    stopRetryTimer()
     if (cancelInitialProbe) {
       cancelInitialProbe()
       cancelInitialProbe = null
@@ -43,9 +47,7 @@ export const useImageSearch = createGlobalState(() => {
     autoRetryCount++
     if (autoRetryCount < MAX_AUTO_RETRIES && typeof window !== 'undefined') {
       clearRetryTimer()
-      retryTimer = setTimeout(() => {
-        void checkStatus()
-      }, RETRY_INTERVAL_MS)
+      startRetryTimer()
     }
   }
 

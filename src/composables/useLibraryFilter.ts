@@ -1,4 +1,5 @@
-import { computed, ref, shallowRef, watch, getCurrentScope, onScopeDispose, type Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { tryOnScopeDispose } from '@vueuse/core'
 import type {
   LibrarySummary,
   ImageSearchResultItem,
@@ -226,14 +227,12 @@ export function useLibraryFilter(
     triggerWorkerFilter()
   })
 
-  if (getCurrentScope()) {
-    onScopeDispose(() => {
-      if (workerInstance) {
-        workerInstance.terminate()
-        workerInstance = null
-      }
-    })
-  }
+  tryOnScopeDispose(() => {
+    if (workerInstance) {
+      workerInstance.terminate()
+      workerInstance = null
+    }
+  })
 
   const filtered = computed(() => {
     // 超过阈值时消费 Worker 异步排序结果

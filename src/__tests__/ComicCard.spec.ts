@@ -273,4 +273,39 @@ describe('ComicCard component', () => {
       detailSpy.mockRestore()
     }
   })
+
+  it('cancels hover prefetch on pointerleave and on component unmount before 90ms', async () => {
+    vi.useFakeTimers()
+    const detailSpy = vi.spyOn(api, 'detail').mockResolvedValue(undefined as never)
+    try {
+      const comic = createSampleComic({ source: 'jm', source_id: '765433' })
+      const wrapper = mount(ComicCard, {
+        props: { comic },
+        global: {
+          stubs: {
+            RouterLink: { template: '<a><slot /></a>' },
+            AppTextClamp: true,
+            FavoriteButton: true,
+          },
+        },
+      })
+
+      // pointerleave before 90ms cancels scheduled prefetch
+      await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'mouse' })
+      vi.advanceTimersByTime(50)
+      await wrapper.find('.comic-card').trigger('pointerleave')
+      vi.advanceTimersByTime(100)
+      expect(detailSpy).not.toHaveBeenCalled()
+
+      // unmount before 90ms auto-cancels via useTimeoutFn scope cleanup
+      await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'mouse' })
+      vi.advanceTimersByTime(50)
+      wrapper.unmount()
+      vi.advanceTimersByTime(100)
+      expect(detailSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      detailSpy.mockRestore()
+    }
+  })
 })

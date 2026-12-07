@@ -6,7 +6,7 @@
  */
 
 import type { ComputedRef, Ref } from 'vue'
-import { tryOnScopeDispose } from '@vueuse/core'
+import { useTimeoutFn } from '@vueuse/core'
 import type { Chapter } from '@/types'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 
@@ -64,7 +64,11 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
   let boundaryCooldownUntil = 0
   let overscrollDelta = 0
   let overscrollDirection: 'next' | 'prev' | null = null
-  let overscrollResetTimer: ReturnType<typeof setTimeout> | null = null
+  const { start: scheduleOverscrollReset, stop: stopOverscrollReset } = useTimeoutFn(
+    resetOverscroll,
+    OVERSCROLL_RESET_DELAY_MS,
+    { immediate: false },
+  )
   let touchStartY: number | null = null
   let touchStartedAtBottom = false
   let touchStartedAtTop = false
@@ -72,10 +76,7 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
   function resetOverscroll() {
     overscrollDelta = 0
     overscrollDirection = null
-    if (overscrollResetTimer !== null) {
-      clearTimeout(overscrollResetTimer)
-      overscrollResetTimer = null
-    }
+    stopOverscrollReset()
   }
 
   /** 切话后重置边界锚点，并把最早可触发稳定期推迟至冷却结束后 */
@@ -141,8 +142,7 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
         overscrollDirection = dir
       }
       overscrollDelta += Math.abs(normalizedDeltaY)
-      if (overscrollResetTimer !== null) clearTimeout(overscrollResetTimer)
-      overscrollResetTimer = setTimeout(resetOverscroll, OVERSCROLL_RESET_DELAY_MS)
+      scheduleOverscrollReset()
       if (overscrollDelta >= OVERSCROLL_THRESHOLD) {
         if (event.cancelable) {
           event.preventDefault()
@@ -217,8 +217,6 @@ export function useReaderBoundaryOverscroll(options: UseReaderBoundaryOverscroll
       goPrevChapter()
     }
   }
-
-  tryOnScopeDispose(resetOverscroll)
 
   return {
     resetOverscroll,

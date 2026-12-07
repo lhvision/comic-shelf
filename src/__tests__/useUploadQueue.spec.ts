@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { effectScope } from 'vue'
 import { useUploadQueue } from '@/composables/useUploadQueue'
 import { api } from '@/api/client'
 import type { ComicDetail } from '@/types'
@@ -91,7 +92,9 @@ describe('useUploadQueue', () => {
 
     await queue.uploadFiles('test', mockFiles, '', '', { batchSize: 10, source: 'picacg' })
 
-    expect(spy).toHaveBeenCalledWith('picacg', 'test', expect.any(Array), '', '')
+    expect(spy).toHaveBeenCalledWith('picacg', 'test', expect.any(Array), '', '', {
+      signal: expect.any(AbortSignal),
+    })
     expect(uploadedBatches.length).toBe(1)
     expect(uploadedBatches[0]).toEqual(['000.jpg', '00a.jpg', '001.jpg', '002.jpg', '010.jpg'])
   })
@@ -136,5 +139,86 @@ describe('useUploadQueue', () => {
       targetChap: '',
       title: '第 2 话',
     })
+  })
+
+  it('aborts in-flight upload AbortSignal on cancel(), swallows AbortError, and skips remaining batches', async () => {
+    const queue = useUploadQueue()
+    const mockFiles = Array.from(
+      { length: 4 },
+      (_, i) => new File(['dummy'], `00${i + 1}.jpg`, { type: 'image/jpeg' }),
+    )
+
+    let capturedSignal: AbortSignal | undefined
+    const spy = vi
+      .spyOn(api, 'uploadPages')
+      .mockImplementation((_src, _id, _chunk, _chap, _title, options) => {
+        capturedSignal = options?.signal
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'))
+            },
+            { once: true },
+          )
+        })
+      })
+
+    const uploadPromise = queue.uploadFiles('test', mockFiles, '', '', { batchSize: 2 })
+
+    expect(queue.isUploading.value).toBe(true)
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    queue.cancel()
+
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(queue.isUploading.value).toBe(false)
+
+    const result = await uploadPromise
+    expect(result).toBeNull()
+    expect(queue.error.value).toBeNull()
+    expect(queue.isUploading.value).toBe(false)
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts in-flight upload when effect scope is disposed', async () => {
+    const mockFiles = [new File(['dummy'], '001.jpg', { type: 'image/jpeg' })]
+    let capturedSignal: AbortSignal | undefined
+
+    vi.spyOn(api, 'uploadPages').mockImplementation((_src, _id, _chunk, _chap, _title, options) => {
+      capturedSignal = options?.signal
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          'abort',
+          () => {
+            reject(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+      })
+    })
+
+    const scope = effectScope()
+    const queue = scope.run(() => useUploadQueue())!
+    const uploadPromise = queue.uploadFiles('test', mockFiles)
+
+    expect(capturedSignal?.aborted).toBe(false)
+    scope.stop()
+
+    expect(capturedSignal?.aborted).toBe(true)
+    await expect(uploadPromise).resolves.toBeNull()
+    expect(queue.error.value).toBeNull()
+    expect(queue.isUploading.value).toBe(false)
+  })
+
+  it('rethrows non-abort upload errors and records error message', async () => {
+    const queue = useUploadQueue()
+    const mockFiles = [new File(['dummy'], '001.jpg', { type: 'image/jpeg' })]
+    vi.spyOn(api, 'uploadPages').mockRejectedValueOnce(new Error('Upload failed'))
+
+    await expect(queue.uploadFiles('test', mockFiles)).rejects.toThrow('Upload failed')
+    expect(queue.error.value).toBe('Upload failed')
+    expect(queue.isUploading.value).toBe(false)
   })
 })

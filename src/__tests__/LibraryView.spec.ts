@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import LibraryView from '@/views/LibraryView.vue'
 import { useLibraryStore } from '@/stores/library'
+import { useImageSearch } from '@/composables/useImageSearch'
 import { useShelfState } from '@/composables/useShelfState'
 import { api, DEFAULT_PROVIDERS } from '@/api/client'
 
@@ -95,5 +96,53 @@ describe('LibraryView', () => {
     expect(stopPollingSpy).not.toHaveBeenCalled()
     wrapper.unmount()
     expect(stopPollingSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles DragEvent image drop on root container only when image search is available without mutating dragover dropEffect', async () => {
+    const imageSearch = useImageSearch()
+    imageSearch.resetState()
+    const searchSpy = vi.spyOn(api, 'imageSearch').mockResolvedValue([])
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:drop-test')
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const { wrapper } = await mountLibraryView('/')
+    const rootEl = wrapper.find('.library-view').element
+    const imageFile = new File(['png'], 'sample.png', { type: 'image/png' })
+
+    const dragOverDataTransfer = { dropEffect: 'none' }
+    const dragOverEvent = new Event('dragover', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragOverEvent, 'dataTransfer', { value: dragOverDataTransfer })
+    rootEl.dispatchEvent(dragOverEvent)
+    expect(dragOverEvent.defaultPrevented).toBe(true)
+    expect(dragOverDataTransfer.dropEffect).toBe('none')
+
+    const dispatchDrop = () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', {
+        value: {
+          files: [imageFile],
+        },
+      })
+      rootEl.dispatchEvent(event)
+      return event
+    }
+
+    imageSearch.isAvailable.value = false
+    const ignoredEvent = dispatchDrop()
+    await flushPromises()
+    expect(ignoredEvent.defaultPrevented).toBe(true)
+    expect(searchSpy).not.toHaveBeenCalled()
+
+    imageSearch.isAvailable.value = true
+    const handledEvent = dispatchDrop()
+    await flushPromises()
+    expect(handledEvent.defaultPrevented).toBe(true)
+    expect(searchSpy).toHaveBeenCalledTimes(1)
+    expect(searchSpy).toHaveBeenCalledWith(imageFile, expect.anything())
+
+    wrapper.unmount()
+    imageSearch.resetState()
+    createUrlSpy.mockRestore()
+    revokeUrlSpy.mockRestore()
   })
 })

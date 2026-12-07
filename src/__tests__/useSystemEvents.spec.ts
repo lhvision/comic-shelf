@@ -434,4 +434,56 @@ describe('useSystemEvents composable', () => {
     expect(activeTaskCount.value).toBe(1)
     disconnect()
   })
+
+  it('schedules exponential backoff reconnects via useTimeoutFn and cancels pending retry on disconnect', () => {
+    const instances: MockEventSource[] = []
+    class MockEventSource {
+      url: string
+      options?: unknown
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      close = vi.fn<() => void>()
+      addEventListener = vi.fn<() => void>()
+      constructor(url: string, options?: unknown) {
+        this.url = url
+        this.options = options
+        instances.push(this)
+      }
+    }
+
+    const originalEventSource = globalThis.EventSource
+    globalThis.EventSource = MockEventSource as unknown as typeof EventSource
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+
+    try {
+      const { beginTask, disconnect } = useSystemEvents()
+      disconnect()
+
+      beginTask(getTaskId.import('jm', '88888'))
+      expect(instances).toHaveLength(1)
+
+      // First error schedules reconnect after base 2000ms
+      instances[0]!.onerror?.()
+      expect(instances[0]!.close).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1999)
+      expect(instances).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      expect(instances).toHaveLength(2)
+
+      // Second error backs off to 3000ms (2000 * 1.5^1)
+      instances[1]!.onerror?.()
+      vi.advanceTimersByTime(2999)
+      expect(instances).toHaveLength(2)
+      vi.advanceTimersByTime(1)
+      expect(instances).toHaveLength(3)
+
+      // Third error schedules 4500ms retry, then disconnect() must cancel pending timer
+      instances[2]!.onerror?.()
+      disconnect()
+      vi.advanceTimersByTime(60_000)
+      expect(instances).toHaveLength(3)
+    } finally {
+      globalThis.EventSource = originalEventSource
+    }
+  })
 })

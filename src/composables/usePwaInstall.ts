@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { createGlobalState, useEventListener } from '@vueuse/core'
+import { createGlobalState, useEventListener, useMediaQuery } from '@vueuse/core'
 
 export interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[]
@@ -15,15 +15,12 @@ export const usePwaInstall = createGlobalState(() => {
   const isInstalled = ref(false)
 
   // 探测是否处于独立应用模式（PWA Standalone 视口）
+  const isStandaloneDisplay = useMediaQuery('(display-mode: standalone)')
   const isStandalone = computed(() => {
-    if (typeof window === 'undefined') return false
-    const isStandaloneDisplay =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(display-mode: standalone)').matches
     const isIosStandalone =
       typeof navigator !== 'undefined' &&
       (navigator as unknown as { standalone?: boolean }).standalone === true
-    return !!(isStandaloneDisplay || isIosStandalone)
+    return isStandaloneDisplay.value || isIosStandalone
   })
 
   // 探测当前是否处于 iOS / iPadOS 环境

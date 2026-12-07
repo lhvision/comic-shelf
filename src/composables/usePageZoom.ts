@@ -16,7 +16,7 @@
  */
 
 import { computed, ref, shallowRef, type CSSProperties, type Ref } from 'vue'
-import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
+import { tryOnScopeDispose, useEventListener, useTimeoutFn } from '@vueuse/core'
 import { clamp, toFiniteNumber } from '@/utils/math'
 
 const DEFAULT_ZOOM_SCALE = 2.5
@@ -127,8 +127,22 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   const panOffset = ref({ x: 0, y: 0 })
   const isDragging = ref(false)
   const isInstantPanning = ref(false)
-  let instantPanResetTimer: ReturnType<typeof setTimeout> | null = null
-  let panSettleTimer: ReturnType<typeof setTimeout> | null = null
+  const { start: scheduleInstantPanReset, stop: stopInstantPanReset } = useTimeoutFn(
+    () => {
+      isInstantPanning.value = false
+    },
+    INSTANT_PAN_RESET_MS,
+    { immediate: false },
+  )
+  const { start: schedulePanSettle, stop: stopPanSettle } = useTimeoutFn(
+    () => {
+      if (zoomedPage.value !== null) {
+        emitSettledViewport()
+      }
+    },
+    INSTANT_PAN_RESET_MS,
+    { immediate: false },
+  )
 
   // 记录放大画页的物理尺寸、最大平移边界标量与未放大中心锚点，避免 120–240Hz 拖拽热路径重复分配对象
   const currentFrameDim = ref<PageFrameDimensions>({ w: 0, h: 0 })
@@ -151,13 +165,6 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   const settledViewport: Readonly<Ref<ZoomSettledViewport | null>> = computed(
     () => settledViewportState.value,
   )
-
-  function clearPanSettleTimer() {
-    if (panSettleTimer) {
-      clearTimeout(panSettleTimer)
-      panSettleTimer = null
-    }
-  }
 
   function measureViewportBounds(frameEl: HTMLElement | null): {
     left: number
@@ -429,7 +436,8 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
   function resetZoom() {
     if (zoomedPage.value === null) return
     clearPanVars(zoomedFrameEl)
-    clearPanSettleTimer()
+    stopPanSettle()
+    stopInstantPanReset()
     zoomedFrameEl = null
     baseFrameCenter = null
     cachedViewportBounds = null
@@ -440,10 +448,6 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     panOffset.value = { x: 0, y: 0 }
     isDragging.value = false
     isInstantPanning.value = false
-    if (instantPanResetTimer) {
-      clearTimeout(instantPanResetTimer)
-      instantPanResetTimer = null
-    }
     options.onZoomChange?.(false)
   }
 
@@ -457,15 +461,12 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
       if (!isInstantPanning.value) {
         isInstantPanning.value = true
       }
-      if (instantPanResetTimer) {
-        clearTimeout(instantPanResetTimer)
-      }
-      instantPanResetTimer = setTimeout(() => {
+      scheduleInstantPanReset()
+    } else {
+      stopInstantPanReset()
+      if (isInstantPanning.value) {
         isInstantPanning.value = false
-        instantPanResetTimer = null
-      }, INSTANT_PAN_RESET_MS)
-    } else if (isInstantPanning.value) {
-      isInstantPanning.value = false
+      }
     }
 
     const safeDeltaX = toFiniteNumber(deltaX, 0)
@@ -476,13 +477,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     schedulePanVars(nextX, nextY)
 
     // 路径 (c)：滚轮与键盘平移防抖 120ms 落定后发布视口快照
-    clearPanSettleTimer()
-    panSettleTimer = setTimeout(() => {
-      panSettleTimer = null
-      if (zoomedPage.value !== null) {
-        emitSettledViewport()
-      }
-    }, INSTANT_PAN_RESET_MS)
+    schedulePanSettle()
   }
 
   function wasRecentlyToggled(threshold = ZOOM_TOGGLE_COOLDOWN_MS): boolean {
@@ -599,7 +594,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     cachedViewportBounds = measureViewportBounds(nextFrameEl)
 
     clearPanVars(zoomedFrameEl)
-    clearPanSettleTimer()
+    stopPanSettle()
     zoomedFrameEl = nextFrameEl
     baseFrameCenter = measuredCenter
     panOffset.value = { x: initialPanX, y: initialPanY }
@@ -639,7 +634,7 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     pointerDownClientY = event.clientY
 
     if (zoomedPage.value === page) {
-      clearPanSettleTimer()
+      stopPanSettle()
       isDragging.value = true
       dragStartClientX = event.clientX
       dragStartClientY = event.clientY
@@ -870,14 +865,9 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
 
   tryOnScopeDispose(() => {
     clearPanVars(zoomedFrameEl)
-    clearPanSettleTimer()
     zoomedFrameEl = null
     baseFrameCenter = null
     cachedViewportBounds = null
-    if (instantPanResetTimer) {
-      clearTimeout(instantPanResetTimer)
-      instantPanResetTimer = null
-    }
   })
 
   useEventListener(typeof window !== 'undefined' ? window : null, 'resize', onResize)

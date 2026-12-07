@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useTimeoutFn } from '@vueuse/core'
 import type { LibrarySummary } from '@/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import CacheProgress from '@/components/CacheProgress.vue'
@@ -46,41 +47,31 @@ function loadDeck() {
 }
 
 let prefetched = false
-let hoverPrefetchTimer: ReturnType<typeof setTimeout> | null = null
-
-function clearHoverPrefetchTimer() {
-  if (hoverPrefetchTimer !== null) {
-    clearTimeout(hoverPrefetchTimer)
-    hoverPrefetchTimer = null
-  }
-}
 
 /** 预加载目标路由 chunk 与详情 API 数据（不触发 DOM 变更，避免触屏首击被 WebKit 吞掉 click） */
 function prefetchRoute() {
-  clearHoverPrefetchTimer()
+  stopHoverPrefetch()
   if (prefetched) return
   prefetched = true
   void import('@/views/ComicDetailView.vue').catch(() => {})
   void api.detail(props.comic.source, props.comic.source_id, { priority: 'low' }).catch(() => {})
 }
 
+const {
+  isPending: isHoverPrefetchPending,
+  start: startHoverPrefetch,
+  stop: stopHoverPrefetch,
+} = useTimeoutFn(prefetchRoute, HOVER_PREFETCH_DELAY_MS, { immediate: false })
+
 /** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；桌面端详情 API 预取经 90ms 悬停意图去抖，避免快速扫过书架触发请求风暴；触屏按下立即纯网络预取、不动 DOM */
 function onPointerEnter(event: PointerEvent) {
   if (event.pointerType === 'mouse') {
     loadDeck()
-    if (!prefetched && hoverPrefetchTimer === null) {
-      hoverPrefetchTimer = setTimeout(prefetchRoute, HOVER_PREFETCH_DELAY_MS)
+    if (!prefetched && !isHoverPrefetchPending.value) {
+      startHoverPrefetch()
     }
     return
   }
-  prefetchRoute()
-}
-
-function onPointerLeave() {
-  clearHoverPrefetchTimer()
-}
-
-function onPointerDown() {
   prefetchRoute()
 }
 
@@ -90,8 +81,6 @@ function onFocusIn() {
   }
   prefetchRoute()
 }
-
-onBeforeUnmount(clearHoverPrefetchTimer)
 
 const route = computed(() => `/comic/${props.comic.source}/${props.comic.source_id}`)
 
@@ -125,8 +114,8 @@ const effectiveCover = computed(() => {
     class="comic-card"
     :data-completed="isCompleted"
     @pointerenter="onPointerEnter"
-    @pointerleave="onPointerLeave"
-    @pointerdown="onPointerDown"
+    @pointerleave="stopHoverPrefetch()"
+    @pointerdown="prefetchRoute"
     @focusin="onFocusIn"
   >
     <RouterLink

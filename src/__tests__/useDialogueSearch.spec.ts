@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import type { Router } from 'vue-router'
 import { useDialogueSearch } from '@/composables/useDialogueSearch'
 import { api, type RequestOptions } from '@/api/client'
@@ -197,6 +197,53 @@ describe('useDialogueSearch', () => {
           bubble_text: '老师',
         },
       })
+    })
+    scope.stop()
+  })
+
+  it('resets state and aborts in-flight search on short query, empty query, and clear()', async () => {
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(api.searchDialogue).mockImplementation((_q, _src, _limit, opts) => {
+      capturedSignal = opts?.signal
+      return new Promise<DialogueSearchResponse>(() => {})
+    })
+
+    const scope = effectScope()
+    await scope.run(async () => {
+      const { query, results, total, isSearching, error, isOpen, executeSearch, clear } =
+        useDialogueSearch()
+
+      isOpen.value = true
+      query.value = '老师'
+      await nextTick()
+      void executeSearch('老师')
+      expect(isSearching.value).toBe(true)
+      expect(capturedSignal?.aborted).toBe(false)
+
+      // Short query (< 2 chars) aborts request and clears results, keeping panel open
+      query.value = '老'
+      await nextTick()
+      expect(capturedSignal?.aborted).toBe(true)
+      expect(isSearching.value).toBe(false)
+      expect(results.value).toEqual([])
+      expect(total.value).toBe(0)
+      expect(isOpen.value).toBe(true)
+
+      // Empty query also closes panel
+      query.value = ''
+      await nextTick()
+      expect(isOpen.value).toBe(false)
+
+      // clear() resets query, error, results, and closes panel
+      isOpen.value = true
+      error.value = '临时错误'
+      query.value = '台词测试'
+      await nextTick()
+      clear()
+      expect(query.value).toBe('')
+      expect(error.value).toBe('')
+      expect(isOpen.value).toBe(false)
+      expect(isSearching.value).toBe(false)
     })
     scope.stop()
   })

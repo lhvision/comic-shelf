@@ -18,12 +18,12 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
-  onScopeDispose,
   ref,
   watch,
   type CSSProperties,
   type ShallowRef,
 } from 'vue'
+import { tryOnScopeDispose, useEventListener, useIntersectionObserver } from '@vueuse/core'
 import { round } from '@/utils/math'
 import { clampCanvasBackingSize } from '@/utils/canvasBackingGuard'
 import { getSharedRcasRuntime, type SharedRcasRuntime } from '@/utils/rcasRuntime'
@@ -173,8 +173,6 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   let observedDevicePx: { width: number; height: number } | null = null
   let observedCssSize: { width: number; height: number } | null = null
   let resizeObserver: ResizeObserver | null = null
-  let intersectionObserver: IntersectionObserver | null = null
-  let visibilityChangeCleanup: (() => void) | null = null
   let pendingImageLoadCleanup: (() => void) | null = null
 
   const matchedViewport = computed<ZoomSettledViewport | null>(() => {
@@ -1067,46 +1065,39 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   ensureUpscaler()
 
   // 为当前挂载的 <canvas> 绑定 WebGL2 上下文丢失与恢复事件（随 canvasKey 重建自动重绑）
-  watch(
-    canvasEl,
-    (canvas, _prev, onCleanup) => {
-      if (!canvas) return
-      const onContextLost = (event: Event) => {
-        if (isDisposed.value) return
-        event.preventDefault()
-        const isDeliberateTeardown =
-          intentionallyDisposedCanvases.has(canvas) ||
-          boundRuntime === null ||
-          (typeof document !== 'undefined' && document.visibilityState === 'hidden')
-        renderGeneration += 1
-        abortPendingSr()
-        clearCachedSr(false)
-        lastRenderedTarget = null
-        lastScheduledTarget = null
-        frameCommitted.value = false
-        activeBackend.value = 'none'
-        updateStage('none')
-        boundRuntime?.handleWebGLContextLost(canvas)
-        if (!isDeliberateTeardown) {
-          onFallback('webglcontextlost')
-        }
-      }
-      const onContextRestored = () => {
-        if (isDisposed.value) return
-        if (shouldRender.value) {
-          lastRenderedTarget = null
-          requestRender()
-        }
-      }
-      canvas.addEventListener('webglcontextlost', onContextLost)
-      canvas.addEventListener('webglcontextrestored', onContextRestored)
-      onCleanup(() => {
-        canvas.removeEventListener('webglcontextlost', onContextLost)
-        canvas.removeEventListener('webglcontextrestored', onContextRestored)
-      })
-    },
-    { immediate: true },
-  )
+  function onContextLost(event: Event) {
+    if (isDisposed.value) return
+    const canvas = (event.currentTarget as HTMLCanvasElement | null) ?? canvasEl.value
+    if (!canvas) return
+    event.preventDefault()
+    const isDeliberateTeardown =
+      intentionallyDisposedCanvases.has(canvas) ||
+      boundRuntime === null ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    renderGeneration += 1
+    abortPendingSr()
+    clearCachedSr(false)
+    lastRenderedTarget = null
+    lastScheduledTarget = null
+    frameCommitted.value = false
+    activeBackend.value = 'none'
+    updateStage('none')
+    boundRuntime?.handleWebGLContextLost(canvas)
+    if (!isDeliberateTeardown) {
+      onFallback('webglcontextlost')
+    }
+  }
+
+  function onContextRestored() {
+    if (isDisposed.value) return
+    if (shouldRender.value) {
+      lastRenderedTarget = null
+      requestRender()
+    }
+  }
+
+  useEventListener(canvasEl, 'webglcontextlost', onContextLost)
+  useEventListener(canvasEl, 'webglcontextrestored', onContextRestored)
 
   // 同步守卫：退出放大时立即驱逐 2× 纹理并进入宽限期空闲回收（保活温热 ORT 会话）；
   // 显式切离 `'ai'` 时立即释放 ORT 会话；关闭清晰度时同步释放画布资源。
@@ -1261,88 +1252,78 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         resizeObserver.observe(host)
       }
     }
+  })
 
-    if (typeof IntersectionObserver === 'function') {
-      intersectionObserver = new IntersectionObserver(
-        (entries) => {
-          const entry = entries[entries.length - 1]
-          if (!entry) return
-          if (!entry.isIntersecting) {
-            isIntersecting.value = false
-            teardownResources()
-            setAiUpscaleStatus('idle')
-            boundUpscaler?.markIdle()
-          } else if (!isIntersecting.value) {
-            isIntersecting.value = true
-            if (shouldRender.value) {
-              requestRender()
-            }
-          }
-        },
-        { threshold: 0 },
-      )
-      intersectionObserver.observe(host)
-    }
-
-    if (typeof document !== 'undefined') {
-      // 标签页切后台时全局钩子会硬销毁共享 GPU/Worker；回前台后重新绑定新单例并无缝重绘（可直命 Blob LRU）
-      const onVisibilityChange = () => {
+  if (typeof IntersectionObserver === 'function') {
+    useIntersectionObserver(
+      hostEl,
+      (entries) => {
         if (isDisposed.value) return
-        if (document.visibilityState === 'hidden') {
-          if (canvasEl.value) {
-            intentionallyDisposedCanvases.add(canvasEl.value)
-          }
-          renderGeneration += 1
-          pendingRender = false
-          abortPendingSr()
-          clearCachedSr(false)
-          lastRenderedTarget = null
-          lastScheduledTarget = null
-          frameCommitted.value = false
-          activeBackend.value = 'none'
-          updateStage('none')
-          unsubscribeDeviceLost?.()
-          unsubscribeDeviceLost = null
-          boundRuntime = null
-          boundUpscaler = null
+        const entry = entries[entries.length - 1]
+        if (!entry) return
+        if (!entry.isIntersecting) {
+          isIntersecting.value = false
+          teardownResources()
           setAiUpscaleStatus('idle')
-        } else if (document.visibilityState === 'visible') {
-          const needsCanvasReplacement = Boolean(
-            canvasEl.value && intentionallyDisposedCanvases.has(canvasEl.value),
-          )
-          if (needsCanvasReplacement || shouldRender.value) {
-            // 切后台硬销毁可能已调用 WEBGL_lose_context，且旧 <canvas> 已登记为 deliberate teardown；
-            // 回前台时无论当前是否处于放大态均递增 canvasKey 换新节点，确保后续放大不会沿用旧节点吞掉真实 webglcontextlost
-            canvasKey.value += 1
-          }
+          boundUpscaler?.markIdle()
+        } else if (!isIntersecting.value) {
+          isIntersecting.value = true
           if (shouldRender.value) {
             requestRender()
           }
         }
+      },
+      { threshold: 0 },
+    )
+  }
+
+  if (typeof document !== 'undefined') {
+    // 标签页切后台时全局钩子会硬销毁共享 GPU/Worker；回前台后重新绑定新单例并无缝重绘（可直命 Blob LRU）
+    // 必须用 useEventListener 保持与 rcasLifecycle.ts 同拍同步清理，不可改用 flush: 'pre' 的 watch(useDocumentVisibility())
+    useEventListener(document, 'visibilitychange', () => {
+      if (isDisposed.value) return
+      if (document.visibilityState === 'hidden') {
+        if (canvasEl.value) {
+          intentionallyDisposedCanvases.add(canvasEl.value)
+        }
+        renderGeneration += 1
+        pendingRender = false
+        abortPendingSr()
+        clearCachedSr(false)
+        lastRenderedTarget = null
+        lastScheduledTarget = null
+        frameCommitted.value = false
+        activeBackend.value = 'none'
+        updateStage('none')
+        unsubscribeDeviceLost?.()
+        unsubscribeDeviceLost = null
+        boundRuntime = null
+        boundUpscaler = null
+        setAiUpscaleStatus('idle')
+      } else if (document.visibilityState === 'visible') {
+        const needsCanvasReplacement = Boolean(
+          canvasEl.value && intentionallyDisposedCanvases.has(canvasEl.value),
+        )
+        if (needsCanvasReplacement || shouldRender.value) {
+          // 切后台硬销毁可能已调用 WEBGL_lose_context，且旧 <canvas> 已登记为 deliberate teardown；
+          // 回前台时无论当前是否处于放大态均递增 canvasKey 换新节点，确保后续放大不会沿用旧节点吞掉真实 webglcontextlost
+          canvasKey.value += 1
+        }
+        if (shouldRender.value) {
+          requestRender()
+        }
       }
-      document.addEventListener('visibilitychange', onVisibilityChange)
-      visibilityChangeCleanup = () => {
-        document.removeEventListener('visibilitychange', onVisibilityChange)
-      }
-    }
-  })
+    })
+  }
 
   function cleanupAll() {
     if (isDisposed.value) return
     isDisposed.value = true
     unsubscribeDeviceLost?.()
     unsubscribeDeviceLost = null
-    if (visibilityChangeCleanup) {
-      visibilityChangeCleanup()
-      visibilityChangeCleanup = null
-    }
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
-    }
-    if (intersectionObserver) {
-      intersectionObserver.disconnect()
-      intersectionObserver = null
     }
     teardownResources(true)
     setAiUpscaleStatus('idle')
@@ -1352,7 +1333,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   }
 
   onBeforeUnmount(cleanupAll)
-  onScopeDispose(cleanupAll)
+  tryOnScopeDispose(cleanupAll)
 
   return {
     canvasKey,

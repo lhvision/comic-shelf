@@ -42,6 +42,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   const runningChapterId = ref<string | null>(null)
 
   let isPollingProgress = false
+  let pollAbortController: AbortController | null = null
   let pendingTriggerScheduled = false
   let sessionEpoch = 0
 
@@ -151,7 +152,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     }
   }
 
-  const { pause: pauseProgressPolling, resume: resumeProgressPolling } = useIntervalFn(
+  const { pause: pauseInterval, resume: resumeProgressPolling } = useIntervalFn(
     async () => {
       if (isPollingProgress) return
       isPollingProgress = true
@@ -159,15 +160,19 @@ export function useChapterCache(options: UseChapterCacheOptions) {
       const reqSource = source.value
       const reqSourceId = sourceId.value
       const currentChapterId = activeChapterId?.value
+      const controller = new AbortController()
+      pollAbortController = controller
       try {
         const [progress, job] = await Promise.all([
           currentChapterId
-            ? api.chapterCacheProgress(reqSource, reqSourceId, currentChapterId)
-            : api.cacheProgress(reqSource, reqSourceId),
-          api.cacheJob(reqSource, reqSourceId),
+            ? api.chapterCacheProgress(reqSource, reqSourceId, currentChapterId, {
+                signal: controller.signal,
+              })
+            : api.cacheProgress(reqSource, reqSourceId, { signal: controller.signal }),
+          api.cacheJob(reqSource, reqSourceId, { signal: controller.signal }),
         ])
 
-        if (epoch !== sessionEpoch) return
+        if (epoch !== sessionEpoch || controller.signal.aborted) return
 
         const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
         const isSameChapter = !currentChapterId || activeChapterId?.value === currentChapterId
@@ -209,7 +214,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         if (isFinished) {
           caching.value = false
           runningChapterId.value = null
-          pauseProgressPolling()
+          pauseInterval()
           if (wasCaching) {
             if (progress.complete) {
               toast(
@@ -230,14 +235,25 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           }
         }
       } catch {
-        /* transient network error; let retry or main caller handle */
+        /* transient network error or abort; let retry or main caller handle */
       } finally {
+        if (pollAbortController === controller) {
+          pollAbortController = null
+        }
         isPollingProgress = false
       }
     },
     1000,
     { immediate: false },
   )
+
+  function pauseProgressPolling(): void {
+    pauseInterval()
+    if (pollAbortController) {
+      pollAbortController.abort()
+      pollAbortController = null
+    }
+  }
 
   function resetLocalCacheState(): void {
     pauseProgressPolling()

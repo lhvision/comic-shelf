@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
-import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
+import { tryOnScopeDispose, useIntervalFn, useTimeoutFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { api, ApiError, onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
@@ -170,14 +170,30 @@ export const useLibraryStore = defineStore('library', () => {
     return map
   })
 
-  let libraryAbortController: AbortController | null = null
-  let loadMoreAbortController: AbortController | null = null
-  let facetsAbortController: AbortController | null = null
+  type RequestSlot = 'library' | 'loadMore' | 'facets'
+  const controllers: Record<RequestSlot, AbortController | null> = {
+    library: null,
+    loadMore: null,
+    facets: null,
+  }
   let facetsRequestSeq = 0
   let querySeq = 0
   let lastAppendSucceeded = false
-  let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null
   let sessionEpoch = 0
+
+  function replaceController(slot: RequestSlot): AbortController {
+    controllers[slot]?.abort()
+    const next = new AbortController()
+    controllers[slot] = next
+    return next
+  }
+
+  function abortControllers(...slots: RequestSlot[]): void {
+    for (const slot of slots) {
+      controllers[slot]?.abort()
+      controllers[slot] = null
+    }
+  }
 
   function canPersistShelfSnapshot(uid: string): boolean {
     if (checking.value) return false
@@ -198,11 +214,8 @@ export const useLibraryStore = defineStore('library', () => {
     )
   }
 
-  function scheduleSnapshotSave(uid: string): void {
-    if (!canPersistShelfSnapshot(uid) || isFilteredLibraryParams(currentParams.value)) return
-    if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
-    snapshotPersistTimer = setTimeout(() => {
-      snapshotPersistTimer = null
+  const { start: startSnapshotPersist, stop: stopSnapshotPersist } = useTimeoutFn(
+    (uid: string) => {
       if (
         items.value.length > 0 &&
         canPersistShelfSnapshot(uid) &&
@@ -210,7 +223,14 @@ export const useLibraryStore = defineStore('library', () => {
       ) {
         void saveShelfSnapshot(uid, { items: items.value, facets: facets.value })
       }
-    }, 800)
+    },
+    800,
+    { immediate: false },
+  )
+
+  function scheduleSnapshotSave(uid: string): void {
+    if (!canPersistShelfSnapshot(uid) || isFilteredLibraryParams(currentParams.value)) return
+    startSnapshotPersist(uid)
   }
 
   /**
@@ -288,11 +308,7 @@ export const useLibraryStore = defineStore('library', () => {
   async function loadFacets(source?: string, bypassCache = false) {
     const epoch = sessionEpoch
     const seq = ++facetsRequestSeq
-    if (facetsAbortController) {
-      facetsAbortController.abort()
-    }
-    const controller = new AbortController()
-    facetsAbortController = controller
+    const controller = replaceController('facets')
     try {
       const res = await api.libraryFacets(source, bypassCache, { signal: controller.signal })
       if (epoch !== sessionEpoch || seq !== facetsRequestSeq || controller.signal.aborted) return
@@ -300,8 +316,8 @@ export const useLibraryStore = defineStore('library', () => {
     } catch {
       // ignore
     } finally {
-      if (facetsAbortController === controller) {
-        facetsAbortController = null
+      if (controllers.facets === controller) {
+        controllers.facets = null
       }
     }
   }
@@ -313,29 +329,18 @@ export const useLibraryStore = defineStore('library', () => {
     targetUserId?: string,
   ) {
     const epoch = sessionEpoch
+    const slot: RequestSlot = append ? 'loadMore' : 'library'
     if (!append) {
       querySeq += 1
-      if (libraryAbortController) {
-        libraryAbortController.abort()
-      }
-      if (loadMoreAbortController) {
-        loadMoreAbortController.abort()
-        loadMoreAbortController = null
+      if (controllers.loadMore) {
+        abortControllers('loadMore')
         loadingMore.value = false
       }
     } else {
       lastAppendSucceeded = false
-      if (loadMoreAbortController) {
-        loadMoreAbortController.abort()
-      }
     }
     const seq = querySeq
-    const controller = new AbortController()
-    if (append) {
-      loadMoreAbortController = controller
-    } else {
-      libraryAbortController = controller
-    }
+    const controller = replaceController(slot)
 
     if (params) {
       const { page: _p, offset: _o, page_size: _ps, ...filters } = params
@@ -364,10 +369,7 @@ export const useLibraryStore = defineStore('library', () => {
 
     try {
       const data = await api.library(queryParams, { signal: controller.signal })
-      if (epoch !== sessionEpoch || seq !== querySeq) return
-      if (append ? loadMoreAbortController !== controller : libraryAbortController !== controller) {
-        return
-      }
+      if (epoch !== sessionEpoch || seq !== querySeq || controllers[slot] !== controller) return
 
       if (append) {
         const existingKeys = new Set(items.value.map((i) => `${i.source}:${i.source_id}`))
@@ -430,14 +432,13 @@ export const useLibraryStore = defineStore('library', () => {
         error.value = msg
       }
     } finally {
-      if (epoch === sessionEpoch) {
-        if (append && loadMoreAbortController === controller) {
+      if (epoch === sessionEpoch && controllers[slot] === controller) {
+        if (append) {
           loadingMore.value = false
-          loadMoreAbortController = null
-        } else if (!append && libraryAbortController === controller) {
+        } else {
           loading.value = false
-          libraryAbortController = null
         }
+        controllers[slot] = null
       }
     }
   }
@@ -474,22 +475,8 @@ export const useLibraryStore = defineStore('library', () => {
     facetsRequestSeq += 1
     querySeq += 1
     lastAppendSucceeded = false
-    if (libraryAbortController) {
-      libraryAbortController.abort()
-      libraryAbortController = null
-    }
-    if (loadMoreAbortController) {
-      loadMoreAbortController.abort()
-      loadMoreAbortController = null
-    }
-    if (facetsAbortController) {
-      facetsAbortController.abort()
-      facetsAbortController = null
-    }
-    if (snapshotPersistTimer !== null) {
-      clearTimeout(snapshotPersistTimer)
-      snapshotPersistTimer = null
-    }
+    abortControllers('library', 'loadMore', 'facets')
+    stopSnapshotPersist()
     clearImportMessage()
     stopPolling()
     items.value = []
@@ -612,42 +599,35 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
-  let importMessageTimer: ReturnType<typeof setTimeout> | null = null
+  const importMessageDelay = ref(IMPORT_MESSAGE_DURATION_MS)
+  const { start: startImportMessageDismiss, stop: stopImportMessageDismiss } = useTimeoutFn(
+    (msg: string) => {
+      if (importMessage.value === msg) {
+        importMessage.value = ''
+      }
+    },
+    importMessageDelay,
+    { immediate: false },
+  )
 
-  function setImportMessage(msg: string, autoDismissMs = 6000) {
-    if (importMessageTimer) clearTimeout(importMessageTimer)
+  function setImportMessage(msg: string, autoDismissMs = IMPORT_MESSAGE_DURATION_MS) {
+    stopImportMessageDismiss()
     importMessage.value = msg
     if (msg && autoDismissMs > 0) {
-      importMessageTimer = setTimeout(() => {
-        if (importMessage.value === msg) {
-          importMessage.value = ''
-        }
-      }, autoDismissMs)
+      importMessageDelay.value = autoDismissMs
+      startImportMessageDismiss(msg)
     }
   }
 
   function clearImportMessage() {
-    if (importMessageTimer) clearTimeout(importMessageTimer)
+    stopImportMessageDismiss()
     importMessage.value = ''
   }
 
   tryOnScopeDispose(() => {
     stopAuthSuccess()
     stopSessionReset()
-    if (libraryAbortController) {
-      libraryAbortController.abort()
-      libraryAbortController = null
-    }
-    if (loadMoreAbortController) {
-      loadMoreAbortController.abort()
-      loadMoreAbortController = null
-    }
-    if (facetsAbortController) {
-      facetsAbortController.abort()
-      facetsAbortController = null
-    }
-    if (importMessageTimer) clearTimeout(importMessageTimer)
-    if (snapshotPersistTimer !== null) clearTimeout(snapshotPersistTimer)
+    abortControllers('library', 'loadMore', 'facets')
     stopPolling()
   })
 

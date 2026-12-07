@@ -13,8 +13,6 @@
 
 import {
   computed,
-  getCurrentScope,
-  onScopeDispose,
   ref,
   toValue,
   watch,
@@ -22,7 +20,7 @@ import {
   type MaybeRefOrGetter,
   type Ref,
 } from 'vue'
-import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
+import { tryOnScopeDispose, useCountdown, useDocumentVisibility } from '@vueuse/core'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 
 export interface UseAutoTurnOptions {
@@ -72,7 +70,6 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
   } = options
 
   const currentSettings = computed(() => toValue(settings))
-  const autoTurnRemaining = ref(currentSettings.value.autoTurnInterval)
   const autoTurnPaused = ref(false)
   const documentVisibility = useDocumentVisibility()
 
@@ -100,11 +97,13 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     )
   }
 
-  const { pause: pauseAutoTurnTick, resume: resumeAutoTurnTick } = useIntervalFn(
-    () => {
-      autoTurnRemaining.value -= 1
-      if (autoTurnRemaining.value > 0) return
-
+  const {
+    remaining: autoTurnRemaining,
+    start: startCountdown,
+    stop: stopAutoTurnCountdown,
+    pause: pauseCountdown,
+  } = useCountdown(() => currentSettings.value.autoTurnInterval, {
+    onComplete: () => {
       if (!canAutoTurnRun()) {
         stopAutoTurnCountdown()
         return
@@ -112,23 +111,13 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
       onAdvance()
       startAutoTurnCountdown()
     },
-    1000,
-    { immediate: false },
-  )
+  })
 
   function startAutoTurnCountdown() {
-    pauseAutoTurnTick()
-    if (!canAutoTurnRun()) {
-      autoTurnRemaining.value = currentSettings.value.autoTurnInterval
-      return
-    }
-    autoTurnRemaining.value = currentSettings.value.autoTurnInterval
-    resumeAutoTurnTick()
-  }
-
-  function stopAutoTurnCountdown() {
-    pauseAutoTurnTick()
-    autoTurnRemaining.value = currentSettings.value.autoTurnInterval
+    // useCountdown.start() 内部未先调 pause()，先 stop() 再 start() 以重置亚秒相位
+    stopAutoTurnCountdown()
+    if (!canAutoTurnRun()) return
+    startCountdown()
   }
 
   function resetAutoTurnCountdown() {
@@ -154,7 +143,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
 
     autoTurnPaused.value = !autoTurnPaused.value
     if (autoTurnPaused.value) {
-      pauseAutoTurnTick()
+      pauseCountdown()
     } else {
       resetAutoTurnCountdown()
     }
@@ -174,7 +163,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
 
   watch(settingsOpen, (open) => {
     if (open) {
-      pauseAutoTurnTick()
+      pauseCountdown()
     } else {
       if (!pipOpen?.value) {
         onScheduleChromeHide?.()
@@ -187,7 +176,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     if (!overlayOpen) continue
     watch(overlayOpen, (open) => {
       if (open) {
-        pauseAutoTurnTick()
+        pauseCountdown()
       } else {
         if (!pipOpen?.value) {
           onScheduleChromeHide?.()
@@ -208,17 +197,13 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
 
   watch(documentVisibility, (state) => {
     if (state === 'hidden' && !pipOpen?.value) {
-      pauseAutoTurnTick()
+      pauseCountdown()
     } else if (state === 'visible') {
       resetAutoTurnCountdown()
     }
   })
 
-  if (getCurrentScope()) {
-    onScopeDispose(() => {
-      stopAutoTurnCountdown()
-    })
-  }
+  tryOnScopeDispose(stopAutoTurnCountdown)
 
   return {
     isAutoTurnActive,

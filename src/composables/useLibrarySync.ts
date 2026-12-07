@@ -11,7 +11,7 @@
  */
 
 import { watch, type Ref } from 'vue'
-import { tryOnScopeDispose } from '@vueuse/core'
+import { tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { useAuth } from '@/composables/useAuth'
@@ -69,16 +69,18 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     debounceMs = 250,
   } = options
 
-  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let lastFetchedFacetsSource: string | undefined | typeof UNFETCHED_SOURCE = UNFETCHED_SOURCE
   let lastFetchedFilterKey = ''
 
-  function clearSearchDebounce(): void {
-    if (searchDebounceTimer !== null) {
-      clearTimeout(searchDebounceTimer)
-      searchDebounceTimer = null
-    }
-  }
+  const { start: scheduleSearchFetch, stop: stopSearchDebounce } = useTimeoutFn(
+    () => {
+      const { filterKey } = buildQuerySnapshot(true, false)
+      if (filterKey === lastFetchedFilterKey) return
+      void executeFetch(true, false, false)
+    },
+    debounceMs,
+    { immediate: false },
+  )
 
   function buildQuerySnapshot(reset: boolean, keepLoadedCount: boolean) {
     const hasImageSearch = Boolean(imageSearchResults?.value && imageSearchResults.value.length > 0)
@@ -139,7 +141,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     keepLoadedCount = false,
     forceFacets = false,
   ): Promise<void> {
-    clearSearchDebounce()
+    stopSearchDebounce()
     const { source, filterKey, params } = buildQuerySnapshot(reset, keepLoadedCount)
     lastFetchedFilterKey = filterKey
 
@@ -158,16 +160,6 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
 
   function fetchLibrary(reset = true, keepLoadedCount = false): Promise<void> {
     return executeFetch(reset, keepLoadedCount, true)
-  }
-
-  function scheduleSearchFetch(): void {
-    clearSearchDebounce()
-    searchDebounceTimer = setTimeout(() => {
-      searchDebounceTimer = null
-      const { filterKey } = buildQuerySnapshot(true, false)
-      if (filterKey === lastFetchedFilterKey) return
-      void executeFetch(true, false, false)
-    }, debounceMs)
   }
 
   // 离散筛选变更（来源、标签、喜欢、阅读状态、排序）：0ms 立即拉取，消除 250ms 人工延迟
@@ -211,7 +203,7 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
 
   // 登出、401 或身份切换时清空本地去重键，确保瞬态 401 静默续登后仍能按当前激活筛选重拉书架
   const stopSessionReset = onSessionReset(() => {
-    clearSearchDebounce()
+    stopSearchDebounce()
     lastFetchedFilterKey = ''
     lastFetchedFacetsSource = UNFETCHED_SOURCE
   })
@@ -226,7 +218,6 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     unregisterSyncOwner()
     stopSessionReset()
     stopAuthSuccess()
-    clearSearchDebounce()
   })
 
   return {

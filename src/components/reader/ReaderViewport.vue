@@ -11,7 +11,8 @@
  * 5. 抛出滚动、滚轮、鼠标移动与视图点击等高频视口交互事件。
  */
 
-import { computed, useTemplateRef, watch, type CSSProperties } from 'vue'
+import { computed, useTemplateRef, type CSSProperties } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import type { TargetBubble } from '@/components/ReaderBubbleOverlay.vue'
 import ReaderSpread from '@/components/reader/ReaderSpread.vue'
 import ReaderEndCard from '@/components/reader/ReaderEndCard.vue'
@@ -167,21 +168,11 @@ const wheelNeedsPreventDefault = computed(
   () => Boolean(props.isZoomed) || props.settings.mode === 'horizontal',
 )
 
-watch(
-  [scrollEl, wheelNeedsPreventDefault],
-  ([el, nonPassive], _prev, onCleanup) => {
-    if (!el) return
-    const onWheel = (event: WheelEvent) => emit('wheel', event)
-    if (nonPassive) {
-      el.addEventListener('wheel', onWheel, { passive: false })
-    } else {
-      el.addEventListener('wheel', onWheel, { passive: true })
-    }
-    onCleanup(() => {
-      el.removeEventListener('wheel', onWheel)
-    })
-  },
-  { immediate: true },
+useEventListener(
+  scrollEl,
+  'wheel',
+  (event) => emit('wheel', event),
+  () => ({ passive: !wheelNeedsPreventDefault.value }),
 )
 
 function handlePageImageReady(page: number, ratio?: string | null) {

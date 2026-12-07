@@ -11,17 +11,10 @@
  * 6. 跨章节边界切入（`goNextChapter` / `goPrevChapter`）：自动维护 `?chapter=` 作用域与 URL 替换。
  */
 
-import {
-  getCurrentScope,
-  nextTick,
-  onScopeDispose,
-  ref,
-  watch,
-  type ComputedRef,
-  type Ref,
-} from 'vue'
+import { nextTick, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { Router } from 'vue-router'
 import {
+  tryOnScopeDispose,
   useDebounceFn,
   useDevicePixelRatio,
   useMediaQuery,
@@ -356,7 +349,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
    * 在此期间拦截连击、长按快捷键以及重入调用，彻底根除高频切话并发竞态。
    */
   const isSwitchingChapter = ref(false)
-  const { start: startSwitchRelease, stop: stopSwitchRelease } = useTimeoutFn(
+  const { start: startSwitchRelease } = useTimeoutFn(
     () => {
       isSwitchingChapter.value = false
     },
@@ -369,7 +362,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
    * 在此期间阻止残留触控/滚轮交互提前解除滚动静默锁。
    */
   const isChapterSettling = ref(false)
-  const { start: startChapterSettle, stop: stopChapterSettle } = useTimeoutFn(
+  const { start: startChapterSettle } = useTimeoutFn(
     () => {
       isChapterSettling.value = false
     },
@@ -535,7 +528,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       })
     }
     // 离散翻页（点击/键盘/滚轮翻页）零延迟立即启动邻域预解码，消除 150ms 起步空白
-    preloadAround.cancel?.()
+    preloadAround.cancel()
     runPreloadAround(currentPage.value)
     showChromeTemporarily()
     resetAutoTurnCountdown()
@@ -596,17 +589,26 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
   let scrollRafId: number | null = null
   let scrollEndRafId: number | null = null
-  let wheelCooldown = false
-  let wheelCooldownTimer: ReturnType<typeof setTimeout> | null = null
   let accumulatedWheelDelta = 0
-  let wheelResetTimer: ReturnType<typeof setTimeout> | null = null
   let recalibrateRafId: number | null = null
 
   const WHEEL_THRESHOLD = 40
   const WHEEL_COOLDOWN_MS = 220
 
+  const { isPending: isWheelCoolingDown, start: startWheelCooldown } = useTimeoutFn(
+    () => {},
+    WHEEL_COOLDOWN_MS,
+    { immediate: false },
+  )
+  const { start: startWheelReset, stop: stopWheelReset } = useTimeoutFn(
+    () => {
+      accumulatedWheelDelta = 0
+    },
+    WHEEL_ACCUMULATION_WINDOW_MS,
+    { immediate: false },
+  )
+
   const {
-    resetOverscroll,
     resetBoundaryTrackers,
     recordScrollEdges,
     handleVerticalWheel,
@@ -623,20 +625,22 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   })
 
   let momentumFreezeRafId: number | null = null
-  let momentumFreezeTimer: ReturnType<typeof setTimeout> | null = null
   let frozenEl: HTMLElement | null = null
   let prevOverflow = ''
   let prevScrollSnapType = ''
+
+  const { start: startMomentumFreezeFallback, stop: stopMomentumFreezeFallback } = useTimeoutFn(
+    applyInstantResnap,
+    MOMENTUM_FREEZE_FALLBACK_MS,
+    { immediate: false },
+  )
 
   function cleanupMomentumFreeze() {
     if (momentumFreezeRafId !== null) {
       cancelAnimationFrame(momentumFreezeRafId)
       momentumFreezeRafId = null
     }
-    if (momentumFreezeTimer !== null) {
-      clearTimeout(momentumFreezeTimer)
-      momentumFreezeTimer = null
-    }
+    stopMomentumFreezeFallback()
     if (frozenEl) {
       frozenEl.style.overflow = prevOverflow
       frozenEl.style.scrollSnapType = prevScrollSnapType
@@ -668,7 +672,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     el.style.overflow = 'hidden'
     el.style.scrollSnapType = 'none'
 
-    momentumFreezeTimer = setTimeout(applyInstantResnap, MOMENTUM_FREEZE_FALLBACK_MS)
+    startMomentumFreezeFallback()
 
     momentumFreezeRafId = requestAnimationFrame(() => {
       momentumFreezeRafId = requestAnimationFrame(() => {
@@ -678,39 +682,25 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     })
   }
 
-  if (getCurrentScope()) {
-    onScopeDispose(() => {
-      clearScrollEndListener()
-      stopSwitchRelease()
-      stopChapterSettle()
-      cleanupMomentumFreeze()
-      resetOverscroll()
-      spreadElCache.clear()
-      clearPredecodePool()
-      if (scrollRafId !== null) {
-        cancelAnimationFrame(scrollRafId)
-        scrollRafId = null
-      }
-      if (scrollEndRafId !== null) {
-        cancelAnimationFrame(scrollEndRafId)
-        scrollEndRafId = null
-      }
-      if (recalibrateRafId !== null) {
-        cancelAnimationFrame(recalibrateRafId)
-        recalibrateRafId = null
-      }
-      if (wheelCooldownTimer !== null) {
-        clearTimeout(wheelCooldownTimer)
-        wheelCooldownTimer = null
-      }
-      if (wheelResetTimer !== null) {
-        clearTimeout(wheelResetTimer)
-        wheelResetTimer = null
-      }
-      preloadAround.cancel?.()
-      stopPillHide()
-    })
-  }
+  tryOnScopeDispose(() => {
+    clearScrollEndListener()
+    cleanupMomentumFreeze()
+    spreadElCache.clear()
+    clearPredecodePool()
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId)
+      scrollRafId = null
+    }
+    if (scrollEndRafId !== null) {
+      cancelAnimationFrame(scrollEndRafId)
+      scrollEndRafId = null
+    }
+    if (recalibrateRafId !== null) {
+      cancelAnimationFrame(recalibrateRafId)
+      recalibrateRafId = null
+    }
+    preloadAround.cancel()
+  })
 
   /** 监听容器滚动事件（rAF 节流计算进度、探测最临近屏以更新当前页码） */
   function onScroll() {
@@ -850,35 +840,24 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
     event.preventDefault()
 
-    if (wheelResetTimer !== null) {
-      clearTimeout(wheelResetTimer)
-      wheelResetTimer = null
-    }
+    stopWheelReset()
 
-    if (wheelCooldown) return
+    if (isWheelCoolingDown.value) return
 
     accumulatedWheelDelta += normalizedDeltaY
 
     if (Math.abs(accumulatedWheelDelta) >= WHEEL_THRESHOLD) {
       const isDown = accumulatedWheelDelta > 0
       accumulatedWheelDelta = 0
-      wheelCooldown = true
+      startWheelCooldown()
 
       if (isDown) {
         nextGroup()
       } else {
         prevGroup()
       }
-
-      wheelCooldownTimer = setTimeout(() => {
-        wheelCooldown = false
-        wheelCooldownTimer = null
-      }, WHEEL_COOLDOWN_MS)
     } else {
-      wheelResetTimer = setTimeout(() => {
-        accumulatedWheelDelta = 0
-        wheelResetTimer = null
-      }, WHEEL_ACCUMULATION_WINDOW_MS)
+      startWheelReset()
     }
   }
 
@@ -1067,7 +1046,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   watch(
     [source, sourceId, () => pageCacheVersion?.value],
     () => {
-      preloadAround.cancel?.()
+      preloadAround.cancel()
       clearPredecodePool()
     },
     { flush: 'sync' },
@@ -1078,7 +1057,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     watch(
       scopeId,
       () => {
-        preloadAround.cancel?.()
+        preloadAround.cancel()
       },
       { flush: 'sync' },
     )

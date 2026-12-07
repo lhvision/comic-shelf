@@ -516,4 +516,46 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
       ".filmstrip-group:is([data-group-active='true'], [data-hydrated='true'], :hover, :focus-within)",
     )
   })
+
+  it('cancels pending active-tile centering timer when drawer closes or unmounts', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(ReaderFilmstrip, {
+        props: {
+          ...defaultProps,
+          orderedGroups: [
+            { pages: [1], index: 0 },
+            { pages: [2], index: 1 },
+            { pages: [3], index: 2 },
+          ],
+          currentGroupIndex: 0,
+          currentPage: 1,
+          total: 3,
+          pagesPerView: 1,
+        },
+      })
+
+      await wrapper.vm.$nextTick()
+      expect(vi.getTimerCount()).toBe(0)
+
+      // Changing currentGroupIndex while open arms the 80ms centering timer
+      await wrapper.setProps({ currentGroupIndex: 1, currentPage: 2 } as Record<string, unknown>)
+      expect(vi.getTimerCount()).toBe(1)
+
+      // Closing the drawer immediately cancels the pending timer
+      await wrapper.setProps({ open: false } as Record<string, unknown>)
+      expect(vi.getTimerCount()).toBe(0)
+
+      // Re-opening and changing currentGroupIndex arms the timer again; unmount auto-stops it
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await wrapper.vm.$nextTick()
+      await wrapper.setProps({ currentGroupIndex: 2, currentPage: 3 } as Record<string, unknown>)
+      expect(vi.getTimerCount()).toBe(1)
+
+      wrapper.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

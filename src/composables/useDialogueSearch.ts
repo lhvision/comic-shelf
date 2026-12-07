@@ -89,6 +89,23 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
   }
 
   /**
+   * 中止在途请求、取消防抖并清空检索结果状态
+   */
+  const resetState = (closePanel: boolean) => {
+    abortCurrentRequest()
+    debouncedSearch.cancel()
+    results.value = []
+    total.value = 0
+    isSearching.value = false
+    error.value = ''
+    focusedIndex.value = -1
+    lastSearchedQuery.value = ''
+    if (closePanel) {
+      isOpen.value = false
+    }
+  }
+
+  /**
    * 执行后端检索核心逻辑
    */
   const executeSearch = async (overrideQuery?: string) => {
@@ -98,16 +115,7 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
 
     // 关键词少于 2 个有效字符时重置（短词全表扫描防爆守卫）
     if (trimmed.length < MIN_DIALOGUE_QUERY_LENGTH) {
-      abortCurrentRequest()
-      results.value = []
-      total.value = 0
-      isSearching.value = false
-      error.value = ''
-      lastSearchedQuery.value = ''
-      if (!trimmed) {
-        isOpen.value = false
-      }
-      focusedIndex.value = -1
+      resetState(!trimmed)
       return
     }
 
@@ -162,27 +170,8 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
    */
   watch(query, (newVal) => {
     const trimmed = newVal.trim()
-    if (!trimmed) {
-      abortCurrentRequest()
-      debouncedSearch.cancel()
-      results.value = []
-      total.value = 0
-      isSearching.value = false
-      error.value = ''
-      isOpen.value = false
-      focusedIndex.value = -1
-      lastSearchedQuery.value = ''
-      return
-    }
     if (trimmed.length < MIN_DIALOGUE_QUERY_LENGTH) {
-      abortCurrentRequest()
-      debouncedSearch.cancel()
-      results.value = []
-      total.value = 0
-      isSearching.value = false
-      error.value = ''
-      focusedIndex.value = -1
-      lastSearchedQuery.value = ''
+      resetState(!trimmed)
       return
     }
     // 当关键词发生变化且有效时，进入检索中状态，避免防抖期间短暂闪烁为未命中空状态
@@ -228,16 +217,8 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
   }
 
   const clear = () => {
-    abortCurrentRequest()
-    debouncedSearch.cancel()
+    resetState(true)
     query.value = ''
-    results.value = []
-    total.value = 0
-    isSearching.value = false
-    error.value = ''
-    isOpen.value = false
-    focusedIndex.value = -1
-    lastSearchedQuery.value = ''
   }
 
   const navigateNext = () => {

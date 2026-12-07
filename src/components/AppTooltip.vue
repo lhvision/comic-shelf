@@ -1,15 +1,6 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onWatcherCleanup,
-  ref,
-  useId,
-  useTemplateRef,
-  watch,
-} from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { computed, nextTick, onWatcherCleanup, ref, useId, useTemplateRef, watch } from 'vue'
+import { useEventListener, useTimeoutFn } from '@vueuse/core'
 
 /**
  * 现代轻量气泡提示组件（Modern AppTooltip）。
@@ -206,6 +197,15 @@ function executeHide() {
   hideNativePopover()
 }
 
+const { start: startShowTimer, stop: cancelShow } = useTimeoutFn(executeShow, () => props.delay, {
+  immediate: false,
+})
+const { start: startHideTimer, stop: cancelHide } = useTimeoutFn(
+  executeHide,
+  () => props.hideDelay,
+  { immediate: false },
+)
+
 function onNativeToggle(e: Event) {
   const toggleEvent = e as Event & { newState?: 'open' | 'closed' }
   if (toggleEvent.newState === 'closed' && isVisible.value) {
@@ -219,31 +219,10 @@ function onNativeToggle(e: Event) {
   }
 }
 
-let showTimer: ReturnType<typeof setTimeout> | null = null
-let hideTimer: ReturnType<typeof setTimeout> | null = null
-
-function cancelShow() {
-  if (showTimer !== null) {
-    clearTimeout(showTimer)
-    showTimer = null
-  }
-}
-
-function cancelHide() {
-  if (hideTimer !== null) {
-    clearTimeout(hideTimer)
-    hideTimer = null
-  }
-}
-
 function show() {
   if (props.disabled) return
   cancelHide()
-  cancelShow()
-  showTimer = setTimeout(() => {
-    showTimer = null
-    executeShow()
-  }, props.delay)
+  startShowTimer()
 }
 
 function onTriggerClick() {
@@ -258,17 +237,9 @@ function onTipEnter() {
   cancelHide()
 }
 
-function onTipLeave() {
-  hide()
-}
-
 function hide() {
   cancelShow()
-  cancelHide()
-  hideTimer = setTimeout(() => {
-    hideTimer = null
-    executeHide()
-  }, props.hideDelay)
+  startHideTimer()
 }
 
 watch(
@@ -293,11 +264,6 @@ watch(isVisible, (visible) => {
   onWatcherCleanup(() => {
     stopEscape()
   })
-})
-
-onBeforeUnmount(() => {
-  cancelShow()
-  cancelHide()
 })
 
 defineExpose({
@@ -337,7 +303,7 @@ defineExpose({
       :data-align="align"
       @toggle="onNativeToggle"
       @mouseenter="onTipEnter"
-      @mouseleave="onTipLeave"
+      @mouseleave="hide"
       @click.stop
     >
       <div class="tooltip__content scrollbar-thin">

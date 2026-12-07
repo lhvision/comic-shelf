@@ -630,4 +630,89 @@ describe('useLibraryStore offline resilience', () => {
     await store.loadItems(false, false)
     expect(store.error).toBe('')
   })
+
+  it('debounces optimistic snapshot persistence and cancels pending timer on session reset', () => {
+    vi.useFakeTimers()
+    try {
+      const saveSpy = vi.spyOn(offlineDb, 'saveShelfSnapshot').mockResolvedValue()
+      const store = useLibraryStore()
+      store.items = [
+        {
+          source: 'jm',
+          source_id: '555',
+          display_id: '555',
+          title: 'Optimistic Book',
+          authors: [],
+          works: [],
+          actors: [],
+          tags: [],
+          page_count: 10,
+          cover_count: 1,
+          cover_paths: [],
+          cached_pages: 10,
+          views: '0',
+          likes: '0',
+          favorite: false,
+          hidden_from_guest: false,
+          uploaded_at: '',
+          published_at: '',
+          updated_at: '',
+          imported_at: '',
+        },
+      ]
+
+      store.setFavoriteLocal('jm', '555', true, 'curator')
+      vi.advanceTimersByTime(500)
+      expect(saveSpy).not.toHaveBeenCalled()
+
+      // Second update within 800ms resets timer and passes latest uid
+      store.setReadingProgressLocal('jm', '555', 3, 'curator')
+      vi.advanceTimersByTime(799)
+      expect(saveSpy).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(saveSpy).toHaveBeenCalledTimes(1)
+      expect(saveSpy).toHaveBeenCalledWith(
+        'curator',
+        expect.objectContaining({
+          items: expect.arrayContaining([
+            expect.objectContaining({ source_id: '555', favorite: true, last_page: 3 }),
+          ]),
+        }),
+      )
+
+      // Session reset cancels pending snapshot persist timer
+      saveSpy.mockClear()
+      store.setFavoriteLocal('jm', '555', false, 'curator')
+      notifySessionReset()
+      vi.advanceTimersByTime(1000)
+      expect(saveSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auto-dismisses importMessage with reactive delay and keeps sticky message when autoDismissMs <= 0', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useLibraryStore()
+
+      store.setImportMessage('已收录', 1500)
+      expect(store.importMessage).toBe('已收录')
+      vi.advanceTimersByTime(1499)
+      expect(store.importMessage).toBe('已收录')
+      vi.advanceTimersByTime(1)
+      expect(store.importMessage).toBe('')
+
+      // Sticky message (autoDismissMs <= 0) cancels previous timer and stays visible
+      store.setImportMessage('临时提示', 1000)
+      store.setImportMessage('常驻提示', 0)
+      vi.advanceTimersByTime(10000)
+      expect(store.importMessage).toBe('常驻提示')
+
+      store.setImportMessage('')
+      expect(store.importMessage).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

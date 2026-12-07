@@ -269,4 +269,55 @@ describe('useLibrarySync composable', () => {
     expect(apiLibrarySpy).toHaveBeenCalledTimes(1)
     expect(apiFacetsSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('debounces search input and auto-cancels pending search timer on scope dispose', async () => {
+    const store = useLibraryStore()
+    const loadItemsSpy = vi.spyOn(store, 'loadItems').mockResolvedValue()
+    vi.spyOn(store, 'loadFacets').mockResolvedValue()
+
+    const search = ref('')
+
+    activeScope!.run(() => {
+      useLibrarySync({
+        activeSource: ref(''),
+        search,
+        activeTags: ref<string[]>([]),
+        favoritesOnly: ref(false),
+        readingStatus: ref<ReadingStatus>('all'),
+        sortBy: ref<SortKey>('recent'),
+        debounceMs: 250,
+      })
+    })
+
+    search.value = 'na'
+    await nextTick()
+    vi.advanceTimersByTime(100)
+    expect(loadItemsSpy).not.toHaveBeenCalled()
+
+    // Typing again resets the debounce timer
+    search.value = 'naruto'
+    await nextTick()
+    vi.advanceTimersByTime(200)
+    expect(loadItemsSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(60)
+    await nextTick()
+    expect(loadItemsSpy).toHaveBeenCalledTimes(1)
+    expect(loadItemsSpy).toHaveBeenCalledWith(
+      false,
+      false,
+      expect.objectContaining({ q: 'naruto' }),
+    )
+
+    // Schedule another debounced search, then dispose scope before timer fires
+    loadItemsSpy.mockClear()
+    search.value = 'bleach'
+    await nextTick()
+    activeScope!.stop()
+    activeScope = null
+
+    vi.advanceTimersByTime(500)
+    await nextTick()
+    expect(loadItemsSpy).not.toHaveBeenCalled()
+  })
 })

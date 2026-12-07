@@ -1,6 +1,11 @@
 import { computed, ref, watch } from 'vue'
 import { registerSW } from 'virtual:pwa-register'
-import { createGlobalState, useDocumentVisibility, useNetwork } from '@vueuse/core'
+import {
+  createGlobalState,
+  useDocumentVisibility,
+  useEventListener,
+  useNetwork,
+} from '@vueuse/core'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 
 const FALLBACK_RELOAD_DELAY_MS = 1200
@@ -63,7 +68,7 @@ export const usePwaUpdate = createGlobalState(() => {
     if (document.readyState === 'complete') {
       scheduleRegistration()
     } else {
-      window.addEventListener('load', scheduleRegistration, { once: true })
+      useEventListener(window, 'load', scheduleRegistration, { once: true })
     }
 
     // 1. 当页面从后台唤醒重新可见时，按 5 分钟节流静默探测 Service Worker 变更 (0 业务接口请求)
