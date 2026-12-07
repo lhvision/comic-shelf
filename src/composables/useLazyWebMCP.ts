@@ -52,6 +52,7 @@ export function useLazyWebMCP<T>(loader: () => Promise<T>, setup: (mod: T) => vo
   let loadedMod: T | null = null
   let loadingPromise: Promise<void> | null = null
   let activeScope: EffectScope | null = null
+  let pendingReady: { promise: Promise<void>; resolve: () => void } | null = null
 
   function isEligible(): boolean {
     if (disposed) return false
@@ -68,6 +69,33 @@ export function useLazyWebMCP<T>(loader: () => Promise<T>, setup: (mod: T) => vo
     }
   }
 
+  function notifyHostWait(promise: Promise<unknown>): void {
+    try {
+      const waitResult = getModelContext()?.waitForToolsUntil?.(promise)
+      if (waitResult && typeof (waitResult as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(waitResult).catch((err: unknown) => {
+          console.warn('[WebMCP] waitForToolsUntil 异步通知失败:', err)
+        })
+      }
+    } catch (err) {
+      console.warn('[WebMCP] waitForToolsUntil 调用失败:', err)
+    }
+  }
+
+  function ensureReadinessPromise(): void {
+    if (pendingReady) return
+    const { promise, resolve } = Promise.withResolvers<void>()
+    pendingReady = { promise, resolve }
+    notifyHostWait(promise)
+  }
+
+  function settleReadiness(): void {
+    if (!pendingReady) return
+    const { resolve } = pendingReady
+    pendingReady = null
+    resolve()
+  }
+
   function mountTools(mod: T): void {
     if (!isEligible()) return
     stopActiveScope()
@@ -77,43 +105,56 @@ export function useLazyWebMCP<T>(loader: () => Promise<T>, setup: (mod: T) => vo
       scope.run(() => {
         setup(mod)
       })
-    } catch {
+    } catch (err) {
+      console.warn('[WebMCP] 工具注册回调执行失败，已回滚作用域:', err)
       stopActiveScope()
     }
   }
 
   function ensureLoadedAndMount(): void {
+    if (disposed) {
+      stopActiveScope()
+      settleReadiness()
+      return
+    }
+    if (checking.value) {
+      stopActiveScope()
+      // 冷启动鉴权探活在途时提前通知宿主等待，避免 Agent 在鉴权与懒加载完成前读到空工具列表
+      ensureReadinessPromise()
+      return
+    }
     if (!isEligible()) {
       stopActiveScope()
+      settleReadiness()
       return
     }
     if (loadedMod) {
       mountTools(loadedMod)
+      settleReadiness()
       return
     }
+    ensureReadinessPromise()
     if (loadingPromise) return
     loadingPromise = loader()
       .then((mod) => {
         loadedMod = mod
         if (isEligible()) {
           mountTools(mod)
+          settleReadiness()
+        } else if (!checking.value) {
+          settleReadiness()
         }
       })
-      .catch(() => {
+      .catch((err) => {
+        console.warn('[WebMCP] 工具模块按需加载失败:', err)
         stopActiveScope()
+        if (!checking.value) {
+          settleReadiness()
+        }
       })
       .finally(() => {
         loadingPromise = null
       })
-
-    try {
-      const waitResult = getModelContext()?.waitForToolsUntil?.(loadingPromise)
-      if (waitResult && typeof (waitResult as PromiseLike<unknown>).then === 'function') {
-        void Promise.resolve(waitResult).catch(() => {})
-      }
-    } catch {
-      // 忽略宿主 waitForToolsUntil 异常，确保不影响正常工具挂载
-    }
   }
 
   watch(
@@ -128,5 +169,6 @@ export function useLazyWebMCP<T>(loader: () => Promise<T>, setup: (mod: T) => vo
   onScopeDispose(() => {
     disposed = true
     stopActiveScope()
+    settleReadiness()
   })
 }

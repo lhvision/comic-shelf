@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { createPinia, setActivePinia } from 'pinia'
 import { api } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
+import { useLibraryStore } from '@/stores/library'
 import {
   BROADCAST_CHANNEL_NAME,
   MAX_SSE_RETRY_ATTEMPTS,
@@ -140,6 +141,27 @@ describe('useSystemEvents composable', () => {
       action: 'cache_partial',
       source: 'jm',
       source_id: '55555',
+      timestamp: Date.now(),
+    })
+
+    expect(hasActiveTasks.value).toBe(false)
+    expect(activeTaskCount.value).toBe(0)
+    disconnect()
+  })
+
+  it('releases active chapter task on chapter_cache_partial via handleLibraryChanged', () => {
+    const { beginTask, hasActiveTasks, activeTaskCount, handleLibraryChanged, disconnect } =
+      useSystemEvents()
+    disconnect()
+
+    beginTask(getTaskId.chapter('jm', '55555', 'ch-3'))
+    expect(hasActiveTasks.value).toBe(true)
+
+    handleLibraryChanged({
+      action: 'chapter_cache_partial',
+      source: 'jm',
+      source_id: '55555',
+      chapter_id: 'ch-3',
       timestamp: Date.now(),
     })
 
@@ -360,9 +382,56 @@ describe('useSystemEvents composable', () => {
         source_id: 'public-200',
         sessionIdentity: 'guest:guest:5',
       })
+
+      // 4. Two rapid same-tick broadcasts must BOTH be delivered without dropping the first
+      const libraryStore = useLibraryStore()
+      const favSpy = vi.spyOn(libraryStore, 'setFavoriteLocal')
+      const progSpy = vi.spyOn(libraryStore, 'setReadingProgressLocal')
+      peer.postMessage({
+        action: 'favorite_changed',
+        source: 'jm',
+        source_id: 'burst-1',
+        favorite: true,
+        timestamp: 1005,
+        sessionIdentity: 'guest:guest:5',
+      })
+      peer.postMessage({
+        action: 'reading_progress_changed',
+        source: 'jm',
+        source_id: 'burst-2',
+        last_page: 12,
+        timestamp: 1006,
+        sessionIdentity: 'guest:guest:5',
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(favSpy).toHaveBeenCalledExactlyOnceWith('jm', 'burst-1', true)
+      expect(progSpy).toHaveBeenCalledExactlyOnceWith('jm', 'burst-2', 12)
     } finally {
       peer.close()
       disconnect()
     }
+  })
+
+  it('drops stale reconcileActiveTasks response if session disconnects while cacheJobs is in flight', async () => {
+    const { beginTask, activeTaskCount, reconcileActiveTasks, disconnect } = useSystemEvents()
+    disconnect()
+
+    const jobsDeferred = Promise.withResolvers<Awaited<ReturnType<typeof api.cacheJobs>>>()
+    vi.spyOn(api, 'cacheJobs').mockReturnValueOnce(jobsDeferred.promise)
+
+    beginTask(getTaskId.cache('jm', 'old-book'))
+    const reconcileTask = reconcileActiveTasks()
+
+    // Session resets and a new task begins in the new session before old cacheJobs settles
+    disconnect()
+    beginTask(getTaskId.cache('jm', 'new-book'))
+    expect(activeTaskCount.value).toBe(1)
+
+    jobsDeferred.resolve([])
+    await reconcileTask
+
+    // Stale empty cacheJobs from previous session must NOT prune new session's task
+    expect(activeTaskCount.value).toBe(1)
+    disconnect()
   })
 })

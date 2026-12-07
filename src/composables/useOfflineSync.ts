@@ -11,8 +11,8 @@
  */
 
 import { ref, watch } from 'vue'
-import { createGlobalState, useNetwork } from '@vueuse/core'
-import { api, ApiError, onSessionReset } from '@/api/client'
+import { createGlobalState, tryOnMounted, useDocumentVisibility, useNetwork } from '@vueuse/core'
+import { api, ApiError, onAuthSuccess, onSessionReset } from '@/api/client'
 import {
   enqueueOfflineAction,
   getOfflineActions,
@@ -26,7 +26,8 @@ import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 
 export const useOfflineSync = createGlobalState(() => {
   const { isOnline } = useNetwork()
-  const { userId, authRequired, authenticated, isDirectPass } = useAuth()
+  const visibility = useDocumentVisibility()
+  const { userId, authRequired, authenticated, isDirectPass, checking } = useAuth()
   const isSyncing = ref(false)
   const lastSyncTime = ref<number | null>(null)
   let rescanRequested = false
@@ -36,6 +37,13 @@ export const useOfflineSync = createGlobalState(() => {
   onSessionReset(() => {
     lastSyncTime.value = null
     rescanRequested = false
+  })
+
+  // 瞬时 401 静默续登或重新登录后自动补发被保留的离线队列
+  onAuthSuccess(() => {
+    if (isOnline.value) {
+      void flushPendingActions()
+    }
   })
 
   /**
@@ -195,6 +203,28 @@ export const useOfflineSync = createGlobalState(() => {
         await libraryStore.load(true)
       })()
     }
+  })
+
+  // 前台唤醒自愈：从后台切回可见状态时补发未同步队列（如之前因瞬态网络抖动中断）
+  watch(visibility, (state, prev) => {
+    if (state === 'visible' && prev === 'hidden' && isOnline.value) {
+      void flushPendingActions()
+    }
+  })
+
+  // 冷启动鉴权探测落定后自动补发重启前积压的离线队列
+  watch(checking, (isChecking, wasChecking) => {
+    if (!isChecking && wasChecking && isOnline.value) {
+      void flushPendingActions()
+    }
+  })
+
+  tryOnMounted(() => {
+    queueMicrotask(() => {
+      if (!checking.value && isOnline.value) {
+        void flushPendingActions()
+      }
+    })
   })
 
   return {

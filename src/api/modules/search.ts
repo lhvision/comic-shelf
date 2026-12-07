@@ -20,9 +20,11 @@ export const MIN_DIALOGUE_QUERY_LENGTH = 2
  * @returns 搜图引擎状态对象（如 ready, indexed_count 等）
  */
 export async function imageSearchStatus(options?: RequestOptions): Promise<ImageSearchStatus> {
-  return request<ImageSearchStatus>('/search/image/status', {
-    signal: options?.signal,
-  })
+  return request<ImageSearchStatus>(
+    '/search/image/status',
+    { signal: options?.signal },
+    { priority: 'low', ...options },
+  )
 }
 
 /**

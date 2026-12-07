@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
-import { ref, reactive, computed, type Ref } from 'vue'
+import { effectScope, ref, reactive, computed, type Ref } from 'vue'
 import {
   useReaderNavigation,
   type UseReaderNavigationOptions,
@@ -1084,51 +1084,41 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(nav.progressValue.value).toBe(0)
   })
 
-  it('skips 60Hz progressValue writes during scroll when native scroll-timeline is supported and defers scrollend sync to clean rAF without unlocking programmatic lock', () => {
-    const originalCSS = globalThis.CSS
-    globalThis.CSS = {
-      supports: (prop: string, value?: string) =>
-        prop === 'animation-timeline' && value === 'scroll()',
-    } as typeof CSS
+  it('skips 60Hz progressValue writes during scroll and defers scrollend sync to clean rAF without unlocking programmatic lock', () => {
+    settings.mode = 'vertical-continuous'
+    let scrollHeightReads = 0
+    Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
+    Object.defineProperty(mockContainer, 'scrollHeight', {
+      get() {
+        scrollHeightReads += 1
+        return 3000
+      },
+      configurable: true,
+    })
+    const spreads = mockContainer.querySelectorAll('section')
+    spreads.forEach((spread, idx) => {
+      Object.defineProperty(spread, 'offsetTop', { value: idx * 900, configurable: true })
+      Object.defineProperty(spread, 'offsetHeight', { value: 900, configurable: true })
+    })
 
-    try {
-      settings.mode = 'vertical-continuous'
-      let scrollHeightReads = 0
-      Object.defineProperty(mockContainer, 'clientHeight', { value: 1000, configurable: true })
-      Object.defineProperty(mockContainer, 'scrollHeight', {
-        get() {
-          scrollHeightReads += 1
-          return 3000
-        },
-        configurable: true,
-      })
-      const spreads = mockContainer.querySelectorAll('section')
-      spreads.forEach((spread, idx) => {
-        Object.defineProperty(spread, 'offsetTop', { value: idx * 900, configurable: true })
-        Object.defineProperty(spread, 'offsetHeight', { value: 900, configurable: true })
-      })
+    const nav = createNavigation()
+    expect(nav.progressValue.value).toBe(0)
 
-      const nav = createNavigation()
-      expect(nav.progressValue.value).toBe(0)
+    // Intra-group scroll should NOT churn progressValue (visual bar is CSS scroll-timeline driven)
+    Object.defineProperty(mockContainer, 'scrollTop', { value: 200, configurable: true })
+    nav.onScroll()
+    vi.advanceTimersByTime(16)
+    expect(nav.progressValue.value).toBe(0)
 
-      // Intra-group scroll should NOT churn progressValue when CSS scroll-timeline is active
-      Object.defineProperty(mockContainer, 'scrollTop', { value: 200, configurable: true })
-      nav.onScroll()
-      vi.advanceTimersByTime(16)
-      expect(nav.progressValue.value).toBe(0)
-
-      // Lock programmatic scroll and fire onScrollEnd: must defer layout read to clean rAF (0 sync reads) and NOT release lock
-      nav.lockProgrammaticScroll(480)
-      scrollHeightReads = 0
-      nav.onScrollEnd()
-      expect(scrollHeightReads).toBe(0)
-      vi.advanceTimersByTime(16)
-      expect(scrollHeightReads).toBe(1)
-      expect(nav.progressValue.value).toBeCloseTo(0.1)
-      expect(nav.isProgrammaticScrolling.value).toBe(true)
-    } finally {
-      globalThis.CSS = originalCSS
-    }
+    // Lock programmatic scroll and fire onScrollEnd: must defer layout read to clean rAF (0 sync reads) and NOT release lock
+    nav.lockProgrammaticScroll(480)
+    scrollHeightReads = 0
+    nav.onScrollEnd()
+    expect(scrollHeightReads).toBe(0)
+    vi.advanceTimersByTime(16)
+    expect(scrollHeightReads).toBe(1)
+    expect(nav.progressValue.value).toBeCloseTo(0.1)
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
   })
 
   it('enforces low priority, bounded LRU cap, and max-2 concurrent img.decode() in preloadAround', async () => {
@@ -1495,5 +1485,30 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
       Object.defineProperty(window, 'devicePixelRatio', { value: OriginalDpr, configurable: true })
       globalThis.Image = OriginalImage
     }
+  })
+
+  it('detaches scrollend listener via AbortSignal even if scrollEl changes before scrollend fires', () => {
+    const scope = effectScope()
+    let nav!: ReturnType<typeof useReaderNavigation>
+    scope.run(() => {
+      nav = createNavigation()
+    })
+
+    const oldEl = mockContainer
+    nav.scrollToGroup(1, 'smooth')
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+    // Replace scrollEl before oldEl dispatches scrollend, then re-lock on new element
+    const newEl = document.createElement('main')
+    newEl.scrollTo = mockScrollTo as unknown as typeof newEl.scrollTo
+    scrollEl.value = newEl
+    nav.lockProgrammaticScroll(400)
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+    // Late scrollend from oldEl must NOT unlock the new programmatic scroll lock
+    oldEl.dispatchEvent(new Event('scrollend'))
+    expect(nav.isProgrammaticScrolling.value).toBe(true)
+
+    scope.stop()
   })
 })

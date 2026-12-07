@@ -331,14 +331,18 @@ function incConcurrency() {
                 id="guest-hide-tip"
                 tip="开启后，新收录或导入的漫画初始状态将对访客隐身，防止私人敏感藏书误暴露。馆长审核后可在卡片底部手动公开借阅。"
                 side="top"
+                toggletip
               >
-                <AppButton
-                  variant="ghost"
-                  size="sm"
-                  icon="info"
-                  class="tooltip-icon"
-                  aria-label="关于新入库默认对访客隐藏"
-                />
+                <template #default="{ triggerAttrs }">
+                  <AppButton
+                    v-bind="triggerAttrs"
+                    variant="ghost"
+                    size="sm"
+                    icon="info"
+                    class="tooltip-icon"
+                    aria-label="关于新入库默认对访客隐藏"
+                  />
+                </template>
               </AppTooltip>
             </div>
 

@@ -384,9 +384,18 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   const isProgrammaticScrolling = ref(false)
   const programmaticDuration = ref(PROGRAMMATIC_SCROLL_DEFAULT_MS)
   let programmaticUnlockAt = 0
+  let scrollEndAbortController: AbortController | null = null
+
+  function clearScrollEndListener() {
+    if (scrollEndAbortController) {
+      scrollEndAbortController.abort()
+      scrollEndAbortController = null
+    }
+  }
+
   const { start: startProgrammaticUnlock, stop: stopProgrammaticUnlock } = useTimeoutFn(
     () => {
-      scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
+      clearScrollEndListener()
       isProgrammaticScrolling.value = false
       programmaticUnlockAt = 0
     },
@@ -395,7 +404,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   )
 
   function lockProgrammaticScroll(durationMs = PROGRAMMATIC_SCROLL_DEFAULT_MS) {
-    scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
+    clearScrollEndListener()
     const now = performance.now()
     const nextUnlockAt = now + durationMs
     if (isProgrammaticScrolling.value && nextUnlockAt <= programmaticUnlockAt) {
@@ -409,7 +418,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
   }
 
   function unlockProgrammaticScroll() {
-    scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
+    clearScrollEndListener()
     if (isSwitchingChapter.value || isChapterSettling.value) return
     isProgrammaticScrolling.value = false
     programmaticUnlockAt = 0
@@ -471,9 +480,15 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     )
 
     // 仅在 smooth 动画时监听 scrollend（Chrome 114+ / Safari 26.2+ 原生支持），
+    // 通过 AbortSignal 绑定生命周期，即使容器节点变更或卸载也不泄漏监听器；
     // instant/auto 会瞬发并提前泄露解除锁，导致注水视窗漂移
     if (effectiveBehavior === 'smooth') {
-      el.addEventListener('scrollend', unlockProgrammaticScroll, { once: true })
+      clearScrollEndListener()
+      scrollEndAbortController = new AbortController()
+      el.addEventListener('scrollend', unlockProgrammaticScroll, {
+        once: true,
+        signal: scrollEndAbortController.signal,
+      })
     }
 
     // Read→Write 合批：在 el.scrollTo 写入前统一读取目标偏移与最大可滚动距离，消除瞬时跳转后的写后读 ForcedReflow；
@@ -665,7 +680,7 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
 
   if (getCurrentScope()) {
     onScopeDispose(() => {
-      scrollEl.value?.removeEventListener('scrollend', unlockProgrammaticScroll)
+      clearScrollEndListener()
       stopSwitchRelease()
       stopChapterSettle()
       cleanupMomentumFreeze()
@@ -921,9 +936,6 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       if (item.gen !== predecodeGeneration || predecodePool.get(item.url) !== item.image) {
         continue
       }
-      if (typeof item.image.decode !== 'function') {
-        continue
-      }
       activeDecodes += 1
       const { gen } = item
       let decodePromise: Promise<void>
@@ -974,10 +986,8 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
       if (gen !== predecodeGeneration || predecodePool.get(url) !== image) {
         return
       }
-      if (typeof image.decode === 'function') {
-        decodeQueue.push({ url, image, gen })
-        pumpDecodeQueue()
-      }
+      decodeQueue.push({ url, image, gen })
+      pumpDecodeQueue()
     }
 
     // 下载与解码解耦：慢速未缓存网络下载期间不占用 MAX_CONCURRENT_DECODES 解码槽，待 load/complete 就绪后再排队解码

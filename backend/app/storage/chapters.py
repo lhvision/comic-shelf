@@ -159,17 +159,19 @@ class ComicStoreChapterMixin:
             except Exception:
                 self._rollback_metadata_backup(backup_dir, (remote_path, album_path), source, source_id)
                 raise
-            if chap_dir.exists():
-                shutil.rmtree(chap_dir, ignore_errors=True)
-            if thumb_dir.exists():
-                shutil.rmtree(thumb_dir, ignore_errors=True)
-            self._reindex_chapter_thumbs(
-                source,
-                source_id,
-                old_pages,
-                reindexed_pages,
-                skipped_chapters={chapter_id},
-            )
-            self._unlink_chapter_cover_variants(meta, chapter)
-            self._commit_written_meta(meta, remote_pages=reindexed_remote)
+            try:
+                if chap_dir.exists():
+                    shutil.rmtree(chap_dir, ignore_errors=True)
+                if thumb_dir.exists():
+                    shutil.rmtree(thumb_dir, ignore_errors=True)
+                self._reindex_chapter_thumbs(
+                    source,
+                    source_id,
+                    old_pages,
+                    reindexed_pages,
+                    skipped_chapters={chapter_id},
+                )
+                self._unlink_chapter_cover_variants(meta, chapter)
+            finally:
+                self._commit_written_meta(meta, remote_pages=reindexed_remote)
             return meta

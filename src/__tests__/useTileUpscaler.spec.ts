@@ -24,6 +24,7 @@ import {
   shouldSkipSrForHighRes,
 } from '@/utils/tileSrMath'
 import {
+  IDLE_SESSION_RELEASE_MS,
   IDLE_WORKER_TERMINATE_MS,
   createTileUpscaler,
   resetWebGpuF16SupportCache,
@@ -689,6 +690,67 @@ describe('useTileUpscaler lifecycle & preemption', () => {
     upscaler.destroy()
   })
 
+  it('terminates and respawns Worker on fatalWasmInit without resetting WebGPU shader-f16 capability cache', async () => {
+    installWebGpuEnv(true)
+    const requestAdapterSpy = (
+      navigator as Navigator & { gpu: { requestAdapter: ReturnType<typeof vi.fn> } }
+    ).gpu.requestAdapter
+    const workers: FakeWorker[] = []
+    const upscaler = createTileUpscaler(() => {
+      const w = new FakeWorker()
+      workers.push(w)
+      return w as unknown as Worker
+    })
+
+    const img = makeReadyImage(800, 1200)
+    const failedJob = upscaler.upscale({
+      image: img,
+      uvRect: { sx: 0, sy: 0, sw: 0.4, sh: 0.3 },
+      targetWidth: 1000,
+      targetHeight: 1000,
+    })
+
+    await vi.waitFor(() => {
+      expect(workers).toHaveLength(1)
+      expect(workers[0]!.posted).toHaveLength(1)
+    })
+    const job1Msg = workers[0]!.posted[0]!.msg
+    const job1Id = job1Msg.type === 'upscale' ? job1Msg.jobId : -1
+
+    workers[0]!.emitMessage({
+      type: 'error',
+      jobId: job1Id,
+      reason: 'wasm-init-failed',
+      fatalDeviceLost: false,
+      fatalWasmInit: true,
+    })
+
+    expect(await failedJob).toEqual({ ok: false, reason: 'wasm-init-failed' })
+    expect(workers[0]!.terminate).toHaveBeenCalledTimes(1)
+    expect(requestAdapterSpy).toHaveBeenCalledTimes(1)
+
+    // Next retry spawns fresh Worker #2 cleanly and reuses cached shader-f16 probe
+    const retryJob = upscaler.upscale({
+      image: img,
+      uvRect: { sx: 0, sy: 0, sw: 0.4, sh: 0.3 },
+      targetWidth: 1000,
+      targetHeight: 1000,
+    })
+    await vi.waitFor(() => {
+      expect(workers).toHaveLength(2)
+      expect(workers[1]!.posted).toHaveLength(1)
+    })
+    expect(requestAdapterSpy).toHaveBeenCalledTimes(1)
+
+    const job2Msg = workers[1]!.posted[0]!.msg
+    const job2Id = job2Msg.type === 'upscale' ? job2Msg.jobId : -1
+    const goodBitmap = makeFakeBitmap(640, 720)
+    workers[1]!.emitMessage({ type: 'result', jobId: job2Id, bitmap: goodBitmap, tileCount: 2 })
+    expect((await retryJob).ok).toBe(true)
+
+    upscaler.destroy()
+  })
+
   it('prevents zombie Worker spawn when destroy() or cancelActive() runs while createImageBitmap() is pending', async () => {
     installWebGpuEnv(true)
     const lateBitmap = makeFakeBitmap(320, 400)
@@ -966,6 +1028,127 @@ describe('useTileUpscaler lifecycle & preemption', () => {
       expect(workers[1]!.terminate).toHaveBeenCalledTimes(1)
       vi.advanceTimersByTime(IDLE_WORKER_TERMINATE_MS * 2)
       expect(workers[1]!.terminate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('uses two-stage markIdle countdown (warm session grace -> release -> Worker terminate) and delivers async encoded-cache Blobs after result', async () => {
+    installWebGpuEnv(true)
+    vi.useFakeTimers()
+    try {
+      expect(IDLE_SESSION_RELEASE_MS).toBe(30_000)
+      const workers: FakeWorker[] = []
+      const upscaler = createTileUpscaler(
+        () => {
+          const w = new FakeWorker()
+          workers.push(w)
+          return w as unknown as Worker
+        },
+        {
+          idleSessionReleaseMs: IDLE_SESSION_RELEASE_MS,
+          idleTerminateMs: IDLE_WORKER_TERMINATE_MS,
+        },
+      )
+
+      const img = makeReadyImage(708, 1000)
+      const receivedBlobs: Blob[] = []
+      const job1 = upscaler.upscale({
+        image: img,
+        uvRect: { sx: 0, sy: 0, sw: 0.4, sh: 0.4 },
+        targetWidth: 1000,
+        targetHeight: 1000,
+        onEncodedCache: (blob) => receivedBlobs.push(blob),
+      })
+      await vi.waitFor(() => {
+        expect(workers).toHaveLength(1)
+        expect(workers[0]!.posted).toHaveLength(1)
+      })
+      const msg1 = workers[0]!.posted[0]!.msg
+      const job1Id = msg1.type === 'upscale' ? msg1.jobId : -1
+      expect(job1Id).toBeGreaterThan(0)
+
+      workers[0]!.emitMessage({
+        type: 'result',
+        jobId: job1Id,
+        bitmap: makeFakeBitmap(1416, 2000),
+        tileCount: 15,
+      })
+      expect((await job1).ok).toBe(true)
+
+      // Async encoded-cache arriving after result resolves upscale() still reaches onEncodedCache
+      const cachedBlob = new Blob([new Uint8Array(1024)], { type: 'image/webp' })
+      workers[0]!.emitMessage({ type: 'encoded-cache', jobId: job1Id, blob: cachedBlob })
+      expect(receivedBlobs).toEqual([cachedBlob])
+
+      // Stage 1: markIdle() keeps warm ORT session alive for 30s without posting release
+      upscaler.markIdle()
+      expect(workers[0]!.posted.some((p) => p.msg.type === 'release')).toBe(false)
+      expect(workers[0]!.terminate).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(IDLE_SESSION_RELEASE_MS - 100)
+      expect(workers[0]!.posted.some((p) => p.msg.type === 'release')).toBe(false)
+      expect(workers[0]!.terminate).not.toHaveBeenCalled()
+
+      // Stage 1 expires -> posts release and starts Stage 2 Worker termination countdown
+      vi.advanceTimersByTime(100)
+      expect(workers[0]!.posted.at(-1)?.msg).toEqual({ type: 'release' })
+      expect(workers[0]!.terminate).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(IDLE_WORKER_TERMINATE_MS - 100)
+      expect(workers[0]!.terminate).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(100)
+      expect(workers[0]!.terminate).toHaveBeenCalledTimes(1)
+
+      // Starting a new upscale during markIdle() grace cancels both timers and reuses warm Worker #2
+      const job2 = upscaler.upscale({
+        image: img,
+        uvRect: { sx: 0, sy: 0, sw: 0.4, sh: 0.4 },
+        targetWidth: 1000,
+        targetHeight: 1000,
+      })
+      await vi.waitFor(() => {
+        expect(workers).toHaveLength(2)
+        expect(workers[1]!.posted).toHaveLength(1)
+      })
+      const msg2 = workers[1]!.posted[0]!.msg
+      const job2Id = msg2.type === 'upscale' ? msg2.jobId : -1
+      workers[1]!.emitMessage({
+        type: 'result',
+        jobId: job2Id,
+        bitmap: makeFakeBitmap(1416, 2000),
+        tileCount: 15,
+      })
+      expect((await job2).ok).toBe(true)
+
+      upscaler.markIdle()
+      vi.advanceTimersByTime(15_000)
+
+      const job3 = upscaler.upscale({
+        image: img,
+        uvRect: { sx: 0.2, sy: 0.2, sw: 0.4, sh: 0.4 },
+        targetWidth: 1000,
+        targetHeight: 1000,
+      })
+      await vi.waitFor(() => {
+        expect(workers[1]!.posted.filter((p) => p.msg.type === 'upscale')).toHaveLength(2)
+      })
+      // Advancing past original 30s mark (15s + 20s > 30s, while < 30s job watchdog) MUST NOT release or terminate reused Worker #2
+      vi.advanceTimersByTime(20_000)
+      expect(workers[1]!.posted.some((p) => p.msg.type === 'release')).toBe(false)
+      expect(workers[1]!.terminate).not.toHaveBeenCalled()
+
+      const msg3 = workers[1]!.posted.filter((p) => p.msg.type === 'upscale')[1]!.msg
+      const job3Id = msg3.type === 'upscale' ? msg3.jobId : -1
+      workers[1]!.emitMessage({
+        type: 'result',
+        jobId: job3Id,
+        bitmap: makeFakeBitmap(1416, 2000),
+        tileCount: 15,
+      })
+      expect((await job3).ok).toBe(true)
+      upscaler.destroy()
     } finally {
       vi.useRealTimers()
     }
@@ -1994,6 +2177,454 @@ describe('tileSrWorker session release serialization & WebGPU error-scope hygien
       expect(getDataArgs.every((args) => args[0] === true)).toBe(true)
     } finally {
       ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
+    }
+  })
+
+  it('lazily caches .wasm alongside .onnx in Cache API, passes and clears wasmBinary, reuses cache on cold Worker start, and evicts corrupted cached wasm', async () => {
+    vi.resetModules()
+
+    const origCaches = (globalThis as { caches?: unknown }).caches
+    const origImageData = (globalThis as { ImageData?: unknown }).ImageData
+    const validWasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+    const validModelBytes = new Uint8Array([0x08, 0x07, 0x12, 0x04, 0x54, 0x45, 0x53, 0x54])
+
+    const makeResponse = (bytes: Uint8Array, contentType: string): Response =>
+      ({
+        ok: true,
+        status: 200,
+        headers: { get: () => contentType },
+        clone: () => makeResponse(bytes, contentType),
+        arrayBuffer: async () => bytes.slice().buffer,
+      }) as unknown as Response
+
+    const staleWasmUrl = 'http://localhost/assets/ort-wasm-oldhash.wasm'
+    const staleModelUrl = 'http://localhost/assets/model-oldhash.onnx'
+    const cacheMap = new Map<string, Response>([
+      [staleWasmUrl, makeResponse(validWasmBytes, 'application/wasm')],
+      [staleModelUrl, makeResponse(validModelBytes, 'application/octet-stream')],
+    ])
+
+    const mockCache = {
+      match: vi.fn<(key: string | Request) => Promise<Response | undefined>>(async (key) => {
+        const url = typeof key === 'string' ? key : key.url
+        return cacheMap.get(url)
+      }),
+      put: vi.fn<(key: string | Request, res: Response) => Promise<void>>(async (key, res) => {
+        const url = typeof key === 'string' ? key : key.url
+        cacheMap.set(url, res)
+      }),
+      keys: vi.fn<() => Promise<Request[]>>(async () =>
+        Array.from(cacheMap.keys(), (url) => ({ url }) as unknown as Request),
+      ),
+      delete: vi.fn<(key: string | Request) => Promise<boolean>>(async (key) => {
+        const url = typeof key === 'string' ? key : key.url
+        return cacheMap.delete(url)
+      }),
+    }
+    ;(globalThis as { caches?: unknown }).caches = {
+      keys: vi.fn<() => Promise<string[]>>(async () => ['comic-shelf:sr-models:v2']),
+      delete: vi.fn<() => Promise<boolean>>(async () => true),
+      open: vi.fn<() => Promise<typeof mockCache>>(async () => mockCache),
+    }
+    ;(globalThis as { ImageData?: unknown }).ImageData = class {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    }
+
+    try {
+      const posted: TileSrWorkerResponse[] = []
+      self.postMessage = vi.fn<(msg: TileSrWorkerResponse) => void>((msg) => {
+        posted.push(msg)
+      }) as unknown as typeof self.postMessage
+
+      Object.defineProperty(navigator, 'gpu', {
+        value: {
+          requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+            features: new Set(['shader-f16']),
+          })),
+        },
+        configurable: true,
+      })
+
+      const fetchSpy = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (url.includes('.wasm')) {
+          return makeResponse(validWasmBytes, 'application/wasm')
+        }
+        return makeResponse(validModelBytes, 'application/octet-stream')
+      })
+      globalThis.fetch = fetchSpy as unknown as typeof fetch
+
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {
+        width: number
+        height: number
+        constructor(w: number, h: number) {
+          this.width = w
+          this.height = h
+        }
+        getContext() {
+          return {
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: () => {},
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(w * h * 4).fill(220),
+            }),
+            putImageData: () => {},
+          }
+        }
+        transferToImageBitmap() {
+          return makeFakeBitmap(this.width, this.height)
+        }
+      }
+
+      const ortEnv = {
+        wasm: {
+          numThreads: 1,
+          proxy: false,
+          wasmPaths: {} as Record<string, string>,
+          wasmBinary: undefined as Uint8Array | undefined,
+        },
+        webgpu: { adapter: null as unknown, device: Promise.resolve(null) },
+      }
+      const capturedWasmBinaries: Array<Uint8Array | undefined> = []
+      let shouldFailCreate = false
+
+      const mockSession = {
+        inputNames: ['input'],
+        outputNames: ['output'],
+        inputMetadata: [{ isTensor: true, type: 'float32' }],
+        outputMetadata: [{ isTensor: true, type: 'float32' }],
+        run: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          output: {
+            type: 'float32',
+            getData: async () => new Float32Array(SR_OUTPUT_TILE_SIZE * SR_OUTPUT_TILE_SIZE * 3),
+            dispose: vi.fn<() => void>(),
+          },
+        })),
+        release: vi.fn<() => Promise<void>>(async () => {}),
+      }
+
+      vi.doMock('onnxruntime-web/webgpu', () => ({
+        env: ortEnv,
+        Tensor: class {
+          dispose = vi.fn<() => void>()
+        },
+        InferenceSession: {
+          create: vi.fn<() => Promise<typeof mockSession>>(async () => {
+            capturedWasmBinaries.push(ortEnv.wasm.wasmBinary)
+            if (shouldFailCreate) {
+              throw new Error('corrupted-wasm-or-model')
+            }
+            return mockSession
+          }),
+        },
+      }))
+
+      // 1. First cold Worker start fetches both .onnx and .wasm, passes wasmBinary, clears it, and prunes stale hashes
+      await import('@/workers/tileSrWorker')
+      const handler1 = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+      handler1(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result' && m.jobId === 1)).toBe(true)
+      })
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(capturedWasmBinaries[0]).toBeInstanceOf(Uint8Array)
+      expect(Array.from(capturedWasmBinaries[0]!.slice(0, 4))).toEqual([0x00, 0x61, 0x73, 0x6d])
+      expect(ortEnv.wasm.wasmBinary).toBeUndefined()
+      expect(cacheMap.has(staleWasmUrl)).toBe(false)
+      expect(cacheMap.has(staleModelUrl)).toBe(false)
+      expect(cacheMap.size).toBe(2)
+
+      // 2. Releasing and recreating session in the SAME Worker skips .wasm lookup completely (ortWasmInitialized=true)
+      fetchSpy.mockClear()
+      mockCache.match.mockClear()
+      handler1(new MessageEvent<TileSrWorkerRequest>('message', { data: { type: 'release' } }))
+      handler1(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 2, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result' && m.jobId === 2)).toBe(true)
+      })
+      expect(mockSession.release).toHaveBeenCalledTimes(1)
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(capturedWasmBinaries[1]).toBeUndefined()
+      expect(mockCache.match).toHaveBeenCalledTimes(1)
+
+      // 3. Brand new Worker cold start hits Cache API for BOTH .onnx and .wasm -> 0 fetch calls & 0 'downloading' statuses
+      vi.resetModules()
+      posted.length = 0
+      fetchSpy.mockClear()
+      capturedWasmBinaries.length = 0
+      await import('@/workers/tileSrWorker')
+      const handler2 = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+      handler2(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result' && m.jobId === 1)).toBe(true)
+      })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(posted.some((m) => m.type === 'status' && m.status === 'downloading')).toBe(false)
+      expect(capturedWasmBinaries[0]).toBeInstanceOf(Uint8Array)
+      expect(Array.from(capturedWasmBinaries[0]!.slice(0, 4))).toEqual([0x00, 0x61, 0x73, 0x6d])
+      expect(ortEnv.wasm.wasmBinary).toBeUndefined()
+
+      // 4. Corrupted cached .wasm/.onnx causing initial InferenceSession.create() failure evicts cache & emits fatalWasmInit
+      vi.resetModules()
+      posted.length = 0
+      shouldFailCreate = true
+      await import('@/workers/tileSrWorker')
+      const handler3 = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+      handler3(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(
+          posted.some(
+            (m) =>
+              m.type === 'error' &&
+              m.reason === 'corrupted-wasm-or-model' &&
+              m.fatalWasmInit === true &&
+              m.fatalDeviceLost === false,
+          ),
+        ).toBe(true)
+      })
+      expect(cacheMap.size).toBe(0)
+      expect(ortEnv.wasm.wasmBinary).toBeUndefined()
+
+      // 5. Once ORT WASM is already initialized (ortWasmInitialized=true), a later post-release create() error does NOT emit fatalWasmInit
+      vi.resetModules()
+      posted.length = 0
+      shouldFailCreate = false
+      await import('@/workers/tileSrWorker')
+      const handler4 = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+      handler4(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result' && m.jobId === 1)).toBe(true)
+      })
+      posted.length = 0
+      shouldFailCreate = true
+      handler4(new MessageEvent<TileSrWorkerRequest>('message', { data: { type: 'release' } }))
+      handler4(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 2, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(
+          posted.some(
+            (m) =>
+              m.type === 'error' &&
+              m.jobId === 2 &&
+              m.reason === 'corrupted-wasm-or-model' &&
+              m.fatalWasmInit === undefined,
+          ),
+        ).toBe(true)
+      })
+    } finally {
+      ;(globalThis as { caches?: unknown }).caches = origCaches
+      ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
+    }
+  })
+
+  it('emits async encoded-cache after first-frame result with Safari PNG->JPEG fallback and skips encoding when a queued job arrives', async () => {
+    vi.resetModules()
+
+    const origImageData = (globalThis as { ImageData?: unknown }).ImageData
+    const origCreateImageBitmap = globalThis.createImageBitmap
+    ;(globalThis as { ImageData?: unknown }).ImageData = class {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    }
+
+    try {
+      const posted: TileSrWorkerResponse[] = []
+      self.postMessage = vi.fn<(msg: TileSrWorkerResponse) => void>((msg) => {
+        posted.push(msg)
+      }) as unknown as typeof self.postMessage
+
+      Object.defineProperty(navigator, 'gpu', {
+        value: {
+          requestAdapter: vi.fn<() => Promise<{ features: Set<string> }>>(async () => ({
+            features: new Set(['shader-f16']),
+          })),
+        },
+        configurable: true,
+      })
+
+      globalThis.fetch = vi.fn<() => Promise<Response>>(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            clone: () => ({ arrayBuffer: async () => new ArrayBuffer(16) }),
+            arrayBuffer: async () => new ArrayBuffer(16),
+          }) as unknown as Response,
+      ) as unknown as typeof fetch
+
+      globalThis.createImageBitmap = vi.fn<() => Promise<ImageBitmap>>(async () =>
+        makeFakeBitmap(256, 256),
+      ) as unknown as typeof createImageBitmap
+
+      const requestedTypes: string[] = []
+      let pauseNextEncode = false
+      let releasePausedEncode: ((blob: Blob) => void) | null = null
+      const largePngBlob = new Blob([new Uint8Array(2.5 * 1024 * 1024)], { type: 'image/png' })
+      const jpegBlob = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' })
+
+      ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {
+        width: number
+        height: number
+        constructor(w: number, h: number) {
+          this.width = w
+          this.height = h
+        }
+        getContext() {
+          return {
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: () => {},
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(w * h * 4).fill(220),
+            }),
+            putImageData: () => {},
+          }
+        }
+        transferToImageBitmap() {
+          return makeFakeBitmap(this.width, this.height)
+        }
+        convertToBlob(opts?: { type?: string }) {
+          const reqType = opts?.type ?? 'image/png'
+          requestedTypes.push(reqType)
+          if (pauseNextEncode) {
+            pauseNextEncode = false
+            return new Promise<Blob>((resolve) => {
+              releasePausedEncode = resolve
+            })
+          }
+          if (reqType === 'image/webp') {
+            // Simulate Safari returning an oversized PNG fallback for WebP
+            return Promise.resolve(largePngBlob)
+          }
+          return Promise.resolve(jpegBlob)
+        }
+      }
+
+      const mockSession = {
+        inputNames: ['input'],
+        outputNames: ['output'],
+        inputMetadata: [{ isTensor: true, type: 'float32' }],
+        outputMetadata: [{ isTensor: true, type: 'float32' }],
+        run: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          output: {
+            type: 'float32',
+            getData: async () => new Float32Array(SR_OUTPUT_TILE_SIZE * SR_OUTPUT_TILE_SIZE * 3),
+            dispose: vi.fn<() => void>(),
+          },
+        })),
+        release: vi.fn<() => Promise<void>>(async () => {}),
+      }
+
+      vi.doMock('onnxruntime-web/webgpu', () => ({
+        env: {
+          wasm: { numThreads: 1, proxy: false, wasmPaths: {} },
+          webgpu: { adapter: null, device: Promise.resolve(null) },
+        },
+        Tensor: class {
+          dispose = vi.fn<() => void>()
+        },
+        InferenceSession: {
+          create: vi.fn<() => Promise<typeof mockSession>>(async () => mockSession),
+        },
+      }))
+
+      await import('@/workers/tileSrWorker')
+      const handler = self.onmessage as (e: MessageEvent<TileSrWorkerRequest>) => void
+
+      // 1. Job 1: delivers first-frame result BEFORE encoded-cache, and falls back from large PNG -> JPEG
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 1, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'encoded-cache' && m.jobId === 1)).toBe(true)
+      })
+      const result1Idx = posted.findIndex((m) => m.type === 'result' && m.jobId === 1)
+      const cache1Idx = posted.findIndex((m) => m.type === 'encoded-cache' && m.jobId === 1)
+      expect(result1Idx).toBeGreaterThanOrEqual(0)
+      expect(cache1Idx).toBeGreaterThan(result1Idx)
+      const cache1Msg = posted[cache1Idx]
+      expect(cache1Msg?.type === 'encoded-cache' ? cache1Msg.blob.type : '').toBe('image/jpeg')
+      expect(requestedTypes).toEqual(['image/webp', 'image/jpeg'])
+
+      // 2. Job 2: memoized preferJpegCacheEncoding skips WebP probe and requests JPEG directly
+      requestedTypes.length = 0
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 2, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'encoded-cache' && m.jobId === 2)).toBe(true)
+      })
+      expect(requestedTypes).toEqual(['image/jpeg'])
+
+      // 3. Job 3: new queued Job 4 arriving while Job 3 is encoding suppresses Job 3's encoded-cache
+      pauseNextEncode = true
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 3, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'result' && m.jobId === 3)).toBe(true)
+        expect(releasePausedEncode).not.toBeNull()
+      })
+
+      handler(
+        new MessageEvent<TileSrWorkerRequest>('message', {
+          data: { type: 'upscale', jobId: 4, bitmap: makeFakeBitmap(128, 128) },
+        }),
+      )
+      releasePausedEncode!(jpegBlob)
+
+      await vi.waitFor(() => {
+        expect(posted.some((m) => m.type === 'encoded-cache' && m.jobId === 4)).toBe(true)
+      })
+      expect(posted.some((m) => m.type === 'encoded-cache' && m.jobId === 3)).toBe(false)
+    } finally {
+      ;(globalThis as { ImageData?: unknown }).ImageData = origImageData
+      globalThis.createImageBitmap = origCreateImageBitmap
     }
   })
 })

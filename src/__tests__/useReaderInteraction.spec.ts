@@ -3,10 +3,17 @@ import { computed, defineComponent, nextTick, reactive, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/core/http'
+import { useAuth } from '@/composables/useAuth'
 import { useReaderInteraction } from '@/composables/useReaderInteraction'
 import { DEFAULT_SETTINGS, type ReaderSettings } from '@/composables/useReaderSettings'
 import { CLARITY_STORAGE_KEY, useZoomClarity } from '@/composables/useZoomClarity'
 import { destroySharedTileUpscaler, getSharedTileUpscaler } from '@/composables/useTileUpscaler'
+import {
+  ZOOM_RUNTIME_IDLE_CLEANUP_COARSE_MS,
+  ZOOM_RUNTIME_IDLE_CLEANUP_DESKTOP_MS,
+  destroyRegisteredZoomRuntimes,
+} from '@/utils/rcasLifecycle'
 import { destroySharedRcasRuntime, getSharedRcasRuntime } from '@/utils/rcasRuntime'
 import type { Chapter, ComicDetail } from '@/types'
 
@@ -179,6 +186,7 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
     return {
       wrapper,
       interaction,
+      detail,
       userInteracted,
       currentPage,
       currentGroupIndex,
@@ -290,7 +298,7 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
     }
   })
 
-  it('syncs unified 4-tier useZoomClarity active comic and destroys shared GPU & SR Worker singletons on unmount', async () => {
+  it('syncs unified 4-tier useZoomClarity active comic, keeps shared GPU & SR runtimes warm during grace period on unmount, cancels teardown on remount, and destroys after deadline', async () => {
     localStorage.removeItem(CLARITY_STORAGE_KEY)
     const clarity = useZoomClarity()
     clarity.setActiveComic(null)
@@ -322,18 +330,170 @@ describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
       await nextTick()
       expect(ctx.interaction.clarityLevel.value).toBe('ai')
 
-      // Unmounting reader clears active comic context AND tears down shared SR Worker & GPU runtime
+      // Unmounting reader clears active comic context immediately, while keeping GPU & SR Worker warm during grace window
       ctx.wrapper.unmount()
       expect(clarity.activeComicKey.value).toBeNull()
+      expect(destroyUpscalerSpy).not.toHaveBeenCalled()
+      expect(destroyRcasSpy).not.toHaveBeenCalled()
+      expect(getSharedTileUpscaler()).toBe(upscaler)
+      expect(getSharedRcasRuntime()).toBe(rcasRuntime)
+
+      // Re-entering reader before 60s desktop grace deadline cancels teardown and reuses the warm singletons
+      vi.advanceTimersByTime(ZOOM_RUNTIME_IDLE_CLEANUP_DESKTOP_MS - 10_000)
+      const ctx2 = setupInteraction()
+      vi.advanceTimersByTime(ZOOM_RUNTIME_IDLE_CLEANUP_DESKTOP_MS)
+      expect(destroyUpscalerSpy).not.toHaveBeenCalled()
+      expect(destroyRcasSpy).not.toHaveBeenCalled()
+      expect(getSharedTileUpscaler()).toBe(upscaler)
+      expect(getSharedRcasRuntime()).toBe(rcasRuntime)
+
+      // Unmounting again and advancing past the 60s desktop grace window destroys both shared singletons
+      ctx2.wrapper.unmount()
+      vi.advanceTimersByTime(ZOOM_RUNTIME_IDLE_CLEANUP_DESKTOP_MS - 100)
+      expect(destroyUpscalerSpy).not.toHaveBeenCalled()
+      expect(destroyRcasSpy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(100)
       expect(destroyUpscalerSpy).toHaveBeenCalledTimes(1)
       expect(destroyRcasSpy).toHaveBeenCalledTimes(1)
       expect(getSharedTileUpscaler()).not.toBe(upscaler)
       expect(getSharedRcasRuntime()).not.toBe(rcasRuntime)
     } finally {
+      destroyRegisteredZoomRuntimes()
       destroySharedTileUpscaler()
       destroySharedRcasRuntime()
       clarity.setAiUpscaleSupported(false)
       localStorage.removeItem(CLARITY_STORAGE_KEY)
+    }
+  })
+
+  it('uses 30s grace window on coarse-pointer devices and immediately hard-destroys runtimes on session reset, hidden visibility, and pagehide', () => {
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const origMatchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+    try {
+      // 1. Coarse pointer device tears down after 30s grace period
+      Object.defineProperty(window, 'matchMedia', {
+        value: vi.fn<(query: string) => MediaQueryList>(
+          (query: string) =>
+            ({
+              matches: query === '(pointer: coarse)',
+              media: query,
+              onchange: null,
+              addListener: mockNoop(),
+              removeListener: mockNoop(),
+              addEventListener: mockNoop(),
+              removeEventListener: mockNoop(),
+              dispatchEvent: vi.fn<() => boolean>(() => false),
+            }) as unknown as MediaQueryList,
+        ),
+        configurable: true,
+        writable: true,
+      })
+      const upscaler1 = getSharedTileUpscaler()
+      const rcas1 = getSharedRcasRuntime()
+      const ctx1 = setupInteraction()
+      ctx1.wrapper.unmount()
+
+      vi.advanceTimersByTime(ZOOM_RUNTIME_IDLE_CLEANUP_COARSE_MS - 100)
+      expect(getSharedTileUpscaler()).toBe(upscaler1)
+      expect(getSharedRcasRuntime()).toBe(rcas1)
+      vi.advanceTimersByTime(100)
+      expect(getSharedTileUpscaler()).not.toBe(upscaler1)
+      expect(getSharedRcasRuntime()).not.toBe(rcas1)
+
+      // 2. notifySessionReset() immediately hard-destroys within grace window
+      const upscaler2 = getSharedTileUpscaler()
+      const rcas2 = getSharedRcasRuntime()
+      const ctx2 = setupInteraction()
+      ctx2.wrapper.unmount()
+      notifySessionReset()
+      expect(getSharedTileUpscaler()).not.toBe(upscaler2)
+      expect(getSharedRcasRuntime()).not.toBe(rcas2)
+
+      // 3. document visibilitychange -> hidden immediately hard-destroys within grace window
+      const upscaler3 = getSharedTileUpscaler()
+      const rcas3 = getSharedRcasRuntime()
+      const ctx3 = setupInteraction()
+      ctx3.wrapper.unmount()
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'hidden',
+        configurable: true,
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(getSharedTileUpscaler()).not.toBe(upscaler3)
+      expect(getSharedRcasRuntime()).not.toBe(rcas3)
+
+      // 4. window pagehide immediately hard-destroys within grace window
+      const upscaler4 = getSharedTileUpscaler()
+      const rcas4 = getSharedRcasRuntime()
+      const ctx4 = setupInteraction()
+      ctx4.wrapper.unmount()
+      window.dispatchEvent(new Event('pagehide'))
+      expect(getSharedTileUpscaler()).not.toBe(upscaler4)
+      expect(getSharedRcasRuntime()).not.toBe(rcas4)
+    } finally {
+      if (origMatchMediaDesc) {
+        Object.defineProperty(window, 'matchMedia', origMatchMediaDesc)
+      } else {
+        delete (window as { matchMedia?: unknown }).matchMedia
+      }
+      if (origVisDesc) {
+        Object.defineProperty(document, 'visibilityState', origVisDesc)
+      } else {
+        delete (document as { visibilityState?: unknown }).visibilityState
+      }
+      destroyRegisteredZoomRuntimes()
+      destroySharedTileUpscaler()
+      destroySharedRcasRuntime()
+    }
+  })
+
+  it('re-binds activeComicKey in useZoomClarity after transient 401 silent re-auth reloads detail', async () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const clarity = useZoomClarity()
+    try {
+      localStorage.clear()
+      authRequired.value = true
+      authenticated.value = true
+      role.value = 'admin'
+      userId.value = 'curator'
+
+      const ctx = setupInteraction()
+      const savedDetail = ctx.detail.value
+      expect(clarity.activeComicKey.value).toBe('jm:123')
+
+      clarity.setClarityLevel('sharp')
+      expect(clarity.clarityLevel.value).toBe('sharp')
+
+      // Simulate transient 401: session reset clears detail + activeComicKey + in-memory clarityMap
+      ctx.detail.value = null
+      notifySessionReset()
+      await nextTick()
+      expect(clarity.activeComicKey.value).toBeNull()
+      expect(clarity.clarityLevel.value).toBe('off')
+
+      // Silent same-identity re-auth succeeds and useReaderData reloads detail without remounting ReaderView
+      notifyAuthSuccess()
+      ctx.detail.value = savedDetail
+      await nextTick()
+
+      expect(clarity.activeComicKey.value).toBe('jm:123')
+      expect(clarity.clarityLevel.value).toBe('sharp')
+
+      // Subsequent clarity updates persist to curator's namespaced key cleanly
+      clarity.setClarityLevel('soft')
+      expect(JSON.parse(localStorage.getItem(`${CLARITY_STORAGE_KEY}:curator`) || '{}')).toEqual({
+        'jm:123': 'soft',
+      })
+
+      ctx.wrapper.unmount()
+    } finally {
+      localStorage.clear()
+      authRequired.value = false
+      authenticated.value = true
+      role.value = 'admin'
+      userId.value = ''
+      notifySessionReset()
     }
   })
 })

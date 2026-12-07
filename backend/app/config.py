@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -89,8 +90,76 @@ MCP_TOKEN = os.getenv("COMIC_SHELF_MCP_TOKEN", "").strip()
 # 公网访问基准地址（供 MCP 等外部智能体签发单本沙箱直达免密阅读链接时拼接绝对 URL，如 https://comic.example.com）
 PUBLIC_URL = os.getenv("COMIC_SHELF_PUBLIC_URL", "").strip().rstrip("/")
 
-# Trust reverse-proxy headers (CF-Connecting-IP, X-Forwarded-For) for client IP detection
+# Trust reverse-proxy headers (X-Forwarded-For rightmost, X-Forwarded-Proto, X-Forwarded-Host rightmost)
 TRUST_FORWARDED_HEADERS = os.getenv("COMIC_SHELF_TRUST_FORWARDED_HEADERS", "true").lower() in ("1", "true", "yes")
+
+# Explicitly trust Cloudflare edge header (CF-Connecting-IP); enable ONLY when all origin traffic arrives via Cloudflare
+TRUST_CLOUDFLARE = os.getenv("COMIC_SHELF_TRUST_CLOUDFLARE", "false").lower() in ("1", "true", "yes")
+
+# Explicit cross-origin allowlist (comma-separated origins, e.g. "https://reader.example.com")
+CORS_ORIGINS: tuple[str, ...] = tuple(
+    origin.strip().rstrip("/")
+    for origin in os.getenv("COMIC_SHELF_CORS_ORIGINS", "").split(",")
+    if origin.strip().rstrip("/")
+)
+
+# Opt-in to broad LAN/localhost regex CORS in production (default false when serving built dist/)
+CORS_ALLOW_LAN = os.getenv("COMIC_SHELF_CORS_ALLOW_LAN", "false").lower() in ("1", "true", "yes")
+
+DEV_LAN_ORIGIN_REGEX = (
+    r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0"
+    r"|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$"
+)
+DEV_DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://localhost:5173",
+    "https://127.0.0.1:5173",
+)
+
+
+def resolve_dist_dir() -> Path:
+    """Resolve the built SPA static directory (env override -> monorepo -> container -> cwd)."""
+    env_dir = os.getenv("COMIC_SHELF_STATIC_DIR")
+    if env_dir:
+        return Path(env_dir)
+    # 1. Monorepo root dist (local dev: backend/app/config.py -> ../../dist)
+    # 2. Container app dist (Dockerfile: /app/app/config.py -> ../dist -> /app/dist)
+    # 3. Current working directory ./dist
+    candidates = [
+        PROJECT_ROOT / "dist",
+        Path(__file__).resolve().parents[1] / "dist",
+        Path.cwd() / "dist",
+    ]
+    for cand in candidates:
+        if cand.exists() and (cand / "index.html").exists():
+            return cand
+    return candidates[0]
+
+
+_INITIAL_DIST_DIR = resolve_dist_dir()
+DEV_MODE = os.getenv("COMIC_SHELF_RELOAD", "").lower() in ("1", "true", "yes") or not (
+    _INITIAL_DIST_DIR.exists() and (_INITIAL_DIST_DIR / "index.html").exists()
+)
+
+
+def get_cors_settings(
+    *,
+    dev_mode: bool | None = None,
+    cors_origins: Sequence[str] | None = None,
+    allow_lan: bool | None = None,
+) -> tuple[list[str], str | None]:
+    """Compute (allow_origins, allow_origin_regex); disables broad LAN regex in production unless opted in."""
+    effective_dev = DEV_MODE if dev_mode is None else dev_mode
+    effective_allow_lan = CORS_ALLOW_LAN if allow_lan is None else allow_lan
+    raw_origins = CORS_ORIGINS if cors_origins is None else cors_origins
+    explicit_origins = [o.strip().rstrip("/") for o in raw_origins if o and o.strip().rstrip("/")]
+
+    if effective_dev or effective_allow_lan:
+        merged = list(dict.fromkeys([*DEV_DEFAULT_CORS_ORIGINS, *explicit_origins]))
+        return merged, DEV_LAN_ORIGIN_REGEX
+    return list(dict.fromkeys(explicit_origins)), None
+
 
 _VALID_COOKIE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 

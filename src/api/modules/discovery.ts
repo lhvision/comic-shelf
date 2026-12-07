@@ -7,7 +7,7 @@
  * 2. 支持强制刷新缓存获取最新排行动态。
  */
 
-import { BASE, buildQueryString, getStoredToken, request, type RequestOptions } from '../core/http'
+import { BASE, buildQueryString, request, type RequestOptions } from '../core/http'
 import type { DiscoveryFeed, DiscoverySource, DiscoveryTimeframe } from '@/types'
 
 /**
@@ -76,12 +76,10 @@ export async function discoveryRanking(
  * @returns 代理访问 URL
  */
 export function discoveryCoverUrl(source: string, sourceId: string, coverUrl?: string): string {
-  const token = getStoredToken()
   const qs = buildQueryString({
     source,
     source_id: sourceId,
     cover_url: coverUrl || undefined,
-    token: token || undefined,
   })
   return `${BASE}/discovery/cover?${qs}`
 }

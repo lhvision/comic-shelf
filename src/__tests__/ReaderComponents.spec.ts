@@ -454,6 +454,12 @@ describe('ReaderViewport', () => {
       'calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num, 0.72)))',
     )
 
+    const pagedFrameRule = readerViewportSource.match(
+      /\.reader-scroll:is\(\[data-mode='vertical-paged'\],\s*\[data-mode='horizontal'\]\)\s*:deep\(\.page-frame\s+\.comic-page-img-frame\)\s*\{([^}]*)\}/,
+    )
+    expect(pagedFrameRule).not.toBeNull()
+    expect(pagedFrameRule?.[1]).toContain('var(--page-w, var(--quiescent-w, 100%))')
+
     const spreadStyle = readerSpreadSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
     const spreadCss = spreadStyle.replace(/\/\*[\s\S]*?\*\//g, '')
     expect(spreadCss).not.toMatch(/animation:\s*if\(/)

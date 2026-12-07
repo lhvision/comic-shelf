@@ -10,7 +10,7 @@
  */
 
 import { computed, ref, watch } from 'vue'
-import { createGlobalState } from '@vueuse/core'
+import { createGlobalState, useEventListener } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
@@ -120,25 +120,38 @@ export const useShelfState = createGlobalState(() => {
     }
   }
 
+  function persistCurrentPreferences(): void {
+    const key = storageKey.value
+    if (!key) return
+    writePreferencesToStorage(key, {
+      sortBy: sortBy.value,
+      readingStatus: readingStatus.value,
+      favoritesOnly: favoritesOnly.value,
+      source: persistedSource.value,
+    })
+  }
+
   // 用户身份或认证态切换时重载目标命名空间偏好，绝不把前一用户内存态覆盖写入新键
   watch(storageKey, loadPreferencesFromActiveKey, { flush: 'sync' })
 
   // 监听持久化偏好并在用户操作后自动同步落盘（flush: 'sync' 确保 suppressPersist 护栏确定性生效）
   watch(
     [sortBy, readingStatus, favoritesOnly, persistedSource],
-    ([newSort, newStatus, newFav, newSrc]) => {
+    () => {
       if (suppressPersist) return
-      const key = storageKey.value
-      if (!key) return
-      writePreferencesToStorage(key, {
-        sortBy: newSort,
-        readingStatus: newStatus,
-        favoritesOnly: newFav,
-        source: newSrc,
-      })
+      persistCurrentPreferences()
     },
     { flush: 'sync' },
   )
+
+  // 多标签页联动：仅响应当前用户命名空间键的 storage 变更
+  if (typeof window !== 'undefined') {
+    useEventListener(window, 'storage', (event: StorageEvent) => {
+      if (event.key === null || event.key === storageKey.value) {
+        loadPreferencesFromActiveKey()
+      }
+    })
+  }
 
   /** 是否处于非默认筛选态（标签、喜欢、状态、搜索或排序非初态） */
   const hasActiveFilters = computed(
@@ -169,16 +182,25 @@ export const useShelfState = createGlobalState(() => {
     unifiedUnfoldCount.value = DEFAULT_SHELF_BATCH
   }
 
-  /** 重置所有检索与筛选条件 */
+  /** 重置所有检索与筛选条件（合并落盘为单次 localStorage 写入） */
   function resetShelfFilters(): void {
-    search.value = ''
-    searchActiveCommand.value = null
-    activeTags.value = []
-    favoritesOnly.value = false
-    readingStatus.value = 'all'
-    sortBy.value = 'recent'
-    tagTrayExpanded.value = false
-    persistedSource.value = ALL_LIBRARY_SOURCES
+    const wasSuppressed = suppressPersist
+    suppressPersist = true
+    try {
+      search.value = ''
+      searchActiveCommand.value = null
+      activeTags.value = []
+      favoritesOnly.value = false
+      readingStatus.value = 'all'
+      sortBy.value = 'recent'
+      tagTrayExpanded.value = false
+      persistedSource.value = ALL_LIBRARY_SOURCES
+    } finally {
+      suppressPersist = wasSuppressed
+    }
+    if (!wasSuppressed) {
+      persistCurrentPreferences()
+    }
   }
 
   /** 显式全新导航时的全量归零重置 */

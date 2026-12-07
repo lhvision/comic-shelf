@@ -128,7 +128,7 @@ export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: 
     return `继续阅读 · 第 ${lastReadPage.value} 页`
   })
 
-  // 切换章节：重置本章的增量渲染（第 1 批 48 页）。
+  // 切换章节：重置本章的增量渲染（第 1 批 24 页）。
   watch(activeChapterId, () => {
     visiblePageCount.value = CHAPTER_PAGE_STEP
   })
@@ -201,8 +201,6 @@ export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: 
     chapters,
     chapterCache,
     lastReadPage,
-    /** @deprecated 请优先使用语义明确的 `lastReadPage` */
-    progressEl: lastReadPage,
     visiblePages,
     remainingPages,
     showingRange,

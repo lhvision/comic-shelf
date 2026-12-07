@@ -33,6 +33,7 @@ from ..diagnostics import log_import_diag
 from ..formatting import format_count
 from ..gate import download_gate
 from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, PageRecord, RemotePage
+from ..storage.utils import IMAGE_EXTS
 from .base import ComicProvider, is_valid_image, safe_get_with_redirects
 
 if TYPE_CHECKING:
@@ -64,7 +65,6 @@ _JM_AUTHORIZED_COVER_SUFFIXES = (
     "18comic.ink",
 )
 _DOMAIN_TTL_SECONDS = 6 * 60 * 60
-_SAFE_IMG_EXT_RE = re.compile(r"^\.[a-zA-Z0-9]+$")
 _RAMDISK_FALLBACK_ERRNOS = frozenset(
     {
         errno.ENOSPC,
@@ -1416,8 +1416,8 @@ class JMProvider(ComicProvider):
         if num == 0:
             return raw
 
-        raw_ext = (page.ext or "").strip()
-        safe_ext = raw_ext if _SAFE_IMG_EXT_RE.fullmatch(raw_ext) else ".webp"
+        raw_ext = (page.ext or "").strip().lower()
+        safe_ext = raw_ext if raw_ext in IMAGE_EXTS else ".webp"
 
         def _decode_in_dir(base_dir: str | None) -> bytes:
             with tempfile.TemporaryDirectory(prefix="pr_jm_", dir=base_dir) as tmp_dir:

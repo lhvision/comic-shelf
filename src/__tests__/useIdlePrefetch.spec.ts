@@ -90,4 +90,38 @@ describe('useIdlePrefetch', () => {
 
     expect(cancelIdleCallbackMock).toHaveBeenCalledWith(999)
   })
+
+  it('delegates to scheduler.postTask with background priority and aborts signal on unmount', async () => {
+    const loader = vi.fn<() => Promise<Record<string, unknown>>>().mockResolvedValue({})
+    let capturedSignal: AbortSignal | undefined
+    let capturedPriority: string | undefined
+    const postTaskMock = vi.fn<
+      (cb: () => unknown, opts?: { priority?: string; signal?: AbortSignal }) => Promise<unknown>
+    >((_cb, opts) => {
+      capturedPriority = opts?.priority
+      capturedSignal = opts?.signal
+      return new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+    vi.stubGlobal('scheduler', { postTask: postTaskMock })
+
+    const TestComponent = defineComponent({
+      setup() {
+        useIdlePrefetch(loader)
+        return () => h('div')
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    expect(postTaskMock).toHaveBeenCalledTimes(1)
+    expect(capturedPriority).toBe('background')
+    expect(capturedSignal?.aborted).toBe(false)
+
+    wrapper.unmount()
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(loader).not.toHaveBeenCalled()
+  })
 })

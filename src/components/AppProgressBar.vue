@@ -242,6 +242,14 @@ const progressStyle = computed(() => {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  /* 减弱动效模式下不定进度条不可呈 100% 满格误导态，改为静置部分占位表达进行中 */
+  .app-progress-bar.is-indeterminate .app-progress-bar__fill {
+    transform: scaleX(0.35);
+    opacity: 0.7;
+  }
+}
+
 @keyframes app-progress-simulate {
   0% {
     transform: scaleX(0);

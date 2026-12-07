@@ -223,4 +223,27 @@ describe('useImageSearch', () => {
     await pending
     expect(isSearching.value).toBe(false)
   })
+
+  it('aborts in-flight checkStatus fetch signal when resetState is called', async () => {
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => {
+      capturedSignal = init?.signal ?? undefined
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+
+    const { checkStatus, resetState, isChecking, isAvailable } = useImageSearch()
+    const checkPromise = checkStatus()
+    expect(isChecking.value).toBe(true)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    resetState()
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(isChecking.value).toBe(false)
+    expect(await checkPromise).toBe(false)
+    expect(isAvailable.value).toBe(false)
+  })
 })

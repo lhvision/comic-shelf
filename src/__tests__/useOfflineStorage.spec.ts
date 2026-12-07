@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vite-plus/test'
+import { describe, it, expect, vi } from 'vite-plus/test'
 import { useOfflineStorage, MANGA_COVER_MAX_BUDGET } from '@/composables/useOfflineStorage'
 import { formatBytes } from '@/utils/format'
 
@@ -374,6 +374,228 @@ describe('useOfflineStorage composable', () => {
       }
       if (originalStorageDescriptor) {
         Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+    }
+  })
+
+  it('excludes comic-shelf:sr-models:* buckets from mangaImageBytes estimate', async () => {
+    const storage = useOfflineStorage()
+    const MB = 1024 * 1024
+
+    const mockPrecache = {
+      keys: async () => [new Request('http://localhost/assets/app.js')],
+      match: async () => ({
+        headers: new Headers({ 'content-length': String(1 * MB) }),
+      }),
+    }
+    const mockSrModels = {
+      keys: async () => [
+        new Request('http://localhost/assets/2x_model.onnx'),
+        new Request('http://localhost/assets/ort-wasm.wasm'),
+      ],
+      match: async (req: Request) => ({
+        headers: new Headers({
+          'content-length': String(req.url.endsWith('.wasm') ? 28 * MB : 2 * MB),
+        }),
+      }),
+    }
+    const mockCovers = {
+      keys: async () =>
+        Array.from({ length: 100 }, (_, i) => new Request(`http://localhost/api/covers/${i}`)),
+      match: async () => null,
+    }
+
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    const originalCaches = globalThis.caches
+
+    try {
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () =>
+            Promise.resolve({
+              quota: 10 * 1024 * MB,
+              usage: 41 * MB,
+              usageDetails: {
+                caches: 41 * MB, // 1 MB precache + 30 MB sr-models + 10 MB covers
+              },
+            }),
+        },
+        configurable: true,
+      })
+
+      const cachesMap = new Map<string, unknown>([
+        ['workbox-precache-v2-http://localhost/', mockPrecache],
+        ['comic-shelf:sr-models:v2', mockSrModels],
+        ['manga-images-covers-cache', mockCovers],
+      ])
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.resolve(Array.from(cachesMap.keys())),
+          open: (name: string) => Promise.resolve(cachesMap.get(name)),
+          delete: (name: string) => Promise.resolve(cachesMap.delete(name)),
+        },
+        configurable: true,
+      })
+
+      await storage.refreshEstimate()
+
+      expect(storage.coreAssetBytes.value).toBe(1 * MB)
+      expect(storage.mangaCoverCount.value).toBe(100)
+      expect(storage.mangaImageBytes.value).toBe(10 * MB)
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+    }
+  })
+
+  it('uses cloned blob().size instead of arrayBuffer() when content-length header is absent', async () => {
+    const storage = useOfflineStorage()
+    const MB = 1024 * 1024
+    const blobSpy = vi.fn<() => Promise<{ size: number }>>(async () => ({ size: 28 * MB }))
+    const arrayBufferSpy = vi.fn<() => Promise<ArrayBuffer>>(async () => new ArrayBuffer(0))
+
+    const mockSrModels = {
+      keys: async () => [new Request('http://localhost/assets/ort-wasm.wasm')],
+      match: async () => ({
+        headers: new Headers(),
+        clone: () => ({
+          blob: blobSpy,
+          arrayBuffer: arrayBufferSpy,
+        }),
+      }),
+    }
+    const mockPrecache = {
+      keys: async () => [new Request('http://localhost/assets/app.js')],
+      match: async () => ({
+        headers: new Headers({ 'content-length': String(1 * MB) }),
+      }),
+    }
+    const mockCovers = {
+      keys: async () =>
+        Array.from({ length: 50 }, (_, i) => new Request(`http://localhost/api/covers/${i}`)),
+      match: async () => null,
+    }
+
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    const originalCaches = globalThis.caches
+
+    try {
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () =>
+            Promise.resolve({
+              quota: 10 * 1024 * MB,
+              usage: 35 * MB,
+              usageDetails: { caches: 35 * MB },
+            }),
+        },
+        configurable: true,
+      })
+
+      const cachesMap = new Map<string, unknown>([
+        ['workbox-precache-v2-http://localhost/', mockPrecache],
+        ['comic-shelf:sr-models:v2', mockSrModels],
+        ['manga-images-covers-cache', mockCovers],
+      ])
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.resolve(Array.from(cachesMap.keys())),
+          open: (name: string) => Promise.resolve(cachesMap.get(name)),
+          delete: (name: string) => Promise.resolve(cachesMap.delete(name)),
+        },
+        configurable: true,
+      })
+
+      await storage.refreshEstimate()
+
+      expect(blobSpy).toHaveBeenCalledTimes(1)
+      expect(arrayBufferSpy).not.toHaveBeenCalled()
+      expect(storage.coreAssetBytes.value).toBe(1 * MB)
+      expect(storage.mangaImageBytes.value).toBe(6 * MB)
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+    }
+  })
+
+  it('closes a late IndexedDB handle that resolves after clearIndexedDbRecords times out', async () => {
+    vi.useFakeTimers()
+    const storage = useOfflineStorage()
+    const closeSpy = vi.fn<() => void>()
+    const originalCaches = globalThis.caches
+    const originalIndexedDB = globalThis.indexedDB
+
+    let lateOpenReq: {
+      result?: { close: () => void; objectStoreNames: string[] }
+      onsuccess: (() => void) | null
+      onerror: (() => void) | null
+      onblocked: (() => void) | null
+    } | null = null
+
+    try {
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.resolve([]),
+          delete: () => Promise.resolve(true),
+        },
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: {
+          databases: async () => [{ name: 'workbox-expiration' }],
+          open: () => {
+            lateOpenReq = { onsuccess: null, onerror: null, onblocked: null }
+            return lateOpenReq
+          },
+          deleteDatabase: () => undefined,
+        },
+        configurable: true,
+      })
+
+      const clearTask = storage.clearImageCache()
+      await vi.advanceTimersByTimeAsync(1600)
+      await clearTask
+
+      // Simulate openReq.onsuccess firing AFTER the 1.5s timeout already settled
+      expect(lateOpenReq).not.toBeNull()
+      lateOpenReq!.result = { close: closeSpy, objectStoreNames: [] }
+      lateOpenReq!.onsuccess?.()
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+      if (originalIndexedDB !== undefined) {
+        Object.defineProperty(globalThis, 'indexedDB', {
+          value: originalIndexedDB,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { indexedDB?: unknown }).indexedDB
       }
     }
   })

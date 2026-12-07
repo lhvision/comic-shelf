@@ -22,6 +22,8 @@ export interface BackgroundTaskOptions {
   delay?: number
   /** requestIdleCallback 回退时的最大等待上限（毫秒），默认 3000ms */
   timeout?: number
+  /** 当 scheduler.postTask 与 requestIdleCallback 均不可用时的 setTimeout 回退延迟（毫秒），默认 0 */
+  fallbackDelay?: number
 }
 
 interface PrioritizedScheduler {
@@ -55,7 +57,7 @@ export function scheduleBackgroundTask(
   task: () => void,
   options: BackgroundTaskOptions = {},
 ): () => void {
-  const { delay = 0, timeout = 3000 } = options
+  const { delay = 0, timeout = 3000, fallbackDelay = 0 } = options
   if (typeof window === 'undefined') {
     return () => {}
   }
@@ -94,7 +96,7 @@ export function scheduleBackgroundTask(
       timerHandle = setTimeout(() => {
         timerHandle = null
         if (!cancelled && typeof window !== 'undefined') task()
-      }, 0)
+      }, fallbackDelay)
     }
   }
 
@@ -125,7 +127,8 @@ export function scheduleBackgroundTask(
 }
 
 /**
- * 调度闲时预热异步模块
+ * 调度闲时预热异步模块（复用 `scheduleBackgroundTask`，Chromium 走 `scheduler.postTask({ priority: 'background' })`，
+ * Safari 27.3+ 回退 `requestIdleCallback` / `setTimeout`）。
  *
  * @param loader 异步模块导入函数，如 `() => import('@/views/ReaderView.vue')`
  * @param options 调度配置项（超时上限与降级延时）
@@ -135,40 +138,22 @@ export function useIdlePrefetch(
   options: IdlePrefetchOptions = {},
 ): void {
   const { timeout = 3000, fallbackDelay = 2000 } = options
-  let idleHandle: number | null = null
-  let timerHandle: ReturnType<typeof setTimeout> | null = null
+  let cancelPrefetch: (() => void) | null = null
 
   onMounted(() => {
-    if (typeof window === 'undefined') return
-
-    if (typeof window.requestIdleCallback === 'function') {
-      idleHandle = window.requestIdleCallback(
-        () => {
-          idleHandle = null
-          void loader().catch(() => {})
-        },
-        { timeout },
-      )
-    } else {
-      timerHandle = setTimeout(() => {
-        timerHandle = null
+    cancelPrefetch = scheduleBackgroundTask(
+      () => {
+        cancelPrefetch = null
         void loader().catch(() => {})
-      }, fallbackDelay)
-    }
+      },
+      { timeout, fallbackDelay },
+    )
   })
 
   onBeforeUnmount(() => {
-    if (timerHandle !== null) {
-      clearTimeout(timerHandle)
-      timerHandle = null
-    }
-    if (
-      idleHandle !== null &&
-      typeof window !== 'undefined' &&
-      typeof window.cancelIdleCallback === 'function'
-    ) {
-      window.cancelIdleCallback(idleHandle)
-      idleHandle = null
+    if (cancelPrefetch) {
+      cancelPrefetch()
+      cancelPrefetch = null
     }
   })
 }

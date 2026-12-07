@@ -61,7 +61,7 @@ function prefetchRoute() {
   if (prefetched) return
   prefetched = true
   void import('@/views/ComicDetailView.vue').catch(() => {})
-  void api.detail(props.comic.source, props.comic.source_id).catch(() => {})
+  void api.detail(props.comic.source, props.comic.source_id, { priority: 'low' }).catch(() => {})
 }
 
 /** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；桌面端详情 API 预取经 90ms 悬停意图去抖，避免快速扫过书架触发请求风暴；触屏按下立即纯网络预取、不动 DOM */

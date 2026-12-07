@@ -967,7 +967,7 @@
 
 - **症状**：重装单话、删章、本地追加画页或切换章节分组后，阅读器缩略图轨、详情页瓦片或 PWA 封面仍长期显示旧图，甚至 `360w` 缩略图串入详情页大图。
 - **根因**：① 缩略图/章节封面 URL 未随 `custom_pages` 或分组重组附带 `?v=`，同秒连续修改 `updated_at` 未单调递增，且平移章节的 `{index:05d}.webp` 未同步重排；② Workbox `manga-images-covers-cache` 开启 `ignoreSearch: true` 吞掉了 `?v=` 与 `?w=360`，并把 `private` 隐藏本封面写入共享 `CacheStorage`。
-- **红线**：重装订统一用 `_next_monotonic_timestamp` 推进 `updated_at`，分组平移写 `raw.groups_revision`（跨 `save_fetched(refresh=True)` 保留），并对平移章节缩略图做两阶段重命名；前端原图、缩略图、章节封面统一经 `resolvePageCacheVersion` 透传 `?v=`；Workbox 封面桶严禁开 `ignoreSearch: true` 且须过滤 `private`/`no-store` 响应。
+- **红线**：重装订统一用 `_next_monotonic_timestamp` 推进 `updated_at`，分组平移写 `raw.groups_revision`（跨 `save_fetched(refresh=True)` 保留），并对平移章节缩略图做两阶段重命名；前端原图、缩略图、章节封面统一经 `resolvePageCacheVersion` 透传 `?v=`；Workbox 封面桶严禁开 `ignoreSearch: true` 且须拒绝 `X-Paper-Room-Hidden: 1`、`X-Paper-Room-Direct: 1` 与 `no-store` 响应（对访客隐藏作品媒体强制 `private, no-store`，身份重置/登出/隐藏作品时同步清桶）。
 
 ### 188. JM 上游节点返回空画页假成功收录、2.7.13 重试报错凭据泄漏与单测隐式外联
 
@@ -1030,7 +1030,7 @@
 - **根因**：① `ReaderViewport.vue`（及 `AppPopover`/`AppTooltip`/`SegmentedTabs`）在 `<style>` 中使用 Vue `v-bind()`，Vue 编译出的 `useCssVars` 会在组件根节点挂载子树 `MutationObserver`（`childList: true`），阅读器每次注水/脱水都会在 `scrollEl` 根重写自定义属性触发全子树 4,602 节点样式失效，同时单文件大模板把 912+ 分屏绑在同一渲染效应中；② `fit="height"` 仅用 `width: auto; max-height: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v)); aspect-ratio: ...` 在无明确宽度时形成循环尺寸依赖，T=0 坍塌；③ 仅注水态渲染 `.page-footer`（`height: var(--page-footer-h)` = `1.3125rem` + `margin-top: var(--space-2)` = `0.5rem`，合计 29px），未注水占位缺少等高底部预留。
 - **红线**：
   1. 全仓禁止在高频/大子树组件中使用 `<style> v-bind()`（改用模板内联静/动态 CSS 自定义属性或静态 `data-*` 选择器，如 `ReaderViewport` 的 `--pages-per-view` 规则），千页阅读器分屏必须拆为独立薄组件 `<ReaderSpread>`（配稳定命名事件引用与按屏收敛 Props）隔离 `v-for` 重渲染边界。
-  2. 连续模式 `fit="height"` 必须通过 `--_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v))`（翻页模式 `--_paged-max-h` 另减 `--space-2 + --page-footer-h`）与 `--page-ratio-num` / `--page-w` 显式推导确定宽度 `width: min(100%, var(--page-w, 100%), calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num))))` 打破循环依赖；非无缝模式注水态渲染定高 `.page-footer`（`var(--page-footer-h)` + `var(--space-2)`），未注水 `.reader-page:not(.is-hydrated)` 必须以 `padding-bottom: calc(var(--space-2) + var(--page-footer-h))` 精确预留 29px 保证 0px 注水高度差。
+  2. 连续模式 `fit="height"` 必须通过 `--_fit-max-h: calc(100dvh - var(--reader-chrome-h) - var(--reader-frame-pad-v))`（翻页模式 `--_paged-max-h` 另减 `--space-2 + --page-footer-h`）与 `--page-ratio-num` / `--page-w`（回退 `--quiescent-w`）显式推导确定宽度 `width: min(100%, var(--page-w, var(--quiescent-w, 100%)), calc(var(--_fit-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num))))` 打破循环依赖；非无缝模式注水态渲染定高 `.page-footer`（`var(--page-footer-h)` + `var(--space-2)`），未注水 `.reader-page:not(.is-hydrated)` 必须以 `padding-bottom: calc(var(--space-2) + var(--page-footer-h))` 精确预留 29px 保证 0px 注水高度差。
   3. 桌面悬浮窗（Document PiP）期间通过 `v-show="!pipOpen"` + `:inert="pipOpen"` 保持 `<ReaderViewport>` 挂载，配合 `ComicPageImage` 的 `img.complete && img.naturalWidth > 0` 同步直出快路径、120ms CSS 渐显加载卡（`contain: layout style`，禁 `content-visibility: auto`，且 `animation-name` 独立声明于 `if()` 之外以免 Vue `<style scoped>` 仅重写首分支 `@keyframes` 哈希）与 `ReaderLoadingState` 的 `loading="eager"`，兼顾 0ms 还原与插画瞬显。
 
 ### 196. 同标签页身份切换/登出导致的单例脏态、IDB 越权回落与卸载期进度回写竞态
@@ -1038,8 +1038,26 @@
 - **症状**：馆长账号在同标签页登出、401 失效或直接切换为访客/单本直达身份时，书架筛选/发现榜/访客簿/搜索历史内存态残留旧身份数据，离线回落或未取消的在途 `loadFacets()` / `loadMore()` 把馆长私有藏书回填到新会话，且正在阅读隐藏本的 `ReaderView` 在随后卸载时把旧页码与 `active-reading-session` 刷进新用户的本地存储。
 - **根因**：① 多个模块级单例与本地缓存未订阅统一会话重置钩子，且 `offlineDb` 旧版未按 `userId` 分区并在离线降级时未限制访客读取馆长缓存；② `useReaderSync` 在 `App.vue` 变更 `:key="sessionKey"` 触发 `ReaderView` `onBeforeUnmount` 时读取的已是新 `userId` 并强制 flush 暂存进度与阅读会话；③ `libraryStore.resetSessionState()` 未给 `loadFacets()`、`loadMore()`、`hydrateFromOfflineSnapshot()` 与 `refreshLiveCache()` 施加世代守卫。
 - **红线**：
-  1. 登出、401、同标签页身份切换以及 `checkStatus()`/`login()` 命中 `requires_claim`/`requires_pin` 挑战态时必须清空旧凭据并经 `notifySessionReset()` 统一广播，所有有状态单例（`libraryStore`、`useDiscovery`、`useGuestPasses`、`useImageSearch`、`useShelfState`、`useSystemEvents`、`useComicDetail`、`useSearchHistory`、`useReadingSession`、`useOfflineSync`）与活动期 `useReaderSync` 必须订阅 `onSessionReset` 立即清空缓冲并阻止卸载期回写。
-  2. `libraryStore` 所有跨 `await` 写回状态（`loadItems`/`loadMore`/`loadFacets`/`hydrateFromOfflineSnapshot`/`refreshLiveCache`/`getOrFetchOfflineDetail`）必须校验 `sessionEpoch`，跨重置即刻丢弃过期响应与错误；`offlineDb`（`comic-shelf-meta` v1）按 `${userKey}` 隔离键并通过 `isCuratorUserKey` 门控跨租户回落与 `hidden_from_guest` 过滤；后端单本直达媒体响应附带 `X-Paper-Room-Direct: 1` 且隐藏作品 SSE 事件经 `curator_only=True` 屏蔽访客连接，前端在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时同步清除 `manga-images-covers-cache`，`useSearchHistory` 与 `useShelfState` 在鉴权模式下按 `:userId` 命名空间隔离。
+  1. 登出、401、同标签页身份切换以及 `checkStatus()`/`login()` 命中 `requires_claim`/`requires_pin` 挑战态时必须清空旧凭据并经 `notifySessionReset()` 统一广播，所有有状态单例（`libraryStore`、`useDiscovery`、`useGuestPasses`、`useImageSearch`、`useShelfState`、`useSystemEvents`、`useComicDetail`、`useReaderData`、`useSearchHistory`、`useReadingSession`、`useOfflineSync`、`useZoomClarity`、`useReaderSettings`、`srResultCache`、`rcasLifecycle`）与活动期 `useReaderSync` 必须订阅 `onSessionReset` 立即清空缓冲并阻止卸载期回写（`useComicDetail` / `useReaderData` 在瞬态 401 静默续登回同身份时经 `onAuthSuccess` 原地重载，且 403/404 仅按当前 `reqUserId` 精准驱逐该用户 IDB 详情缓存）。
+  2. `libraryStore` 所有跨 `await` 写回状态（`loadItems`/`loadMore`/`loadFacets`/`hydrateFromOfflineSnapshot`/`refreshLiveCache`/`getOrFetchOfflineDetail`）必须校验 `sessionEpoch`，跨重置即刻丢弃过期响应与错误；`offlineDb`（`comic-shelf-meta` `DB_VERSION = 1`）按 `${userKey}` 隔离键并通过 `isCuratorUserKey` 门控跨租户回落与 `hidden_from_guest` 过滤；后端单本直达媒体响应附带 `X-Paper-Room-Direct: 1`、隐藏作品媒体强制 `Cache-Control: private, no-store` 且 SSE 事件经 `curator_only=True`（广播前实时核查 `load_cover_meta`）屏蔽访客连接，前端在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时同步清除 `manga-images-covers-cache`，`useSearchHistory`、`useShelfState`、`useZoomClarity` 与 `useReaderSettings` 单本覆盖在鉴权模式下按 `:userId` 命名空间隔离（未认证与 `direct:` 不落盘）。
+
+### 197. VueUse `useLocalStorage` 同标签页合成 `StorageEvent` 回声导致跨标签页身份监听自激
+
+- **症状**：在 `useAuth.ts` 中通过 `useEventListener(window, 'storage', ...)` 实现多标签页登录态同步时，本标签页自身写入 `storedAuthProfile`（VueUse `useLocalStorage`）也会同步触发 `storage` 回调，在登录或切换身份瞬间引发自激重置与重复广播。
+- **根因**：原生浏览器 `StorageEvent` 仅向**其他同源标签页**派发，但 VueUse `useLocalStorage` 为保持同页多实例联动会在写入时主动 `window.dispatchEvent(new StorageEvent('storage', ...))` 派发合成事件；缺少写回互斥守卫时监听者会把本页写入误判为外部标签页切号。
+- **红线**：对同一 key 同时使用 VueUse `useLocalStorage(..., { flush: 'sync' })` 与原生 `window` `storage` 监听时，写入出口必须加同步重入守卫标志（`isWritingStoredAuthProfile` + `try/finally`）屏蔽自身合成回声，且 `storage` 回调内部严禁反向写回该 key。
+
+### 198. ONNX Runtime Web 首次 WASM 初始化失败永久锁存 `Ps = true` 致 Worker 死锁
+
+- **症状**：端侧 AI 画页高清修复（`tileSrWorker.ts`）首次初始化若因瞬时断网或损坏的 Cache API `.wasm` 缓存失败，即便随后驱逐坏缓存且网络恢复，在同一 Worker 实例内后续所有 `InferenceSession.create()` 调用仍立刻报错，无法自愈。
+- **根因**：`onnxruntime-web` 内部 Emscripten/WASM 初始化存在模块级永久失败闩锁（压缩产物中的 `Ps = true`）：首次初始化一旦报错，该 Worker 模块作用域内的失败标记即永久锁死，只能终止并重建 Worker 线程重置状态。
+- **红线**：`tileSrWorker.ts` 按需经 Cache API（`comic-shelf:sr-models:v2`）读取并校验 `\0asm` 魔数后通过 `ort.env.wasm.wasmBinary` 注入 `.wasm` 字节（`finally` 中立即置 `undefined` 释放 ~28 MB JS 堆引用，会话校验通过后再持久化防投毒）；若在 `!ortWasmInitialized` 阶段抛错，除驱逐坏缓存外必须透传 `fatalWasmInit: true`，由主线程 `useTileUpscaler.ts` 立即 `terminateWorker()`（保留 `supportsWebGpuF16()` 缓存），待下次触发重建干净 Worker 自愈。
+
+### 199. LightningCSS `errorRecovery: true` 静默吞掉真实 CSS 语法错误
+
+- **症状**：为绕过 `lightningcss@1.33.0` 对 `@container anchored(...)` 的解析缺口（上游 `#1176`）而在 `vite.config.ts` 开启 `css.lightningcss.errorRecovery: true` 后，CSS 中的真实拼写错误、损坏的 `@media` 或无效伪元素在生产构建阶段不再报错中断，而是被静默丢弃整条规则导致线上样式异常。
+- **根因**：`errorRecovery: true` 会将致命解析错误降级为可忽略 `warnings` 并直接剪除故障规则，Vite 构建默认不因 LightningCSS 警告失败。
+- **红线**：启用 `css.lightningcss.errorRecovery: true` 必须配套单测守卫 `src/__tests__/LightningCssGuard.spec.ts`，以同构建目标全量编译扫描 `src/styles/*.css` 与全部 `.vue` SFC `<style>` 块，仅对已知上游缺口白名单（`@container anchored`、`@function`、`@position-try`、`::scroll-marker`、`::details-content`、`container-type: anchored`、`flex-wrap: balance`、`anchor-center`）放行，任何白名单外警告立即阻断测试。
 
 ---
 

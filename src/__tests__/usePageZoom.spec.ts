@@ -841,4 +841,126 @@ describe('usePageZoom', () => {
     })
     vi.useRealTimers()
   })
+
+  it('flushes pending pan rAF and reads rendered CSS transform in onVisualViewportResize instead of lagging panOffset', () => {
+    const mockVisualViewport = new EventTarget()
+    const origVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    Object.defineProperty(window, 'visualViewport', {
+      value: mockVisualViewport,
+      configurable: true,
+    })
+
+    let nextRafId = 1
+    const pendingRafs = new Map<number, FrameRequestCallback>()
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      pendingRafs.set(id, cb)
+      return id
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      pendingRafs.delete(id)
+    })
+
+    const origGetComputedStyle = window.getComputedStyle.bind(window)
+    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle')
+
+    const scrollEl = document.createElement('section')
+    scrollEl.className = 'reader-scroll'
+    Object.defineProperty(scrollEl, 'getBoundingClientRect', {
+      value: () => ({
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 800,
+        right: 1000,
+        bottom: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      }),
+    })
+
+    const pageWrap = document.createElement('div')
+    pageWrap.id = 'page-3'
+    const frameEl = document.createElement('div')
+    frameEl.className = 'page-frame'
+    const imgFrameEl = document.createElement('div')
+    imgFrameEl.className = 'comic-page-img-frame'
+
+    // 模拟真实渲染中：真实未平移中心在 (500, 400)，CSS transition 中途实际渲染平移量仅走到 (20, 40)，
+    // 而 panOffset 目标值已提前落到 (100, 150)
+    let currentRectLeft = 300
+    let currentRectTop = 100
+    const mockRect = () => ({
+      left: currentRectLeft,
+      top: currentRectTop,
+      width: 400,
+      height: 600,
+      right: currentRectLeft + 400,
+      bottom: currentRectTop + 600,
+      x: currentRectLeft,
+      y: currentRectTop,
+      toJSON: () => {},
+    })
+    Object.defineProperty(frameEl, 'getBoundingClientRect', { value: mockRect })
+    Object.defineProperty(imgFrameEl, 'getBoundingClientRect', { value: mockRect })
+
+    frameEl.appendChild(imgFrameEl)
+    pageWrap.appendChild(frameEl)
+    scrollEl.appendChild(pageWrap)
+    document.body.appendChild(scrollEl)
+
+    let renderedTransform = 'matrix(1, 0, 0, 1, 0, 0)'
+    computedStyleSpy.mockImplementation((el: Element) => {
+      if (el === frameEl) {
+        return { transform: renderedTransform } as CSSStyleDeclaration
+      }
+      return origGetComputedStyle(el)
+    })
+
+    try {
+      const localScope = effectScope()
+      localScope.run(() => {
+        const { toggleZoom, panBy, settledViewport } = usePageZoom({ scale: 2.5 })
+
+        toggleZoom(3, { clientX: 500, clientY: 400 }, frameEl)
+        // panBy 目标位移 (100, 150)，rAF 尚未执行，--pan-x/--pan-y 仍停留在 toggleZoom 初始值 0px
+        panBy(100, 150, false)
+        expect(pendingRafs.size).toBe(1)
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('0px')
+
+        // 模拟 transition 中途（仅位移到 20, 40）触发 visualViewport.resize：
+        // imgFrameEl 视觉中心 = (500 + 20, 400 + 40) = (520, 440) -> left = 320, top = 140
+        currentRectLeft = 320
+        currentRectTop = 140
+        renderedTransform = 'matrix(1, 0, 0, 1, 20, 40)'
+
+        mockVisualViewport.dispatchEvent(new Event('resize'))
+
+        // 待落盘的 rAF 必须已同步冲刷到 DOM CSS 变量
+        expect(pendingRafs.size).toBe(0)
+        expect(frameEl.style.getPropertyValue('--pan-x')).toBe('100px')
+        expect(frameEl.style.getPropertyValue('--pan-y')).toBe('150px')
+
+        // baseFrameCenter 还原为 (520 - 20, 440 - 40) = (500, 400)，而非错误减 panOffset (420, 290)：
+        // zoomedW = 1000, zoomedH = 1500, pan = (100, 150):
+        // imgLeft = 500 + 100 - 500 = 100 -> visLeft = 100, visRight = 1000 -> sx = 0, sw = 0.9
+        // imgTop = 400 + 150 - 750 = -200 -> visTop = 0 -> sy = 200 / 1500
+        expect(settledViewport.value?.srcRect.sx).toBeCloseTo(0, 4)
+        expect(settledViewport.value?.srcRect.sw).toBeCloseTo(0.9, 4)
+        expect(settledViewport.value?.srcRect.sy).toBeCloseTo(200 / 1500, 4)
+      })
+      localScope.stop()
+    } finally {
+      scrollEl.remove()
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+      computedStyleSpy.mockRestore()
+      if (origVisualViewport) {
+        Object.defineProperty(window, 'visualViewport', origVisualViewport)
+      } else {
+        delete (window as { visualViewport?: unknown }).visualViewport
+      }
+    }
+  })
 })

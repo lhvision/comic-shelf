@@ -1,6 +1,7 @@
+import re
 import secrets
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import anyio
 from fastapi import HTTPException, Request, Response
@@ -9,9 +10,14 @@ from .abuse import is_ip_login_locked, record_ip_login_failure_and_check_lock
 from .config import (
     AUTH_SECRET,
     COOKIE_NAME,
+    CORS_ALLOW_LAN,
+    CORS_ORIGINS,
+    DEV_LAN_ORIGIN_REGEX,
+    DEV_MODE,
     DEVICE_COOKIE_NAME,
     ENABLE_HOTLINK_PROTECTION,
     MACHINE_TOKEN,
+    TRUST_CLOUDFLARE,
     TRUST_FORWARDED_HEADERS,
 )
 from .db import (
@@ -26,6 +32,8 @@ from .db import (
 )
 
 _DEVICE_TOUCH_THROTTLE_SEC = 60
+_STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_DEV_LAN_ORIGIN_RE = re.compile(DEV_LAN_ORIGIN_REGEX, re.IGNORECASE)
 _DEV_ALLOWED_HOSTS: frozenset[str] = frozenset(
     {
         "localhost",
@@ -62,35 +70,55 @@ def is_auth_required() -> bool:
 
 
 def get_client_ip(request: Request) -> str:
-    """Extracts client IP address, honoring reverse-proxy headers only if TRUST_FORWARDED_HEADERS is True."""
-    if TRUST_FORWARDED_HEADERS:
+    """Extracts client IP address, honoring proxy headers only when explicitly trusted.
+
+    - ``CF-Connecting-IP`` is honored ONLY when ``TRUST_CLOUDFLARE`` is True (explicit opt-in).
+    - ``X-Forwarded-For`` is honored when ``TRUST_FORWARDED_HEADERS`` is True, taking the rightmost
+      non-empty entry (standard single-proxy Nginx/Caddy/Traefik append order).
+    """
+    if TRUST_CLOUDFLARE:
         cf_ip = request.headers.get("cf-connecting-ip")
         if cf_ip and isinstance(cf_ip, str):
-            return cf_ip.strip()[:45]
+            stripped_cf = cf_ip.strip()
+            if stripped_cf:
+                return stripped_cf[:45]
+    if TRUST_FORWARDED_HEADERS:
         xff = request.headers.get("x-forwarded-for")
         if xff and isinstance(xff, str):
-            return xff.split(",")[0].strip()[:45]
+            xff_parts = [part.strip() for part in xff.split(",") if part.strip()]
+            if xff_parts:
+                return xff_parts[-1][:45]
     client = getattr(request, "client", None)
     if client and hasattr(client, "host") and isinstance(client.host, str):
         return client.host[:45]
     return ""
 
 
-def extract_token(request: Request) -> str:
-    # 1. Bearer token in Authorization header
+def extract_header_token(request: Request) -> str:
+    """Extract explicit auth token from Authorization (Bearer) or X-Auth-Token headers only (no cookies/query)."""
     headers = request.headers
     auth_header = headers.get("authorization")
-    if auth_header:
+    if auth_header and isinstance(auth_header, str):
         stripped = auth_header.strip()
         if len(stripped) > 7 and stripped[:7].lower() == "bearer ":
-            return stripped[7:].strip()
+            tok = stripped[7:].strip()
+            if tok:
+                return tok
 
-    # 2. X-Auth-Token header
     x_token = headers.get("x-auth-token")
-    if x_token:
+    if x_token and isinstance(x_token, str):
         stripped_x = x_token.strip()
         if stripped_x:
             return stripped_x
+
+    return ""
+
+
+def extract_token(request: Request) -> str:
+    # 1-2. Explicit Authorization Bearer or X-Auth-Token header
+    header_tok = extract_header_token(request)
+    if header_tok:
+        return header_tok
 
     # 3. Http Cookie (used by browser img tags and SPA)
     cookie_token = request.cookies.get(COOKIE_NAME)
@@ -253,16 +281,21 @@ def get_user_context(request: Request) -> tuple[str, str, str]:
     return _resolve_user_context(request, cache_only=False)
 
 
-async def get_user_context_async(request: Request) -> tuple[str, str, str]:
-    """事件循环直通零 SQLite 用户上下文解析（不计入网页登录 IP 失败桶，供 MCP 独立计锁复用）。"""
-    try:
-        return _resolve_user_context(request, cache_only=True)
-    except _AuthCacheMiss:
-        return await anyio.to_thread.run_sync(_resolve_user_context, request)
-
-
 def get_current_user_id(request: Request) -> str:
     return get_user_context(request)[0]
+
+
+async def is_curator_token_async(token: str) -> bool:
+    """Verify an explicit curator token (session token or master secret) without reading cookies or device tokens."""
+    if not is_auth_required():
+        return True
+    if not token:
+        return False
+    if token.startswith("cs_curator_"):
+        if has_cached_curator_session(token):
+            return True
+        return await anyio.to_thread.run_sync(verify_and_touch_curator_session, token)
+    return bool(AUTH_SECRET and safe_compare_digest(token, AUTH_SECRET))
 
 
 def is_curator(request: Request) -> bool:
@@ -397,6 +430,153 @@ def is_request_secure(request: Request | None) -> bool:
     return False
 
 
+def _parse_single_host_header(raw_host: str) -> tuple[str, str] | None:
+    """Parse one Host / X-Forwarded-Host authority into lowercase (netloc, hostname), handling IPv6 brackets."""
+    authority = raw_host.strip().lower()
+    if not authority or any(ch in authority for ch in ("/", "?", "#", "@", " ", "\t")):
+        return None
+    try:
+        parsed = urlsplit(f"//{authority}")
+        _ = parsed.port  # validate numeric port if present
+    except ValueError:
+        return None
+    if parsed.username is not None or parsed.password is not None or not parsed.hostname:
+        return None
+    return parsed.netloc.lower(), parsed.hostname.lower()
+
+
+def _extract_trusted_forwarded_host(request: Request) -> str:
+    """Return rightmost non-empty X-Forwarded-Host entry when TRUST_FORWARDED_HEADERS is True, else ''."""
+    if not TRUST_FORWARDED_HEADERS:
+        return ""
+    raw_xfh = request.headers.get("x-forwarded-host")
+    if not isinstance(raw_xfh, str) or not raw_xfh.strip():
+        return ""
+    xf_parts = [part.strip() for part in raw_xfh.split(",") if part.strip()]
+    return xf_parts[-1] if xf_parts else ""
+
+
+def _normalize_authority_for_scheme(raw_host: str, scheme: str) -> str | None:
+    """Normalize a single Host / X-Forwarded-Host authority, stripping default :80/:443 for the given scheme."""
+    parsed = _parse_single_host_header(raw_host)
+    if parsed is None:
+        return None
+    netloc, _hostname = parsed
+    default_suffix = ":80" if scheme == "http" else (":443" if scheme == "https" else "")
+    if default_suffix and netloc.endswith(default_suffix):
+        return netloc[: -len(default_suffix)]
+    return netloc
+
+
+def _parse_origin_header(raw_origin: str) -> tuple[str, str, str] | None:
+    """Parse an Origin header into (normalized_origin, scheme, normalized_netloc)."""
+    origin = raw_origin.strip()
+    if not origin or any(ch in origin for ch in (" ", "\t", "\r", "\n")):
+        return None
+    try:
+        parsed = urlsplit(origin)
+        _ = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return None
+    norm_netloc = _normalize_authority_for_scheme(parsed.netloc, scheme)
+    if norm_netloc is None:
+        return None
+    return f"{scheme}://{norm_netloc}", scheme, norm_netloc
+
+
+def _has_explicit_auth_header(request: Request) -> bool:
+    """True if caller supplied an explicit non-cookie auth header (immune to simple cross-site CSRF)."""
+    if extract_header_token(request):
+        return True
+    headers = request.headers
+    raw_xm = headers.get("x-machine-token")
+    raw_xd = headers.get("x-device-token")
+    return bool((isinstance(raw_xm, str) and raw_xm.strip()) or (isinstance(raw_xd, str) and raw_xd.strip()))
+
+
+def check_cookie_csrf(request: Request, *, force_write: bool = False) -> None:
+    """Enforce Sec-Fetch-Site and Origin CSRF protection for cookie-authenticated state-changing requests.
+
+    Only applies when auth is enabled, the request is state-changing (POST/PUT/PATCH/DELETE), carries
+    an auth/device cookie, and does NOT supply an explicit auth header. Non-browser clients omitting
+    both Sec-Fetch-Site and Origin remain unaffected.
+    """
+    if not is_auth_required():
+        return
+    if not force_write:
+        raw_method = getattr(request, "method", None)
+        if not isinstance(raw_method, str) or raw_method.upper() not in _STATE_CHANGING_METHODS:
+            return
+    if _has_explicit_auth_header(request):
+        return
+
+    raw_auth_cookie = request.cookies.get(COOKIE_NAME)
+    raw_dev_cookie = request.cookies.get(DEVICE_COOKIE_NAME)
+    has_auth_cookie = bool(
+        (isinstance(raw_auth_cookie, str) and raw_auth_cookie.strip())
+        or (isinstance(raw_dev_cookie, str) and raw_dev_cookie.strip())
+    )
+    if not has_auth_cookie:
+        return
+
+    headers = request.headers
+    raw_sfs = headers.get("sec-fetch-site")
+    sec_fetch_site = raw_sfs.strip().lower() if isinstance(raw_sfs, str) else ""
+
+    raw_origin = headers.get("origin")
+    origin_str = raw_origin.strip() if isinstance(raw_origin, str) else ""
+    if origin_str:
+        parsed_origin = _parse_origin_header(origin_str)
+        if parsed_origin is None:
+            raise HTTPException(
+                status_code=403,
+                detail="来源 Origin 非法，已被 CSRF 防护拦截 (Invalid Origin blocked)",
+            )
+        norm_origin, origin_scheme, origin_netloc = parsed_origin
+
+        allowed_cors = {o.strip().rstrip("/").lower() for o in CORS_ORIGINS if o and o.strip()}
+        if norm_origin in allowed_cors or origin_str.rstrip("/").lower() in allowed_cors:
+            return
+        if (DEV_MODE or CORS_ALLOW_LAN) and _DEV_LAN_ORIGIN_RE.match(norm_origin):
+            return
+
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            raise HTTPException(
+                status_code=403,
+                detail="跨站写请求已被 CSRF 防护拦截 (Cross-site cookie mutation blocked)",
+            )
+
+        allowed_authorities: set[str] = set()
+        raw_host = headers.get("host")
+        host_str = raw_host if isinstance(raw_host, str) else ""
+        for candidate in (host_str, _extract_trusted_forwarded_host(request)):
+            if not candidate:
+                continue
+            norm_auth = _normalize_authority_for_scheme(candidate, origin_scheme)
+            if norm_auth is not None:
+                allowed_authorities.add(norm_auth)
+
+        if origin_netloc not in allowed_authorities:
+            raise HTTPException(
+                status_code=403,
+                detail="来源 Origin 与当前站点不匹配，已被 CSRF 防护拦截 (Origin mismatch blocked)",
+            )
+        return
+
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        raise HTTPException(
+            status_code=403,
+            detail="跨站写请求已被 CSRF 防护拦截 (Cross-site cookie mutation blocked)",
+        )
+
+
 def check_hotlink_protection(request: Request) -> None:
     """Verify that image requests are not cross-site hotlinks or storage abuse."""
     if not ENABLE_HOTLINK_PROTECTION:
@@ -428,23 +608,20 @@ def check_hotlink_protection(request: Request) -> None:
             return
 
         host = (headers.get("host") or "").strip().lower()
-        xf_host = (headers.get("x-forwarded-host") or "").strip().lower() if TRUST_FORWARDED_HEADERS else ""
+        xf_host = _extract_trusted_forwarded_host(request)
+
         allowed_hosts: set[str] = set(_DEV_ALLOWED_HOSTS)
+        allowed_hostnames: set[str] = {h.split(":", 1)[0] for h in _DEV_ALLOWED_HOSTS}
         for raw_h in (host, xf_host):
             if not raw_h:
                 continue
-            for item in raw_h.split(","):
-                h = item.strip()
-                if h:
-                    allowed_hosts.add(h)
-                    if ":" in h:
-                        allowed_hosts.add(h.split(":", 1)[0])
+            parsed_host = _parse_single_host_header(raw_h)
+            if parsed_host is not None:
+                netloc, hostname = parsed_host
+                allowed_hosts.add(netloc)
+                allowed_hostnames.add(hostname)
 
-        is_allowed = (
-            ref_netloc in allowed_hosts
-            or ref_host in allowed_hosts
-            or any(ref_netloc.startswith(f"{h}:") or ref_netloc == h for h in allowed_hosts)
-        )
+        is_allowed = (ref_host in allowed_hostnames) or (ref_netloc in allowed_hosts)
 
         if not is_allowed:
             raise HTTPException(

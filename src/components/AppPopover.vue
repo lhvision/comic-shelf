@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, useId, useTemplateRef, watch } from 'vue'
-import { onClickOutside, useEventListener, useTimeoutFn } from '@vueuse/core'
+import { useEventListener, useTimeoutFn } from '@vueuse/core'
 
 const HOVER_OPEN_DELAY_MS = 120
 const HOVER_CLOSE_DELAY_MS = 150
@@ -8,10 +8,10 @@ const HOVER_CLOSE_DELAY_MS = 150
 /**
  * 现代通用弹出层组件（AppPopover）。
  * - 结合 HTML Popover API (`popover="auto"`) 与逻辑关键字 CSS Anchor Positioning
+ * - 通过 `commandfor` / `showPopover({ source })` 隐式锚点绑定（无需手写 `anchor-name` / `position-anchor`）
  * - 纯 CSS `@container anchored(fallback: ...)` 驱动碰撞翻转与小三角指向自适应（零 JS 滚动重排）
- * - 享受原生 Top Layer 顶层层级（免受父级 overflow 截断与 z-index 冲突）
+ * - 纯 `:popover-open` + `@starting-style` + `allow-discrete` 驱动 Top Layer 进退场过渡
  * - 原生支持失焦自动关闭（Light Dismiss / Esc）
- * - 兼容 click、hover 与 manual 触发模式，非现代浏览器提供稳健回退
  */
 const open = defineModel<boolean>('open', { default: false })
 
@@ -52,8 +52,12 @@ const emit = defineEmits<{
 }>()
 
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
-const anchorName = `--popover-${uid}`
 const popoverId = `popover-${uid}`
+
+type PopoverElement = Omit<HTMLElement, 'showPopover' | 'hidePopover'> & {
+  showPopover?: (options?: { source?: HTMLElement }) => void
+  hidePopover?: () => void
+}
 
 const AREA_MAP: Record<string, string> = {
   'top start': 'block-start span-inline-end',
@@ -69,8 +73,6 @@ const AREA_MAP: Record<string, string> = {
   'right center': 'inline-end',
   'right end': 'inline-end span-block-start',
 }
-
-const triggerStyle = { '--_pop-anchor': anchorName }
 
 const panelStyle = computed(() => {
   const isVertical = props.side === 'top' || props.side === 'bottom'
@@ -89,7 +91,6 @@ const panelStyle = computed(() => {
         : 'anchor-center'
     : 'auto'
   return {
-    '--_pop-anchor': anchorName,
     '--_pop-width': props.width || 'max-content',
     '--_pop-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'block-end span-inline-end',
     '--_pop-justify': justifySelf,
@@ -99,7 +100,6 @@ const panelStyle = computed(() => {
 
 const popoverEl = useTemplateRef<HTMLElement>('popoverEl')
 const triggerEl = useTemplateRef<HTMLElement>('triggerEl')
-const rootEl = useTemplateRef<HTMLElement>('rootEl')
 
 const { start: scheduleOpen, stop: cancelOpen } = useTimeoutFn(openPopover, HOVER_OPEN_DELAY_MS, {
   immediate: false,
@@ -112,31 +112,53 @@ const { start: scheduleClose, stop: cancelClose } = useTimeoutFn(
   },
 )
 
+function isNativePopoverOpen(el: Pick<Element, 'matches'>): boolean {
+  try {
+    return el.matches(':popover-open')
+  } catch {
+    return false
+  }
+}
+
+function getAnchorSource(): HTMLElement | undefined {
+  const trigger = triggerEl.value
+  if (!trigger) return undefined
+  return trigger.querySelector<HTMLElement>('[commandfor], button, a') ?? trigger
+}
+
+function showDomPopover(): void {
+  const panel: PopoverElement | null = popoverEl.value
+  if (!panel || isNativePopoverOpen(panel)) return
+  try {
+    const source = getAnchorSource()
+    panel.showPopover?.(source ? { source } : undefined)
+  } catch {
+    // 忽略已展开或非 Top Layer 环境（如 jsdom）异常
+  }
+}
+
 function syncDomPopover(isOpen: boolean) {
   if (isOpen) {
-    emit('open')
-    nextTick(() => {
+    // 面板已挂载并接入文档时同步调用 showPopover，保证 @open 回调（如 focus / scrollIntoView）
+    // 在面板进入 :popover-open（脱离 UA display: none）之后执行
+    if (popoverEl.value?.isConnected) {
+      showDomPopover()
+      emit('open')
+      return
+    }
+    void nextTick(() => {
       if (!open.value) return
-      try {
-        if (popoverEl.value && typeof popoverEl.value.showPopover === 'function') {
-          if (!popoverEl.value.matches(':popover-open')) {
-            popoverEl.value.showPopover()
-          }
-        }
-      } catch {
-        // 忽略不支持
-      }
+      showDomPopover()
+      emit('open')
     })
   } else {
     emit('close')
+    const panel: PopoverElement | null = popoverEl.value
+    if (!panel || !isNativePopoverOpen(panel)) return
     try {
-      if (popoverEl.value && typeof popoverEl.value.hidePopover === 'function') {
-        if (popoverEl.value.matches(':popover-open')) {
-          popoverEl.value.hidePopover()
-        }
-      }
+      panel.hidePopover?.()
     } catch {
-      // 忽略不支持
+      // 忽略已收起或非 Top Layer 环境（如 jsdom）异常
     }
   }
 }
@@ -187,15 +209,6 @@ function onMouseLeave() {
   scheduleClose()
 }
 
-// 非原生 Popover 降级时的外部点击关闭
-onClickOutside(rootEl, (event) => {
-  // 如果原生 Popover 已在工作，由原生处理；否则通过 VueUse 兜底关闭
-  if (popoverEl.value && typeof popoverEl.value.showPopover === 'function') return
-  if (open.value && !triggerEl.value?.contains(event.target as Node)) {
-    closePopover()
-  }
-})
-
 // 原生 popover toggle 事件监听（VueUse 自动绑定与解绑）
 useEventListener(popoverEl, 'toggle', onNativeToggle)
 
@@ -209,12 +222,8 @@ function onTriggerClick(event: MouseEvent) {
   if (props.trigger !== 'click' || props.disabled) return
   const target = event.target as HTMLElement | null
   const invokerBtn = target?.closest?.('button[commandfor], [commandfor]')
-  // 若浏览器原生支持 Invoker Commands API 且触发源包含 commandfor，由浏览器原生处理，避免双重 toggle 冲突
-  if (
-    invokerBtn &&
-    typeof HTMLButtonElement !== 'undefined' &&
-    'commandForElement' in HTMLButtonElement.prototype
-  ) {
+  // Chrome 139+ / Safari 27.3+ 均原生支持 Invoker Commands；保留 commandForElement 探测仅用于无原生 commandfor 的 jsdom 单测环境
+  if (invokerBtn && 'commandForElement' in HTMLButtonElement.prototype) {
     return
   }
   toggle()
@@ -230,19 +239,17 @@ defineExpose({
 
 <template>
   <div
-    ref="rootEl"
     class="app-popover-root"
     :class="{ 'is-disabled': disabled }"
     @mouseenter="onMouseEnter"
     @mouseleave="onMouseLeave"
   >
-    <div ref="triggerEl" class="app-popover-trigger" :style="triggerStyle" @click="onTriggerClick">
+    <div ref="triggerEl" class="app-popover-trigger" @click="onTriggerClick">
       <slot
         :open="open"
         :toggle="toggle"
         :close="closePopover"
         :target-id="popoverId"
-        :anchor-name="anchorName"
         :command-props="{ commandfor: popoverId, command: 'toggle-popover' }"
       />
     </div>
@@ -279,7 +286,6 @@ defineExpose({
 
 .app-popover-trigger {
   display: inline-flex;
-  anchor-name: var(--_pop-anchor);
 }
 
 .app-popover-panel {
@@ -300,9 +306,8 @@ defineExpose({
   max-height: min(80dvh, 36rem);
   box-sizing: border-box;
 
-  /* CSS Anchor 定位与顶层 */
+  /* CSS Anchor 隐式锚点定位与顶层（由 commandfor / showPopover({ source }) 自动建立隐式锚点） */
   position: fixed;
-  position-anchor: var(--_pop-anchor);
   position-area: var(--_pop-area, block-end span-inline-end);
   justify-self: var(--_pop-justify, start);
   align-self: var(--_pop-align, auto);
@@ -343,9 +348,8 @@ defineExpose({
   box-sizing: border-box;
 }
 
-/* 展开态（仅展开态切为 flex 列布局，避免覆盖 UA [popover]:not(:popover-open) { display: none }） */
-.app-popover-panel:popover-open,
-.app-popover-panel.is-open {
+/* 展开态（纯 :popover-open 驱动，避免 .is-open 干扰 Top Layer overlay + allow-discrete 退场过渡） */
+.app-popover-panel:popover-open {
   display: flex;
   flex-direction: column;
   opacity: 1;
@@ -354,8 +358,7 @@ defineExpose({
 
 /* 现代 @starting-style 入场过渡 */
 @starting-style {
-  .app-popover-panel:popover-open,
-  .app-popover-panel.is-open {
+  .app-popover-panel:popover-open {
     opacity: 0;
     scale: 0.96;
   }

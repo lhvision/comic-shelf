@@ -72,7 +72,7 @@ def rebuild_dialogue_row_index(conn: sqlite3.Connection) -> None:
             COALESCE(CAST(page_index AS INTEGER), 0),
             COALESCE(bubble_id, ''),
             COALESCE(CAST(reading_order AS INTEGER), 0),
-            COALESCE(kind, ''),
+            CASE WHEN text_norm IS NULL THEN '' ELSE COALESCE(kind, '') END,
             COALESCE(length(text), 0)
         FROM comic_dialogues_fts
         """

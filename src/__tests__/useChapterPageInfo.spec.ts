@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { effectScope, ref } from 'vue'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
+import { effectScope, ref, type EffectScope } from 'vue'
 import { useChapterPageInfo } from '@/composables/useChapterPageInfo'
 import type { Chapter, ComicDetail } from '@/types'
 
@@ -53,8 +53,22 @@ describe('useChapterPageInfo.ts', () => {
     },
   } as unknown as ComicDetail
 
+  const activeScopes: EffectScope[] = []
+
+  function createPageInfo(options: Parameters<typeof useChapterPageInfo>[0]) {
+    const scope = effectScope()
+    activeScopes.push(scope)
+    return scope.run(() => useChapterPageInfo(options))!
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    while (activeScopes.length > 0) {
+      activeScopes.pop()?.stop()
+    }
   })
 
   it('能准确定位 activeChapter、activeIndex 与前/后一话', () => {
@@ -65,7 +79,7 @@ describe('useChapterPageInfo.ts', () => {
     const detail = ref(mockDetail)
     const lastReadPage = ref(0)
 
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source,
       sourceId,
       chapterId,
@@ -89,7 +103,7 @@ describe('useChapterPageInfo.ts', () => {
     const detail = ref(mockDetail)
     const lastReadPage = ref(0)
 
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source,
       sourceId,
       chapterId,
@@ -111,7 +125,7 @@ describe('useChapterPageInfo.ts', () => {
     const detail = ref(mockDetail)
     const lastReadPage = ref(15) // 全局第 15 页，对应本话第 5 页 (15 - 11 + 1)
 
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source,
       sourceId,
       chapterId,
@@ -136,7 +150,7 @@ describe('useChapterPageInfo.ts', () => {
     const detail = ref(mockDetail)
     const lastReadPage = ref(2) // 还在 ch1
 
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source,
       sourceId,
       chapterId,
@@ -161,7 +175,7 @@ describe('useChapterPageInfo.ts', () => {
     const detail = ref(mockDetail)
     const lastReadPage = ref(0)
 
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source,
       sourceId,
       chapterId,
@@ -259,12 +273,40 @@ describe('useChapterPageInfo.ts', () => {
         new KeyboardEvent('keydown', { key: '[', repeat: true, cancelable: true }),
       )
       expect(switchActiveChapterMock).not.toHaveBeenCalled()
+
+      // 8. 常驻 DOM 但处于关闭态的 [popover][role="dialog"]（如 AppHeader 浮层）不得误拦截快捷键
+      const closedPopover = document.createElement('div')
+      closedPopover.setAttribute('popover', 'auto')
+      closedPopover.setAttribute('role', 'dialog')
+      document.body.appendChild(closedPopover)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', cancelable: true }))
+      expect(switchActiveChapterMock).toHaveBeenCalledExactlyOnceWith('jm', '123', 'ch3')
+      switchActiveChapterMock.mockClear()
+
+      // 9. 当该非 hint Popover 处于原生 :popover-open 展开态时，正确拦截快捷键
+      closedPopover.classList.add('is-open')
+      const origQuerySelector = document.querySelector.bind(document)
+      const querySpy = vi
+        .spyOn(document, 'querySelector')
+        .mockImplementation((selector: string) => {
+          if (selector.includes(':popover-open')) {
+            return origQuerySelector(selector.replaceAll(':popover-open', '.is-open'))
+          }
+          return origQuerySelector(selector)
+        })
+      try {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', cancelable: true }))
+        expect(switchActiveChapterMock).not.toHaveBeenCalled()
+      } finally {
+        querySpy.mockRestore()
+        closedPopover.remove()
+      }
     })
     scope.stop()
   })
 
   it('returns empty chapterRange when activeChapter has zero page_count', () => {
-    const info = useChapterPageInfo({
+    const info = createPageInfo({
       source: ref('jm'),
       sourceId: ref('123'),
       chapterId: ref('empty-ch'),

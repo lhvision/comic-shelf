@@ -4,7 +4,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
-import { api, ApiError, notifySessionReset } from '@/api/client'
+import { api, ApiError, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 
 describe('useOfflineSync', () => {
@@ -401,5 +401,74 @@ describe('useOfflineSync', () => {
 
     notifySessionReset()
     expect(lastSyncTime.value).toBeNull()
+  })
+
+  it('automatically replays preserved offline actions on auth success and foreground visibility wake-up', async () => {
+    const { userId } = useAuth()
+    userId.value = 'curator'
+
+    const queued = [
+      {
+        id: 201,
+        userId: 'curator',
+        type: 'reading_progress' as const,
+        payload: { source: 'jm', sourceId: 'resume-401', page: 14 },
+        timestamp: 1000,
+      },
+    ]
+
+    vi.spyOn(offlineDb, 'getOfflineActions').mockImplementation(async () => [...queued])
+    vi.spyOn(offlineDb, 'removeOfflineAction').mockImplementation(async (id) => {
+      const idx = queued.findIndex((item) => item.id === id)
+      if (idx !== -1) queued.splice(idx, 1)
+    })
+    const saveSpy = vi
+      .spyOn(api, 'saveReadingProgress')
+      .mockRejectedValueOnce(new ApiError(401, 'Unauthorized'))
+      .mockResolvedValue({ ok: true, last_page: 14, total_pages: 30, updated_at: 2000 })
+
+    const { flushPendingActions } = useOfflineSync()
+    // First flush hits 401 and preserves the action
+    await flushPendingActions()
+    expect(queued).toHaveLength(1)
+
+    // Silent re-authentication fires notifyAuthSuccess -> automatically flushes queue
+    notifyAuthSuccess()
+    await nextTick()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(saveSpy).toHaveBeenCalledTimes(2)
+    expect(queued).toHaveLength(0)
+
+    // Queue another action and verify visibilitychange (hidden -> visible) auto-flushes
+    queued.push({
+      id: 202,
+      userId: 'curator',
+      type: 'reading_progress' as const,
+      payload: { source: 'jm', sourceId: 'wake-book', page: 7 },
+      timestamp: 2000,
+    })
+
+    const originalState = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(saveSpy).toHaveBeenCalledWith('jm', 'wake-book', 7, undefined)
+      expect(queued).toHaveLength(0)
+    } finally {
+      if (originalState) {
+        Object.defineProperty(document, 'visibilityState', originalState)
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState
+      }
+    }
   })
 })

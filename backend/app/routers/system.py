@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from ..auth import is_auth_required, require_curator
+from ..auth import is_auth_required, is_curator, require_curator
 from ..gate import (
     _env_explicit,
     get_download_concurrency,
@@ -23,6 +23,7 @@ from ..models import (
     ProviderInfo,
 )
 from ..providers import provider_list
+from .common import store
 
 router = APIRouter(tags=["system"])
 
@@ -44,9 +45,17 @@ def providers() -> list[ProviderInfo]:
 
 
 @router.get("/api/cache/jobs", response_model=list[JobInfo])
-def running_cache_jobs() -> list[JobInfo]:
-    """Running background prefetch jobs, for live shelf-card progress."""
-    return [JobInfo(**job) for job in list_running()]
+def running_cache_jobs(request: Request) -> list[JobInfo]:
+    """Running background prefetch jobs, for live shelf-card progress (filtering hidden comics for non-curators)."""
+    jobs = list_running()
+    if is_curator(request):
+        return [JobInfo(**job) for job in jobs]
+    visible: list[JobInfo] = []
+    for job in jobs:
+        cover_meta = store.load_cover_meta(job["source"], job["source_id"])
+        if cover_meta is not None and not cover_meta[0]:
+            visible.append(JobInfo(**job))
+    return visible
 
 
 @router.get("/api/settings/download-concurrency", response_model=ConcurrencyInfo)

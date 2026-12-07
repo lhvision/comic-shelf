@@ -653,7 +653,7 @@ defineExpose({
   );
   width: min(
     100%,
-    var(--page-w, 100%),
+    var(--page-w, var(--quiescent-w, 100%)),
     calc(var(--_paged-max-h) * var(--page-ratio-num, var(--quiescent-ratio-num)))
   );
   height: auto;

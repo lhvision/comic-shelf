@@ -118,7 +118,7 @@ _IMAGE_CACHE_HEADERS_PRIVATE = MappingProxyType(
 )
 _IMAGE_CACHE_HEADERS_HIDDEN = MappingProxyType(
     {
-        "Cache-Control": "private, max-age=2592000, immutable",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "X-Paper-Room-Hidden": "1",
     }
@@ -140,7 +140,7 @@ _IMAGE_CACHE_HEADERS_PRIVATE_VARY = MappingProxyType(
 )
 _IMAGE_CACHE_HEADERS_HIDDEN_VARY = MappingProxyType(
     {
-        "Cache-Control": "private, max-age=2592000, immutable",
+        "Cache-Control": "private, no-store",
         "Vary": "Accept",
         "X-Content-Type-Options": "nosniff",
         "X-Paper-Room-Hidden": "1",
@@ -159,10 +159,11 @@ def _image_cache_headers(
     vary_accept: bool = False,
     is_direct: bool = False,
 ) -> dict[str, str]:
-    """Returns immutable image cache headers, forcing `private` under auth, hidden, or direct-pass sessions.
+    """Returns image cache headers, forcing `private, no-store` on hidden comics and `private` under auth/direct-pass.
 
-    Hidden comics emit `X-Paper-Room-Hidden: 1` and single-book direct passes emit `X-Paper-Room-Direct: 1`
-    so PWA Workbox excludes them from persistent `manga-images-covers-cache`.
+    Hidden comics emit `Cache-Control: private, no-store` + `X-Paper-Room-Hidden: 1` so neither browser HTTP
+    disk caches (even over LAN HTTP where Clear-Site-Data is ignored) nor Workbox retain hidden images across
+    identity switches; single-book direct passes emit `X-Paper-Room-Direct: 1` to exclude them from Workbox.
     """
     if hidden_from_guest:
         template = _IMAGE_CACHE_HEADERS_HIDDEN_VARY if vary_accept else _IMAGE_CACHE_HEADERS_HIDDEN
@@ -316,13 +317,15 @@ def _prefetch_worker(
             if any(page.cached and (page.w is None or page.h is None) for page in meta.pages):
                 store.schedule_dimension_backfill(fetched.meta.source, fetched.meta.source_id, ignore_active_job=True)
             is_complete = final_cached >= meta.page_count
-            broadcast_event(
-                "library_changed",
-                {
-                    "action": "cache_complete" if is_complete else "cache_partial",
-                    "source": fetched.meta.source,
-                    "source_id": fetched.meta.source_id,
-                    "timestamp": time.time(),
-                },
-                curator_only=bool(meta.hidden_from_guest),
-            )
+            cover_meta = store.load_cover_meta(fetched.meta.source, fetched.meta.source_id)
+            if cover_meta is not None:
+                broadcast_event(
+                    "library_changed",
+                    {
+                        "action": "cache_complete" if is_complete else "cache_partial",
+                        "source": fetched.meta.source,
+                        "source_id": fetched.meta.source_id,
+                        "timestamp": time.time(),
+                    },
+                    curator_only=bool(cover_meta[0]),
+                )

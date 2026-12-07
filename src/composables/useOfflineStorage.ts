@@ -56,6 +56,50 @@ export const useOfflineStorage = createGlobalState(() => {
     return '离线存储'
   })
 
+  async function measureCacheBucketsBytes(names: string[]): Promise<number> {
+    if (names.length === 0) return 0
+    const bucketSizes = await Promise.all(
+      names.map(async (name) => {
+        try {
+          const cache = await caches.open(name)
+          const requests = await cache.keys()
+          const sizes = await Promise.all(
+            requests.map((req) =>
+              cache
+                .match(req)
+                .then(async (res) => {
+                  if (!res) return 0
+                  const len = res.headers.get('content-length')
+                  if (len) {
+                    const parsed = parseInt(len, 10)
+                    if (Number.isFinite(parsed) && parsed > 0) return parsed
+                  }
+                  if (typeof res.clone === 'function') {
+                    const cloned = res.clone()
+                    // 优先读取 Blob.size（由浏览器按磁盘/句柄计长），避免未带 content-length 的 28 MB .wasm 响应拷贝进 JS 堆
+                    if (typeof cloned.blob === 'function') {
+                      const blob = await cloned.blob()
+                      return blob.size
+                    }
+                    if (typeof cloned.arrayBuffer === 'function') {
+                      const buf = await cloned.arrayBuffer()
+                      return buf.byteLength
+                    }
+                  }
+                  return 0
+                })
+                .catch(() => 0),
+            ),
+          )
+          return sumPrecise(sizes)
+        } catch {
+          return 0
+        }
+      }),
+    )
+    return sumPrecise(bucketSizes)
+  }
+
   async function refreshEstimate(): Promise<void> {
     if (typeof window === 'undefined') return
     if (estimating) return
@@ -66,39 +110,19 @@ export const useOfflineStorage = createGlobalState(() => {
       usage.value = estimate.usage ?? 0
       quota.value = estimate.quota ?? 0
 
-      // 细分探测 CacheStorage 中的核心资产预缓存与书库封面缓存
+      // 细分探测 CacheStorage 中的核心资产预缓存、超分模型桶与书库封面缓存
       if (typeof caches === 'undefined') return
       const cacheKeys = await caches.keys()
 
-      // 并行度量预缓存体积、自愈清理旧正文画页缓存并统计封面缓存数量
+      // 并行度量预缓存体积、超分模型体积、自愈清理旧正文画页缓存并统计封面缓存数量
       const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
+      const srModelCacheNames = cacheKeys.filter((k) => k.startsWith('comic-shelf:sr-models:'))
       const coverCacheNames = cacheKeys.filter(
         (k) => k.includes('cover') && !k.includes('precache'),
       )
 
-      const precacheTask = Promise.all(
-        precacheKeys.map(async (name) => {
-          try {
-            const cache = await caches.open(name)
-            const requests = await cache.keys()
-            const sizes = await Promise.all(
-              requests.map((req) =>
-                cache
-                  .match(req)
-                  .then((res) => {
-                    if (!res) return 0
-                    const len = res.headers.get('content-length')
-                    return len ? parseInt(len, 10) || 0 : 0
-                  })
-                  .catch(() => 0),
-              ),
-            )
-            return sumPrecise(sizes)
-          } catch {
-            return 0
-          }
-        }),
-      )
+      const precacheTask = measureCacheBucketsBytes(precacheKeys)
+      const srModelTask = measureCacheBucketsBytes(srModelCacheNames)
 
       const legacyCleanupTask = cacheKeys.includes('manga-images-cache')
         ? caches.delete('manga-images-cache').catch(() => false)
@@ -116,13 +140,14 @@ export const useOfflineStorage = createGlobalState(() => {
         }),
       )
 
-      const [precacheBuckets, , coverCounts] = await Promise.all([
+      const [measuredPrecacheBytes, srModelBytes, , coverCounts] = await Promise.all([
         precacheTask,
+        srModelTask,
         legacyCleanupTask,
         coverCountTask,
       ])
 
-      let precacheBytes = sumPrecise(precacheBuckets)
+      let precacheBytes = measuredPrecacheBytes
       // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
       if (precacheKeys.length > 0 && precacheBytes === 0) {
         precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
@@ -132,7 +157,7 @@ export const useOfflineStorage = createGlobalState(() => {
       const coverCount = sumPrecise(coverCounts)
       mangaCoverCount.value = coverCount
 
-      // 4. 计算封面物理真实占用
+      // 4. 计算封面物理真实占用（扣除核心预缓存与超分模型/WASM 权重桶，避免把几十 MB 模型误算成封面缓存）
       if (coverCount === 0) {
         mangaImageBytes.value = 0
         return
@@ -141,16 +166,17 @@ export const useOfflineStorage = createGlobalState(() => {
       const usageDetails = (estimate as unknown as { usageDetails?: { caches?: number } })
         ?.usageDetails
       const cachesTotal = usageDetails?.caches
+      const nonCoverBytes = coreAssetBytes.value + srModelBytes
 
       if (typeof cachesTotal === 'number' && cachesTotal > 0) {
         mangaImageBytes.value = Math.max(
           coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-          cachesTotal - coreAssetBytes.value,
+          cachesTotal - nonCoverBytes,
         )
-      } else if (usage.value > coreAssetBytes.value) {
+      } else if (usage.value > nonCoverBytes) {
         mangaImageBytes.value = Math.max(
           coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-          usage.value - coreAssetBytes.value,
+          usage.value - nonCoverBytes,
         )
       } else {
         mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
@@ -170,14 +196,26 @@ export const useOfflineStorage = createGlobalState(() => {
   async function clearIndexedDbRecords(dbName: string): Promise<void> {
     if (typeof indexedDB === 'undefined') return
     const { promise, resolve } = Promise.withResolvers<void>()
+    let settled = false
 
-    // 1.5s 兜底定时器，防止 IDB 锁死阻塞整个重置流程
-    const timer = setTimeout(resolve, INDEXED_DB_CLEAR_TIMEOUT_MS)
+    const finishOpen = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve()
+    }
+
+    // 1.5s 兜底定时器，防止 IDB 锁死阻塞整个重置流程；超时后到达的晚熟句柄立即 close 防阻塞删库
+    const timer = setTimeout(finishOpen, INDEXED_DB_CLEAR_TIMEOUT_MS)
 
     try {
       const openReq = indexedDB.open(dbName)
       openReq.onsuccess = () => {
         const db = openReq.result
+        if (settled) {
+          db.close()
+          return
+        }
         const storesToClear = Array.from(db.objectStoreNames)
 
         if (storesToClear.length > 0) {
@@ -187,43 +225,63 @@ export const useOfflineStorage = createGlobalState(() => {
               tx.objectStore(name).clear()
             }
             const done = () => {
-              clearTimeout(timer)
               db.close()
-              resolve()
+              finishOpen()
             }
             tx.oncomplete = done
             tx.onerror = done
             tx.onabort = done
           } catch {
-            clearTimeout(timer)
             db.close()
-            resolve()
+            finishOpen()
           }
         } else {
-          clearTimeout(timer)
           db.close()
-          resolve()
+          finishOpen()
         }
       }
-      openReq.onerror = () => {
-        clearTimeout(timer)
-        resolve()
-      }
-      openReq.onblocked = () => {
-        clearTimeout(timer)
-        resolve()
-      }
+      openReq.onerror = finishOpen
+      openReq.onblocked = finishOpen
     } catch {
-      clearTimeout(timer)
-      resolve()
+      finishOpen()
     }
 
     await promise
 
     try {
-      indexedDB.deleteDatabase(dbName)
+      const delReq = indexedDB.deleteDatabase(dbName)
+      if (delReq && typeof delReq === 'object') {
+        const { promise: delPromise, resolve: resolveDel } = Promise.withResolvers<void>()
+        const delTimer = setTimeout(resolveDel, INDEXED_DB_CLEAR_TIMEOUT_MS)
+        const finishDel = () => {
+          clearTimeout(delTimer)
+          resolveDel()
+        }
+        delReq.onsuccess = finishDel
+        delReq.onerror = finishDel
+        delReq.onblocked = finishDel
+        await delPromise
+      }
     } catch {
       // 降级容错
+    }
+  }
+
+  /** 清理与漫画画页及 Workbox 过期索引相关的 IndexedDB 记录，保护用户书架元数据（indexedDB.databases 为 Chrome 71+ / Safari 15.4+ Baseline） */
+  async function clearCacheIndexedDbs(): Promise<void> {
+    if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return
+    try {
+      const dbs = await indexedDB.databases()
+      const targetNames = dbs
+        .map((db) => db.name)
+        .filter(
+          (name): name is string =>
+            typeof name === 'string' &&
+            (name.includes('manga') || name.includes('illustration') || name.includes('workbox')),
+        )
+      await Promise.all(targetNames.map((name) => clearIndexedDbRecords(name)))
+    } catch {
+      // ignore
     }
   }
 
@@ -243,26 +301,7 @@ export const useOfflineStorage = createGlobalState(() => {
       mangaCoverCount.value = 0
       mangaImageBytes.value = 0
 
-      // 清理与漫画画页及 Workbox 过期索引相关的 IndexedDB 记录，保护用户书架元数据
-      if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-        try {
-          const dbs = await indexedDB.databases()
-          const targetNames = dbs
-            .map((db) => db.name)
-            .filter(
-              (name): name is string =>
-                Boolean(name) &&
-                (name!.includes('manga') ||
-                  name!.includes('illustration') ||
-                  name!.includes('workbox')),
-            )
-          await Promise.all(targetNames.map((name) => clearIndexedDbRecords(name)))
-        } catch {
-          // ignore
-        }
-      } else {
-        await clearIndexedDbRecords('workbox-expiration')
-      }
+      await clearCacheIndexedDbs()
 
       await refreshEstimate()
 
@@ -296,28 +335,7 @@ export const useOfflineStorage = createGlobalState(() => {
       }
 
       // 清理全部 IndexedDB 缓存元数据
-      if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-        tasks.push(
-          indexedDB
-            .databases()
-            .then((dbs) => {
-              const targetNames = dbs
-                .map((db) => db.name)
-                .filter(
-                  (name): name is string =>
-                    Boolean(name) &&
-                    (name!.includes('workbox') ||
-                      name!.includes('manga') ||
-                      name!.includes('illustration')),
-                )
-              return Promise.all(targetNames.map((name) => clearIndexedDbRecords(name)))
-            })
-            .catch(() => undefined),
-        )
-      } else {
-        tasks.push(clearIndexedDbRecords('workbox-expiration'))
-      }
-
+      tasks.push(clearCacheIndexedDbs())
       tasks.push(clearAllMetadataDb())
       await Promise.allSettled(tasks)
 

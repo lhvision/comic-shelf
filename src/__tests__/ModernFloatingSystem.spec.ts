@@ -23,24 +23,28 @@ describe('Modern Floating System', () => {
   })
 
   describe('Tooltip & AppTooltip', () => {
-    it('defaults to lazy: true (zero-DOM) and mounts popover=hint tip element on hover', async () => {
+    it('defaults to lazy: true (zero-DOM), wires aria-describedby onto the focusable trigger via scoped slot, and keeps mounted after first open for exit transitions', async () => {
       const wrapper = mount(AppTooltip, {
         props: {
           tip: '提示信息说明',
           side: 'top',
           align: 'center',
           delay: 50,
+          hideDelay: 50,
         },
         slots: {
-          default: '<button class="test-trigger">悬停我</button>',
+          default:
+            '<template #default="{ triggerAttrs }"><button class="test-trigger" v-bind="triggerAttrs">悬停我</button></template>',
         },
       })
 
       const trigger = wrapper.find('.tooltip__trigger')
+      const triggerBtn = wrapper.find('.test-trigger')
       expect(trigger.exists()).toBe(true)
-      // 默认状态下 0 DOM 挂载，且不暴露悬空 aria-describedby 或非法 interestfor
+      // 默认状态下 0 DOM 挂载，且非交互容器 .tooltip__trigger 绝不绑定 aria-describedby 或非法 interestfor
       expect(wrapper.find('.tooltip__tip').exists()).toBe(false)
       expect(trigger.attributes('aria-describedby')).toBeUndefined()
+      expect(triggerBtn.attributes('aria-describedby')).toBeUndefined()
       expect(trigger.attributes('interestfor')).toBeUndefined()
 
       await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
@@ -54,10 +58,85 @@ describe('Modern Floating System', () => {
       expect(tip.attributes('role')).toBe('tooltip')
       expect(tip.text()).toBe('提示信息说明')
 
-      const describedBy = trigger.attributes('aria-describedby')
-      expect(describedBy).toBe(tip.attributes('id'))
+      expect(trigger.attributes('aria-describedby')).toBeUndefined()
+      expect(triggerBtn.attributes('aria-describedby')).toBe(tip.attributes('id'))
       expect(tip.classes()).toContain('side-top')
       expect(tip.classes()).toContain('align-center')
+
+      // 首次真正打开后关闭时保留 DOM，确保 Top Layer allow-discrete 退场补间完整播放
+      await wrapper.find('.tooltip-wrapper').trigger('mouseleave')
+      vi.advanceTimersByTime(50)
+      await nextTick()
+      expect(wrapper.find('.tooltip__tip').exists()).toBe(true)
+      expect(wrapper.find('.tooltip__tip').classes()).not.toContain('is-visible')
+    })
+
+    it('supports toggletip mode with upfront aria-describedby/popovertarget on button and click activation after Escape', async () => {
+      const wrapper = mount(AppTooltip, {
+        props: {
+          tip: '关于此选项的详细说明',
+          side: 'top',
+          toggletip: true,
+        },
+        slots: {
+          default:
+            '<template #default="{ triggerAttrs }"><button class="info-btn" v-bind="triggerAttrs">说明</button></template>',
+        },
+      })
+
+      // 未交互前即已预挂载并把 aria-describedby / popovertarget / aria-expanded 绑定到聚焦按钮本身
+      const tip = wrapper.find('.tooltip__tip')
+      const btn = wrapper.find('.info-btn')
+      expect(tip.exists()).toBe(true)
+      const tipId = tip.attributes('id')
+      expect(tipId).toBeTruthy()
+      expect(wrapper.find('.tooltip__trigger').attributes('aria-describedby')).toBeUndefined()
+      expect(btn.attributes('aria-describedby')).toBe(tipId)
+      expect(btn.attributes('aria-controls')).toBe(tipId)
+      expect(btn.attributes('aria-expanded')).toBe('false')
+      expect(btn.attributes('popovertarget')).toBe(tipId)
+      expect(btn.attributes('popovertargetaction')).toBe('show')
+
+      // 点击触发立即打开
+      await btn.trigger('click')
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+      expect(btn.attributes('aria-expanded')).toBe('true')
+
+      // Escape 收起后再次点击仍可重新打开
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await nextTick()
+      expect(tip.classes()).not.toContain('is-visible')
+      expect(btn.attributes('aria-expanded')).toBe('false')
+
+      await btn.trigger('click')
+      await nextTick()
+      expect(tip.classes()).toContain('is-visible')
+      expect(btn.attributes('aria-expanded')).toBe('true')
+
+      wrapper.unmount()
+    })
+
+    it('ignores show() when disabled is true without scheduling timers or mounting tip', async () => {
+      const wrapper = mount(AppTooltip, {
+        props: {
+          tip: '禁用态提示',
+          disabled: true,
+          delay: 50,
+          lazy: true,
+        },
+        slots: {
+          default:
+            '<template #default="{ triggerAttrs }"><button class="disabled-trigger" v-bind="triggerAttrs">禁用</button></template>',
+        },
+      })
+
+      expect(wrapper.find('.disabled-trigger').attributes('aria-describedby')).toBeUndefined()
+      await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
+      vi.advanceTimersByTime(100)
+      await nextTick()
+
+      expect(wrapper.find('.tooltip__tip').exists()).toBe(false)
     })
 
     it('applies side and align classes for dynamic arrow targeting when lazy=false', () => {
@@ -169,6 +248,8 @@ describe('Modern Floating System', () => {
       expect(tip.attributes('style')).toContain('--_tip-area: block-start span-inline-end')
 
       expect(appTooltipSource).not.toContain('updateActualSide')
+      expect(appTooltipSource).not.toContain('.tooltip__tip.is-visible')
+      expect(appTooltipSource).not.toContain(':is(.is-visible, :popover-open)')
       expect(appTooltipSource).not.toContain('@container anchored (')
       expect(appTooltipSource).not.toContain('or anchored(')
       expect(appTooltipSource).toContain(
@@ -182,6 +263,20 @@ describe('Modern Floating System', () => {
       expect(mainCssSource).not.toContain('@container anchored (')
       expect(mainCssSource).not.toContain('or anchored(')
       expect(mainCssSource).toContain('@supports (container-type: anchored)')
+      expect(mainCssSource).toContain('inset-block-start:')
+      expect(mainCssSource).toContain('inset-inline-start:')
+      expect(mainCssSource).toContain('border-block-start:')
+      expect(mainCssSource).toContain('border-inline-start:')
+      expect(mainCssSource).toMatch(
+        /\.line-clamp-1\s*\{[^}]*-webkit-line-clamp:\s*1;[^}]*overflow:\s*hidden;/s,
+      )
+      expect(mainCssSource).toMatch(
+        /\.line-clamp-2\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden;/s,
+      )
+      expect(mainCssSource).toMatch(
+        /\.line-clamp-3\s*\{[^}]*-webkit-line-clamp:\s*3;[^}]*overflow:\s*hidden;/s,
+      )
+      expect(mainCssSource).not.toMatch(/\.line-clamp-[123]\s*\{[^}]*overflow:\s*clip;/s)
       expect(mainCssSource).toContain('(fallback: flip-block)')
       expect(mainCssSource).toContain('(fallback: --popover-fit-comfort flip-block)')
       expect(mainCssSource).toContain('(fallback: --popover-fit-block flip-inline)')

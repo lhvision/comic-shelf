@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useTemplateRef, watch } from 'vue'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 
 /**
@@ -62,6 +62,7 @@ const props = withDefaults(defineProps<Props>(), {
 const tooltipRef = useTemplateRef<InstanceType<typeof AppTooltip>>('tooltipRef')
 const textRef = useTemplateRef<HTMLElement>('textRef')
 const isTruncated = ref(false)
+let isFocused = false
 
 /**
  * 几何尺寸探测：检查容器是否存在纵向高度截断或横向宽度截断
@@ -84,12 +85,38 @@ function checkTruncation(): boolean {
 }
 
 /**
+ * 键盘/程序化聚焦感知：首次聚焦若检测到截断，等 `:disabled="!isTruncated"` prop 同步后再唤起 Tooltip，
+ * 避免 capture → bubble 同帧内被 AppTooltip 的 `if (props.disabled) return` 守卫跳过。
+ */
+function handleFocusIn() {
+  isFocused = true
+  const wasTruncated = isTruncated.value
+  const truncated = checkTruncation()
+  if (truncated && !wasTruncated && !props.disabled) {
+    void nextTick(() => {
+      if (isFocused && isTruncated.value && !props.disabled) {
+        tooltipRef.value?.show()
+      }
+    })
+  }
+}
+
+function handleFocusOut() {
+  isFocused = false
+}
+
+/**
  * 移动端触碰交互感知：探测溢出并在截断时主动唤起 Tooltip
  */
 function handleTouchStart() {
   const truncated = checkTruncation()
   if (truncated && !props.disabled) {
-    tooltipRef.value?.show()
+    // 等待 `:disabled="!isTruncated"` prop 同步到 AppTooltip 后再唤起，避免首次触碰被禁用守卫拦截
+    void nextTick(() => {
+      if (isTruncated.value && !props.disabled) {
+        tooltipRef.value?.show()
+      }
+    })
   }
 }
 
@@ -126,8 +153,8 @@ watch(
     :delay="delay"
     :hide-delay="hideDelay"
     @pointerenter.capture="checkTruncation"
-    @focusin.capture="checkTruncation"
-    @touchstart.passive="handleTouchStart"
+    @focusin.capture="handleFocusIn"
+    @focusout="handleFocusOut"
   >
     <component
       :is="as"
@@ -137,8 +164,6 @@ watch(
       :tabindex="isTruncated ? 0 : undefined"
       :role="isTruncated ? 'note' : undefined"
       :aria-label="isTruncated ? text : undefined"
-      @pointerenter="checkTruncation"
-      @focusin="checkTruncation"
       @touchstart.passive="handleTouchStart"
     >
       <slot>{{ text }}</slot>

@@ -19,9 +19,7 @@ import type { CreateGuestPassPayload, GuestPass, UpdateGuestPassPayload } from '
  * @returns 访客通行证数组（包含使用统计与关联设备信息）
  */
 export async function getCuratorPasses(options?: RequestOptions): Promise<GuestPass[]> {
-  return request<GuestPass[]>('/curator/passes', {
-    signal: options?.signal,
-  })
+  return request<GuestPass[]>('/curator/passes', { signal: options?.signal }, options)
 }
 
 /**
@@ -35,11 +33,15 @@ export async function createCuratorPass(
   payload: CreateGuestPassPayload,
   options?: RequestOptions,
 ): Promise<GuestPass> {
-  return request<GuestPass>('/curator/passes', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-    signal: options?.signal,
-  })
+  return request<GuestPass>(
+    '/curator/passes',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    },
+    options,
+  )
 }
 
 /**
@@ -55,11 +57,15 @@ export async function updateCuratorPass(
   payload: UpdateGuestPassPayload,
   options?: RequestOptions,
 ): Promise<GuestPass> {
-  return request<GuestPass>(`/curator/passes/${passId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-    signal: options?.signal,
-  })
+  return request<GuestPass>(
+    `/curator/passes/${passId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    },
+    options,
+  )
 }
 
 /**
@@ -73,10 +79,14 @@ export async function deleteCuratorPass(
   passId: number,
   options?: RequestOptions,
 ): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(`/curator/passes/${passId}`, {
-    method: 'DELETE',
-    signal: options?.signal,
-  })
+  return request<{ ok: boolean }>(
+    `/curator/passes/${passId}`,
+    {
+      method: 'DELETE',
+      signal: options?.signal,
+    },
+    options,
+  )
 }
 
 /**
@@ -92,8 +102,12 @@ export async function deleteCuratorPassDevice(
   deviceId: number,
   options?: RequestOptions,
 ): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(`/curator/passes/${passId}/devices/${deviceId}`, {
-    method: 'DELETE',
-    signal: options?.signal,
-  })
+  return request<{ ok: boolean }>(
+    `/curator/passes/${passId}/devices/${deviceId}`,
+    {
+      method: 'DELETE',
+      signal: options?.signal,
+    },
+    options,
+  )
 }

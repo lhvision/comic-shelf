@@ -107,7 +107,20 @@ async def run_events_tests():
             assert False, "匿名请求必须被事件流自己挡在门外"
         except HTTPException as exc:
             assert exc.status_code == 401, f"匿名应收到 401，实际 {exc.status_code}"
+            assert exc.headers is not None and exc.headers.get("Cache-Control") == "no-store"
         assert get_active_listener_count() == 0, "被拒的连接不该占住监听槽"
+
+        # 携带失效登录 Cookie 的 401 响应必须携带 no-store 与 Set-Cookie(Max-Age=0) 清掉脏 Cookie
+        stale_req = make_request(cookies={auth_mod.COOKIE_NAME: "stale-old-secret"})
+        stale_req.url = type("Url", (), {"scheme": "http"})()
+        try:
+            await sse_event_stream(stale_req)
+            assert False, "失效 Cookie 必须被事件流 401 拒绝"
+        except HTTPException as exc:
+            assert exc.status_code == 401
+            assert exc.headers is not None and exc.headers.get("Cache-Control") == "no-store"
+            sc = exc.headers.get("Set-Cookie", "")
+            assert sc.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in sc, sc
 
         await sse_event_stream(make_request(authorization="Bearer stream-secret"))
         assert get_active_listener_count() == 1, "馆长口令连不进来"

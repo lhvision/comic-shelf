@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vite-plus/test'
+import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { nextTick } from 'vue'
 import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
@@ -268,6 +268,38 @@ describe('useShelfState composable', () => {
       expect(shelf.sortBy.value).toBe('pages')
       expect(shelf.favoritesOnly.value).toBe(true)
       expect(shelf.persistedSource.value).toBe('jm')
+    })
+
+    it('batches resetAllShelfState into a single localStorage write and syncs cross-tab storage events', () => {
+      shelf.sortBy.value = 'pages'
+      shelf.readingStatus.value = 'reading'
+      shelf.favoritesOnly.value = true
+      shelf.persistedSource.value = 'jm'
+
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+      try {
+        shelf.resetAllShelfState()
+        expect(setItemSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        setItemSpy.mockRestore()
+      }
+
+      // Cross-tab update via StorageEvent hydrates preferences in current tab
+      localStorage.setItem(
+        SHELF_PREFERENCES_KEY,
+        JSON.stringify({
+          sortBy: 'cached',
+          readingStatus: 'completed',
+          favoritesOnly: true,
+          source: 'picacg',
+        }),
+      )
+      window.dispatchEvent(new StorageEvent('storage', { key: SHELF_PREFERENCES_KEY }))
+
+      expect(shelf.sortBy.value).toBe('cached')
+      expect(shelf.readingStatus.value).toBe('completed')
+      expect(shelf.favoritesOnly.value).toBe(true)
+      expect(shelf.persistedSource.value).toBe('picacg')
     })
   })
 })

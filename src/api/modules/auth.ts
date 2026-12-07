@@ -33,9 +33,11 @@ export const MAX_DIRECT_PASS_TTL_SECONDS = 7 * 24 * 60 * 60
 export async function health(
   options?: RequestOptions,
 ): Promise<{ ok: boolean; auth_required?: boolean }> {
-  return request<{ ok: boolean; auth_required?: boolean }>('/health', {
-    signal: options?.signal,
-  })
+  return request<{ ok: boolean; auth_required?: boolean }>(
+    '/health',
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -45,9 +47,7 @@ export async function health(
  * @returns 当前认证状态对象（含 role, expires_at, authenticated 等）
  */
 export async function authStatus(options?: RequestOptions): Promise<AuthStatus> {
-  return request<AuthStatus>('/auth/status', {
-    signal: options?.signal,
-  })
+  return request<AuthStatus>('/auth/status', { signal: options?.signal }, options)
 }
 
 /**
@@ -59,10 +59,14 @@ export async function authStatus(options?: RequestOptions): Promise<AuthStatus> 
  * @returns 登录结果，包含签发的 JWT Token 及角色信息
  */
 export async function login(secret: string, pin?: string, username?: string): Promise<LoginResult> {
-  return request<LoginResult>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ secret, pin, username }),
-  })
+  return request<LoginResult>(
+    '/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ secret, pin, username }),
+    },
+    { skipUnauthorizedHook: true },
+  )
 }
 
 /**
@@ -72,21 +76,31 @@ export async function login(secret: string, pin?: string, username?: string): Pr
  * @returns 登录结果，包含已鉴权的访客会话凭证
  */
 export async function claimPass(payload: ClaimGuestPassPayload): Promise<LoginResult> {
-  return request<LoginResult>('/auth/claim', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return request<LoginResult>(
+    '/auth/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    { skipUnauthorizedHook: true },
+  )
 }
 
 /**
  * 注销当前登录会话
  *
+ * @param token 可选的显式凭证（在客户端先清空存储后再通知服务端吊销会话时透传）
  * @returns 操作结果 `{ ok: boolean }`
  */
-export async function logout(): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>('/auth/logout', {
-    method: 'POST',
-  })
+export async function logout(token?: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(
+    '/auth/logout',
+    {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    },
+    { skipUnauthorizedHook: true },
+  )
 }
 
 /**

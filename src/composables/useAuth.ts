@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { useLocalStorage, StorageSerializers } from '@vueuse/core'
+import { useEventListener, useLocalStorage, StorageSerializers } from '@vueuse/core'
 import {
   api,
   ApiError,
@@ -31,11 +31,14 @@ export interface StoredAuthProfile {
   userId: string
 }
 
+let isWritingStoredAuthProfile = false
+
 const storedAuthProfile = useLocalStorage<StoredAuthProfile | null>(
   AUTH_PROFILE_STORAGE_KEY,
   null,
   {
     serializer: StorageSerializers.object,
+    flush: 'sync',
   },
 )
 
@@ -44,7 +47,12 @@ export function getStoredAuthProfile(): StoredAuthProfile | null {
 }
 
 export function setStoredAuthProfile(profile: StoredAuthProfile | null): void {
-  storedAuthProfile.value = profile
+  isWritingStoredAuthProfile = true
+  try {
+    storedAuthProfile.value = profile
+  } finally {
+    isWritingStoredAuthProfile = false
+  }
 }
 
 const initialProfile = getStoredAuthProfile()
@@ -56,6 +64,7 @@ const username = ref(initialProfile?.username ?? '')
 const userId = ref(initialProfile?.userId ?? '')
 const checking = ref(false)
 const submitting = ref(false)
+const reauthenticating = ref(false)
 const errorMessage = ref('')
 const requiresClaim = ref(false)
 const requiresPin = ref(false)
@@ -99,34 +108,58 @@ function persistCurrentProfile(): void {
   })
 }
 
-function applyAuthenticatedSession(
+function isCredentialRejectedError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 401 || err.status === 403
+  }
+  if (err instanceof Error) {
+    return (
+      err.message.includes('口令错误') ||
+      err.message.includes('口令无效') ||
+      err.message.includes('已停用') ||
+      err.message.includes('已失效') ||
+      err.message.includes('已过期')
+    )
+  }
+  return false
+}
+
+async function applyAuthenticatedSession(
   res: LoginResult,
   options: {
     fallbackRole: 'admin' | 'guest'
     guestFallbackName?: string
     storeToken?: string
   },
-): void {
+): Promise<void> {
   const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  const nextRole = res.role || options.fallbackRole
+  const nextUserId = res.user_id || ''
+  const nextIdentity = normalizeSessionIdentity(true, nextRole, nextUserId)
+  const switchedIdentity = prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity
+  const enteringDirectPass = nextUserId.startsWith('direct:')
+
+  // 身份切换时先触发全局会话清理并等待封面缓存清空，再写入新身份并同步水合新用户偏好
+  if (switchedIdentity) {
+    notifySessionReset()
+    await purgeCoverRuntimeCache()
+  } else if (enteringDirectPass) {
+    // 即使从冷启动/未登录态直入单本沙箱，也必须主动清空可能遗留的前会话封面缓存
+    await purgeCoverRuntimeCache()
+  }
+
   if (options.storeToken !== undefined) {
     setStoredToken(options.storeToken)
   }
   authenticated.value = true
-  role.value = res.role || options.fallbackRole
+  role.value = nextRole
   const guestName = options.guestFallbackName ?? '访客'
   username.value = res.username || (role.value === 'admin' ? '馆长' : guestName)
-  userId.value = res.user_id || ''
+  userId.value = nextUserId
   requiresClaim.value = false
   requiresPin.value = false
   pendingToken.value = ''
   setSessionPendingToken('')
-  const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
-  if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
-    notifySessionReset()
-  } else if (isDirectPass.value) {
-    // 即使从冷启动/未登录态直入单本沙箱，也必须主动清空可能遗留的前会话封面缓存
-    void purgeCoverRuntimeCache()
-  }
   notifyAuthSuccess()
   persistCurrentProfile()
 }
@@ -147,14 +180,14 @@ function applyPendingChallenge(
   }
   requiresClaim.value = challenge === 'claim'
   requiresPin.value = challenge === 'pin'
-  if (options.username !== undefined) {
-    username.value = options.username
-  }
   if (options.markUnauthorized) {
     // 立即清除 localStorage 中可能残留的旧馆长/旧会话口令（待校验的访客口令已保存在 sessionStorage），
     // 防止用户刷新页面时残留口令静默恢复旧身份
     setStoredToken('')
     const wasAuthed = authenticated.value
+    if (wasAuthed) {
+      notifySessionReset()
+    }
     authenticated.value = false
     role.value = 'unauthorized'
     userId.value = ''
@@ -168,9 +201,9 @@ function applyPendingChallenge(
       username: '',
       userId: '',
     })
-    if (wasAuthed) {
-      notifySessionReset()
-    }
+  }
+  if (options.username !== undefined) {
+    username.value = options.username
   }
   if (options.clearError) {
     errorMessage.value = ''
@@ -218,16 +251,17 @@ const directPassComic = computed<{ source: string; sourceId: string } | null>(()
 })
 
 // Register 401 listener once at module level with auto-reconnect attempt
-let isReauthenticating = false
+let isLoggingOut = false
 onUnauthorized(async () => {
-  if (isReauthenticating) return
+  if (reauthenticating.value || isLoggingOut) return
   const stored = getStoredToken()
   if (stored) {
-    isReauthenticating = true
+    reauthenticating.value = true
     try {
       const res = await api.login(stored)
+      if (isLoggingOut) return
       if (res.ok) {
-        applyAuthenticatedSession(res, { fallbackRole: 'admin' })
+        await applyAuthenticatedSession(res, { fallbackRole: 'admin' })
         return
       }
       const challenge = res.requires_pin ? 'pin' : res.requires_claim ? 'claim' : null
@@ -238,19 +272,75 @@ onUnauthorized(async () => {
         })
         return
       }
-    } catch {
-      // Re-authentication failed, proceed to unauthorized state
+    } catch (err: unknown) {
+      if (isCredentialRejectedError(err)) {
+        setStoredToken('')
+      }
     } finally {
-      isReauthenticating = false
+      reauthenticating.value = false
     }
   }
 
+  if (isLoggingOut) return
   authenticated.value = false
   role.value = 'unauthorized'
   username.value = ''
   userId.value = ''
   persistCurrentProfile()
 })
+
+// 同源跨标签页身份同步：监听其他标签页写入 AUTH_PROFILE_STORAGE_KEY 的 storage 事件（不回写防回声）
+if (typeof window !== 'undefined') {
+  useEventListener(window, 'storage', (event: StorageEvent) => {
+    if (isWritingStoredAuthProfile) return
+    if (event.key !== null && event.key !== AUTH_PROFILE_STORAGE_KEY) return
+    let nextProfile: StoredAuthProfile | null = null
+    if (event.newValue) {
+      try {
+        const parsed: unknown = JSON.parse(event.newValue)
+        if (parsed && typeof parsed === 'object') {
+          nextProfile = parsed as StoredAuthProfile
+        }
+      } catch {
+        nextProfile = null
+      }
+    }
+
+    const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+    if (!nextProfile) {
+      if (authenticated.value && authRequired.value) {
+        notifySessionReset()
+        authenticated.value = false
+        role.value = 'unauthorized'
+        username.value = ''
+        userId.value = ''
+      }
+      return
+    }
+
+    const nextRole = nextProfile.role || 'unauthorized'
+    const nextUserId = nextProfile.userId || ''
+    const nextAuthed = Boolean(nextProfile.authenticated)
+    const nextIdentity = normalizeSessionIdentity(nextAuthed, nextRole, nextUserId)
+
+    if (prevIdentity !== nextIdentity) {
+      if (prevIdentity !== 'unauthorized') {
+        notifySessionReset()
+      }
+      authRequired.value = Boolean(nextProfile.authRequired)
+      authenticated.value = nextAuthed
+      role.value = nextRole
+      username.value = nextProfile.username || ''
+      userId.value = nextUserId
+      if (nextAuthed) {
+        notifyAuthSuccess()
+      }
+    } else {
+      authRequired.value = Boolean(nextProfile.authRequired)
+      username.value = nextProfile.username || ''
+    }
+  })
+}
 
 export function useAuth() {
   const { toast } = useToast()
@@ -260,55 +350,72 @@ export function useAuth() {
     try {
       const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
       const status = await api.authStatus()
-      authRequired.value = status.auth_required
-      authenticated.value = status.authenticated
-      role.value = status.role
-      username.value = status.username || (status.role === 'admin' ? '馆长' : '')
-      userId.value = status.user_id || ''
-      const nextIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
-      if (prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity) {
-        notifySessionReset()
-      } else if (isDirectPass.value) {
-        void purgeCoverRuntimeCache()
-      }
-      persistCurrentProfile()
+      const nextUserId = status.user_id || ''
+      const nextIdentity = normalizeSessionIdentity(status.authenticated, status.role, nextUserId)
+      const switchedIdentity = prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity
 
-      // 0. 支持链接免密直达：若 URL Query 携带 ?token=... 或 ?temp_token=...，自动验证入馆
+      // 提前探测是否紧接着需要执行 URL 直达或本地口令重登，避免在中间身份上多余触发 notifyAuthSuccess
       let urlToken: string | null = null
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search)
         urlToken = params.get('token') || params.get('temp_token')
       }
+      const storedBeforeAuth = getStoredToken()
+      const willAttemptStoredLogin = Boolean(
+        !urlToken &&
+        status.auth_required &&
+        storedBeforeAuth &&
+        (!status.authenticated || status.role !== 'admin'),
+      )
 
+      // 先清理旧会话内存与 SW 封面缓存，再写入新身份（确保 sync watcher 载入新用户偏好而非随后被 reset 清空）
+      if (switchedIdentity) {
+        notifySessionReset()
+        await purgeCoverRuntimeCache()
+      } else if (status.authenticated && nextUserId.startsWith('direct:')) {
+        await purgeCoverRuntimeCache()
+      }
+
+      authRequired.value = status.auth_required
+      authenticated.value = status.authenticated
+      role.value = status.role
+      username.value = status.username || (status.role === 'admin' ? '馆长' : '')
+      userId.value = nextUserId
+      persistCurrentProfile()
+
+      let pendingAuthSuccessNotice = switchedIdentity && authenticated.value
+      if (pendingAuthSuccessNotice && !urlToken && !willAttemptStoredLogin) {
+        pendingAuthSuccessNotice = false
+        notifyAuthSuccess()
+      }
+
+      // 0. 支持链接免密直达：若 URL Query 携带 ?token=... 或 ?temp_token=...，自动验证入馆
       if (urlToken) {
         try {
           const res = await api.login(urlToken)
           if (res.ok) {
-            applyAuthenticatedSession(res, {
+            pendingAuthSuccessNotice = false
+            await applyAuthenticatedSession(res, {
               fallbackRole: 'guest',
               storeToken: urlToken,
             })
-          } else {
-            const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
-            if (challenge) {
-              applyPendingChallenge(challenge, urlToken, {
-                username: res.username || '',
-                markUnauthorized: true,
-              })
-            }
+            return true
           }
-
-          // 清理地址栏 token / temp_token 参数，防止二次复制分享泄露口令
-          const cleanUrl = new URL(window.location.href)
-          cleanUrl.searchParams.delete('token')
-          cleanUrl.searchParams.delete('temp_token')
-          window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash)
-          if (res.ok) return true
+          const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
+          if (challenge) {
+            pendingAuthSuccessNotice = false
+            applyPendingChallenge(challenge, urlToken, {
+              username: res.username || '',
+              markUnauthorized: true,
+            })
+          }
         } catch (err: unknown) {
           setSessionPendingToken('')
           const msg =
             err instanceof Error ? err.message : '该直达通行证已失效或过期，请向馆长申请新凭证'
           toast(msg, 'error')
+        } finally {
+          // 清理地址栏 token / temp_token 参数，防止二次复制分享泄露口令
           const cleanUrl = new URL(window.location.href)
           cleanUrl.searchParams.delete('token')
           cleanUrl.searchParams.delete('temp_token')
@@ -321,32 +428,30 @@ export function useAuth() {
           try {
             const res = await api.login(stored)
             if (res.ok) {
-              applyAuthenticatedSession(res, { fallbackRole: 'admin', guestFallbackName: '' })
+              pendingAuthSuccessNotice = false
+              await applyAuthenticatedSession(res, {
+                fallbackRole: 'admin',
+                guestFallbackName: '',
+              })
               return true
             }
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
             if (challenge) {
+              pendingAuthSuccessNotice = false
               applyPendingChallenge(challenge, stored, {
                 username: res.username || '',
                 markUnauthorized: true,
               })
             }
           } catch (err: unknown) {
-            // Only clear stored token if the server explicitly rejected the credentials with wrong password / disabled
-            const isExplicitWrongAuth =
-              (err instanceof ApiError &&
-                (err.status === 401 || err.status === 403) &&
-                (err.detail.includes('口令错误') ||
-                  err.detail.includes('已停用') ||
-                  err.detail.includes('已失效'))) ||
-              (err instanceof Error &&
-                (err.message.includes('口令错误') || err.message.includes('已停用')))
-
-            if (isExplicitWrongAuth) {
+            // Only clear stored token when server explicitly rejected credentials (401/403)
+            if (isCredentialRejectedError(err)) {
               setStoredToken('')
-              username.value = ''
-              userId.value = ''
-              persistCurrentProfile()
+              if (!authenticated.value) {
+                username.value = ''
+                userId.value = ''
+                persistCurrentProfile()
+              }
             }
           }
         }
@@ -357,7 +462,8 @@ export function useAuth() {
           try {
             const res = await api.login(sessionPending)
             if (res.ok) {
-              applyAuthenticatedSession(res, { fallbackRole: 'guest', storeToken: res.token })
+              pendingAuthSuccessNotice = false
+              await applyAuthenticatedSession(res, { fallbackRole: 'guest', storeToken: res.token })
               return true
             }
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
@@ -373,6 +479,10 @@ export function useAuth() {
             setSessionPendingToken('')
           }
         }
+      }
+
+      if (pendingAuthSuccessNotice && authenticated.value) {
+        notifyAuthSuccess()
       }
     } catch {
       /* network or server offline */
@@ -394,7 +504,7 @@ export function useAuth() {
       const trimmedSecret = secret.trim()
       const res = await api.login(trimmedSecret, pin?.trim())
       if (res.ok) {
-        applyAuthenticatedSession(res, { fallbackRole: 'admin', storeToken: res.token })
+        await applyAuthenticatedSession(res, { fallbackRole: 'admin', storeToken: res.token })
         return true
       }
       const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
@@ -436,7 +546,7 @@ export function useAuth() {
         username: sanitizedUsername,
       })
       if (res.ok) {
-        applyAuthenticatedSession(
+        await applyAuthenticatedSession(
           { ...res, role: 'guest' },
           { fallbackRole: 'guest', storeToken: res.token },
         )
@@ -461,8 +571,12 @@ export function useAuth() {
   }
 
   async function logout(): Promise<void> {
+    isLoggingOut = true
+    const currentToken = getStoredToken()
+    // 立即清空本地持久化口令并阻断并发 401 自动续登，同时把快照口令透传给注销端点以吊销服务端会话
+    setStoredToken('')
     try {
-      await api.logout()
+      await api.logout(currentToken || undefined)
     } finally {
       setStoredToken('')
       authenticated.value = false
@@ -473,6 +587,7 @@ export function useAuth() {
       persistCurrentProfile()
       notifyUnauthorized()
       await purgeCoverRuntimeCache()
+      isLoggingOut = false
       toast('已退出入馆状态', 'info')
     }
   }
@@ -489,6 +604,7 @@ export function useAuth() {
     directPassComic,
     checking,
     submitting,
+    reauthenticating,
     errorMessage,
     requiresClaim,
     requiresPin,

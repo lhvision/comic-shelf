@@ -14,7 +14,8 @@ import { useGuestPasses } from '@/composables/useGuestPasses'
 import { useImageSearch } from '@/composables/useImageSearch'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { SESSION_KEY, useReadingSession } from '@/composables/useReadingSession'
-import { useShelfState } from '@/composables/useShelfState'
+import { getSearchHistoryStorageKey, useSearchHistory } from '@/composables/useSearchHistory'
+import { getShelfPreferencesStorageKey, useShelfState } from '@/composables/useShelfState'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
 import {
@@ -26,6 +27,7 @@ import {
   notifyAuthSuccess,
   notifySessionReset,
   notifyUnauthorized,
+  onAuthSuccess,
   onSessionReset,
   onUnauthorized,
   setStoredToken,
@@ -996,5 +998,159 @@ describe('useAuth', () => {
     expect(normalizeStorageUserKey(null)).toBe('default')
     expect(normalizeStorageUserKey(undefined, 'curator')).toBe('curator')
     expect(normalizeStorageUserKey('  guest:7  ')).toBe('guest:7')
+  })
+
+  it('hydrates new user preferences & search history and emits authSuccess when checkStatus detects an identity switch', async () => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    const { authRequired, authenticated, role, userId, checkStatus } = useAuth()
+    const shelf = useShelfState()
+    const searchHistory = useSearchHistory()
+
+    // Pre-populate saved preferences and search history for guest:5
+    const guestShelfKey = getShelfPreferencesStorageKey('guest:5', 'guest', true)
+    const guestHistKey = getSearchHistoryStorageKey('guest:5', 'guest', true)
+    localStorage.setItem(
+      guestShelfKey,
+      JSON.stringify({
+        sortBy: 'pages',
+        readingStatus: 'reading',
+        favoritesOnly: true,
+        source: 'jm',
+      }),
+    )
+    localStorage.setItem(
+      guestHistKey,
+      JSON.stringify([{ id: 'g1', query: '访客检索词', command: null, timestamp: 1000 }]),
+    )
+
+    // Start as curator
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    shelf.sortBy.value = 'title'
+
+    const events: string[] = []
+    const stopReset = onSessionReset(() => {
+      events.push(`reset:${role.value}:${userId.value}`)
+    })
+    const stopAuth = onAuthSuccess(() => {
+      events.push(`auth:${role.value}:${userId.value}`)
+    })
+
+    try {
+      vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+        auth_required: true,
+        authenticated: true,
+        can_write: false,
+        role: 'guest',
+        username: '访客5',
+        user_id: 'guest:5',
+      })
+
+      await checkStatus()
+
+      // Reset fired BEFORE auth refs switched; authSuccess fired AFTER refs switched
+      expect(events).toEqual(['reset:admin:curator', 'auth:guest:guest:5'])
+      expect(shelf.sortBy.value).toBe('pages')
+      expect(shelf.favoritesOnly.value).toBe(true)
+      expect(searchHistory.history.value).toHaveLength(1)
+      expect(searchHistory.history.value[0]?.query).toBe('访客检索词')
+    } finally {
+      stopReset()
+      stopAuth()
+    }
+  })
+
+  it('clears expired or invalid stored tokens on any 401/403 from checkStatus login', async () => {
+    const { checkStatus } = useAuth()
+
+    setStoredToken('expired-guest-pass')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockRejectedValueOnce(new ApiError(401, '通行证已过期，请联系馆长续期'))
+    await checkStatus()
+    expect(getStoredToken()).toBe('')
+
+    setStoredToken('invalid-token')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockRejectedValueOnce(new ApiError(401, '口令无效，请核对后重试'))
+    await checkStatus()
+    expect(getStoredToken()).toBe('')
+  })
+
+  it('blocks concurrent 401 auto-reauth while logout is in flight and forwards snapshotted token', async () => {
+    setStoredToken('cs_curator_live_tok')
+    const logoutDeferred = Promise.withResolvers<{ ok: boolean }>()
+    const logoutSpy = vi.spyOn(api, 'logout').mockReturnValueOnce(logoutDeferred.promise)
+    const loginSpy = vi.spyOn(api, 'login').mockResolvedValue({
+      ok: true,
+      token: 'cs_curator_live_tok',
+      role: 'admin',
+      user_id: 'curator',
+    })
+
+    const { logout, authenticated } = useAuth()
+    authenticated.value = true
+
+    const logoutTask = logout()
+    // Token is cleared synchronously before network logout settles
+    expect(getStoredToken()).toBe('')
+    expect(logoutSpy).toHaveBeenCalledExactlyOnceWith('cs_curator_live_tok')
+
+    // A concurrent 401 mid-logout must NOT trigger api.login re-auth
+    notifyUnauthorized()
+    await flushPromises()
+    expect(loginSpy).not.toHaveBeenCalled()
+
+    logoutDeferred.resolve({ ok: true })
+    await logoutTask
+    expect(authenticated.value).toBe(false)
+    expect(getStoredToken()).toBe('')
+  })
+
+  it('syncs cross-tab logout and identity switch via window storage event', () => {
+    const { authRequired, authenticated, role, userId, username } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    username.value = '馆长'
+
+    const resetSpy = vi.fn<() => void>()
+    const stopReset = onSessionReset(resetSpy)
+
+    try {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'comic-shelf:last-auth-profile',
+          newValue: JSON.stringify({
+            authRequired: true,
+            authenticated: false,
+            role: 'unauthorized',
+            username: '',
+            userId: '',
+          }),
+        }),
+      )
+
+      expect(resetSpy).toHaveBeenCalledTimes(1)
+      expect(authenticated.value).toBe(false)
+      expect(role.value).toBe('unauthorized')
+      expect(userId.value).toBe('')
+    } finally {
+      stopReset()
+      authRequired.value = false
+    }
   })
 })

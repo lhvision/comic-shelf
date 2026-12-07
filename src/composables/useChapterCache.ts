@@ -9,9 +9,9 @@
  * 4. 跨视图逻辑统一：收敛 ComicDetailView 与 ChapterView 中重复的进度轮询与状态机，降低视图胶水代码量。
  */
 
-import { ref, triggerRef, type Ref } from 'vue'
+import { ref, triggerRef, watch, type Ref } from 'vue'
 import { useIntervalFn, tryOnScopeDispose } from '@vueuse/core'
-import { api } from '@/api/client'
+import { api, onSessionReset } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLibraryStore } from '@/stores/library'
 import { useSystemEvents, getTaskId } from '@/composables/useSystemEvents'
@@ -43,6 +43,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
 
   let isPollingProgress = false
   let pendingTriggerScheduled = false
+  let sessionEpoch = 0
 
   /** 将同帧内批量涌入的缩略图 @load 事件合并为单次 shallowRef 通知，避免 O(N²) 计算风暴 */
   function scheduleDetailTrigger(): void {
@@ -154,6 +155,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     async () => {
       if (isPollingProgress) return
       isPollingProgress = true
+      const epoch = sessionEpoch
       const reqSource = source.value
       const reqSourceId = sourceId.value
       const currentChapterId = activeChapterId?.value
@@ -165,7 +167,10 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           api.cacheJob(reqSource, reqSourceId),
         ])
 
+        if (epoch !== sessionEpoch) return
+
         const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+        const isSameChapter = !currentChapterId || activeChapterId?.value === currentChapterId
         const isFinished = currentChapterId
           ? !job.running || (job.chapter_id === currentChapterId && progress.complete)
           : !job.running || progress.complete
@@ -180,7 +185,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           }
         }
 
-        if (!isSameComic) return
+        if (!isSameComic || !isSameChapter) return
 
         const wasCaching = caching.value
         caching.value = job.running
@@ -234,6 +239,20 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     { immediate: false },
   )
 
+  function resetLocalCacheState(): void {
+    pauseProgressPolling()
+    caching.value = false
+    runningChapterId.value = null
+  }
+
+  // 跨作品切换时立即暂停旧轮询并释放本地缓存互斥锁，防止新作品按钮永久锁死
+  watch([source, sourceId], resetLocalCacheState)
+
+  const stopSessionReset = onSessionReset(() => {
+    sessionEpoch += 1
+    resetLocalCacheState()
+  })
+
   function startProgressPolling(): void {
     pauseProgressPolling()
     resumeProgressPolling()
@@ -262,6 +281,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    */
   async function cacheAll(): Promise<void> {
     if (!detail.value || caching.value) return
+    const epoch = sessionEpoch
     const reqSource = source.value
     const reqSourceId = sourceId.value
     caching.value = true
@@ -271,6 +291,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     startProgressPolling()
     try {
       const progress = await api.cacheAll(reqSource, reqSourceId)
+      if (epoch !== sessionEpoch) return
       const existingSummary = store.byId?.(reqSource, reqSourceId)
       store.setCachedPagesLocal?.(
         reqSource,
@@ -312,6 +333,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         resumeProgressPolling()
       }
     } catch (e) {
+      if (epoch !== sessionEpoch) return
       endTask(taskId)
       if (source.value === reqSource && sourceId.value === reqSourceId) {
         pauseProgressPolling()
@@ -326,6 +348,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    */
   async function cacheChapter(chapterId: string): Promise<void> {
     if (!detail.value || caching.value) return
+    const epoch = sessionEpoch
     const reqSource = source.value
     const reqSourceId = sourceId.value
     caching.value = true
@@ -335,6 +358,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     startProgressPolling()
     try {
       const progress = await api.cacheChapter(reqSource, reqSourceId, chapterId)
+      if (epoch !== sessionEpoch) return
       const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
       if (!isSameComic || !detail.value) {
         if (progress.complete) {
@@ -370,6 +394,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         }
       }
     } catch (e) {
+      if (epoch !== sessionEpoch) return
       endTask(taskId)
       if (source.value === reqSource && sourceId.value === reqSourceId) {
         pauseProgressPolling()
@@ -402,6 +427,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   }
 
   tryOnScopeDispose(() => {
+    stopSessionReset()
     pauseProgressPolling()
   })
 

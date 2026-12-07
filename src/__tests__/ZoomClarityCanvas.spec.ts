@@ -20,8 +20,10 @@ import {
   getSharedTileUpscaler,
   resetWebGpuF16SupportCache,
 } from '@/composables/useTileUpscaler'
+import { useAuth } from '@/composables/useAuth'
 import { useZoomClarity } from '@/composables/useZoomClarity'
 import type { ZoomSettledViewport } from '@/composables/usePageZoom'
+import { clearSrResultCache, getSrResultCacheStats } from '@/utils/srResultCache'
 import { flushAsync } from './testUtils'
 
 type AnyFn = (...args: unknown[]) => unknown
@@ -248,7 +250,9 @@ describe('ZoomClarityCanvas & rcasShaders GPU guardrails', () => {
   let lastIntersectionCallback: IntersectionObserverCallback | null = null
 
   beforeEach(() => {
+    clearSrResultCache()
     destroySharedRcasRuntime()
+    destroySharedTileUpscaler()
     resetCanvasBlankProbeMemo()
     lastResizeCallback = null
     lastResizeObserveOptions = undefined
@@ -303,7 +307,9 @@ describe('ZoomClarityCanvas & rcasShaders GPU guardrails', () => {
   afterEach(() => {
     getContextSpy?.mockRestore()
     getContextSpy = null
+    clearSrResultCache()
     destroySharedRcasRuntime()
+    destroySharedTileUpscaler()
     resetCanvasBlankProbeMemo()
     vi.useRealTimers()
 
@@ -566,6 +572,56 @@ describe('ZoomClarityCanvas & rcasShaders GPU guardrails', () => {
     canvas.dispatchEvent(new Event('webglcontextrestored'))
     await flushAsync()
     expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+
+    // Suppress spurious fallback('webglcontextlost') when tab transitions to hidden / deliberate runtime teardown
+    const fallbackCountBeforeHide = wrapper.emitted('fallback')?.length ?? 0
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    try {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'hidden',
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+      canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+      await nextTick()
+
+      expect(wrapper.find('.zoom-clarity-layer').classes()).not.toContain('is-visible')
+      expect(wrapper.emitted('fallback')?.length ?? 0).toBe(fallbackCountBeforeHide)
+
+      // Hide & return while unzoomed (!active) must still replace the <canvas> node on visible so later zoom
+      // receives a fresh <canvas> that does NOT suppress genuine webglcontextlost fallbacks
+      await wrapper.setProps({ active: false } as Record<string, unknown>)
+      await nextTick()
+      const hiddenCanvas = wrapper.find('canvas').element as HTMLCanvasElement
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'hidden',
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: 'visible',
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+
+      const freshCanvas = wrapper.find('canvas').element as HTMLCanvasElement
+      expect(freshCanvas).not.toBe(hiddenCanvas)
+
+      await wrapper.setProps({ active: true } as Record<string, unknown>)
+      await flushAsync()
+      expect(wrapper.find('.zoom-clarity-layer').classes()).toContain('is-visible')
+
+      freshCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+      await nextTick()
+      expect(wrapper.emitted('fallback')?.length ?? 0).toBe(fallbackCountBeforeHide + 1)
+    } finally {
+      if (origVisibility) {
+        Object.defineProperty(document, 'visibilityState', origVisibility)
+      } else {
+        delete (document as unknown as { visibilityState?: unknown }).visibilityState
+      }
+    }
 
     wrapper.unmount()
   })
@@ -1279,6 +1335,7 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
   const origCreateImageBitmap = globalThis.createImageBitmap
 
   beforeEach(() => {
+    clearSrResultCache()
     destroySharedRcasRuntime()
     destroySharedTileUpscaler()
     resetCanvasBlankProbeMemo()
@@ -1289,6 +1346,7 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
   })
 
   afterEach(() => {
+    clearSrResultCache()
     destroySharedRcasRuntime()
     destroySharedTileUpscaler()
     resetCanvasBlankProbeMemo()
@@ -1600,6 +1658,7 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
         }),
     )
     const releaseSpy = vi.spyOn(upscaler, 'releaseSession')
+    const markIdleSpy = vi.spyOn(upscaler, 'markIdle')
 
     const img = createReadyImage(708, 1000)
     const wrapper = mount(ZoomClarityCanvas, {
@@ -1678,12 +1737,14 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     expect(clearCachedBitmapSpy).toHaveBeenCalled()
     expect(runtime.hasCachedBitmap(firstCacheKey!)).toBe(false)
     expect(releaseSpy).toHaveBeenCalledTimes(1)
+    expect(markIdleSpy).not.toHaveBeenCalled()
     expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
     expect(wrapper.find('canvas').attributes('data-stage')).toBe('rcas')
 
-    // Reset zoom (active=false) tears down canvas and releases session again cleanly
+    // Reset zoom (active=false) tears down canvas 2x textures immediately and enters warm idle grace via markIdle()
     await wrapper.setProps({ active: false } as Record<string, unknown>)
-    expect(releaseSpy).toHaveBeenCalledTimes(2)
+    expect(markIdleSpy).toHaveBeenCalledTimes(1)
+    expect(releaseSpy).toHaveBeenCalledTimes(1)
     expect(wrapper.find('canvas').attributes('data-stage')).toBe('none')
 
     wrapper.unmount()
@@ -1755,7 +1816,7 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     wrapper.unmount()
   })
 
-  it('releases Worker ORT session on off-screen & unmount, maps tile-budget-exceeded to fallback, and resets status/stage on webglcontextlost', async () => {
+  it('marks Worker upscaler idle (two-stage grace) on off-screen & unmount, maps tile-budget-exceeded to fallback, and resets status/stage on webglcontextlost', async () => {
     const origIo = globalThis.IntersectionObserver
     let ioCallback: IntersectionObserverCallback | null = null
     class TrackingIO {
@@ -1807,6 +1868,7 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
             }),
         )
       const releaseSpy = vi.spyOn(upscaler, 'releaseSession')
+      const markIdleSpy = vi.spyOn(upscaler, 'markIdle')
 
       const img = createReadyImage(800, 1200)
       const wrapper = mount(ZoomClarityCanvas, {
@@ -1849,11 +1911,13 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
       )
       await nextTick()
       expect(useZoomClarity().aiUpscaleStatus.value).toBe('idle')
-      expect(releaseSpy).toHaveBeenCalledTimes(1)
+      expect(markIdleSpy).toHaveBeenCalledTimes(1)
+      expect(releaseSpy).not.toHaveBeenCalled()
 
-      // Unmounting while active=true (production v-if path) MUST call releaseSession()
+      // Unmounting while active=true (production v-if path) MUST call markIdle() (preserving warm ORT session)
       wrapper.unmount()
-      expect(releaseSpy).toHaveBeenCalledTimes(2)
+      expect(markIdleSpy).toHaveBeenCalledTimes(2)
+      expect(releaseSpy).not.toHaveBeenCalled()
     } finally {
       ;(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = origIo
     }
@@ -2950,5 +3014,278 @@ describe('Track C 3A unified canvas 2-stage rendering (RCAS -> Tile SR & 0ms pan
     const renderRes = await renderPromise
     expect(renderRes.ok).toBe(false)
     expect(renderRes.reason).toBe('runtime-destroyed')
+  })
+
+  it('caches Worker-encoded Blob via onEncodedCache, bypasses Worker on remount cache hit (ignoring ?retry=), and blocks writes after session switch', async () => {
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+
+    const decodedBitmapClose = mockVoid()
+    const decodedBitmap = {
+      width: 1416,
+      height: 2000,
+      close: decodedBitmapClose,
+    } as unknown as ImageBitmap
+    const createBitmapSpy = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>(
+      async () => decodedBitmap,
+    )
+    globalThis.createImageBitmap = createBitmapSpy as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const cachedBlob = new Blob([new Uint8Array(2048)], { type: 'image/webp' })
+    const srBitmap1 = {
+      width: 1416,
+      height: 2000,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+    const srBitmap2 = {
+      width: 1416,
+      height: 2000,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+
+    const upscaler = getSharedTileUpscaler()
+    let capturedSecondCacheHook: ((blob: Blob) => void) | undefined
+    const upscaleSpy = vi
+      .spyOn(upscaler, 'upscale')
+      .mockImplementationOnce(async (req) => {
+        req.onStatus?.('processing')
+        req.onEncodedCache?.(cachedBlob)
+        return {
+          ok: true,
+          bitmap: srBitmap1,
+          localUvRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+          coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+          mode: 'full-page',
+          tileCount: 15,
+        }
+      })
+      .mockImplementationOnce(async (req) => {
+        capturedSecondCacheHook = req.onEncodedCache
+        return {
+          ok: true,
+          bitmap: srBitmap2,
+          localUvRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+          coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+          mode: 'full-page',
+          tileCount: 15,
+        }
+      })
+
+    const auth = useAuth()
+    const origAuthenticated = auth.authenticated.value
+
+    try {
+      // 1. First mount misses srResultCache -> runs upscaler once and populates Blob LRU via onEncodedCache
+      const img1 = createReadyImage(708, 1000, '/api/library/jm/1/pages/1/file?v=2&retry=1')
+      const wrapper1 = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 1,
+          settledViewport: makeViewport({
+            viewportWidth: 800,
+            viewportHeight: 1000,
+            srcRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+          }),
+          sourceImage: img1,
+        },
+      })
+      await flushAsync()
+      expect(upscaleSpy).toHaveBeenCalledTimes(1)
+      expect(wrapper1.find('canvas').attributes('data-stage')).toBe('sr')
+      expect(getSrResultCacheStats().entries).toBe(1)
+      wrapper1.unmount()
+
+      // 2. Remount with same page (?retry=4 normalized away) -> hits Blob LRU with 0 extra Worker upscale calls
+      const img1Retry = createReadyImage(708, 1000, '/api/library/jm/1/pages/1/file?v=2&retry=4')
+      const wrapper2 = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 1,
+          settledViewport: makeViewport({
+            viewportWidth: 800,
+            viewportHeight: 1000,
+            srcRect: { sx: 0.2, sy: 0.3, sw: 0.5, sh: 0.4 },
+          }),
+          sourceImage: img1Retry,
+        },
+      })
+      await flushAsync()
+      expect(upscaleSpy).toHaveBeenCalledTimes(1)
+      expect(createBitmapSpy).toHaveBeenCalledExactlyOnceWith(cachedBlob)
+      expect(decodedBitmapClose).toHaveBeenCalledTimes(1)
+      expect(wrapper2.find('canvas').attributes('data-stage')).toBe('sr')
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
+      wrapper2.unmount()
+
+      // 3. Session identity changes before late onEncodedCache fires -> cache write is rejected
+      clearSrResultCache()
+      const img2 = createReadyImage(708, 1000, '/api/library/jm/1/pages/2/file?v=1')
+      const wrapper3 = mount(ZoomClarityCanvas, {
+        props: {
+          clarityLevel: 'ai',
+          active: true,
+          pageIndex: 2,
+          settledViewport: makeViewport({
+            pageIndex: 2,
+            viewportWidth: 800,
+            viewportHeight: 1000,
+            srcRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+          }),
+          sourceImage: img2,
+        },
+      })
+      await flushAsync()
+      expect(upscaleSpy).toHaveBeenCalledTimes(2)
+      expect(typeof capturedSecondCacheHook).toBe('function')
+
+      auth.authenticated.value = false
+      capturedSecondCacheHook!(cachedBlob)
+      expect(getSrResultCacheStats().entries).toBe(0)
+      wrapper3.unmount()
+    } finally {
+      auth.authenticated.value = origAuthenticated
+    }
+  })
+
+  it('recovers cleanly on visibilitychange hidden -> visible by rebinding fresh runtime and hitting srResultCache', async () => {
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const gpuMock = createMockWebGpuDevice()
+    Object.defineProperty(navigator, 'gpu', {
+      value: {
+        requestAdapter: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
+          features: new Set(['shader-f16']),
+          requestDevice: vi.fn<() => Promise<typeof gpuMock.device>>(async () => gpuMock.device),
+        })),
+        getPreferredCanvasFormat: () => 'bgra8unorm',
+      },
+      configurable: true,
+    })
+    ;(globalThis as { Worker?: unknown }).Worker = class {}
+    ;(globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = class {}
+
+    const decodedBitmap = {
+      width: 1416,
+      height: 2000,
+      close: mockVoid(),
+    } as unknown as ImageBitmap
+    const createBitmapSpy = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>(
+      async () => decodedBitmap,
+    )
+    globalThis.createImageBitmap = createBitmapSpy as unknown as typeof createImageBitmap
+
+    useZoomClarity().setAiUpscaleSupported(true)
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      id: string,
+    ) {
+      if (id === 'webgpu') {
+        return {
+          configure: mockVoid(),
+          unconfigure: mockVoid(),
+          getCurrentTexture: vi.fn<() => { createView: ReturnType<typeof mockObj> }>(() => ({
+            createView: mockObj(),
+          })),
+        } as unknown as GPUCanvasContext
+      }
+      return null
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext)
+
+    const cachedBlob = new Blob([new Uint8Array(2048)], { type: 'image/webp' })
+    const initialRuntime = getSharedRcasRuntime()
+    const initialUpscaler = getSharedTileUpscaler()
+    vi.spyOn(initialUpscaler, 'upscale').mockImplementationOnce(async (req) => {
+      req.onEncodedCache?.(cachedBlob)
+      return {
+        ok: true,
+        bitmap: { width: 1416, height: 2000, close: mockVoid() } as unknown as ImageBitmap,
+        localUvRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+        coverageNorm: { sx: 0, sy: 0, sw: 1, sh: 1 },
+        mode: 'full-page',
+        tileCount: 15,
+      }
+    })
+
+    const img = createReadyImage(708, 1000, '/api/library/jm/1/pages/9/file')
+    const wrapper = mount(ZoomClarityCanvas, {
+      props: {
+        clarityLevel: 'ai',
+        active: true,
+        pageIndex: 1,
+        settledViewport: makeViewport({
+          viewportWidth: 800,
+          viewportHeight: 1000,
+          srcRect: { sx: 0, sy: 0.1, sw: 0.5, sh: 0.4 },
+        }),
+        sourceImage: img,
+      },
+    })
+
+    try {
+      await flushAsync()
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+      expect(getSrResultCacheStats().entries).toBe(1)
+
+      // Tab goes hidden -> global lifecycle hard-destroys runtime & upscaler, controller detaches cleanly
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await nextTick()
+
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('none')
+      expect((wrapper.vm as unknown as { frameCommitted: boolean }).frameCommitted).toBe(false)
+      const freshRuntime = getSharedRcasRuntime()
+      const freshUpscaler = getSharedTileUpscaler()
+      expect(freshRuntime).not.toBe(initialRuntime)
+      expect(freshUpscaler).not.toBe(initialUpscaler)
+      const freshUpscaleSpy = vi.spyOn(freshUpscaler, 'upscale')
+
+      // Tab returns visible -> controller rebinds fresh runtime and restores 'sr' straight from srResultCache
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushAsync()
+
+      expect(freshUpscaleSpy).not.toHaveBeenCalled()
+      expect(createBitmapSpy).toHaveBeenCalledExactlyOnceWith(cachedBlob)
+      expect(wrapper.find('canvas').attributes('data-stage')).toBe('sr')
+      expect(useZoomClarity().aiUpscaleStatus.value).toBe('ready')
+    } finally {
+      wrapper.unmount()
+      if (origVisDesc) {
+        Object.defineProperty(document, 'visibilityState', origVisDesc)
+      } else {
+        delete (document as { visibilityState?: unknown }).visibilityState
+      }
+    }
   })
 })

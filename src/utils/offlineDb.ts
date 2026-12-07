@@ -51,6 +51,7 @@ export interface OfflineActionRecord {
 
 let dbInstance: IDBDatabase | null = null
 let dbOpeningPromise: Promise<IDBDatabase | null> | null = null
+let openEpoch = 0
 
 function openTransaction(
   db: IDBDatabase,
@@ -59,11 +60,7 @@ function openTransaction(
   relaxed = false,
 ): IDBTransaction {
   if (mode === 'readwrite' && relaxed) {
-    try {
-      return db.transaction(storeNames, mode, { durability: 'relaxed' })
-    } catch {
-      return db.transaction(storeNames, mode)
-    }
+    return db.transaction(storeNames, mode, { durability: 'relaxed' })
   }
   return db.transaction(storeNames, mode)
 }
@@ -80,6 +77,7 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
   if (dbInstance) return dbInstance
   if (dbOpeningPromise) return dbOpeningPromise
 
+  const epoch = openEpoch
   const { promise, resolve } = Promise.withResolvers<IDBDatabase | null>()
   dbOpeningPromise = promise
 
@@ -112,11 +110,12 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
 
     request.onsuccess = () => {
       const opened = request.result
-      // 若此前因 onblocked 已提前降级返回，或已有其他活跃连接，立即关闭多余句柄防止阻塞与泄漏
-      if (settled || dbInstance) {
+      // 若此前因 onblocked / clearAllMetadataDb 已提前作废，或已有其他活跃连接，立即关闭多余句柄防止阻塞与泄漏
+      if (settled || dbInstance || epoch !== openEpoch) {
         if (opened && opened !== dbInstance) {
           opened.close()
         }
+        settle(null)
         return
       }
       dbInstance = opened
@@ -438,9 +437,15 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
 }
 
 /**
- * 从 IndexedDB 中删除指定漫画的所有详情缓存（按 source + sourceId 清理全部用户维度的记录）
+ * 从 IndexedDB 中删除指定漫画的详情缓存。
+ * - 传入 `targetUserId`（如 403/404 越权或隐藏回落）：仅精准删除该用户命名空间下的记录，严禁波及同设备其他用户的离线缓存；
+ * - 省略 `targetUserId`（如作品被彻底删除）：清理全部用户维度的记录。
  */
-export async function deleteCachedComicDetail(source: string, sourceId: string): Promise<void> {
+export async function deleteCachedComicDetail(
+  source: string,
+  sourceId: string,
+  targetUserId?: string,
+): Promise<void> {
   const db = await openOfflineDb()
   if (!db || !source || !sourceId) return
 
@@ -448,16 +453,20 @@ export async function deleteCachedComicDetail(source: string, sourceId: string):
   try {
     const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
     const store = tx.objectStore(STORE_DETAILS)
-    const req = store.getAll()
-    req.onsuccess = () => {
-      const records = (req.result as CachedComicDetailRecord[]) || []
-      for (const r of records) {
-        if (r.source === source && r.sourceId === sourceId) {
-          store.delete(r.key)
+    if (targetUserId !== undefined) {
+      store.delete(`${getEffectiveUserKey(targetUserId)}/${source}/${sourceId}`)
+    } else {
+      const req = store.getAll()
+      req.onsuccess = () => {
+        const records = (req.result as CachedComicDetailRecord[]) || []
+        for (const r of records) {
+          if (r.source === source && r.sourceId === sourceId) {
+            store.delete(r.key)
+          }
         }
       }
+      req.onerror = () => resolve()
     }
-    req.onerror = () => resolve()
     tx.oncomplete = () => resolve()
     tx.onerror = () => resolve()
     tx.onabort = () => resolve()
@@ -644,6 +653,7 @@ export async function clearOfflineActions(): Promise<void> {
  * 彻底清空所有离线元数据数据库
  */
 export async function clearAllMetadataDb(): Promise<void> {
+  openEpoch += 1
   if (dbInstance) {
     dbInstance.close()
     dbInstance = null

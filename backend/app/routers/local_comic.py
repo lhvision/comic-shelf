@@ -11,6 +11,7 @@ from pathlib import Path
 import anyio
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
+from ..auth import is_machine
 from ..config import TMP_DIR
 from ..db import sync_comic_dialogues
 from ..events import broadcast_event
@@ -25,7 +26,7 @@ from ..models import (
     ReplacePathRequest,
 )
 from ..storage.pdf import is_pdf_file
-from .common import _detail_for_reader, _require_known_source, store
+from .common import _detail_for_reader, _require_known_source, _require_meta, store
 
 router = APIRouter(tags=["local_comic"])
 
@@ -151,7 +152,9 @@ async def upload_comic_pages(
     files: list[UploadFile] = File(...),
 ) -> ComicDetail:
     """Uploads and appends image files to an existing chapter or a newly created chapter."""
-    _require_known_source(source)
+    if is_machine(request) and source != "local":
+        raise HTTPException(status_code=403, detail="机器凭证仅限修改本地自建作品（local）的画页")
+    await asyncio.to_thread(_require_meta, source, source_id, request)
     file_tuples = await _read_uploaded_files(files)
     meta = await asyncio.to_thread(
         store.append_pages,
@@ -194,7 +197,9 @@ async def replace_comic_pages(
     files: list[UploadFile] = File(...),
 ) -> ComicDetail:
     """Replaces comic or chapter pages with newly uploaded image files, purging prior OCR dialogues upon success."""
-    _require_known_source(source)
+    if is_machine(request) and source != "local":
+        raise HTTPException(status_code=403, detail="机器凭证仅限修改本地自建作品（local）的画页")
+    await asyncio.to_thread(_require_meta, source, source_id, request)
     file_tuples = await _read_uploaded_files(files)
     meta = await asyncio.to_thread(
         store.replace_pages,

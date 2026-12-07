@@ -250,8 +250,12 @@ class TestWebPCover(unittest.TestCase):
             self.assertEqual(resp.headers.get("X-Paper-Room-Hidden"), "1" if hidden else None)
 
         def _assert_all_media(source_id: str, *, auth: bool, private: bool, hidden: bool, check_hit: bool = False):
-            page_cc = "private, max-age=2592000, immutable" if private else "public, max-age=2592000, immutable"
-            vary_cc = "private, max-age=2592000, immutable" if private else "public, max-age=31536000, immutable"
+            if hidden:
+                page_cc = "private, no-store"
+                vary_cc = "private, no-store"
+            else:
+                page_cc = "private, max-age=2592000, immutable" if private else "public, max-age=2592000, immutable"
+                vary_cc = "private, max-age=2592000, immutable" if private else "public, max-age=31536000, immutable"
             endpoints = [
                 (
                     f"/api/library/local/{source_id}/pages/1/file.jpg",

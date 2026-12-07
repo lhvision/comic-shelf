@@ -42,7 +42,7 @@ flowchart TD
         MachineAuth["内网专属机器密钥<br/>(MACHINE_TOKEN)"]
         SandboxGuard["单本沙箱隔离守卫<br/>(Single-Book Sandbox Guard)"]
         GuestDevice["访客设备与 PIN 绑定<br/>(PBKDF2 100k + Anti-Bruteforce)"]
-        Hotlink["防盗链与 LAN 跨域放行<br/>(Sec-Fetch-Site + CORS Regex)"]
+        Hotlink["防盗链、CSRF 与 CORS 守卫<br/>(Sec-Fetch-Site / Origin / CORS)"]
     end
 
     subgraph AppLayer["FastAPI 领域路由层 (Application Routers)"]
@@ -122,7 +122,7 @@ flowchart TD
 - **端侧 CacheStorage（PWA 离线运行）**：
   - `workbox-precache`：HTML/JS/CSS/WebP 应用外壳预缓存（严格控制在 ~1MB 预算内）；
   - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `X-Paper-Room-Hidden: 1`、`X-Paper-Room-Direct: 1` 与 `no-store` 响应，同时允许鉴权下的非隐藏 `private` 封面离线缓存，并在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时立即清桶杜绝跨身份残留）；
-  - 正文画页不入持久 CacheStorage（阅后即走）：由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存，保证前后翻页零延迟的同时彻底规避客户端存储膨胀；
+  - 正文画页不入持久 CacheStorage（阅后即走）：非隐藏作品由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存；对访客隐藏作品（`hidden_from_guest=true`）所有媒体与封面统一返回 `Cache-Control: private, no-store` + `X-Paper-Room-Hidden: 1`，杜绝共享浏览器在非 HTTPS 局域网环境下残留隐藏图片；登出接口（`POST /api/auth/logout`）附带 `Clear-Site-Data: "cache"`（HTTPS/localhost 生效）；
   - `illustration-pool-cache`：全站看板角色与加载插画运行时懒加载缓存（30 张上限）；
   - **API 离线缓存红线（PITFALLS #14）**：严禁在 Service Worker 中缓存任何 `/api/` 动态端点（防鉴权劫持与脏状态）；动态元数据统一走前端内存 SWR（`useMemoize`）直连后端；
   - **安全红线**：所有针对缓存的查看与清理（`useOfflineStorage`）**100% 局限于端侧浏览器**，零破坏性服务端 API，绝不触碰服务端持久化目录 `backend/data/`。
@@ -130,7 +130,7 @@ flowchart TD
   - 对 `/`、`/index.html`、`/sw.js`、`/registerSW.js`、`/manifest.webmanifest` 强制下发 `Cache-Control: no-cache, no-store, must-revalidate`；
   - 显式注册 `application/manifest+json` 对应 `.webmanifest`；
   - **SPA 客户端路由 404 兜底与异常捕获**：联合捕获 `(HTTPException, StarletteHTTPException)`，对无扩展名的客户端路由（如 `/comic/:source/:id`、`/discovery`）在 404 时稳定回退返回 `index.html`，缺失的静态文件扩展名请求（如 `.js`、`.png`）严格保持 404；
-  - **静态目录自愈解析**：通过 `_resolve_dist_dir()` 依次探测环境变量、开发根目录 `../../dist`、容器目录 `/app/dist` 与 `./dist`；
+  - **静态目录自愈解析**：通过 `resolve_dist_dir()` 依次探测环境变量、开发根目录 `../../dist`、容器目录 `/app/dist` 与 `./dist`；
   - **反代与边缘约定**：反向代理（NPM）严禁对静态资源勾选 `Cache Assets`，以防覆盖应用层 `no-cache`；Cloudflare WAF 针对 PWA 入口实施 Skip WAF 人机质询放行与 Cache Rules 边缘穿透。
 
 ### Provider 扩展点
@@ -261,7 +261,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
   2. **API 拦截**：`POST /api/library/import` 若传入 `refresh=true` 且目标画卷 `custom_pages=true`，立即拒绝并响应 HTTP 400；
   3. **存储底线**：`save_fetched` 始终强行保留已有的 `custom_pages`、`chapters` 与 `pages`，彻底阻断外部上游刷新冲垮本地画卷。
 - **自定义画卷防穿透保护（Zero 502 Cascade）**：重新装订或本地图集的 `remote_pages` 中的 `url` 为空字符串。在画页或封面服务层（`ensure_page` / `page_file`），若磁盘文件因外部原因缺失且 `page.url == ""` 时，存储层立即中断并抛出 `FileNotFoundError`，路由层统一捕获并返回 HTTP 404 Not Found，彻底阻断向下游 Provider 发送空 URL 下载请求导致网络层抛出 `ValueError` 并串联为 502 Bad Gateway 异常。
-- **单话靶向替换与缩略图无碰撞重排**：支持单话替换（`chapter_id` 显式指定）、单话追加与单话删除。仅清理目标话自身的缩略图与单话封面全尺寸变体，未变动但发生全局页码平移的后续章节通过两阶段重命名（`_reindex_chapter_thumbs`）就地迁移 `{index:05d}.webp`，配合严格单调递增时间戳 `_next_monotonic_timestamp` 驱动前端 `?v=` 穿透 `immutable` 缓存。
+- **单话靶向替换与缩略图无碰撞重排**：支持单话替换（`chapter_id` 显式指定）、单话追加与单话删除。仅清理目标话自身的缩略图与单话封面全尺寸变体（若替换章节起始页 `start <= 4` 同步清理整本前 4 张封面变体），未变动但发生全局页码平移的后续章节通过两阶段重命名（`_reindex_chapter_thumbs`）就地迁移 `{index:05d}.webp`；分组重组（`update_comic_groups` 持 `_lock_for`）及删章/追加/替换的清理步骤均包裹 `try...finally` 保证 `_commit_written_meta` 必发布，配合严格单调递增时间戳 `_next_monotonic_timestamp` 驱动前端 `?v=` 穿透 `immutable` 缓存。
 - **平铺复合文件名自然排序与自动聚类分话**：针对长篇漫画平铺单目录复合文件名（如 `1-1.avif`, `1-2.avif`, `2-1.avif` ...），后端内置自适应聚类正则与自然排序，无需手动建子文件夹，丢入即可自动归整切分为「第 1 话」、「第 2 话」... 并平滑升阶为多章节体系。
 - **前置二进制魔数防伪**：服务端采用 `PIL.Image.open().verify()` 前置校验，严格阻断伪装扩展名或损坏二进制注入。
 
@@ -300,18 +300,18 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - **四态权限角色模型（Role Matrix）**：
   1. `admin`（馆长）：由 `COMIC_SHELF_SECRET` 鉴权，拥有全库浏览、收录、元数据修改、访客通行证派发与高危物理删除（`DELETE`）等全权权限；
   2. `machine`（机器专属流水线）：由 `MACHINE_TOKEN`（`COMIC_SHELF_MACHINE_TOKEN`）鉴权，遵循**最小特权原则（Least Privilege）**：
-     - 精确放行自动化创作端点（`POST /api/library/local/create`）、增量画页追加/替换（`/upload-pages`、`/replace-pages`）与台词取料（`/api/search/dialogue-context`）；未配置 `COMIC_SHELF_MCP_TOKEN` 时兼作 MCP 入口，配置后就进不了 MCP；
-     - 与访客一样看不到对访客隐藏的书（读接口经 `_require_meta(..., request)` 过滤）；
+     - 精确放行自动化创作端点（`POST /api/library/local/create`）、本地自建源画页追加/替换（`/api/library/local/{id}/upload-pages`、`/replace-pages`，`source != "local"` 返回 403）与台词取料（`/api/search/dialogue-context`）；不可访问 MCP 接口（MCP 仅认请求头中的馆长口令或独立 `COMIC_SHELF_MCP_TOKEN`，拒绝会话 Cookie）；
+     - 与访客一样看不到也改不了对访客隐藏的书（读写接口均经 `_require_meta(..., request)` 过滤，隐藏本返回 404）；
      - **严格禁止**执行全库物理删除（`DELETE /api/library/...`）、删除章节、注销访客通行证或注销设备会话，**禁止触发 `/import-path` 与 `/inspect-pdf`**（宿主机任意目录与 PDF 解析导入必须由馆长亲自触发，HTTP 403 阻断）；
      - 支持请求头 `Authorization: Bearer <TOKEN>`、`X-Machine-Token: <TOKEN>` 或 Query 参数 `token=<TOKEN>`；
   3. `guest`（访客）：持有专属通行证并绑定自设 PIN 码的读者，仅限只读已授权藏书；
   4. `unauthorized`：未鉴权或通行证过期，严格阻断（HTTP 401）。
-- **凭据爆破计数、SSE 隐私隔离与防盗链边界**：`enforce_credential_attempts` 在全站中间件与事件流入口执行，带了凭据却对不上任何身份就记一次 IP 失败，与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟）；已锁定的 IP 带任何凭据都回 429。401 响应顺手清掉失效的登录 Cookie，`/api/auth/status|login|claim|logout` 统一带 `Cache-Control: no-store` 且切换至待认领/待验 PIN 访客证时立即清除旧身份 Cookie；`check_hotlink_protection` 仅在 `TRUST_FORWARDED_HEADERS=True` 时采信 `X-Forwarded-Host`。事件流拒绝直达票据身份订阅，并对 `hidden_from_guest` 作品的所有事件通过 `broadcast_event(..., curator_only=True)` 仅投递给馆长连接，杜绝普通访客借 SSE 旁听隐藏书号。
+- **凭据爆破计数、代理头边界、CORS/CSRF 防护与 SSE 隐私隔离**：`enforce_credential_attempts` / `resolve_request_auth` 在全站中间件、事件流、`GET /api/auth/status`（携带凭据时；匿名查询仍免计罚返回 200）及 `POST /api/auth/logout?all=1` 执行，带了凭据却对不上任何身份就记一次 IP 失败，与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟）；已锁定的 IP 带任何凭据（含 `logout?all=1`）都回 429 + `Retry-After: 300`。客户端 IP 解析（`get_client_ip`）仅在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）时采信 `CF-Connecting-IP`，在 `TRUST_FORWARDED_HEADERS=true` 时仅取 `X-Forwarded-For` 最右端非空值（与 `X-Forwarded-Host` 一致）。生产态托管内置 `dist/` 时关闭宽泛 LAN/localhost 正则 CORS（仅放行显式 `COMIC_SHELF_CORS_ORIGINS`，开发 `--reload` 或显式 `COMIC_SHELF_CORS_ALLOW_LAN=true` 才启用正则）；对仅凭 Cookie 鉴权的写请求（`POST`/`PUT`/`PATCH`/`DELETE`，含免中间件的 `POST /api/auth/logout`）强制执行 `Sec-Fetch-Site`（仅允许 `same-origin`/`none`）与 `Origin`（需匹配 `Host`/受信任 `X-Forwarded-Host` 或显式 `CORS_ORIGINS`/开发模式）CSRF 校验；MCP 接口禁用会话 Cookie 鉴权（仅认显式请求头凭据）。全站中间件、`/api/events/stream` 的 401 响应与未锁定的 `/api/auth/status` 未认证响应均顺手清掉失效的登录 Cookie，所有 `/api/*` 与 `/mcp*` 响应（含 `/api/auth/*`、`/api/events/*`、`/api/mcp/*` 的 401/403/429 异常响应）未显式设置缓存头时统一兜底 `Cache-Control: no-store`；切换至待认领/待验 PIN 访客证时立即清除旧身份 Cookie，登出附带 `Clear-Site-Data: "cache"`；`check_hotlink_protection` 仅在 `TRUST_FORWARDED_HEADERS=True` 时采信 `X-Forwarded-Host` 最右端值并规范解析 IPv6 主机。事件流拒绝直达票据身份订阅，并对 `hidden_from_guest` 作品的所有事件通过 `broadcast_event(..., curator_only=True)` 仅投递给馆长连接（后台存档与单话存档完成广播前实时重查 `load_cover_meta` 杜绝任务途中切换隐藏导致的快照泄露）；`GET /api/cache/jobs` 对非馆长同步过滤隐藏作品与已删作品任务，杜绝普通访客借 SSE 或任务轮询旁听隐藏书号。
 - **单本沙箱临时直达通行证（Single-Book Direct Pass & Sandbox Boundary）**：
   - **凭证契约**：上下文标识为 `_uid = f"direct:{source}:{source_id}"`，角色为 `guest`，由 `create_direct_pass` 签发（默认 2 小时有效，最长 7 天）；
   - **沙箱绝对物理隔离**：单本读者被严格约束在指定的单一作品中：
     - 访问书架全库（`GET /api/library`）、全站图源清单（`GET /api/providers`）、以图搜图（`/api/search/image`）、分镜台词检索（`/api/search/dialogue*`）或全貌统计（`/api/library/facets`）立即响应 HTTP 403 阻断；
-    - 尝试访问其他作品的元数据、画页或封面立即响应 HTTP 403；
+    - 尝试访问其他作品的元数据、画页或封面立即响应 HTTP 403；单本详情响应（`GET /api/library/{source}/{source_id}`）跳过 `find_comic_mirrors` 并强制置 `detail.mirrors = []`，避免泄露馆内同书名其他作品；
     - 所有非单本范围内的修改、删除、全本离线缓存等写操作一律拦截（HTTP 403）；仅放行针对该单本自身的阅读进度（`PUT /progress`）与喜欢标记（`PATCH /favorite`），且数据按 `direct:{source}:{source_id}` 用户隔离存储，绝不污染全局；
     - 客户端 WebMCP 上下文全部静默关停，顶栏 `fetchProviders` 静默阻断，杜绝外部 Agent 探测与控制台 403 噪音；
   - **防抓取与复合滑动窗口频控（Composite Rate Limiting Guard）**：
@@ -350,7 +350,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 - **三模服务端通信架构**：
   - **SSE 传输（`GET /api/mcp/sse`、`GET /mcp/sse`）**：面向局域网 NAS / 远程 Agent（如 Claude Desktop / Cursor），采用标准 Server-Sent Events 流式握手；
-    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由纯异步 `_require_mcp_auth_async`（热点路径走零 SQLite 缓存，未命中卸载出事件循环）验馆长口令或 MCP 子凭据，失败计入 `mcp:<ip>` 锁，成功不清零；
+    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由纯异步 `_require_mcp_auth_async`（热点路径走零 SQLite 缓存，未命中卸载出事件循环）**仅验显式请求头**（`Authorization: Bearer` / `X-Auth-Token`）中的馆长口令或 MCP 子凭据，拒绝浏览器会话 Cookie、查询串凭据与机器密钥，失败计入 `mcp:<ip>` 锁（成功不清零），触达阈值立即返回 HTTP 429 + `Retry-After: 300`；
     - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
   - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
   - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；对 JSON-RPC 通知与纯通知批次返回空响应体 `204 No Content`（`Response(status_code=204)`，避免序列化 `null` 触发 `h11` 协议错误）；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
@@ -415,7 +415,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 | `backend/app/main.py`                | FastAPI 应用入口、纯 ASGI 安全鉴权中间件、`GZipMiddleware(compresslevel=4)`、应用生命周期（含 `shutdown_providers` / `close_all_db_connections`）、SPA 静态文件回落挂载与向前兼容门面 |
 | `backend/app/routers/`               | 模块化路由包（`auth.py`, `library.py`, `media.py`, `chapters.py`, `local_comic.py`, `search.py`, `system.py`, `common.py`）                                                           |
 | `backend/app/storage/`               | 模块化存储包（Domain Mixin + Facade 模式：`base.py`, `media.py`, `chapters.py`, `local.py`, `prefetch.py`, `utils.py`）                                                               |
-| `backend/app/auth.py`                | 鉴权校验、Cookie 会话管理、Sec-Fetch-Site 与 Referer 防盗链校验                                                                                                                       |
+| `backend/app/auth.py`                | 鉴权校验、代理 IP/Host 解析、Cookie 会话管理、Cookie CSRF 校验（`check_cookie_csrf`）与 `Sec-Fetch-Site`/Referer 防盗链校验                                                           |
 | `backend/app/db/`                    | 模块化数据库子包（`connection.py`, `schema.py`, `passes.py`, `user_state.py`, `index.py`, `dialogues.py`，由 `__init__.py` 汇聚导出维持 100% 兼容，详见 ADR 0032）                    |
 | `backend/app/diagnostics.py`         | 入库全链路耗时诊断日志工具，密码/代理凭据自动脱敏与 5MB 滚动轮转（落盘至 `backend/data/import_diagnostic.log`）                                                                       |
 | `backend/app/gate.py`                | 运行时下载并发控制闸门（支持环境变量锁定与设置持久化）                                                                                                                                |
@@ -433,7 +433,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 | `backend/app/ocr/`                   | OCR 文件扫描、保守语料分类、本机索引同步 CLI（`python -m app.ocr.sync`）；不在导入时初始化推理环境                                                                                    |
 | `backend/app/config.py`              | 数据目录、访问密钥、防盗链开关、封面尺寸、识图服务地址配置                                                                                                                            |
 
-- `GET /api/mcp/sse` / `GET /mcp/sse`（MCP SSE 握手与实时下行事件流，支持馆长/机器鉴权）
+- `GET /api/mcp/sse` / `GET /mcp/sse`（MCP SSE 握手与实时下行事件流，仅认显式请求头中的馆长口令或独立 `COMIC_SHELF_MCP_TOKEN`，拒绝 Cookie、查询串与机器密钥）
 - `POST /api/mcp/messages` / `POST /mcp/messages`（向指定 MCP SSE 会话投递 JSON-RPC 2.0 请求）
 - `POST /api/mcp/rpc` / `POST /mcp`（无状态直连 MCP JSON-RPC 2.0 执行端点）
 - `POST /api/auth/direct-pass` `{source, source_id, page_index, ttl_seconds}`（签发单本沙箱临时直达阅读票据）
@@ -486,12 +486,12 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 - `POST /api/library/{source}/{id}/chapters/{chapterId}/cache`（触发单章节后台异步离线下载任务）
 - `DELETE /api/library/{source}/{id}`
 
-页面 / 封面响应统一经 `_build_media_response` 复用单次 `stat_result` 直建 `FileResponse(stat_result=st)`（`chunk_size = 512 KiB`）并按需惰性计算 `ETag`（仅收到 `If-None-Match` / `If-Modified-Since` 时计算并返回 RFC 9110 `304 Not Modified`）。免密模式下带 `Cache-Control: public, max-age=2592000, immutable`（WebP/JPEG 协商响应为 `31536000` + `Vary: Accept`）；开启鉴权或作品对访客隐藏时统一收紧为 `private, max-age=2592000, immutable`（隐藏作品同时附加 `X-Paper-Room-Hidden: 1` 供 Workbox 精确排除离线缓存，200 与 304 响应保持一致），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
+页面 / 封面响应统一经 `_build_media_response` 复用单次 `stat_result` 直建 `FileResponse(stat_result=st)`（`chunk_size = 512 KiB`）并按需惰性计算 `ETag`（仅收到 `If-None-Match` / `If-Modified-Since` 时计算并返回 RFC 9110 `304 Not Modified`）。免密模式下带 `Cache-Control: public, max-age=2592000, immutable`（WebP/JPEG 协商响应为 `31536000` + `Vary: Accept`）；开启鉴权或单本直达的非隐藏作品收紧为 `private, max-age=2592000, immutable`（单本直达同时附加 `X-Paper-Room-Direct: 1`）；对访客隐藏作品统一返回 `private, no-store` + `X-Paper-Room-Hidden: 1`（WebP/JPEG 协商响应另附 `Vary: Accept`，200 与 304 响应保持一致，防止浏览器磁盘缓存与 Workbox 跨身份残留），配合 `_meta_cache` 内存二级缓存与 Fast-Path 直通，实现多章节和二次浏览秒开。
 
 ## 6. 以图搜图（imsearch）架构与工作流
 
 - **定位与算法**：基于 OpenCV ORB 局部特征点 + Faiss 倒排索引（`lolishinshi/imsearch`），针对二次元局部截图、表情包、台词框具备极强抗裁剪匹配能力。
-- **开源许可证隔离（Sidecar 模式）**：`imsearch` 为 GPL-3.0 许可证，纸间核心为 MIT 许可证。纸间采用 Docker Sidecar（`:8765` 端口）独立运行 + HTTP API 转发 `backend/app/imsearch.py`，源码零依赖、零编译链接。
+- **开源许可证隔离（Sidecar 模式）**：`imsearch` 为 GPL-3.0 许可证，纸间核心为 AGPL-3.0-or-later 许可证（见 ADR 0034）。纸间采用 Docker Sidecar（`:8765` 端口）独立运行 + HTTP API 转发 `backend/app/imsearch.py`，源码零依赖、零编译链接。
 - **存储结构**：数据持久化于 `backend/data/imsearch/`：
   - `imsearch.db`：SQLite 数据库，记录图片文件映射、特征向量统计与哈希；
   - `centroids.bin`：512 个 K-Means 视觉词典聚类中心；
@@ -506,8 +506,8 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 ### 7.1 当前存储机制（本地优先 + 零依赖）
 
 - **核心书库**：采用 **文件系统分片 + 原子 JSON（`album.json` / `remote.json`）+ 内存二级缓存（`_meta_cache`）**，保持本地优先与自包含，脱离数据库亦可独立迁移与阅读。
-- **状态与通行证**：采用 **轻量 SQLite WAL（`comic_shelf.db`）**，通过 `_ConnectionPool` 线程本地长连接池复连（`PRAGMA cache_size = -16000` 16 MiB 页缓存、`mmap_size = 256 MiB`、`temp_store = MEMORY`，同线程嵌套自动隔离短连接 `fresh=True`，支持 `close_all_db_connections()` 跨线程失效关闭），管理动态访客通行证（`guest_passes`）、按用户红心收藏（`user_favorites`）、跨端阅读进度（`user_reading_progress`）以及藏书元数据影子索引（`comics_index`、归一化 `comic_tags` `WITHOUT ROWID` 标签表与 `comics_search_fts` Trigram FTS5 书架检索索引），体积小巧（~5MB），备份极速。代码组织遵循 ADR 0032 模块化解耦，由 `backend/app/db/` 子包按领域分别承载。
-- **台词全文检索专库**：采用 **独立 SQLite WAL 专库（`comic_dialogues.db`）**（同享 `_ConnectionPool` 线程本地连接池与 PRAGMA 基线），管理 `comic_dialogues_fts`（Trigram FTS5 倒排索引）、伴生 B-Tree 索引表 `comic_dialogue_index`（加速按书删改/按页上下文切片/语料过滤，避免全表扫 FTS 虚表）、语义向量表 `comic_dialogue_vectors`（含 `idx_cdv_dim` 维度覆盖索引免碰大 BLOB）与伴生同步元数据（`comic_ocr_sync_meta`）。与主库实现写事务与存储容量的双重物理隔离，彻底根治万级十万级下批量建索引导致的写锁冲突。由 `backend/app/db/dialogues.py` 独立收敛全部 OCR 清洗、FTS 检索与向量逻辑。
+- **状态与通行证**：采用 **轻量 SQLite WAL（`comic_shelf.db`）**，通过 `_ConnectionPool` 线程本地长连接池复连（`PRAGMA cache_size = -16000` 16 MiB 页缓存、`mmap_size = 256 MiB`、`temp_store = MEMORY`，同线程嵌套自动隔离短连接 `fresh=True`，异常/损坏连接在 `finally` 中安全剔除防毒化池槽位，支持 `close_all_db_connections()` 跨线程失效关闭），管理动态访客通行证（`guest_passes`）、按用户红心收藏（`user_favorites`）、跨端阅读进度（`user_reading_progress`）以及藏书元数据影子索引（`comics_index`、归一化 `comic_tags` `WITHOUT ROWID` 标签表、重建快照后强制刷新缓存的 `facets` 统计与 `comics_search_fts` Trigram FTS5 书架检索索引），体积小巧（~5MB），备份极速。代码组织遵循 ADR 0032 模块化解耦，由 `backend/app/db/` 子包按领域分别承载。
+- **台词全文检索专库**：采用 **独立 SQLite WAL 专库（`comic_dialogues.db`）**（同享 `_ConnectionPool` 线程本地连接池与 PRAGMA 基线），管理 `comic_dialogues_fts`（Trigram FTS5 倒排索引）、伴生 B-Tree 索引表 `comic_dialogue_index`（加速按书删改/按页上下文切片/语料过滤，重建时将 `text_norm IS NULL` 折叠为 `kind = ''` 以便重启精准检出中断半成品行，避免全表扫 FTS 虚表）、语义向量表 `comic_dialogue_vectors`（含 `idx_cdv_dim` 维度覆盖索引免碰大 BLOB）与伴生同步元数据（`comic_ocr_sync_meta`）。与主库实现写事务与存储容量的双重物理隔离，彻底根治万级十万级下批量建索引导致的写锁冲突。由 `backend/app/db/dialogues.py` 独立收敛全部 OCR 清洗、FTS 检索与向量逻辑。
 - **识图模块**：采用 **SQLite（`imsearch.db`）+ 二进制倒排索引（`invlists.bin`）**。
 
 ### 7.2 性能表现与规模分层评估

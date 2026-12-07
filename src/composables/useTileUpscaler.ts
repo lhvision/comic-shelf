@@ -10,12 +10,14 @@
  *    95% 以上时直接短路跳过；其余走 `createImageBitmap` 零拷贝移交 Worker；
  * 3. **单飞抢占与 `AbortSignal` 取消**：新平移落定、退出放大或组件卸载时立即向 Worker 发送取消令牌，
  *    过时回传的 `ImageBitmap` 立即 `close()` 绝不泄漏显存；
- * 4. **30s 空闲自动终止 + 彻底回收**：`releaseSession()` 后若 30 秒内无新推理任务，自动 `worker.terminate()`
- *    彻底释放 Worker 线程、~30 MB WASM 堆与 WebGPU 设备句柄；发生 `device-lost`、未捕获崩溃或 `destroy()` 时立即终止。
+ * 4. **两段式空闲回收 + 彻底终止**：退出放大时 `markIdle()` 先取消在途任务并保活温热 ORT 会话（默认 30s），
+ *    到期后再发 `{ type: 'release' }` 释放会话并进入 30s Worker 自动终止倒计时；显式切离 `'ai'` 时 `releaseSession()`
+ *    立即释放会话；发生 `device-lost`、未捕获崩溃或 `destroy()` 时立即 `worker.terminate()` 归零 WASM 堆与 GPU 句柄。
  */
 
 import { normalizeUvRect, type NormalizedUvRect } from '@/utils/canvasBackingGuard'
 import {
+  isCoarsePointerDevice,
   registerZoomRuntimeCleanup,
   resetWebGpuF16SupportCache,
   supportsWebGpuF16,
@@ -29,7 +31,7 @@ import {
 } from '@/utils/tileSrMath'
 import type { TileSrWorkerRequest, TileSrWorkerResponse } from '@/workers/tileSrWorker'
 
-export { resetWebGpuF16SupportCache, supportsWebGpuF16 }
+export { isCoarsePointerDevice, resetWebGpuF16SupportCache, supportsWebGpuF16 }
 
 /** 单次视口/整页 Tile SR 超分请求 */
 export interface TileUpscaleRequest {
@@ -49,6 +51,8 @@ export interface TileUpscaleRequest {
   signal?: AbortSignal
   /** 下载或推理阶段进度回调 */
   onStatus?: (status: 'downloading' | 'processing') => void
+  /** 首帧位图回传后，Worker 空闲异步编码生成的压缩缓存 `Blob` 回调 */
+  onEncodedCache?: (blob: Blob) => void
 }
 
 /** 单次视口/整页 Tile SR 超分结果 */
@@ -78,7 +82,9 @@ export type TileUpscaleResult =
 export interface SharedTileUpscaler {
   /** 对指定画页执行自适应 2× Tile 超分（自动抢占前序未完成任务） */
   upscale: (request: TileUpscaleRequest) => Promise<TileUpscaleResult>
-  /** 通知 Worker 释放 ORT 会话显存，并启动 30s 空闲 Worker 自动终止倒计时 */
+  /** 取消在途任务并进入两段式空闲倒计时（宽限期内保留温热 ORT 会话，到期释放会话后再终止 Worker） */
+  markIdle: () => void
+  /** 立即通知 Worker 释放 ORT 会话显存，并启动 30s 空闲 Worker 自动终止倒计时 */
   releaseSession: () => void
   /** 立即终止 Worker 并回收所有状态与定时器 */
   destroy: () => void
@@ -91,6 +97,8 @@ export type TileSrWorkerFactory = () => Worker
 export interface CreateTileUpscalerOptions {
   /** 单次推理看门狗超时（毫秒，默认 30000；每次收到 Worker 进度状态时自动续期） */
   jobTimeoutMs?: number
+  /** `markIdle()` 后延迟释放 ORT 会话的宽限时长（毫秒，默认 30000） */
+  idleSessionReleaseMs?: number
   /** `releaseSession()` 后空闲 Worker 自动终止等待时长（毫秒，默认 30000；用于回收 WASM 堆与 GPU 句柄） */
   idleTerminateMs?: number
 }
@@ -98,22 +106,11 @@ export interface CreateTileUpscalerOptions {
 /** 默认单次 Worker 任务静默超时红线（防 WebGPU/ORT 挂起导致 UI 永久停在「修复中」） */
 const SR_DEFAULT_JOB_TIMEOUT_MS = 30_000
 
+/** `markIdle()` 后温热 ORT 会话的宽限保活时长（毫秒） */
+export const IDLE_SESSION_RELEASE_MS = 30_000
+
 /** `releaseSession()` 后空闲 Worker 自动终止超时（毫秒） */
 export const IDLE_WORKER_TERMINATE_MS = 30_000
-
-/**
- * 判断当前设备主指针是否为粗指针（移动端触屏，用于收紧整页与视口瓦片预算）。
- */
-export function isCoarsePointerDevice(): boolean {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    try {
-      return window.matchMedia('(pointer: coarse)').matches
-    } catch {
-      // ignore
-    }
-  }
-  return false
-}
 
 function defaultCreateWorker(): Worker {
   return new Worker(new URL('../workers/tileSrWorker.ts', import.meta.url), {
@@ -129,6 +126,7 @@ interface PendingJob {
   lastStatus: 'downloading' | 'processing' | null
   resolve: (result: TileUpscaleResult) => void
   onStatus?: (status: 'downloading' | 'processing') => void
+  onEncodedCache?: (blob: Blob) => void
   cleanupAbort: () => void
   resetWatchdog: () => void
   clearWatchdog: () => void
@@ -147,6 +145,12 @@ export function createTileUpscaler(
     options.jobTimeoutMs > 0
       ? options.jobTimeoutMs
       : SR_DEFAULT_JOB_TIMEOUT_MS
+  const idleSessionReleaseMs =
+    typeof options.idleSessionReleaseMs === 'number' &&
+    Number.isFinite(options.idleSessionReleaseMs) &&
+    options.idleSessionReleaseMs >= 0
+      ? options.idleSessionReleaseMs
+      : IDLE_SESSION_RELEASE_MS
   const idleTerminateMs =
     typeof options.idleTerminateMs === 'number' &&
     Number.isFinite(options.idleTerminateMs) &&
@@ -158,10 +162,17 @@ export function createTileUpscaler(
   let nextJobId = 0
   let cancelEpoch = 0
   let activeJob: PendingJob | null = null
+  let lastCompletedCacheHook: { jobId: number; onEncodedCache: (blob: Blob) => void } | null = null
+  let idleSessionTimer: ReturnType<typeof setTimeout> | null = null
   let idleTerminateTimer: ReturnType<typeof setTimeout> | null = null
+  let isIdleMarked = false
   let isSessionReleased = false
 
-  function clearIdleTerminateTimer() {
+  function clearIdleTimers() {
+    if (idleSessionTimer !== null) {
+      clearTimeout(idleSessionTimer)
+      idleSessionTimer = null
+    }
     if (idleTerminateTimer !== null) {
       clearTimeout(idleTerminateTimer)
       idleTerminateTimer = null
@@ -169,7 +180,7 @@ export function createTileUpscaler(
   }
 
   function scheduleIdleTerminateTimer() {
-    clearIdleTerminateTimer()
+    clearIdleTimers()
     if (!worker) return
     idleTerminateTimer = setTimeout(() => {
       idleTerminateTimer = null
@@ -179,9 +190,27 @@ export function createTileUpscaler(
     }, idleTerminateMs)
   }
 
+  function scheduleIdleSessionTimer() {
+    clearIdleTimers()
+    if (!worker) return
+    idleSessionTimer = setTimeout(() => {
+      idleSessionTimer = null
+      if (!activeJob && worker) {
+        isIdleMarked = false
+        isSessionReleased = true
+        lastCompletedCacheHook = null
+        postToWorker({ type: 'release' })
+        scheduleIdleTerminateTimer()
+      }
+    }, idleSessionReleaseMs)
+  }
+
   function maybeRestoreIdleTimer() {
-    if (isSessionReleased && worker && !activeJob) {
+    if (!worker || activeJob) return
+    if (isSessionReleased) {
       scheduleIdleTerminateTimer()
+    } else if (isIdleMarked) {
+      scheduleIdleSessionTimer()
     }
   }
 
@@ -199,8 +228,10 @@ export function createTileUpscaler(
   }
 
   function terminateWorker(reason?: string) {
-    clearIdleTerminateTimer()
+    clearIdleTimers()
+    isIdleMarked = false
     isSessionReleased = false
+    lastCompletedCacheHook = null
     const w = worker
     worker = null
     if (w) {
@@ -252,7 +283,8 @@ export function createTileUpscaler(
           }
           return
         }
-        const { localUvRect, coverageNorm, mode } = activeJob
+        const { jobId, localUvRect, coverageNorm, mode, onEncodedCache } = activeJob
+        lastCompletedCacheHook = onEncodedCache ? { jobId, onEncodedCache } : null
         finishActiveJob({
           ok: true,
           bitmap: msg.bitmap,
@@ -261,6 +293,19 @@ export function createTileUpscaler(
           mode,
           tileCount: msg.tileCount,
         })
+        return
+      }
+
+      if (msg.type === 'encoded-cache') {
+        if (lastCompletedCacheHook && lastCompletedCacheHook.jobId === msg.jobId) {
+          const hook = lastCompletedCacheHook
+          lastCompletedCacheHook = null
+          try {
+            hook.onEncodedCache(msg.blob)
+          } catch {
+            // 缓存回调异常不影响已完成画页展示
+          }
+        }
         return
       }
 
@@ -274,6 +319,11 @@ export function createTileUpscaler(
       if (msg.type === 'error') {
         if (msg.fatalDeviceLost) {
           resetWebGpuF16SupportCache()
+          terminateWorker(msg.reason)
+          return
+        }
+        if (msg.fatalWasmInit) {
+          // 首次 WASM 初始化失败会使 ORT 在当前 Worker 内永久锁死，终止 Worker 供下次重试重建且不清空硬件探测缓存
           terminateWorker(msg.reason)
           return
         }
@@ -305,8 +355,16 @@ export function createTileUpscaler(
   }
 
   async function upscale(request: TileUpscaleRequest): Promise<TileUpscaleResult> {
-    const { image, uvRect, targetWidth, targetHeight, maxTextureDimension2D, signal, onStatus } =
-      request
+    const {
+      image,
+      uvRect,
+      targetWidth,
+      targetHeight,
+      maxTextureDimension2D,
+      signal,
+      onStatus,
+      onEncodedCache,
+    } = request
 
     if (signal?.aborted) {
       return { ok: false, skipped: true, reason: 'aborted' }
@@ -316,7 +374,7 @@ export function createTileUpscaler(
       return { ok: false, skipped: true, reason: 'image-not-ready' }
     }
 
-    clearIdleTerminateTimer()
+    clearIdleTimers()
 
     const startEpoch = cancelEpoch
     const supported = await supportsWebGpuF16()
@@ -387,8 +445,10 @@ export function createTileUpscaler(
       return { ok: false, skipped: true, reason }
     }
 
+    isIdleMarked = false
     isSessionReleased = false
-    clearIdleTerminateTimer()
+    clearIdleTimers()
+    lastCompletedCacheHook = null
 
     let targetWorker: Worker
     try {
@@ -442,6 +502,7 @@ export function createTileUpscaler(
         lastStatus: null,
         resolve,
         onStatus,
+        onEncodedCache,
         cleanupAbort: () => {
           signal?.removeEventListener('abort', onAbort)
         },
@@ -473,8 +534,22 @@ export function createTileUpscaler(
     })
   }
 
+  function markIdle() {
+    cancelActive()
+    if (!worker) return
+    if (isSessionReleased) {
+      scheduleIdleTerminateTimer()
+      return
+    }
+    isIdleMarked = true
+    scheduleIdleSessionTimer()
+  }
+
   function releaseSession() {
     cancelActive()
+    lastCompletedCacheHook = null
+    clearIdleTimers()
+    isIdleMarked = false
     isSessionReleased = true
     if (worker) {
       postToWorker({ type: 'release' })
@@ -489,6 +564,7 @@ export function createTileUpscaler(
 
   return {
     upscale,
+    markIdle,
     releaseSession,
     destroy,
   }

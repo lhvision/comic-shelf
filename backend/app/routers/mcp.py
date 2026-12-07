@@ -25,7 +25,13 @@ from ..abuse import (
     is_ip_login_locked,
     record_ip_login_failure_and_check_lock,
 )
-from ..auth import extract_token, get_client_ip, get_user_context_async, safe_compare_digest
+from ..auth import (
+    extract_header_token,
+    get_client_ip,
+    is_auth_required,
+    is_curator_token_async,
+    safe_compare_digest,
+)
 from ..config import MCP_TOKEN, PUBLIC_URL
 from ..db import (
     MAX_PAGE_BOXES,
@@ -1198,8 +1204,9 @@ async def process_jsonrpc_request(req_data: Any) -> Any:
 
 
 async def _require_mcp_auth_async(request: Request) -> None:
-    """MCP 面只认馆长口令，外加一把可单独撤销的子凭据 `COMIC_SHELF_MCP_TOKEN`（纯异步，避免事件循环同步查库）。
+    """MCP 面只认显式请求头中的馆长口令或 `COMIC_SHELF_MCP_TOKEN`（禁用 Cookie 鉴权，纯异步防阻塞事件循环）。
 
+    不认浏览器会话 Cookie：防止同机多端口或同站页面借助自动附带的 Cookie 跨域调用 MCP 工具读取私密藏书；
     不认机器密钥：那把钥匙同时握在外部创作端手里（建本与画页上传都要用），外发到智能体配置里
     等于连"往库里写东西"一起交出去，换它得连流水线一起重启；而 MCP 工具按馆长视角取料，
     机器密钥进来就能读到隐藏本台词。
@@ -1208,6 +1215,9 @@ async def _require_mcp_auth_async(request: Request) -> None:
     `/api/mcp` 是提前放行的，这里不计数就没有任何东西挡得住对着密钥的反复猜测；而与网页登录共用
     一个计数的话，一个配错凭据、不停重连的智能体会把同 IP 的馆长网页登录一起锁死。
     """
+    if not is_auth_required():
+        return
+
     ip = get_client_ip(request)
     # 取不到 IP 时保持空键（abuse 对空键不计数），免得所有无 IP 请求挤进同一个 "mcp:" 桶互相锁死
     key = f"mcp:{ip}" if ip else ""
@@ -1218,19 +1228,24 @@ async def _require_mcp_auth_async(request: Request) -> None:
             headers={"Retry-After": "300"},
         )
 
-    token = extract_token(request)
+    # 严格仅认显式请求头凭据（Authorization: Bearer / X-Auth-Token），忽略并拒绝浏览器会话 Cookie
+    token = extract_header_token(request)
     # 先快速检查独立 MCP_TOKEN（纯内存常量比较，避免无关 SQLite 查询）
     if MCP_TOKEN and token and safe_compare_digest(token, MCP_TOKEN):
         return
-    # 用 get_user_context_async 而非 resolve_request_auth_async：MCP 失败计数必须与网页登录 IP 桶严格隔离
-    _uid, _name, role = await get_user_context_async(request)
-    if role == "admin":
+    # 仅校显式请求头里的馆长口令或馆长会话，绝不回退读 Cookie 或设备令牌
+    if await is_curator_token_async(token):
         # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
         # 就用自己的凭据成功一次把计数清掉，可以无限试下去
         return
 
     # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
-    record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}")
+    if record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}"):
+        raise HTTPException(
+            status_code=429,
+            detail="MCP 凭据尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
+            headers={"Retry-After": "300"},
+        )
     raise HTTPException(
         status_code=401,
         # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据

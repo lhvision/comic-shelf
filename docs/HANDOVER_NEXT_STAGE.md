@@ -18,15 +18,15 @@
 
 已关的各项及理由见 `DEPLOYMENT.md` §9.5。
 
-- ⏳ **入站 `?token=` 仍然接受**（`extract_token` 第 4 档，为不支持自定义 Headers 的客户端保留）：uvicorn 日志已打码，但 NPM 等反代的日志照记。要彻底堵掉，得让 MCP 只从请求头取子凭据，代价是只能在 URL 里填凭据的客户端（`DEPLOYMENT.md` §9.2 方式 B）会失效。等确认自用客户端都支持自定义 Headers 再做。
+- ✅ **MCP 端点仅认显式请求头凭据已落地**（2026-12-07）：`_require_mcp_auth_async` 改为仅调用 `extract_header_token`（`Authorization: Bearer` / `X-Auth-Token`），拒绝浏览器会话 Cookie 与 URL `?token=` 查询串，并在触发 `mcp:<ip>` 阈值当次立即返回 HTTP 429；非 MCP 普通 REST / 媒体端点保留 `?temp_token=` / `?token=` 兼容（uvicorn 访问日志已打码）。
 - ✅ **MCP 工具独立频控已落地**（2026-10-01）：在 `execute_tool` 入口调 `abuse.check_guest_rate_limit("mcp")`，直接复用令牌桶（180次/分 + 100突发容量），超限时优雅返回 `isError: True`，防范外部 Agent 并发风暴打满 SQLite 连接池与卡死服务。
 - ✅ **is_request_secure 协议头信任收敛**（2026-11-06）：`is_request_secure` 增加 `TRUST_FORWARDED_HEADERS` 校验，未开启代理信任的单机/开发环境不再采信伪造的 `X-Forwarded-Proto`，杜绝 HTTP 下意外下发 `Secure` Cookie 导致写失败。
 - ✅ **机器密钥 (MACHINE_TOKEN) 白名单精确收拢**（2026-11-06）：将中间件中的宽泛前缀 `path.startswith("/api/library/local/")` 精确限制为 `/local/create`、`/upload-pages`、`/replace-pages` （OCR HTTP 同步入口已于 2026-11-22 按 ADR 0041 移除），彻底禁止机器密钥调用宿主机目录导入（`/import-path`、`/inspect-pdf`）。
-- ⏳ **失败锁记下的 IP 可不可信取决于部署**：`COMIC_SHELF_TRUST_FORWARDED_HEADERS` 默认开，`get_client_ip` 直接信任 `CF-Connecting-IP` / XFF 第一段。经 Cloudflare 且源站不能直连时没问题；源站能直连，这两个头就能伪造，可以每次换 IP 永不触发锁，也可以冒用馆长 IP 把馆长锁在门外。目前只把 `docs/HOMELAB_NETWORKING_GUIDE.md` §6.8 回源印章列为公网部署必配项，默认值不改：改成 false 会让所有走 Cloudflare 的部署都得手动再打开。
+- ✅ **代理 IP / Host 解析与 CORS / CSRF 边界收紧**（2026-12-07）：`get_client_ip` 仅在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）时采信 `CF-Connecting-IP`，在 `COMIC_SHELF_TRUST_FORWARDED_HEADERS=true` 时改为取 `X-Forwarded-For` / `X-Forwarded-Host` 最右端非空值（适配单层反代追加顺序）；生产态默认关闭宽泛 LAN CORS 正则（按需设 `COMIC_SHELF_CORS_ORIGINS` / `COMIC_SHELF_CORS_ALLOW_LAN=true`），并对仅凭 Cookie 鉴权的写请求强制执行 `Sec-Fetch-Site` + `Origin` CSRF 防护；公网部署仍需配 `docs/HOMELAB_NETWORKING_GUIDE.md` §6.8 回源印章防源站直连伪造。
 - ⏳ **前端把馆长口令存在 localStorage**：`src/api/core/http.ts` 把口令存进 `localStorage`，每个请求都带 `Authorization: Bearer`（后端 `backend/app/auth.py` 的 `extract_token` 第 1 档）。这是一直以来的做法；改口令后前端会反复重放旧值，同一个错误凭据在计数窗口内只计一次，所以不会锁 IP。
 - ⏳ **有意延后的小项**（都不构成绕过，按需再做）：
   - 关键词检索里，对访客隐藏的书仍会占 200 行候选池的名额，高频句下访客拿到的结果可能少于可见命中总数（只透露"变少了"，错题本 #139）。语义检索已经先过滤再取前 K，没有这个问题；
-  - 事件流对访客仍推带书号的事件（含隐藏本），要过滤得改好几处广播点。payload 保留 `source` / `source_id` 是刻意的：前端任务态（`beginTask` / `endTask` 的缓存与导入自旋）靠它对齐，不能简单粗化，只能按身份过滤；
+  - ✅ 事件流与任务查询隐藏本隔离已落地（2026-12-07）：对访客隐藏作品经 `broadcast_event(..., curator_only=True)` 仅投递馆长连接（后台存档完成广播前实时重查 `load_cover_meta`），事件流拒绝单本直达身份订阅且 401 清除失效 Cookie，`GET /api/cache/jobs` 对非馆长同步过滤隐藏作品与已删作品任务；
   - ✅ 凭据非 ASCII 与孤立代理项比对已收口（2026-12-07）：认证链（`auth.py` / `routers/auth.py` / `routers/mcp.py`）与防爆破指纹统一按 UTF-8 `surrogatepass` 定长比对，`/api/auth/login`（含 `/api/auth/claim`）对含孤立 UTF-16 代理项的 JSON 请求直接计失败并返回 `401`/`429`，启动期 `validate_security_config()` 同步阻断三钥冲突并对空 `SECRET` 下的孤立 MCP/Machine 子凭据输出告警；
   - 撤销 `MCP_TOKEN` 不会撤销它已签发的直达票据（最长 7 天，票据不记签发来源）；
   - ✅ `ocr_lines.py` 的 dump 输出已加固（2026-11-22）：随机私有目录、输出路径权限校验、保留图源与章节路径、缓存身份校验及不覆盖的原子发布；

@@ -40,9 +40,11 @@ export async function cacheProgress(
   sourceId: string,
   options?: RequestOptions,
 ): Promise<CacheProgress> {
-  return request<CacheProgress>(`/library/${source}/${sourceId}/cache`, {
-    signal: options?.signal,
-  })
+  return request<CacheProgress>(
+    `/library/${source}/${sourceId}/cache`,
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -60,9 +62,11 @@ export async function chapterCacheProgress(
   chapterId: string,
   options?: RequestOptions,
 ): Promise<CacheProgress> {
-  return request<CacheProgress>(`/library/${source}/${sourceId}/chapters/${chapterId}/cache`, {
-    signal: options?.signal,
-  })
+  return request<CacheProgress>(
+    `/library/${source}/${sourceId}/chapters/${chapterId}/cache`,
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -81,12 +85,16 @@ export async function cacheChapter(
   options?: RequestOptions,
 ): Promise<CacheProgress> {
   memoizedDetail.delete(source, sourceId)
-  return request<CacheProgress>(`/library/${source}/${sourceId}/chapters/${chapterId}/cache`, {
-    method: 'POST',
-    signal: options?.signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  })
+  return request<CacheProgress>(
+    `/library/${source}/${sourceId}/chapters/${chapterId}/cache`,
+    {
+      method: 'POST',
+      signal: options?.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+    options,
+  )
 }
 
 /**
@@ -102,9 +110,11 @@ export async function cacheJob(
   sourceId: string,
   options?: RequestOptions,
 ): Promise<CacheJob> {
-  return request<CacheJob>(`/library/${source}/${sourceId}/cache/job`, {
-    signal: options?.signal,
-  })
+  return request<CacheJob>(
+    `/library/${source}/${sourceId}/cache/job`,
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -114,9 +124,11 @@ export async function cacheJob(
  * @returns 下载任务数组
  */
 export async function cacheJobs(options?: RequestOptions): Promise<CacheJob[]> {
-  return request<CacheJob[]>('/cache/jobs', {
-    signal: options?.signal,
-  })
+  return request<CacheJob[]>(
+    '/cache/jobs',
+    { signal: options?.signal },
+    { priority: 'low', ...options },
+  )
 }
 
 /**
@@ -126,9 +138,11 @@ export async function cacheJobs(options?: RequestOptions): Promise<CacheJob[]> {
  * @returns 下载并发配置对象
  */
 export async function downloadConcurrency(options?: RequestOptions): Promise<DownloadConcurrency> {
-  return request<DownloadConcurrency>('/settings/download-concurrency', {
-    signal: options?.signal,
-  })
+  return request<DownloadConcurrency>(
+    '/settings/download-concurrency',
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -151,9 +165,11 @@ export async function setDownloadConcurrency(limit: number): Promise<DownloadCon
  * @returns 访客隐私配置
  */
 export async function guestPrivacy(options?: RequestOptions): Promise<GuestPrivacySettings> {
-  return request<GuestPrivacySettings>('/settings/guest-privacy', {
-    signal: options?.signal,
-  })
+  return request<GuestPrivacySettings>(
+    '/settings/guest-privacy',
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**

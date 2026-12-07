@@ -26,15 +26,24 @@ import {
 } from 'vue'
 import { round } from '@/utils/math'
 import { clampCanvasBackingSize } from '@/utils/canvasBackingGuard'
-import { getSharedRcasRuntime } from '@/utils/rcasRuntime'
+import { getSharedRcasRuntime, type SharedRcasRuntime } from '@/utils/rcasRuntime'
 import type { ClarityBackend, RcasClarityLevel } from '@/utils/rcasShaders'
+import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 import { useZoomClarity, type ClarityLevel } from '@/composables/useZoomClarity'
 import {
   getSharedTileUpscaler,
   isCoarsePointerDevice,
   supportsWebGpuF16,
+  type SharedTileUpscaler,
 } from '@/composables/useTileUpscaler'
 import type { ZoomSettledViewport, ZoomSrcRect } from '@/composables/usePageZoom'
+import {
+  buildSrImageIdentity,
+  buildSrResultCacheKey,
+  findCoveringSrCachedResult,
+  putSrCachedResult,
+  SR_MODEL_URL,
+} from '@/utils/srResultCache'
 import {
   isSrcRectCovered,
   mapSubRectToCoverage,
@@ -99,10 +108,6 @@ interface CachedSrRecord {
   coverageNorm: ZoomSrcRect
 }
 
-function getImageIdentity(img: HTMLImageElement): string {
-  return `${img.currentSrc || img.src}|${img.naturalWidth}x${img.naturalHeight}`
-}
-
 function makeSrCacheKey(
   imageIdentity: string,
   mode: SrSourceCropMode,
@@ -128,9 +133,32 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   const isIntersecting = ref(true)
   const isDisposed = ref(false)
 
-  const runtime = getSharedRcasRuntime()
-  const upscaler = getSharedTileUpscaler()
+  let boundRuntime: SharedRcasRuntime | null = null
+  let boundUpscaler: SharedTileUpscaler | null = null
+  let unsubscribeDeviceLost: (() => void) | null = null
+  const intentionallyDisposedCanvases = new WeakSet<HTMLCanvasElement>()
+  const { authenticated, role, userId } = useAuth()
   const { aiUpscaleSupported, aiUpscaleStatus, setAiUpscaleStatus } = useZoomClarity()
+
+  function getCurrentSessionIdentity(): string {
+    return normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  }
+
+  function ensureRuntime(): SharedRcasRuntime {
+    const current = getSharedRcasRuntime()
+    if (boundRuntime !== current) {
+      unsubscribeDeviceLost?.()
+      boundRuntime = current
+      unsubscribeDeviceLost = current.onDeviceLost(handleRuntimeDeviceLost)
+    }
+    return current
+  }
+
+  function ensureUpscaler(): SharedTileUpscaler {
+    const current = getSharedTileUpscaler()
+    boundUpscaler = current
+    return current
+  }
 
   let renderGeneration = 0
   let srJobGeneration = 0
@@ -146,6 +174,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   let observedCssSize: { width: number; height: number } | null = null
   let resizeObserver: ResizeObserver | null = null
   let intersectionObserver: IntersectionObserver | null = null
+  let visibilityChangeCleanup: (() => void) | null = null
   let pendingImageLoadCleanup: (() => void) | null = null
 
   const matchedViewport = computed<ZoomSettledViewport | null>(() => {
@@ -193,15 +222,15 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   function clearCachedSr(evictGpu = true) {
     cachedSr = null
     if (evictGpu) {
-      runtime.clearCachedBitmap()
+      boundRuntime?.clearCachedBitmap()
     }
   }
 
   function matchCachedSr(img: HTMLImageElement | null, rect: ZoomSrcRect): CachedSrRecord | null {
     if (!isAiMode.value || !cachedSr || !img) return null
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null
-    if (cachedSr.imageIdentity !== getImageIdentity(img)) return null
-    if (!runtime.hasCachedBitmap(cachedSr.key)) return null
+    if (cachedSr.imageIdentity !== buildSrImageIdentity(img)) return null
+    if (!boundRuntime?.hasCachedBitmap(cachedSr.key)) return null
     if (!isSrcRectCovered(rect, cachedSr.coverageNorm)) return null
     return cachedSr
   }
@@ -216,7 +245,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     if (!isAiMode.value || !img) return false
     if (srGen !== srJobGeneration) return false
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return false
-    if (imageIdentity !== getImageIdentity(img)) return false
+    if (imageIdentity !== buildSrImageIdentity(img)) return false
     return isSrcRectCovered(rect, coverageNorm)
   }
 
@@ -361,7 +390,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       devicePixelHeight: observedDevicePx?.height,
       viewportWidth: vpW,
       viewportHeight: vpH,
-      maxTextureDimension2D: runtime.getMaxTextureDimension2D(),
+      maxTextureDimension2D: ensureRuntime().getMaxTextureDimension2D(),
     })
 
     return { width: clamped.width, height: clamped.height }
@@ -380,6 +409,18 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     }
   }
 
+  function releaseCanvas(
+    runtime: SharedRcasRuntime | null,
+    canvas: HTMLCanvasElement | null | undefined,
+    disposeContext = false,
+  ) {
+    if (!canvas) return
+    if (disposeContext) {
+      intentionallyDisposedCanvases.add(canvas)
+    }
+    runtime?.releaseCanvas(canvas, disposeContext ? { disposeContext: true } : undefined)
+  }
+
   function teardownResources(disposeContext = false) {
     renderGeneration += 1
     pendingRender = false
@@ -391,10 +432,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     frameCommitted.value = false
     activeBackend.value = 'none'
     updateStage('none')
-    const canvas = canvasEl.value
-    if (canvas) {
-      runtime.releaseCanvas(canvas, disposeContext ? { disposeContext: true } : undefined)
-    }
+    releaseCanvas(boundRuntime, canvasEl.value, disposeContext)
   }
 
   function requestRender() {
@@ -477,12 +515,12 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     // 避免微任务空窗期内平移重复拉起或误杀在途覆盖式 SR。
     abortPendingSr()
     const srGen = srJobGeneration
-    const maxTextureDimension2D = runtime.getMaxTextureDimension2D()
+    const maxTextureDimension2D = ensureRuntime().getMaxTextureDimension2D()
     const cropPlan = planSrSourceCrop(img.naturalWidth, img.naturalHeight, uvRect, {
       maxTextureDimension2D,
       isCoarsePointer: isCoarsePointerDevice(),
     })
-    const imageIdentity = getImageIdentity(img)
+    const imageIdentity = buildSrImageIdentity(img)
     const controller = new AbortController()
     const job: InFlightSrJob = {
       srGen,
@@ -513,7 +551,70 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         return
       }
 
-      const result = await upscaler.upscale({
+      // 优先命中内存有界压缩 Blob LRU（跨退出放大 / 重进阅读器零 Worker 唤醒、零瓦片重算）
+      const sessionIdentity = getCurrentSessionIdentity()
+      const cachedBlobEntry = findCoveringSrCachedResult({
+        sessionIdentity,
+        imageIdentity,
+        srcRect: uvRect,
+        modelUrl: SR_MODEL_URL,
+      })
+      if (cachedBlobEntry && typeof createImageBitmap === 'function') {
+        job.coverageNorm = cachedBlobEntry.coverageNorm
+        let decodedBitmap: ImageBitmap | null = null
+        try {
+          const candidate = await createImageBitmap(cachedBlobEntry.blob)
+          if (candidate && candidate.width > 0 && candidate.height > 0) {
+            decodedBitmap = candidate
+          } else {
+            candidate?.close?.()
+          }
+        } catch {
+          decodedBitmap = null
+        }
+
+        if (decodedBitmap) {
+          if (inFlightSr === job) {
+            inFlightSr = null
+          }
+          if (
+            controller.signal.aborted ||
+            srGen !== srJobGeneration ||
+            !shouldRender.value ||
+            !isAiMode.value
+          ) {
+            try {
+              decodedBitmap.close()
+            } catch {
+              // ignore
+            }
+            return
+          }
+          const cacheKey = makeSrCacheKey(
+            imageIdentity,
+            cachedBlobEntry.mode,
+            cachedBlobEntry.coverageNorm,
+          )
+          clearPendingSrPresentation()
+          pendingSrPresentation = {
+            srGen,
+            bitmap: decodedBitmap,
+            cacheKey,
+            imageIdentity,
+            mode: cachedBlobEntry.mode,
+            coverageNorm: cachedBlobEntry.coverageNorm,
+          }
+          if (!isRendering) {
+            void runRenderLoop()
+          }
+          return
+        }
+        job.coverageNorm = cropPlan.coverageNorm
+      }
+
+      let resolvedMode: SrSourceCropMode = cropPlan.mode
+      let resolvedCoverageNorm: ZoomSrcRect = cropPlan.coverageNorm
+      const result = await ensureUpscaler().upscale({
         image: img,
         uvRect,
         targetWidth,
@@ -530,6 +631,27 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
           ) {
             setAiUpscaleStatus(status)
           }
+        },
+        onEncodedCache: (blob) => {
+          if (getCurrentSessionIdentity() !== sessionIdentity) {
+            return
+          }
+          const blobCacheKey = buildSrResultCacheKey({
+            sessionIdentity,
+            imageIdentity,
+            mode: resolvedMode,
+            coverageNorm: resolvedCoverageNorm,
+            modelUrl: SR_MODEL_URL,
+          })
+          putSrCachedResult({
+            key: blobCacheKey,
+            sessionIdentity,
+            imageIdentity,
+            mode: resolvedMode,
+            coverageNorm: resolvedCoverageNorm,
+            modelUrl: SR_MODEL_URL,
+            blob,
+          })
         },
       })
 
@@ -575,6 +697,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
       const coverageNorm = result.coverageNorm ?? cropPlan.coverageNorm
       const mode = result.mode ?? cropPlan.mode
+      resolvedCoverageNorm = coverageNorm
+      resolvedMode = mode
       const cacheKey = makeSrCacheKey(imageIdentity, mode, coverageNorm)
 
       clearPendingSrPresentation()
@@ -629,7 +753,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       !img.complete ||
       img.naturalWidth <= 0 ||
       img.naturalHeight <= 0 ||
-      getImageIdentity(img) !== item.imageIdentity
+      buildSrImageIdentity(img) !== item.imageIdentity
     ) {
       resetInFlightAiStatus()
       requestRender()
@@ -645,7 +769,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     const localUvRect = mapSubRectToCoverage(currentRect, item.coverageNorm)
     const { width: targetWidth, height: targetHeight } = measureClampedTarget(img)
-    const result = await runtime.renderBitmap({
+    const activeRuntime = ensureRuntime()
+    const result = await activeRuntime.renderBitmap({
       canvas,
       bitmap: item.bitmap,
       cacheKey: item.cacheKey,
@@ -658,7 +783,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     if (item.srGen !== srJobGeneration || !shouldRender.value || !isAiMode.value) {
       if (!shouldRender.value) {
-        runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+        releaseCanvas(activeRuntime, canvas, isDisposed.value)
         teardownResources(isDisposed.value)
       } else {
         clearCachedSr(true)
@@ -672,7 +797,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       !latestImg.complete ||
       latestImg.naturalWidth <= 0 ||
       latestImg.naturalHeight <= 0 ||
-      getImageIdentity(latestImg) !== item.imageIdentity
+      buildSrImageIdentity(latestImg) !== item.imageIdentity
     ) {
       clearCachedSr(true)
       resetInFlightAiStatus()
@@ -713,7 +838,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       frameCommitted.value = false
       activeBackend.value = 'none'
       updateStage('none')
-      runtime.releaseCanvas(canvas, { disposeContext: true })
+      releaseCanvas(activeRuntime, canvas, true)
       canvasKey.value += 1
       await nextTick()
       if (item.srGen === srJobGeneration && shouldRender.value && isAiMode.value) {
@@ -789,10 +914,11 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     lastScheduledTarget = { width: targetWidth, height: targetHeight }
 
     // 0ms 平移快速路径：当前视口完全落于常驻 2× 超分 GPU 纹理覆盖区内，直接 UV 重投影零推理零闪烁
+    const activeRuntime = ensureRuntime()
     const cachedHit = matchCachedSr(img, activeSrcRect.value)
     if (cachedHit) {
       const localUvRect = mapSubRectToCoverage(activeSrcRect.value, cachedHit.coverageNorm)
-      const fastRes = await runtime.renderBitmap({
+      const fastRes = await activeRuntime.renderBitmap({
         canvas,
         bitmap: null,
         cacheKey: cachedHit.key,
@@ -804,7 +930,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
       if (gen !== renderGeneration || !shouldRender.value) {
         if (!shouldRender.value) {
-          runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+          releaseCanvas(activeRuntime, canvas, isDisposed.value)
           teardownResources(isDisposed.value)
         }
         return
@@ -832,7 +958,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         lastRenderedTarget = null
         frameCommitted.value = false
         updateStage('none')
-        runtime.releaseCanvas(canvas, { disposeContext: true })
+        releaseCanvas(activeRuntime, canvas, true)
         canvasKey.value += 1
         await nextTick()
         if (gen === renderGeneration && shouldRender.value) {
@@ -847,7 +973,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     }
     cachedSr = null
 
-    const result = await runtime.render({
+    const result = await activeRuntime.render({
       canvas,
       image: img,
       level: rcasLevel.value,
@@ -859,7 +985,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     if (gen !== renderGeneration || !shouldRender.value) {
       if (!shouldRender.value) {
-        runtime.releaseCanvas(canvas, isDisposed.value ? { disposeContext: true } : undefined)
+        releaseCanvas(activeRuntime, canvas, isDisposed.value)
         teardownResources(isDisposed.value)
       }
       return
@@ -884,7 +1010,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     updateStage('none')
 
     if (result.needsCanvasReplacement && swapAttempt < MAX_CANVAS_SWAPS) {
-      runtime.releaseCanvas(canvas, { disposeContext: true })
+      releaseCanvas(activeRuntime, canvas, true)
       canvasKey.value += 1
       await nextTick()
       if (gen === renderGeneration && shouldRender.value) {
@@ -907,7 +1033,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
   }
 
   // 监听 WebGPU device.lost / uncapturederror：瞬间露回原生 <img> 并换新 <canvas> 降级 WebGL2
-  const unsubscribeDeviceLost = runtime.onDeviceLost((reason) => {
+  function handleRuntimeDeviceLost(reason: string) {
     renderGeneration += 1
     abortPendingSr()
     clearCachedSr(false)
@@ -920,7 +1046,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
 
     const prevCanvas = canvasEl.value
     if (prevCanvas) {
-      runtime.releaseCanvas(prevCanvas, { disposeContext: true })
+      releaseCanvas(boundRuntime, prevCanvas, true)
     }
 
     if (shouldRender.value) {
@@ -935,7 +1061,10 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         })
       }
     }
-  })
+  }
+
+  ensureRuntime()
+  ensureUpscaler()
 
   // 为当前挂载的 <canvas> 绑定 WebGL2 上下文丢失与恢复事件（随 canvasKey 重建自动重绑）
   watch(
@@ -945,6 +1074,10 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       const onContextLost = (event: Event) => {
         if (isDisposed.value) return
         event.preventDefault()
+        const isDeliberateTeardown =
+          intentionallyDisposedCanvases.has(canvas) ||
+          boundRuntime === null ||
+          (typeof document !== 'undefined' && document.visibilityState === 'hidden')
         renderGeneration += 1
         abortPendingSr()
         clearCachedSr(false)
@@ -953,8 +1086,10 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
         frameCommitted.value = false
         activeBackend.value = 'none'
         updateStage('none')
-        runtime.handleWebGLContextLost(canvas)
-        onFallback('webglcontextlost')
+        boundRuntime?.handleWebGLContextLost(canvas)
+        if (!isDeliberateTeardown) {
+          onFallback('webglcontextlost')
+        }
       }
       const onContextRestored = () => {
         if (isDisposed.value) return
@@ -973,7 +1108,8 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     { immediate: true },
   )
 
-  // 同步守卫：退出放大态、切离 `'ai'` 或关闭清晰度时零延迟中止推理、驱逐常驻 2× 纹理并释放会话
+  // 同步守卫：退出放大时立即驱逐 2× 纹理并进入宽限期空闲回收（保活温热 ORT 会话）；
+  // 显式切离 `'ai'` 时立即释放 ORT 会话；关闭清晰度时同步释放画布资源。
   watch(
     [() => props.active, () => props.clarityLevel, isAiMode],
     ([isActive, level, aiActive], prev) => {
@@ -981,14 +1117,14 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       if (!isActive) {
         teardownResources()
         setAiUpscaleStatus('idle')
-        upscaler.releaseSession()
+        boundUpscaler?.markIdle()
         return
       }
       if (!aiActive && wasAiActive) {
         abortPendingSr()
         clearCachedSr(true)
         setAiUpscaleStatus('idle')
-        upscaler.releaseSession()
+        boundUpscaler?.releaseSession()
       }
       if (level === 'off') {
         teardownResources()
@@ -1135,7 +1271,7 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
             isIntersecting.value = false
             teardownResources()
             setAiUpscaleStatus('idle')
-            upscaler.releaseSession()
+            boundUpscaler?.markIdle()
           } else if (!isIntersecting.value) {
             isIntersecting.value = true
             if (shouldRender.value) {
@@ -1147,12 +1283,59 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
       )
       intersectionObserver.observe(host)
     }
+
+    if (typeof document !== 'undefined') {
+      // 标签页切后台时全局钩子会硬销毁共享 GPU/Worker；回前台后重新绑定新单例并无缝重绘（可直命 Blob LRU）
+      const onVisibilityChange = () => {
+        if (isDisposed.value) return
+        if (document.visibilityState === 'hidden') {
+          if (canvasEl.value) {
+            intentionallyDisposedCanvases.add(canvasEl.value)
+          }
+          renderGeneration += 1
+          pendingRender = false
+          abortPendingSr()
+          clearCachedSr(false)
+          lastRenderedTarget = null
+          lastScheduledTarget = null
+          frameCommitted.value = false
+          activeBackend.value = 'none'
+          updateStage('none')
+          unsubscribeDeviceLost?.()
+          unsubscribeDeviceLost = null
+          boundRuntime = null
+          boundUpscaler = null
+          setAiUpscaleStatus('idle')
+        } else if (document.visibilityState === 'visible') {
+          const needsCanvasReplacement = Boolean(
+            canvasEl.value && intentionallyDisposedCanvases.has(canvasEl.value),
+          )
+          if (needsCanvasReplacement || shouldRender.value) {
+            // 切后台硬销毁可能已调用 WEBGL_lose_context，且旧 <canvas> 已登记为 deliberate teardown；
+            // 回前台时无论当前是否处于放大态均递增 canvasKey 换新节点，确保后续放大不会沿用旧节点吞掉真实 webglcontextlost
+            canvasKey.value += 1
+          }
+          if (shouldRender.value) {
+            requestRender()
+          }
+        }
+      }
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      visibilityChangeCleanup = () => {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }
   })
 
   function cleanupAll() {
     if (isDisposed.value) return
     isDisposed.value = true
-    unsubscribeDeviceLost()
+    unsubscribeDeviceLost?.()
+    unsubscribeDeviceLost = null
+    if (visibilityChangeCleanup) {
+      visibilityChangeCleanup()
+      visibilityChangeCleanup = null
+    }
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
@@ -1163,7 +1346,9 @@ export function useZoomClarityController(options: UseZoomClarityControllerOption
     }
     teardownResources(true)
     setAiUpscaleStatus('idle')
-    upscaler.releaseSession()
+    boundUpscaler?.markIdle()
+    boundRuntime = null
+    boundUpscaler = null
   }
 
   onBeforeUnmount(cleanupAll)

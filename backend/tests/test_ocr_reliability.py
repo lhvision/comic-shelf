@@ -498,6 +498,42 @@ class TestOCRReliability(unittest.TestCase):
         self.assertEqual(1, len(hits))
         self.assertEqual("half-synced", hits[0]["source_id"])
 
+    def test_text_norm_null_folded_to_empty_kind_and_rebuilt_skips_redundant_rebuild(self):
+        self.sidecar("norm-null-book", 1, ["仅缺少归一化列也能重试恢复"])
+        with connection.get_dialogue_db() as conn:
+            conn.execute(
+                "INSERT INTO comic_dialogues_fts "
+                "(source, source_id, page_index, bubble_id, text, lang, box_json, reading_order, kind, text_norm) "
+                "VALUES ('local', 'norm-null-book', 1, 1, '旧行', 'zh', '[]', 1, 'dialogue', NULL)"
+            )
+            conn.commit()
+
+        # 第一次启动：重灌中断，但伴生索引已把 text_norm IS NULL 行折叠成 kind=''
+        with mock.patch.object(schema, "sync_comic_dialogues", side_effect=RuntimeError("中断")):
+            schema.init_dialogue_db()
+
+        with connection.get_dialogue_db() as conn:
+            self.assertTrue(dialogues._dialogue_index_in_sync(conn))
+            self.assertEqual(
+                1,
+                conn.execute("SELECT COUNT(*) FROM comic_dialogue_index WHERE kind = ''").fetchone()[0],
+            )
+
+        # 第二次启动：in_sync=True 仍能捡回并修复 text_norm IS NULL 书目
+        schema.init_dialogue_db()
+        hits = dialogues.search_dialogues("仅缺少归一化列")
+        self.assertEqual(1, len(hits))
+        self.assertEqual("norm-null-book", hits[0]["source_id"])
+
+        # 当 _migrate_dialogue_schema 返回 rebuilt=True 时，init_dialogue_db 不应重复扫表重建伴生索引
+        with (
+            mock.patch.object(schema, "_migrate_dialogue_schema", return_value=True),
+            mock.patch.object(schema, "backfill_dialogue_index", return_value=0),
+            mock.patch.object(schema, "rebuild_dialogue_row_index") as rebuild_spy,
+        ):
+            schema.init_dialogue_db()
+        rebuild_spy.assert_not_called()
+
     def test_fresh_dialogue_conn_seq_prevents_stale_cache_after_external_write(self):
         import sqlite3
 

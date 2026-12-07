@@ -1473,6 +1473,7 @@ def get_library_facets(
             with get_db() as conn:
                 rebuild_facets_snapshot(conn, force_tags_rebuild=True)
                 conn.commit()
+            invalidate_facets_cache(force=True)
         else:
             with _facets_cache_lock:
                 entry = _facets_cache.get(key)

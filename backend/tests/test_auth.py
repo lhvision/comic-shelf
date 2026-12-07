@@ -311,6 +311,72 @@ def test_hotlink_protection():
 
         auth_mod.TRUST_FORWARDED_HEADERS = True
         auth_mod.check_hotlink_protection(req_spoof_xfh)
+
+        # 6. Multi-value X-Forwarded-Host must only trust the rightmost proxy-written host (never client-prepended evil host)
+        req_prepended_xfh = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://evil-prepended.example/comic/jm/1",
+                "Host": "internal:8000",
+                "X-Forwarded-Host": "evil-prepended.example, my-public-nas.example",
+            },
+        )
+        try:
+            auth_mod.check_hotlink_protection(req_prepended_xfh)
+            assert False, "Client-prepended host in X-Forwarded-Host must be rejected"
+        except HTTPException as exc:
+            assert exc.status_code == 403
+
+        req_rightmost_xfh = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://my-public-nas.example/comic/jm/1",
+                "Host": "internal:8000",
+                "X-Forwarded-Host": "evil-prepended.example, my-public-nas.example",
+            },
+        )
+        auth_mod.check_hotlink_protection(req_rightmost_xfh)
+
+        # 7. Bracketed IPv6 Host and Referer userinfo spoofing must be handled accurately
+        req_ipv6_ok = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://[::1]:8000/comic/jm/1",
+                "Host": "[::1]:8000",
+            },
+        )
+        auth_mod.check_hotlink_protection(req_ipv6_ok)
+
+        req_ipv6_bad = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://evil.example/comic/jm/1",
+                "Host": "[::1]:8000",
+            },
+        )
+        try:
+            auth_mod.check_hotlink_protection(req_ipv6_bad)
+            assert False, "External Referer must be rejected under IPv6 Host"
+        except HTTPException as exc:
+            assert exc.status_code == 403
+
+        req_userinfo_spoof = make_mock_request(
+            "/api/library/jm/1/covers/1/file",
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "https://my-nas.lan:x@evil.example/comic/jm/1",
+                "Host": "my-nas.lan:8000",
+            },
+        )
+        try:
+            auth_mod.check_hotlink_protection(req_userinfo_spoof)
+            assert False, "Referer userinfo spoofing must be rejected"
+        except HTTPException as exc:
+            assert exc.status_code == 403
     finally:
         auth_mod.TRUST_FORWARDED_HEADERS = orig_trust
 
@@ -685,7 +751,7 @@ def test_rest_credential_bruteforce_lockout():
             ok = await run_auth_middleware(
                 "/api/library",
                 headers={
-                    "CF-Connecting-IP": ip,
+                    "X-Forwarded-For": ip,
                     "Authorization": "Bearer lock-guest-token",
                     "X-Device-Token": dev["device_token"],
                 },
@@ -694,7 +760,7 @@ def test_rest_credential_bruteforce_lockout():
         assert (
             await run_auth_middleware(
                 "/api/library",
-                headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+                headers={"X-Forwarded-For": ip, "Authorization": "Bearer curator-key-888"},
             )
         )["status_code"] == 200
 
@@ -702,7 +768,7 @@ def test_rest_credential_bruteforce_lockout():
         guessing_res = await run_auth_middleware(
             "/api/library",
             headers={
-                "CF-Connecting-IP": ip,
+                "X-Forwarded-For": ip,
                 "Authorization": "Bearer guess-0",
                 "X-Device-Token": dev["device_token"],
             },
@@ -714,7 +780,7 @@ def test_rest_credential_bruteforce_lockout():
         for i in range(1, 12):
             res = await run_auth_middleware(
                 "/api/library",
-                headers={"CF-Connecting-IP": ip, "Authorization": f"Bearer guess-{i}"},
+                headers={"X-Forwarded-For": ip, "Authorization": f"Bearer guess-{i}"},
             )
             statuses.append(res["status_code"])
         assert statuses[:8] == [401] * 8 and statuses[-1] == 429, f"错误口令没有计入 IP 锁: {statuses}"
@@ -722,7 +788,7 @@ def test_rest_credential_bruteforce_lockout():
         # 锁期内连正确口令也回 429，否则锁住的 IP 还能继续试
         locked = await run_auth_middleware(
             "/api/library",
-            headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+            headers={"X-Forwarded-For": ip, "Authorization": "Bearer curator-key-888"},
         )
         assert locked["status_code"] == 429
         assert locked["headers"].get("retry-after") == "300"
@@ -747,7 +813,7 @@ def test_same_bad_credential_counted_once():
             (
                 await run_auth_middleware(
                     "/api/library",
-                    headers={"CF-Connecting-IP": ip},
+                    headers={"X-Forwarded-For": ip},
                     cookies={auth_mod.COOKIE_NAME: "old-secret"},
                 )
             )["status_code"]
@@ -756,7 +822,7 @@ def test_same_bad_credential_counted_once():
         assert statuses == [401] * 12, f"同一个旧 Cookie 被逐次计数，锁住了本 IP: {statuses}"
         fresh = await run_auth_middleware(
             "/api/library",
-            headers={"CF-Connecting-IP": ip, "Authorization": "Bearer curator-key-888"},
+            headers={"X-Forwarded-For": ip, "Authorization": "Bearer curator-key-888"},
         )
         assert fresh["status_code"] == 200, "旧 Cookie 重放之后，新口令进不来"
 
@@ -775,7 +841,7 @@ def test_unauthorized_clears_stale_cookie():
         res = asyncio.run(
             run_auth_middleware(
                 "/api/library",
-                headers={"CF-Connecting-IP": "203.0.113.8"},
+                headers={"X-Forwarded-For": "203.0.113.8"},
                 cookies={auth_mod.COOKIE_NAME: "old-secret"},
             )
         )
@@ -840,7 +906,7 @@ def test_machine_token_permission_boundaries():
         )
         assert res_create["status_code"] == 200 and res_create["downstream_called"]
 
-        # 2. 允许：上传画页
+        # 2. 允许：上传与替换本地自建作品画页
         res_upload = asyncio.run(
             run_auth_middleware(
                 "/api/library/local/c1/upload-pages",
@@ -849,6 +915,20 @@ def test_machine_token_permission_boundaries():
             )
         )
         assert res_upload["status_code"] == 200 and res_upload["downstream_called"]
+
+        # 2b. 拒绝：禁止机器密钥修改非 local 源作品的画页
+        for non_local_path in (
+            "/api/library/jm/523607/upload-pages",
+            "/api/library/jm/523607/replace-pages",
+        ):
+            res_non_local = asyncio.run(
+                run_auth_middleware(
+                    non_local_path,
+                    method="POST",
+                    headers={"X-Machine-Token": "machine-token-abc"},
+                )
+            )
+            assert res_non_local["status_code"] == 403 and not res_non_local["downstream_called"]
 
         # 3. 拒绝：禁止机器密钥直接触发整目录导入 (import-path)
         res_import = asyncio.run(
@@ -1104,14 +1184,14 @@ def test_non_ascii_secret_and_token_comparison():
         surrogate_resp = surrogate_client.post(
             "/api/auth/login",
             content=b'{"secret": "\\ud800"}',
-            headers={"Content-Type": "application/json", "CF-Connecting-IP": ip},
+            headers={"Content-Type": "application/json", "X-Forwarded-For": ip},
         )
         assert surrogate_resp.status_code == 401, f"Expected 401 for lone surrogate, got {surrogate_resp.status_code}"
         clear_ip_login_failures(ip)
 
         req_bad = make_mock_request(
             "/api/library",
-            headers={"Authorization": "Bearer 错了的中文口令", "X-Machine-Token": "机器🔑", "CF-Connecting-IP": ip},
+            headers={"Authorization": "Bearer 错了的中文口令", "X-Machine-Token": "机器🔑", "X-Forwarded-For": ip},
         )
         assert auth_mod.is_authenticated(req_bad) is False
 
@@ -1124,13 +1204,13 @@ def test_non_ascii_secret_and_token_comparison():
             headers={
                 "Authorization": "Bearer 错的中文通行证🔑",
                 "X-Device-Token": dev["device_token"],
-                "CF-Connecting-IP": ip,
+                "X-Forwarded-For": ip,
             },
         )
         assert auth_mod.is_guest(req_dev_non_ascii) is True
         assert getattr(req_dev_non_ascii.state, "bad_credential", False) is True
 
-        req_login = make_mock_request("/api/auth/login", headers={"CF-Connecting-IP": ip})
+        req_login = make_mock_request("/api/auth/login", headers={"X-Forwarded-For": ip})
         req_login.url.scheme = "http"
         try:
             auth_router_mod.auth_login(LoginRequest(secret="中文错误口令"), req_login, Response())
@@ -1140,7 +1220,7 @@ def test_non_ascii_secret_and_token_comparison():
 
         req_mcp_bad = make_mock_request(
             "/api/mcp/rpc",
-            headers={"Authorization": "Bearer 中文错误令牌", "CF-Connecting-IP": ip},
+            headers={"Authorization": "Bearer 中文错误令牌", "X-Forwarded-For": ip},
         )
         try:
             asyncio.run(mcp_router_mod._require_mcp_auth_async(req_mcp_bad))
@@ -1163,7 +1243,7 @@ def test_non_ascii_secret_and_token_comparison():
         req_machine = make_mock_request("/api/library", headers={"X-Machine-Token": "机器令牌-2026"})
         assert auth_mod.is_machine(req_machine) is True
 
-        req_login_ok = make_mock_request("/api/auth/login", headers={"CF-Connecting-IP": ip})
+        req_login_ok = make_mock_request("/api/auth/login", headers={"X-Forwarded-For": ip})
         req_login_ok.url.scheme = "http"
         login_res = auth_router_mod.auth_login(LoginRequest(secret="馆长专属口令-2026"), req_login_ok, Response())
         assert login_res.ok is True and login_res.role == "admin"
@@ -1171,7 +1251,7 @@ def test_non_ascii_secret_and_token_comparison():
 
         req_mcp_ok = make_mock_request(
             "/api/mcp/rpc",
-            headers={"Authorization": "Bearer 智能体令牌-2026", "CF-Connecting-IP": ip},
+            headers={"Authorization": "Bearer 智能体令牌-2026", "X-Forwarded-For": ip},
         )
         asyncio.run(mcp_router_mod._require_mcp_auth_async(req_mcp_ok))
     finally:
@@ -1209,24 +1289,33 @@ def test_cors_outermost_auth_status_no_store_and_challenge_clears_cookies():
 
         client = TestClient(main_mod.app)
 
-        # 1. Cross-origin CORS preflight OPTIONS /api/library must return 200 with CORS headers (not 401!)
+        # 1. Verify CORSMiddleware is outermost on main_mod.app (before AuthAndSecurityMiddleware)
+        from fastapi.middleware.cors import CORSMiddleware
+
+        assert main_mod.app.user_middleware[0].cls is CORSMiddleware
+        assert main_mod.app.user_middleware[1].cls is main_mod.AuthAndSecurityMiddleware
+
+        # When serving built dist/ in production mode (DEV_MODE=False, no CORS_ORIGINS), LAN/localhost cross-origin
+        # preflights must be handled by outermost CORSMiddleware (400, not 401) and MUST NOT emit Allow-Origin.
         preflight = client.options(
             "/api/library",
             headers={
-                "Origin": "http://localhost:5173",
+                "Origin": "http://192.168.1.10:3000",
                 "Access-Control-Request-Method": "GET",
                 "Access-Control-Request-Headers": "Authorization",
             },
         )
-        assert preflight.status_code == 200, (preflight.status_code, preflight.text)
-        assert preflight.headers.get("access-control-allow-origin") == "http://localhost:5173"
-        assert preflight.headers.get("access-control-allow-credentials") == "true"
-
-        # 2. Unauthenticated cross-origin GET /api/library returns 401 WITH Access-Control-Allow-Origin + no-store
-        unauth_resp = client.get("/api/library", headers={"Origin": "http://localhost:5173"})
+        unauth_resp = client.get("/api/library", headers={"Origin": "http://192.168.1.10:3000"})
         assert unauth_resp.status_code == 401
-        assert unauth_resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
         assert unauth_resp.headers.get("cache-control") == "no-store"
+        if config_mod.DEV_MODE or config_mod.CORS_ALLOW_LAN:
+            assert preflight.status_code == 200
+            assert preflight.headers.get("access-control-allow-origin") == "http://192.168.1.10:3000"
+            assert unauth_resp.headers.get("access-control-allow-origin") == "http://192.168.1.10:3000"
+        else:
+            assert preflight.status_code == 400
+            assert "access-control-allow-origin" not in preflight.headers
+            assert "access-control-allow-origin" not in unauth_resp.headers
 
         # 3. GET /api/auth/status carries Cache-Control: no-store
         status_resp = client.get("/api/auth/status")
@@ -1274,10 +1363,36 @@ def test_cors_outermost_auth_status_no_store_and_challenge_clears_cookies():
         )
         assert client.get("/api/library").status_code == 401
 
-        # 7. POST /api/auth/logout also emits Cache-Control: no-store
+        # 7. POST /api/auth/logout emits Cache-Control: no-store and Clear-Site-Data: "cache"
         logout_resp = client.post("/api/auth/logout")
         assert logout_resp.status_code == 200
         assert logout_resp.headers.get("cache-control") == "no-store"
+        assert logout_resp.headers.get("clear-site-data") == '"cache"'
+
+        # 8. Bypassed /api/auth/*, /api/events/stream, /api/mcp/sse error paths MUST emit Cache-Control: no-store
+        #    and /api/events/stream 401 with stale cookie must clear COOKIE_NAME
+        bad_login = client.post("/api/auth/login", json={"secret": "definitely-wrong-secret"})
+        assert bad_login.status_code == 401
+        assert bad_login.headers.get("cache-control") == "no-store"
+
+        bad_logout_all = client.post("/api/auth/logout?all=true")
+        assert bad_logout_all.status_code == 401
+        assert bad_logout_all.headers.get("cache-control") == "no-store"
+
+        stale_events = client.get(
+            "/api/events/stream",
+            cookies={auth_mod.COOKIE_NAME: "stale-sse-cookie"},
+        )
+        assert stale_events.status_code == 401
+        assert stale_events.headers.get("cache-control") == "no-store"
+        sse_set_cookies = stale_events.headers.get_list("set-cookie")
+        assert any(c.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in c for c in sse_set_cookies), (
+            sse_set_cookies
+        )
+
+        unauth_mcp = client.get("/api/mcp/sse")
+        assert unauth_mcp.status_code == 401
+        assert unauth_mcp.headers.get("cache-control") == "no-store"
     finally:
         if unclaimed_id is not None:
             db_mod.delete_guest_pass(unclaimed_id)
@@ -1313,6 +1428,10 @@ def test_extract_token_whitespace_fallback_and_immutable_cache_headers():
     assert "X-Paper-Room-Direct" not in h2
     assert h1 is not h2
 
+    h_hidden = common_mod._image_cache_headers(hidden_from_guest=True, vary_accept=True)
+    assert h_hidden["Cache-Control"] == "private, no-store"
+    assert h_hidden["X-Paper-Room-Hidden"] == "1"
+
     h_direct = common_mod._image_cache_headers(hidden_from_guest=False, vary_accept=True, is_direct=True)
     assert h_direct["X-Paper-Room-Direct"] == "1"
     assert h_direct["Cache-Control"].startswith("private, ")
@@ -1321,6 +1440,559 @@ def test_extract_token_whitespace_fallback_and_immutable_cache_headers():
         assert False, "Module-level cache header template must be immutable MappingProxyType"
     except TypeError:
         pass
+
+
+def test_running_cache_jobs_filters_hidden_comics_for_guests():
+    """GET /api/cache/jobs 必须对非馆长过滤 hidden_from_guest 与已删作品任务，避免旁路泄露隐藏书号。"""
+    from unittest.mock import patch
+
+    from app.routers import system as system_router
+
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    fake_jobs = [
+        {
+            "source": "jm",
+            "source_id": "pub-1",
+            "chapter_id": None,
+            "running": True,
+            "done": False,
+            "total": 10,
+            "prefetched": 3,
+            "warnings": [],
+            "error": "",
+        },
+        {
+            "source": "jm",
+            "source_id": "secret-2",
+            "chapter_id": None,
+            "running": True,
+            "done": False,
+            "total": 20,
+            "prefetched": 5,
+            "warnings": [],
+            "error": "",
+        },
+        {
+            "source": "jm",
+            "source_id": "deleted-3",
+            "chapter_id": None,
+            "running": True,
+            "done": False,
+            "total": 5,
+            "prefetched": 1,
+            "warnings": [],
+            "error": "",
+        },
+    ]
+
+    def _fake_cover_meta(source: str, source_id: str):
+        if source_id == "pub-1":
+            return (False, 10, 4)
+        if source_id == "secret-2":
+            return (True, 20, 4)
+        return None
+
+    try:
+        auth_mod.AUTH_SECRET = "jobs-curator-secret"
+        config_mod.AUTH_SECRET = "jobs-curator-secret"
+
+        req_curator = make_mock_request("/api/cache/jobs", headers={"Authorization": "Bearer jobs-curator-secret"})
+        req_guest = make_mock_request("/api/cache/jobs")
+        req_guest.state.user_context = ("guest:42", "Guest", "guest")
+
+        with (
+            patch.object(system_router, "list_running", return_value=fake_jobs),
+            patch.object(system_router.store, "load_cover_meta", side_effect=_fake_cover_meta),
+        ):
+            curator_jobs = system_router.running_cache_jobs(req_curator)
+            guest_jobs = system_router.running_cache_jobs(req_guest)
+
+        assert [j.source_id for j in curator_jobs] == ["pub-1", "secret-2", "deleted-3"]
+        assert [j.source_id for j in guest_jobs] == ["pub-1"]
+    finally:
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+
+
+def test_auth_status_and_logout_all_rate_limit_and_cookie_cleanup():
+    """验证 /api/auth/status 与 /api/auth/logout?all=1 接入 IP 锁与凭据防爆破，匿名查询免计罚，过期 Cookie 自动清理。"""
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+    from app.abuse import clear_ip_login_failures, is_ip_login_locked
+
+    ip_status = "203.0.113.61"
+    ip_logout = "203.0.113.62"
+    ip_stale = "203.0.113.63"
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    orig_router = auth_router_mod.AUTH_SECRET
+    unclaimed_id: int | None = None
+
+    try:
+        auth_mod.AUTH_SECRET = "oracle-guard-secret"
+        config_mod.AUTH_SECRET = "oracle-guard-secret"
+        auth_router_mod.AUTH_SECRET = "oracle-guard-secret"
+        for ip in (ip_status, ip_logout, ip_stale):
+            clear_ip_login_failures(ip)
+
+        unclaimed = db_mod.create_guest_pass("EnumGuest", expires_days=7, custom_token="9876")
+        unclaimed_id = unclaimed["id"]
+
+        client = TestClient(main_mod.app)
+
+        # 1. Anonymous GET /api/auth/status incurs 0 penalty and stays 200 { authenticated: false }
+        for _ in range(15):
+            r_anon = client.get("/api/auth/status", headers={"X-Forwarded-For": ip_status})
+            assert r_anon.status_code == 200
+            assert r_anon.json()["authenticated"] is False
+        assert not is_ip_login_locked(ip_status)
+
+        # 2. Stale invalid cookie on unlocked /api/auth/status clears COOKIE_NAME & dedups replay without locking IP
+        for _ in range(12):
+            r_stale = client.get(
+                "/api/auth/status",
+                headers={"X-Forwarded-For": ip_stale},
+                cookies={auth_mod.COOKIE_NAME: "stale-revoked-cookie"},
+            )
+            assert r_stale.status_code == 200
+            assert r_stale.json()["authenticated"] is False
+            set_cookies = r_stale.headers.get_list("set-cookie")
+            assert any(c.startswith(f"{auth_mod.COOKIE_NAME}=") and "Max-Age=0" in c for c in set_cookies), set_cookies
+        assert not is_ip_login_locked(ip_stale)
+        # Valid curator credential from same IP still works cleanly
+        r_valid_after_stale = client.get(
+            "/api/auth/status",
+            headers={"X-Forwarded-For": ip_stale, "Authorization": "Bearer oracle-guard-secret"},
+        )
+        assert r_valid_after_stale.status_code == 200 and r_valid_after_stale.json()["authenticated"] is True
+
+        # 3. 10 distinct wrong tokens on GET /api/auth/status lock IP on 10th (429 + Retry-After: 300)
+        statuses = []
+        retry_after = None
+        for i in range(10):
+            r_guess = client.get(
+                "/api/auth/status",
+                headers={"X-Forwarded-For": ip_status, "Authorization": f"Bearer status-guess-{i}"},
+            )
+            statuses.append(r_guess.status_code)
+            if r_guess.status_code == 429:
+                retry_after = r_guess.headers.get("retry-after")
+        assert statuses == [200] * 9 + [429], statuses
+        assert retry_after == "300"
+
+        # While locked, valid curator secret & valid unclaimed guest pass MUST return 429 (never act as oracle!)
+        for cred in ("oracle-guard-secret", "9876"):
+            r_locked = client.get(
+                "/api/auth/status",
+                headers={"X-Forwarded-For": ip_status, "Authorization": f"Bearer {cred}"},
+            )
+            assert r_locked.status_code == 429
+            assert r_locked.headers.get("retry-after") == "300"
+
+        # Anonymous GET /api/auth/status STILL returns 200 { authenticated: false } even if IP is locked
+        r_anon_locked = client.get("/api/auth/status", headers={"X-Forwarded-For": ip_status})
+        assert r_anon_locked.status_code == 200
+        assert r_anon_locked.json()["authenticated"] is False
+
+        # 4. POST /api/auth/logout?all=1 brute-force lockout & no oracle / no session wipe while locked
+        sess_tok = db_mod.create_curator_session(client_ip="10.0.0.1", current_secret="oracle-guard-secret")
+        logout_statuses = []
+        logout_retry = None
+        for i in range(10):
+            r_lo = client.post(
+                "/api/auth/logout?all=1",
+                headers={"X-Forwarded-For": ip_logout, "Authorization": f"Bearer logout-guess-{i}"},
+            )
+            logout_statuses.append(r_lo.status_code)
+            if r_lo.status_code == 429:
+                logout_retry = r_lo.headers.get("retry-after")
+        assert logout_statuses == [401] * 9 + [429], logout_statuses
+        assert logout_retry == "300"
+
+        # Locked IP presenting valid curator secret OR anonymous to logout?all=1 gets 429 and preserves sessions
+        r_lo_valid = client.post(
+            "/api/auth/logout?all=1",
+            headers={"X-Forwarded-For": ip_logout, "Authorization": "Bearer oracle-guard-secret"},
+        )
+        assert r_lo_valid.status_code == 429 and r_lo_valid.headers.get("retry-after") == "300"
+        r_lo_anon = client.post("/api/auth/logout?all=1", headers={"X-Forwarded-For": ip_logout})
+        assert r_lo_anon.status_code == 429 and r_lo_anon.headers.get("retry-after") == "300"
+        assert db_mod.verify_and_touch_curator_session(sess_tok, current_secret="oracle-guard-secret") is True
+    finally:
+        if unclaimed_id is not None:
+            db_mod.delete_guest_pass(unclaimed_id)
+        db_mod.delete_all_curator_sessions()
+        for ip in (ip_status, ip_logout, ip_stale):
+            clear_ip_login_failures(ip)
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+        auth_router_mod.AUTH_SECRET = orig_router
+
+
+def test_get_client_ip_proxy_spoofing_protection():
+    """验证 CF-Connecting-IP 默认不信任（需 TRUST_CLOUDFLARE=True），且 X-Forwarded-For 仅采信最右端非空值。"""
+    orig_trust_fwd = auth_mod.TRUST_FORWARDED_HEADERS
+    orig_trust_cf = auth_mod.TRUST_CLOUDFLARE
+    try:
+        # 1. Default: TRUST_CLOUDFLARE=False, TRUST_FORWARDED_HEADERS=True
+        assert config_mod.TRUST_CLOUDFLARE is False
+        auth_mod.TRUST_CLOUDFLARE = False
+        auth_mod.TRUST_FORWARDED_HEADERS = True
+
+        # Spoofed CF-Connecting-IP MUST be ignored and fall back to client.host or rightmost XFF
+        req_cf_spoof = make_mock_request(headers={"CF-Connecting-IP": "198.51.100.99"})
+        req_cf_spoof.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_cf_spoof) == "10.0.0.5"
+
+        req_cf_and_xff = make_mock_request(
+            headers={
+                "CF-Connecting-IP": "198.51.100.99",
+                "X-Forwarded-For": "1.1.1.1, 2.2.2.2, 192.0.2.77",
+            }
+        )
+        req_cf_and_xff.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_cf_and_xff) == "192.0.2.77"
+
+        # Trailing blanks / commas in X-Forwarded-For still pick rightmost non-empty value
+        req_xff_trailing = make_mock_request(headers={"X-Forwarded-For": "1.1.1.1, 192.0.2.88,  , "})
+        req_xff_trailing.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_xff_trailing) == "192.0.2.88"
+
+        # Pure comma/whitespace X-Forwarded-For falls back to client.host (never returns "")
+        req_xff_empty = make_mock_request(headers={"X-Forwarded-For": " , , "})
+        req_xff_empty.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_xff_empty) == "10.0.0.5"
+
+        # 2. Explicit opt-in TRUST_CLOUDFLARE=True honors CF-Connecting-IP (and ignores blank CF-Connecting-IP)
+        auth_mod.TRUST_CLOUDFLARE = True
+        assert auth_mod.get_client_ip(req_cf_and_xff) == "198.51.100.99"
+
+        req_cf_blank = make_mock_request(headers={"CF-Connecting-IP": "   ", "X-Forwarded-For": "1.1.1.1, 192.0.2.44"})
+        req_cf_blank.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_cf_blank) == "192.0.2.44"
+
+        # 3. TRUST_FORWARDED_HEADERS=False & TRUST_CLOUDFLARE=False ignores all proxy headers
+        auth_mod.TRUST_CLOUDFLARE = False
+        auth_mod.TRUST_FORWARDED_HEADERS = False
+        assert auth_mod.get_client_ip(req_cf_and_xff) == "10.0.0.5"
+    finally:
+        auth_mod.TRUST_FORWARDED_HEADERS = orig_trust_fwd
+        auth_mod.TRUST_CLOUDFLARE = orig_trust_cf
+
+
+def test_production_cors_and_cookie_csrf_protection():
+    """验证生产 CORS 收紧（默认关闭 LAN 正则，支持显式 CORS_ORIGINS）与 Cookie 写请求 CSRF 防护（含 logout）。"""
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+
+    # 1. Pure config resolution for CORS
+    assert config_mod.get_cors_settings(dev_mode=False, cors_origins=(), allow_lan=False) == ([], None)
+    assert config_mod.get_cors_settings(
+        dev_mode=False,
+        cors_origins=("https://reader.example.com/", "https://reader.example.com"),
+        allow_lan=False,
+    ) == (["https://reader.example.com"], None)
+    dev_origins, dev_regex = config_mod.get_cors_settings(dev_mode=True, cors_origins=(), allow_lan=False)
+    assert "http://localhost:5173" in dev_origins and dev_regex == config_mod.DEV_LAN_ORIGIN_REGEX
+    optin_origins, optin_regex = config_mod.get_cors_settings(dev_mode=False, cors_origins=(), allow_lan=True)
+    assert "http://localhost:5173" in optin_origins and optin_regex == config_mod.DEV_LAN_ORIGIN_REGEX
+
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    orig_router = auth_router_mod.AUTH_SECRET
+    orig_cors = auth_mod.CORS_ORIGINS
+    orig_dev = auth_mod.DEV_MODE
+    orig_lan = auth_mod.CORS_ALLOW_LAN
+    orig_trust = auth_mod.TRUST_FORWARDED_HEADERS
+    guest_id: int | None = None
+
+    try:
+        auth_mod.AUTH_SECRET = "csrf-curator-secret"
+        config_mod.AUTH_SECRET = "csrf-curator-secret"
+        auth_router_mod.AUTH_SECRET = "csrf-curator-secret"
+        auth_mod.CORS_ORIGINS = ()
+        auth_mod.DEV_MODE = False
+        auth_mod.CORS_ALLOW_LAN = False
+        auth_mod.TRUST_FORWARDED_HEADERS = True
+
+        # 2. Explicit CORS_ORIGINS app with outermost CORSMiddleware + AuthAndSecurityMiddleware
+        cors_app = FastAPI()
+
+        @cors_app.get("/api/library")
+        def _dummy_lib():
+            return {"ok": True}
+
+        @cors_app.post("/api/library/import")
+        def _dummy_import():
+            return {"ok": True}
+
+        allow_origins, allow_regex = config_mod.get_cors_settings(
+            dev_mode=False,
+            cors_origins=("https://allowed.example",),
+            allow_lan=False,
+        )
+        cors_app.add_middleware(main_mod.AuthAndSecurityMiddleware)
+        cors_app.add_middleware(
+            CORSMiddleware,
+            allow_origins=allow_origins,
+            allow_origin_regex=allow_regex,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+        cors_client = TestClient(cors_app)
+
+        # Allowed explicit origin passes preflight & gets ACAO on 401
+        r_pre_ok = cors_client.options(
+            "/api/library",
+            headers={
+                "Origin": "https://allowed.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        )
+        assert r_pre_ok.status_code == 200
+        assert r_pre_ok.headers.get("access-control-allow-origin") == "https://allowed.example"
+        assert r_pre_ok.headers.get("access-control-allow-credentials") == "true"
+
+        r_401_ok = cors_client.get("/api/library", headers={"Origin": "https://allowed.example"})
+        assert r_401_ok.status_code == 401
+        assert r_401_ok.headers.get("access-control-allow-origin") == "https://allowed.example"
+        assert r_401_ok.headers.get("cache-control") == "no-store"
+
+        # Unlisted LAN/localhost origins get NO ACAO in production mode
+        for bad_origin in ("http://192.168.1.10:3000", "http://localhost:3000", "http://localhost:5173"):
+            r_pre_bad = cors_client.options(
+                "/api/library",
+                headers={"Origin": bad_origin, "Access-Control-Request-Method": "GET"},
+            )
+            assert r_pre_bad.status_code == 400
+            assert "access-control-allow-origin" not in r_pre_bad.headers
+
+        # 3. Cookie write CSRF checks across middleware-protected writes
+        sess_tok = db_mod.create_curator_session(client_ip="127.0.0.1", current_secret="csrf-curator-secret")
+
+        async def _csrf_cases():
+            # Cross-site / same-site Sec-Fetch-Site blocked (403)
+            for sfs in ("cross-site", "same-site"):
+                r = await run_auth_middleware(
+                    "/api/library/import",
+                    method="POST",
+                    headers={"Host": "192.168.1.10:8000", "Sec-Fetch-Site": sfs},
+                    cookies={auth_mod.COOKIE_NAME: sess_tok},
+                )
+                assert r["status_code"] == 403 and not r["downstream_called"], (sfs, r["status_code"])
+
+            # Mismatched Origin (different port, cross-subdomain, null, prepended XFH) blocked (403)
+            for hdrs in (
+                {"Host": "192.168.1.10:8000", "Origin": "http://192.168.1.10:3000"},
+                {
+                    "Host": "127.0.0.1:8000",
+                    "X-Forwarded-Host": "comic.example.com",
+                    "Origin": "https://other.example.com",
+                },
+                {
+                    "Host": "127.0.0.1:8000",
+                    "X-Forwarded-Host": "evil.example, comic.example.com",
+                    "Origin": "https://evil.example",
+                },
+                {"Host": "comic.example.com", "Origin": "null"},
+            ):
+                r = await run_auth_middleware(
+                    "/api/library/import",
+                    method="POST",
+                    headers=hdrs,
+                    cookies={auth_mod.COOKIE_NAME: sess_tok},
+                )
+                assert r["status_code"] == 403 and not r["downstream_called"], (hdrs, r["status_code"])
+
+            # Untrusted X-Forwarded-Host when TRUST_FORWARDED_HEADERS=False blocked (403)
+            auth_mod.TRUST_FORWARDED_HEADERS = False
+            r_untrusted_xfh = await run_auth_middleware(
+                "/api/library/import",
+                method="POST",
+                headers={
+                    "Host": "internal:8000",
+                    "X-Forwarded-Host": "evil.example",
+                    "Origin": "https://evil.example",
+                },
+                cookies={auth_mod.COOKIE_NAME: sess_tok},
+            )
+            assert r_untrusted_xfh["status_code"] == 403
+            auth_mod.TRUST_FORWARDED_HEADERS = True
+
+            # Same-origin Host / rightmost X-Forwarded-Host / IPv6 / default port allowed (200)
+            for hdrs in (
+                {"Host": "192.168.1.10:8000", "Sec-Fetch-Site": "same-origin", "Origin": "http://192.168.1.10:8000"},
+                {
+                    "Host": "127.0.0.1:8000",
+                    "X-Forwarded-Host": "spoof.example, comic.example.com:443",
+                    "Sec-Fetch-Site": "same-origin",
+                    "Origin": "https://comic.example.com",
+                },
+                {"Host": "[::1]:8000", "Sec-Fetch-Site": "same-origin", "Origin": "http://[::1]:8000"},
+                # Non-browser client omitting both Sec-Fetch-Site and Origin
+                {"Host": "192.168.1.10:8000"},
+            ):
+                r_ok = await run_auth_middleware(
+                    "/api/library/import",
+                    method="POST",
+                    headers=hdrs,
+                    cookies={auth_mod.COOKIE_NAME: sess_tok},
+                )
+                assert r_ok["status_code"] == 200 and r_ok["downstream_called"], (hdrs, r_ok["status_code"])
+
+            # Explicit Authorization header bypasses cookie-only CSRF check (Chrome extension / API client)
+            r_hdr = await run_auth_middleware(
+                "/api/library/import",
+                method="POST",
+                headers={
+                    "Host": "192.168.1.10:8000",
+                    "Authorization": f"Bearer {sess_tok}",
+                    "Sec-Fetch-Site": "cross-site",
+                    "Origin": "chrome-extension://abcdefghijklmnop",
+                },
+                cookies={auth_mod.COOKIE_NAME: sess_tok},
+            )
+            assert r_hdr["status_code"] == 200 and r_hdr["downstream_called"]
+
+            # Explicit CORS_ORIGINS allows matching Origin even with browser Sec-Fetch-Site: cross-site / same-site
+            auth_mod.CORS_ORIGINS = ("https://allowed.example",)
+            for sfs in ("", "cross-site", "same-site"):
+                hdrs = {"Host": "api.example", "Origin": "https://allowed.example"}
+                if sfs:
+                    hdrs["Sec-Fetch-Site"] = sfs
+                r_cors_ok = await run_auth_middleware(
+                    "/api/library/import",
+                    method="POST",
+                    headers=hdrs,
+                    cookies={auth_mod.COOKIE_NAME: sess_tok},
+                )
+                assert r_cors_ok["status_code"] == 200 and r_cors_ok["downstream_called"], (
+                    sfs,
+                    r_cors_ok["status_code"],
+                )
+            # Unlisted origin with cross-site Sec-Fetch-Site stays blocked (403) even when CORS_ORIGINS is non-empty
+            r_cors_unlisted = await run_auth_middleware(
+                "/api/library/import",
+                method="POST",
+                headers={
+                    "Host": "api.example",
+                    "Sec-Fetch-Site": "cross-site",
+                    "Origin": "https://evil.example",
+                },
+                cookies={auth_mod.COOKIE_NAME: sess_tok},
+            )
+            assert r_cors_unlisted["status_code"] == 403 and not r_cors_unlisted["downstream_called"]
+            auth_mod.CORS_ORIGINS = ()
+
+            # Dev mode allows Vite proxy (same-origin) AND direct LAN cross-port (same-site), while still blocking evil Origin
+            auth_mod.DEV_MODE = True
+            for hdrs in (
+                {
+                    "Host": "127.0.0.1:8000",
+                    "Sec-Fetch-Site": "same-origin",
+                    "Origin": "https://127.0.0.1:5173",
+                },
+                {
+                    "Host": "192.168.1.10:8000",
+                    "Sec-Fetch-Site": "same-site",
+                    "Origin": "http://192.168.1.10:5173",
+                },
+            ):
+                r_dev_ok = await run_auth_middleware(
+                    "/api/library/import",
+                    method="POST",
+                    headers=hdrs,
+                    cookies={auth_mod.COOKIE_NAME: sess_tok},
+                )
+                assert r_dev_ok["status_code"] == 200 and r_dev_ok["downstream_called"], (hdrs, r_dev_ok["status_code"])
+            r_dev_evil = await run_auth_middleware(
+                "/api/library/import",
+                method="POST",
+                headers={
+                    "Host": "127.0.0.1:8000",
+                    "Sec-Fetch-Site": "cross-site",
+                    "Origin": "https://evil.example",
+                },
+                cookies={auth_mod.COOKIE_NAME: sess_tok},
+            )
+            assert r_dev_evil["status_code"] == 403 and not r_dev_evil["downstream_called"]
+            auth_mod.DEV_MODE = False
+
+            # Guest device-cookie PATCH /favorite & PUT /progress also protected by CSRF
+            gp = db_mod.create_guest_pass("CsrfGuest", expires_days=7)
+            nonlocal guest_id
+            guest_id = gp["id"]
+            dev = db_mod.register_guest_device(gp["id"], user_agent="CsrfDev")
+            r_guest_csrf = await run_auth_middleware(
+                "/api/library/jm/1/favorite",
+                method="PATCH",
+                headers={
+                    "Host": "comic.example.com",
+                    "Sec-Fetch-Site": "same-site",
+                    "Origin": "https://other.example.com",
+                },
+                cookies={auth_mod.DEVICE_COOKIE_NAME: dev["device_token"]},
+            )
+            assert r_guest_csrf["status_code"] == 403 and not r_guest_csrf["downstream_called"]
+
+        asyncio.run(_csrf_cases())
+
+        # 4. Bypassed POST /api/auth/logout and POST /api/auth/logout?all=1 also enforce Cookie CSRF!
+        main_client = TestClient(main_mod.app)
+        r_lo_csrf = main_client.post(
+            "/api/auth/logout?all=1",
+            headers={
+                "Host": "comic.example.com",
+                "Sec-Fetch-Site": "same-site",
+                "Origin": "https://other.example.com",
+            },
+            cookies={auth_mod.COOKIE_NAME: sess_tok},
+        )
+        assert r_lo_csrf.status_code == 403
+        assert r_lo_csrf.headers.get("cache-control") == "no-store"
+        # Curator session MUST still be intact after blocked CSRF logout!
+        assert db_mod.verify_and_touch_curator_session(sess_tok, current_secret="csrf-curator-secret") is True
+
+        r_lo_single_csrf = main_client.post(
+            "/api/auth/logout",
+            headers={"Host": "192.168.1.10:8000", "Origin": "http://192.168.1.10:3000"},
+            cookies={auth_mod.COOKIE_NAME: sess_tok},
+        )
+        assert r_lo_single_csrf.status_code == 403
+        assert db_mod.verify_and_touch_curator_session(sess_tok, current_secret="csrf-curator-secret") is True
+
+        # Same-origin cookie logout succeeds and revokes session
+        r_lo_ok = main_client.post(
+            "/api/auth/logout",
+            headers={
+                "Host": "comic.example.com",
+                "Sec-Fetch-Site": "same-origin",
+                "Origin": "https://comic.example.com",
+            },
+            cookies={auth_mod.COOKIE_NAME: sess_tok},
+        )
+        assert r_lo_ok.status_code == 200
+        assert db_mod.verify_and_touch_curator_session(sess_tok, current_secret="csrf-curator-secret") is False
+    finally:
+        if guest_id is not None:
+            db_mod.delete_guest_pass(guest_id)
+        db_mod.delete_all_curator_sessions()
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+        auth_router_mod.AUTH_SECRET = orig_router
+        auth_mod.CORS_ORIGINS = orig_cors
+        auth_mod.DEV_MODE = orig_dev
+        auth_mod.CORS_ALLOW_LAN = orig_lan
+        auth_mod.TRUST_FORWARDED_HEADERS = orig_trust
 
 
 if __name__ == "__main__":
@@ -1342,4 +2014,8 @@ if __name__ == "__main__":
     test_non_ascii_secret_and_token_comparison()
     test_cors_outermost_auth_status_no_store_and_challenge_clears_cookies()
     test_extract_token_whitespace_fallback_and_immutable_cache_headers()
+    test_running_cache_jobs_filters_hidden_comics_for_guests()
+    test_auth_status_and_logout_all_rate_limit_and_cookie_cleanup()
+    test_get_client_ip_proxy_spoofing_protection()
+    test_production_cors_and_cookie_csrf_protection()
     print("All backend auth, middleware & hotlink protection tests passed!")

@@ -406,23 +406,28 @@ def init_dialogue_db(dialogue_db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE comic_ocr_sync_meta ADD COLUMN unverified_pages INTEGER NOT NULL DEFAULT 0")
         rebuilt = _migrate_dialogue_schema(conn)
 
-        # 快速 O(1) 一致性判定：仅当伴生行索引与 FTS5 不一致（冷升级或外部/热重载裸写）时才扫表并重建索引
-        fts_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM comic_dialogues_fts_docsize").fetchone()
-        idx_stats = conn.execute("SELECT COUNT(*), COALESCE(MAX(fts_rowid), 0) FROM comic_dialogue_index").fetchone()
-        in_sync = not rebuilt and int(fts_stats[0]) == int(idx_stats[0]) and int(fts_stats[1]) == int(idx_stats[1])
         half_synced: list[sqlite3.Row] = []
-        if not in_sync:
-            # 列齐了不会触发重建，只能按行认出热重载用旧 INSERT 回填的半成品（错题本 #145）：清掉它们的元数据，下面逐本重灌
-            half_synced = conn.execute(
-                "SELECT DISTINCT source, source_id FROM comic_dialogues_fts "
-                "WHERE kind IS NULL OR kind = '' OR text_norm IS NULL"
-            ).fetchall()
-            rebuild_dialogue_row_index(conn)
-        elif not rebuilt:
-            # 即使伴生索引已对齐，若上次半截迁移重灌中途失败/中断，残留行的 kind 在索引里仍为 ''（走 idx_cdi_kind_book_len 仅 O(log N)）
-            half_synced = conn.execute(
-                "SELECT DISTINCT source, source_id FROM comic_dialogue_index WHERE kind = ''"
-            ).fetchall()
+        if not rebuilt:
+            # 快速 O(1) 一致性判定：仅当伴生行索引与 FTS5 不一致（冷升级或外部/热重载裸写）时才扫表并重建索引
+            fts_stats = conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM comic_dialogues_fts_docsize"
+            ).fetchone()
+            idx_stats = conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(fts_rowid), 0) FROM comic_dialogue_index"
+            ).fetchone()
+            in_sync = int(fts_stats[0]) == int(idx_stats[0]) and int(fts_stats[1]) == int(idx_stats[1])
+            if not in_sync:
+                # 列齐了不会触发重建，只能按行认出热重载用旧 INSERT 回填的半成品（错题本 #145）：清掉它们的元数据，下面逐本重灌
+                half_synced = conn.execute(
+                    "SELECT DISTINCT source, source_id FROM comic_dialogues_fts "
+                    "WHERE kind IS NULL OR kind = '' OR text_norm IS NULL"
+                ).fetchall()
+                rebuild_dialogue_row_index(conn)
+            else:
+                # 即使伴生索引已对齐，若上次半截迁移重灌中途失败/中断，残留行的 kind（或 text_norm IS NULL 折叠出的 kind）在索引里仍为 ''（走 idx_cdi_kind_book_len 仅 O(log N)）
+                half_synced = conn.execute(
+                    "SELECT DISTINCT source, source_id FROM comic_dialogue_index WHERE kind = ''"
+                ).fetchall()
         if half_synced:
             conn.executemany(
                 "DELETE FROM comic_ocr_sync_meta WHERE source = ? AND source_id = ?",

@@ -108,7 +108,7 @@ async function save() {
     })
     const becameHidden = !props.meta.hidden_from_guest && hiddenFromGuest.value
     if (becameHidden) {
-      void purgeCoverRuntimeCache()
+      await purgeCoverRuntimeCache()
     }
     await store.load()
     toast('资料与设置已更新', 'info')

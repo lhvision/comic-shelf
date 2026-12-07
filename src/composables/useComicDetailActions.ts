@@ -26,7 +26,7 @@ import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigati
 import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useAuth } from '@/composables/useAuth'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { api } from '@/api/client'
+import { api, onSessionReset } from '@/api/client'
 import {
   getDetailScrollPosition,
   setDetailScrollPosition,
@@ -38,9 +38,18 @@ const UNKNOWN_REMOTE_DATE = '0'
 
 export type DetailModalKey = 'edit' | 'append' | 'replace' | 'groups' | 'directPass'
 
+let favoriteSessionEpoch = 0
+const pendingFavoriteToggles = new Set<string>()
+
+onSessionReset(() => {
+  favoriteSessionEpoch += 1
+  pendingFavoriteToggles.clear()
+})
+
 /**
  * 乐观切换作品收藏状态：同步更新详情引用与书架 Store，接口失败时完整回滚，
  * 成功时通过 `BroadcastChannel` 通知同源其他标签页原地对齐。
+ * 并发防重入与 sessionEpoch 护栏防止快速连点乱序及跨会话回滚污染。
  */
 export async function toggleComicFavorite(params: {
   source: string
@@ -50,6 +59,11 @@ export async function toggleComicFavorite(params: {
 }): Promise<void> {
   const current = params.detail.value
   if (!current) return
+  const key = `${params.source}/${params.sourceId}`
+  if (pendingFavoriteToggles.has(key)) return
+
+  const epoch = favoriteSessionEpoch
+  pendingFavoriteToggles.add(key)
   const store = useLibraryStore()
   const { broadcastLocalChange } = useSystemEvents()
   const prevFav = current.meta.favorite
@@ -59,6 +73,7 @@ export async function toggleComicFavorite(params: {
   store.setFavoriteLocal(params.source, params.sourceId, nextFav, params.userId)
   try {
     await api.setFavorite(params.source, params.sourceId, nextFav)
+    if (epoch !== favoriteSessionEpoch) return
     broadcastLocalChange({
       action: 'favorite_changed',
       source: params.source,
@@ -67,12 +82,18 @@ export async function toggleComicFavorite(params: {
       timestamp: Date.now(),
     })
   } catch (err) {
-    if (params.detail.value === current) {
-      current.meta.favorite = prevFav
-      triggerRef(params.detail)
+    if (epoch === favoriteSessionEpoch) {
+      if (params.detail.value === current) {
+        current.meta.favorite = prevFav
+        triggerRef(params.detail)
+      }
+      store.setFavoriteLocal(params.source, params.sourceId, prevFav, params.userId)
     }
-    store.setFavoriteLocal(params.source, params.sourceId, prevFav, params.userId)
     throw err
+  } finally {
+    if (epoch === favoriteSessionEpoch) {
+      pendingFavoriteToggles.delete(key)
+    }
   }
 }
 

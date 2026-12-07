@@ -521,9 +521,12 @@ def comic_detail(source: str, source_id: str, request: Request) -> ComicDetail:
     """Returns comprehensive comic details, chapter index, page list, and user favorite status."""
     meta = _require_meta(source, source_id, request)
     detail = _detail_for_reader(store.detail(meta), request)
-    is_cur = is_curator(request)
-    mirrors = find_comic_mirrors(source, source_id, title=meta.title, is_curator=is_cur)
-    detail.mirrors = [DuplicateCheckMatch(**m) for m in mirrors]
+    if get_current_user_id(request).startswith("direct:"):
+        detail.mirrors = []
+    else:
+        is_cur = is_curator(request)
+        mirrors = find_comic_mirrors(source, source_id, title=meta.title, is_curator=is_cur)
+        detail.mirrors = [DuplicateCheckMatch(**m) for m in mirrors]
     return detail
 
 

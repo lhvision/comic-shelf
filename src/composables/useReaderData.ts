@@ -22,12 +22,19 @@ import {
   type ShallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
+import {
+  api,
+  ApiError,
+  clearApiDetailCache,
+  onAuthSuccess,
+  onSessionReset,
+  peekCachedDetail,
+} from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
-import { useAuth } from '@/composables/useAuth'
+import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 import { deleteCachedComicDetail } from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
 
@@ -82,7 +89,8 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   const lastRead = useLastRead(source, sourceId)
 
   const store = useLibraryStore()
-  const { userId } = useAuth()
+  const { userId, authenticated, role, reauthenticating } = useAuth()
+  const initialIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
 
   const detail = shallowRef<ComicDetail | null>(null)
   const loading = ref(true)
@@ -115,6 +123,51 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   /* ---------------- 数据加载与生命周期 ---------------- */
   let readerAbortController: AbortController | null = null
+  let sessionEpoch = 0
+  let pendingReauthReload = false
+
+  const stopSessionReset = onSessionReset(() => {
+    sessionEpoch += 1
+    pendingReauthReload = true
+    if (readerAbortController) {
+      readerAbortController.abort()
+      readerAbortController = null
+    }
+    detail.value = null
+    loading.value = Boolean(reauthenticating.value && authenticated.value)
+  })
+
+  // 真实 401 链路中 http.ts 先广播 onSessionReset 再触发 onUnauthorized 置 reauthenticating=true；
+  // 同步响应续登态变化：续登期间维持 loading=true 消除空白闪烁，续登失败或退回未登录时归零 loading=false
+  watch(
+    [reauthenticating, authenticated],
+    ([isReauthing, isAuthed]) => {
+      if (!pendingReauthReload) return
+      if (isReauthing && isAuthed) {
+        loading.value = true
+      } else if (!readerAbortController) {
+        loading.value = false
+      }
+    },
+    { flush: 'sync' },
+  )
+
+  // 瞬时 401 静默续登回同一身份时原地重载详情，不把读者踢出当前页；切换为异身份由 App :key 重建
+  const stopAuthSuccess = onAuthSuccess(() => {
+    if (!pendingReauthReload) return
+    if (
+      authenticated.value &&
+      normalizeSessionIdentity(authenticated.value, role.value, userId.value) === initialIdentity
+    ) {
+      pendingReauthReload = false
+      void loadDetail()
+    } else {
+      pendingReauthReload = false
+      if (!readerAbortController) {
+        loading.value = false
+      }
+    }
+  })
 
   /**
    * 多章节作品开卷单话作用域规范化（Scoped Chapter Canonicalization）。
@@ -148,6 +201,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     const reqSource = source.value
     const reqSourceId = sourceId.value
     if (!reqSource || !reqSourceId) return
+    const reqUserId = userId.value
+    const epoch = sessionEpoch
+    pendingReauthReload = false
 
     if (readerAbortController) {
       readerAbortController.abort()
@@ -174,9 +230,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
     try {
       const data = await api.detail(reqSource, reqSourceId, { signal: controller.signal })
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || epoch !== sessionEpoch) return
       detail.value = data
-      store.setDetail(data, userId.value)
+      store.setDetail(data, reqUserId)
       canonicalizeChapterScope(data)
       if (loading.value) {
         loading.value = false
@@ -185,16 +241,23 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         }
       }
     } catch (e) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || epoch !== sessionEpoch) return
 
       // 401/403/404 属于鉴权失效、越权隔离或作品已删除：严禁保活旧缓存或降级离线副本
       const isAuthOrMissingError =
         e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)
       if (isAuthOrMissingError) {
+        if (e.status === 401 && reauthenticating.value) {
+          // 瞬态 401 正在后台静默续登：原地等待 onAuthSuccess 重载，避免误把读者踢回详情页
+          pendingReauthReload = true
+          detail.value = null
+          loading.value = true
+          return
+        }
         if (e.status === 403 || e.status === 404) {
           store.removeDetail(reqSource, reqSourceId)
           clearApiDetailCache(reqSource, reqSourceId)
-          void deleteCachedComicDetail(reqSource, reqSourceId)
+          void deleteCachedComicDetail(reqSource, reqSourceId, reqUserId)
         }
         detail.value = null
         loading.value = false
@@ -216,12 +279,8 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       }
 
       // 离线容错降级：优先命中本地 IndexedDB 完整离线详情；仅单话作品允许回退到书架概要占位（多话占位无真实章节页码）
-      const offlineDetail = await store.getOrFetchOfflineDetail(
-        reqSource,
-        reqSourceId,
-        userId.value,
-      )
-      if (controller.signal.aborted) return
+      const offlineDetail = await store.getOrFetchOfflineDetail(reqSource, reqSourceId, reqUserId)
+      if (controller.signal.aborted || epoch !== sessionEpoch) return
 
       const summary = store.byId(reqSource, reqSourceId)
       const canUseSummaryPlaceholder = Boolean(
@@ -266,6 +325,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   )
 
   onBeforeUnmount(() => {
+    stopSessionReset()
+    stopAuthSuccess()
+    pendingReauthReload = false
     if (readerAbortController) {
       readerAbortController.abort()
       readerAbortController = null

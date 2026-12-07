@@ -1,5 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { createGlobalState, useLocalStorage, useMediaQuery } from '@vueuse/core'
+import { onAuthSuccess, onSessionReset } from '@/api/core/http'
+import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { isFiniteNumber, isArray, isString } from '@/utils/is'
 
 /**
@@ -68,6 +70,49 @@ export const FIT_OPTIONS: Array<{ value: FitMode; label: string }> = [
 export const AUTO_TURN_OPTIONS: Array<{ value: number; label: string }> = AUTO_TURN_INTERVALS.map(
   (seconds) => ({ value: seconds, label: `${seconds} 秒` }),
 )
+
+/**
+ * 按归一化后的用户身份生成单本阅读排版覆盖字典的 localStorage 键名。
+ * - 未认证或单本直达沙箱（`direct:`）返回 `null`，禁止落盘作品 ID 或跨租户读取；
+ * - 无鉴权单人模式沿用基础键向后兼容，开启鉴权后按 `:userId` 严格隔离。
+ */
+export function getReaderOverridesStorageKey(
+  userId?: string | null,
+  role?: 'admin' | 'guest' | 'unauthorized',
+  isAuthRequired = true,
+): string | null {
+  if (role === 'unauthorized') return null
+  const key = normalizeStorageUserKey(userId)
+  if (key.startsWith('direct:')) return null
+  if (!isAuthRequired) return OVERRIDES_KEY
+  if (key === 'default') {
+    return role === 'guest' ? `${OVERRIDES_KEY}:guest:anon` : OVERRIDES_KEY
+  }
+  return `${OVERRIDES_KEY}:${key}`
+}
+
+function readOverridesFromStorage(key: string): Record<string, Partial<ReaderSettings>> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return parsed as Record<string, Partial<ReaderSettings>>
+  } catch (e) {
+    console.error('USE_STORAGE_OVERRIDES_ERROR:', e)
+    return {}
+  }
+}
+
+function writeOverridesToStorage(key: string, data: Record<string, Partial<ReaderSettings>>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(key, JSON.stringify(data))
+  } catch (e) {
+    console.error('USE_STORAGE_OVERRIDES_ERROR:', e)
+  }
+}
 
 /**
  * 归一化设置值：只信任合法枚举，非法/缺失取值回落默认。
@@ -142,6 +187,12 @@ export function clampSettings(
  * - clearActiveComic：退出阅读时清理活跃漫画上下文
  */
 export const useReaderSettings = createGlobalState(() => {
+  const { userId, role, authenticated, authRequired, isDirectPass } = useAuth()
+  const overridesStorageKey = computed<string | null>(() => {
+    if (!authenticated.value || role.value === 'unauthorized' || isDirectPass.value) return null
+    return getReaderOverridesStorageKey(userId.value, role.value, authRequired.value)
+  })
+
   // 直接以 v1 key 绑定本地存储；parse 失败时 useLocalStorage 会自动回落到 default
   const stored = useLocalStorage<Partial<ReaderSettings>>(
     SETTINGS_KEY,
@@ -154,16 +205,8 @@ export const useReaderSettings = createGlobalState(() => {
       },
     },
   )
-  const overrides = useLocalStorage<Record<string, Partial<ReaderSettings>>>(
-    OVERRIDES_KEY,
-    {},
-    {
-      flush: 'sync',
-      listenToStorageChanges: false,
-      onError: (e) => {
-        console.error('USE_STORAGE_OVERRIDES_ERROR:', e)
-      },
-    },
+  const overrides = ref<Record<string, Partial<ReaderSettings>>>(
+    overridesStorageKey.value ? readOverridesFromStorage(overridesStorageKey.value) : {},
   )
   const healed = useLocalStorage<boolean>(HEALED_KEY, false)
 
@@ -184,14 +227,55 @@ export const useReaderSettings = createGlobalState(() => {
   const settings = reactive<ReaderSettings>(clampSettings(stored.value, isWideViewport.value))
 
   const hasActiveOverride = computed(() =>
-    Boolean(activeComicKey.value && overrides.value[activeComicKey.value]),
+    Boolean(activeComicKey.value && Object.hasOwn(overrides.value, activeComicKey.value)),
   )
   const isInheritingGlobal = computed(() =>
-    Boolean(!activeComicKey.value || !overrides.value[activeComicKey.value]),
+    Boolean(!activeComicKey.value || !Object.hasOwn(overrides.value, activeComicKey.value)),
   )
   const activeComicIsStrip = computed(() =>
-    Boolean(activeComicKey.value && overrides.value[activeComicKey.value]?.seamless === true),
+    Boolean(
+      activeComicKey.value &&
+      Object.hasOwn(overrides.value, activeComicKey.value) &&
+      overrides.value[activeComicKey.value]?.seamless === true,
+    ),
   )
+
+  function persistOverrides(next: Record<string, Partial<ReaderSettings>>): void {
+    overrides.value = next
+    const key = overridesStorageKey.value
+    if (key) {
+      writeOverridesToStorage(key, next)
+    }
+  }
+
+  function hydrateOverridesFromActiveKey(): void {
+    const key = overridesStorageKey.value
+    overrides.value = key ? readOverridesFromStorage(key) : {}
+    if (activeComicKey.value) {
+      isApplyingPreferences = true
+      const baseline = clampSettings(stored.value, isWideViewport.value)
+      const custom = Object.hasOwn(overrides.value, activeComicKey.value)
+        ? overrides.value[activeComicKey.value]
+        : undefined
+      Object.assign(
+        settings,
+        clampSettings(custom ? { ...baseline, ...custom } : baseline, isWideViewport.value),
+      )
+      isApplyingPreferences = false
+    }
+  }
+
+  // 用户身份或认证态切换时同步重载目标命名空间单本覆盖，绝不将前序用户内存字典写回新键
+  watch(overridesStorageKey, hydrateOverridesFromActiveKey, { flush: 'sync' })
+
+  // 登出、401 或身份切换时同步清空内存中的单本覆盖与活跃作品上下文（不破坏原用户已持久化记录）
+  onSessionReset(() => {
+    overrides.value = {}
+    clearActiveComic()
+  })
+
+  // 重认证成功后按当前用户命名空间恢复个人单本排版覆盖
+  onAuthSuccess(hydrateOverridesFromActiveKey)
 
   // 视口收窄时把 4 连页强制收敛到 1 连页（窄屏默认单页阅读）
   watch(isWideViewport, (wide) => {
@@ -233,8 +317,9 @@ export const useReaderSettings = createGlobalState(() => {
   /** 维护作品偏好的 FIFO / LRU 字典写入，防止 localStorage 无界膨胀 */
   function setOverride(key: string, patch: Partial<ReaderSettings>) {
     const current = { ...overrides.value }
+    const existing = Object.hasOwn(overrides.value, key) ? overrides.value[key] : undefined
     delete current[key]
-    current[key] = { ...overrides.value[key], ...patch }
+    current[key] = { ...existing, ...patch }
     const keys = Object.keys(current)
     if (keys.length > MAX_OVERRIDES) {
       for (let i = 0; i < keys.length - MAX_OVERRIDES; i++) {
@@ -244,7 +329,7 @@ export const useReaderSettings = createGlobalState(() => {
         }
       }
     }
-    overrides.value = current
+    persistOverrides(current)
   }
 
   // 全局基线写回：同步写入 stored.value；若当前作品处于继承全局状态，实时同步刷新视口 settings
@@ -302,7 +387,7 @@ export const useReaderSettings = createGlobalState(() => {
     isApplyingPreferences = true
     const baseline = clampSettings(stored.value, isWideViewport.value)
     Object.assign(globalSettings, baseline)
-    const custom = overrides.value[key]
+    const custom = Object.hasOwn(overrides.value, key) ? overrides.value[key] : undefined
 
     if (custom) {
       Object.assign(settings, clampSettings({ ...baseline, ...custom }, isWideViewport.value))
@@ -336,10 +421,10 @@ export const useReaderSettings = createGlobalState(() => {
   function revertToGlobal() {
     if (!activeComicKey.value) return
     isApplyingPreferences = true
-    if (overrides.value[activeComicKey.value]) {
+    if (Object.hasOwn(overrides.value, activeComicKey.value)) {
       const next = { ...overrides.value }
       delete next[activeComicKey.value]
-      overrides.value = next
+      persistOverrides(next)
     }
     Object.assign(settings, clampSettings(globalSettings, isWideViewport.value))
     isApplyingPreferences = false
@@ -357,7 +442,7 @@ export const useReaderSettings = createGlobalState(() => {
   }
 
   function reset() {
-    if (activeComicKey.value && overrides.value[activeComicKey.value]) {
+    if (activeComicKey.value && Object.hasOwn(overrides.value, activeComicKey.value)) {
       revertToGlobal()
     } else {
       resetGlobalBaseline()

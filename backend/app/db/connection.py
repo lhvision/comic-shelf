@@ -130,21 +130,30 @@ class _ConnectionPool:
         if fresh or (slot is not None and slot.in_use):
             # fresh=True 或同线程重入（嵌套 with get_db()）：独立短连接隔离事务边界，防内层 commit 提前提交外层
             conn = self._open_connection(path, fresh=True)
-            conn_seq = self._next_conn_seq()
             active_seqs = self._active_seqs()
             prev_seq = getattr(self._local, "active_conn_seq", 0)
-            active_seqs[id(conn)] = conn_seq
-            self._local.active_conn_seq = conn_seq
-            before_changes = conn.total_changes
+            before_changes = 0
             try:
+                conn_seq = self._next_conn_seq()
+                active_seqs[id(conn)] = conn_seq
+                self._local.active_conn_seq = conn_seq
+                before_changes = conn.total_changes
                 with conn:
                     yield conn
             finally:
                 active_seqs.pop(id(conn), None)
                 self._local.active_conn_seq = prev_seq
-                if conn.total_changes != before_changes:
+                changed = False
+                try:
+                    changed = conn.total_changes != before_changes
+                except sqlite3.Error:
+                    pass
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+                if changed:
                     self.bump_write_gen()
-                conn.close()
             return
 
         stale: _PooledSlot | None = None
@@ -179,27 +188,34 @@ class _ConnectionPool:
         conn = slot.conn
         active_seqs = self._active_seqs()
         prev_seq = getattr(self._local, "active_conn_seq", 0)
-        active_seqs[id(conn)] = slot.conn_seq
-        self._local.active_conn_seq = slot.conn_seq
-        before_changes = conn.total_changes
+        before_changes = 0
         should_close = False
         try:
+            active_seqs[id(conn)] = slot.conn_seq
+            self._local.active_conn_seq = slot.conn_seq
+            before_changes = conn.total_changes
             with conn:
                 yield conn
         finally:
             active_seqs.pop(id(conn), None)
             self._local.active_conn_seq = prev_seq
-            if conn.in_transaction:
-                try:
+            conn_broken = False
+            try:
+                if conn.in_transaction:
                     conn.rollback()
+            except sqlite3.Error:
+                conn_broken = True
+            changed = False
+            if not conn_broken:
+                try:
+                    changed = conn.total_changes != before_changes
                 except sqlite3.Error:
-                    pass
-            changed = conn.total_changes != before_changes
+                    conn_broken = True
             with self._lock:
                 if changed:
                     self._write_gen += 1
                 slot.in_use = False
-                if slot.gen != self._gen or slot.path != path or slot.closed:
+                if conn_broken or slot.gen != self._gen or slot.path != path or slot.closed:
                     self._slots.discard(slot)
                     if getattr(self._local, "slot", None) is slot:
                         self._local.slot = None

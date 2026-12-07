@@ -9,7 +9,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, ref } from 'vue'
 import { useLibraryStore } from '@/stores/library'
 import { useComicDetail, type UseComicDetailOptions } from '@/composables/useComicDetail'
-import { api, ApiError, clearApiDetailCache } from '@/api/client'
+import {
+  api,
+  ApiError,
+  clearApiDetailCache,
+  notifyAuthSuccess,
+  notifySessionReset,
+} from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail, LibrarySummary } from '@/types'
 
@@ -32,13 +38,22 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ toast: toastSpy }),
 }))
 
-vi.mock('@/composables/useAuth', () => ({
-  useAuth: () => ({
-    userId: ref('curator'),
-    isGuest: ref(false),
-    canWrite: ref(true),
-  }),
-}))
+const mockAuthState = {
+  userId: ref('curator'),
+  authenticated: ref(true),
+  role: ref<'admin' | 'guest' | 'unauthorized'>('admin'),
+  reauthenticating: ref(false),
+  isGuest: ref(false),
+  canWrite: ref(true),
+}
+
+vi.mock('@/composables/useAuth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useAuth')>()
+  return {
+    ...actual,
+    useAuth: () => mockAuthState,
+  }
+})
 
 vi.mock('@/composables/useSystemEvents', () => ({
   useSystemEvents: () => ({
@@ -130,6 +145,12 @@ describe('useComicDetail placeholder & error handling', () => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
     toastSpy.mockReset()
+    mockAuthState.userId.value = 'curator'
+    mockAuthState.authenticated.value = true
+    mockAuthState.role.value = 'admin'
+    mockAuthState.reauthenticating.value = false
+    mockAuthState.isGuest.value = false
+    mockAuthState.canWrite.value = true
   })
 
   it('starts in placeholder mode from shelf summary and transitions cleanly once detail loads', async () => {
@@ -267,7 +288,7 @@ describe('useComicDetail placeholder & error handling', () => {
 
     expect(offlineSpy).not.toHaveBeenCalled()
     expect(removeSpy).toHaveBeenCalledWith('jm', '286368')
-    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', '286368')
+    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', '286368', 'curator')
     expect(detail.value).toBeNull()
     expect(isPlaceholder.value).toBe(false)
     expect(loadError.value).toBe('仅馆长可见')
@@ -280,6 +301,112 @@ describe('useComicDetail placeholder & error handling', () => {
     expect(offlineSpy).not.toHaveBeenCalled()
     expect(deleteIdbSpy).not.toHaveBeenCalled()
     expect(detail.value).toBeNull()
+    unmount()
+  })
+
+  it('clears loading when an initial load is superseded by a silent refresh and drops responses after session reset', async () => {
+    const store = useLibraryStore()
+    const first = Promise.withResolvers<ComicDetail>()
+    const second = Promise.withResolvers<ComicDetail>()
+    const detailSpy = vi
+      .spyOn(api, 'detail')
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+
+    const { detail, loading, load, unmount } = mountUseComicDetail({
+      source: ref('jm'),
+      sourceId: ref('286368'),
+    })
+
+    // 1. Non-silent load sets loading=true, then silent refresh supersedes it before #1 settles
+    const firstTask = load(false, false)
+    expect(loading.value).toBe(true)
+    const secondTask = load(true, true)
+
+    const real = makeRealDetail()
+    second.resolve(real)
+    await secondTask
+    first.resolve(real)
+    await firstTask
+
+    expect(loading.value).toBe(false)
+    expect(detail.value?.meta.title).toBe('DRAWING')
+
+    // 2. Session reset while load is in flight clears detail and drops late response
+    const third = Promise.withResolvers<ComicDetail>()
+    detailSpy.mockReturnValueOnce(third.promise)
+    const setDetailSpy = vi.spyOn(store, 'setDetail')
+    const thirdTask = load(false, true)
+    notifySessionReset()
+    expect(detail.value).toBeNull()
+    expect(loading.value).toBe(false)
+
+    third.resolve(real)
+    await thirdTask
+    expect(detail.value).toBeNull()
+    expect(setDetailSpy).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('keeps loading during transient 401 silent re-auth, reloads on same-identity authSuccess, and settles loading=false if re-auth fails', async () => {
+    const real = makeRealDetail()
+    const reloadDeferred = Promise.withResolvers<ComicDetail>()
+    const detailSpy = vi
+      .spyOn(api, 'detail')
+      .mockResolvedValueOnce(real)
+      .mockReturnValueOnce(reloadDeferred.promise)
+
+    const { detail, loading, load, unmount } = mountUseComicDetail({
+      source: ref('jm'),
+      sourceId: ref('286368'),
+    })
+
+    await load()
+    expect(detail.value?.meta.title).toBe('DRAWING')
+    expect(loading.value).toBe(false)
+
+    // 1. Simulate real http.ts 401 order: notifySessionReset() first, then useAuth sets reauthenticating=true synchronously
+    notifySessionReset()
+    mockAuthState.reauthenticating.value = true
+    expect(detail.value).toBeNull()
+    expect(loading.value).toBe(true)
+
+    // Same-identity silent re-auth succeeds -> triggers bypassCache reload and stays loading until resolved
+    notifyAuthSuccess()
+    mockAuthState.reauthenticating.value = false
+    expect(detailSpy).toHaveBeenLastCalledWith(
+      'jm',
+      '286368',
+      expect.objectContaining({ bypassCache: true }),
+    )
+    expect(loading.value).toBe(true)
+
+    const refreshed = makeRealDetail()
+    refreshed.meta.title = 'DRAWING (Refreshed)'
+    reloadDeferred.resolve(refreshed)
+    await vi.waitFor(() => {
+      expect(detail.value?.meta.title).toBe('DRAWING (Refreshed)')
+    })
+    expect(loading.value).toBe(false)
+
+    // 2. Transient 401 where re-auth subsequently fails must cleanly settle loading=false
+    mockAuthState.reauthenticating.value = true
+    notifySessionReset()
+    expect(loading.value).toBe(true)
+
+    mockAuthState.reauthenticating.value = false
+    mockAuthState.authenticated.value = false
+    mockAuthState.role.value = 'unauthorized'
+    expect(loading.value).toBe(false)
+
+    // Different-identity authSuccess must NOT trigger reload in stale component instance
+    const callsBefore = detailSpy.mock.calls.length
+    mockAuthState.authenticated.value = true
+    mockAuthState.role.value = 'guest'
+    mockAuthState.userId.value = 'guest:9'
+    notifyAuthSuccess()
+    expect(detailSpy.mock.calls.length).toBe(callsBefore)
+
     unmount()
   })
 })

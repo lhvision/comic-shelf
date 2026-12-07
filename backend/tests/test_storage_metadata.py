@@ -1921,7 +1921,7 @@ class TestStorageMetadata(unittest.TestCase):
                 self.assertEqual(hidden_ctx.exception.status_code, 404)
 
                 resp_priv = media_router.cover_file("jm", "cover-fast-1", 1, req_curator, ext="webp", w=360)
-                self.assertTrue(resp_priv.headers.get("Cache-Control", "").startswith("private, "))
+                self.assertEqual(resp_priv.headers.get("Cache-Control"), "private, no-store")
                 self.assertEqual(resp_priv.headers.get("X-Paper-Room-Hidden"), "1")
                 self.assertIsNone(resp_priv.headers.get("X-Paper-Room-Direct"))
 
@@ -2359,6 +2359,121 @@ class TestStorageMetadata(unittest.TestCase):
             prov_registry.shutdown_providers()
         p1.shutdown.assert_called_once()
         p2.shutdown.assert_called_once()
+
+    def test_update_comic_groups_commits_cache_after_thumb_cleanup_and_finally_safety(self) -> None:
+        """update_comic_groups must reindex/unlink under lock before committing cache; delete_chapter commits even if cleanup raises."""
+        from app.models import Chapter, UpdateGroupsRequest
+        from app.routers import chapters as chapters_router
+
+        self._persist_rebuilt_chapters()
+        existing_bundle = self.store.load_fetched("jm", "12345")
+        assert existing_bundle is not None
+
+        # Simulate removing chapter c1 so c2 shifts from start=3 to start=1
+        c2_pages = [
+            PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, chapter="c2"),
+            PageRecord(index=2, file="00002.webp", ext=".webp", cached=True, chapter="c2"),
+        ]
+        c2_remote = [
+            RemotePage(index=1, url="https://example.com/2-1.webp", file="00001.webp", ext=".webp", chapter="c2"),
+            RemotePage(index=2, url="https://example.com/2-2.webp", file="00002.webp", ext=".webp", chapter="c2"),
+        ]
+        new_meta = existing_bundle.meta.model_copy(
+            update={
+                "chapters": [Chapter(id="c2", index=1, title="第 2 话", page_count=2, start=1)],
+                "pages": c2_pages,
+                "page_count": 2,
+            },
+            deep=True,
+        )
+        new_fetched = FetchedComic(meta=new_meta, remote_pages=c2_remote)
+
+        fake_provider = MagicMock()
+        fake_provider.supports_groups = True
+        fake_provider.fetch.return_value = new_fetched
+
+        order: list[str] = []
+        orig_reindex = self.store._reindex_chapter_thumbs
+        orig_unlink = self.store._unlink_chapter_cover_variants
+        orig_commit = self.store._commit_written_meta
+
+        def spy_reindex(*args, **kwargs):
+            order.append("reindex")
+            return orig_reindex(*args, **kwargs)
+
+        def spy_unlink(*args, **kwargs):
+            order.append("unlink")
+            return orig_unlink(*args, **kwargs)
+
+        def spy_commit(*args, **kwargs):
+            order.append("commit")
+            return orig_commit(*args, **kwargs)
+
+        req = MagicMock()
+        req.state = type("S", (), {"user_context": ("curator", "馆长", "admin")})()
+
+        with (
+            patch.object(chapters_router, "store", self.store),
+            patch.object(chapters_router, "get_provider", return_value=fake_provider),
+            patch.object(chapters_router, "cancel_job"),
+            patch.object(chapters_router, "sync_comic_dialogues"),
+            patch.object(chapters_router, "broadcast_event"),
+            patch.object(self.store, "_reindex_chapter_thumbs", side_effect=spy_reindex),
+            patch.object(self.store, "_unlink_chapter_cover_variants", side_effect=spy_unlink),
+            patch.object(self.store, "_commit_written_meta", side_effect=spy_commit),
+            patch("app.db.upsert_comic_index"),
+            patch("app.routers.common.is_user_favorite", return_value=False),
+        ):
+            chapters_router.update_comic_groups("jm", "12345", UpdateGroupsRequest(selected_groups=["default"]), req)
+
+        self.assertEqual(order, ["reindex", "unlink", "commit"])
+
+        # delete_chapter must still commit metadata/index in finally even if _reindex_chapter_thumbs raises
+        self._persist_rebuilt_chapters()
+        commit_called = False
+
+        def spy_commit_after_err(*args, **kwargs):
+            nonlocal commit_called
+            commit_called = True
+            return orig_commit(*args, **kwargs)
+
+        with (
+            patch.object(self.store, "_reindex_chapter_thumbs", side_effect=OSError("reindex boom")),
+            patch.object(self.store, "_commit_written_meta", side_effect=spy_commit_after_err),
+            patch("app.db.upsert_comic_index"),
+        ):
+            with self.assertRaisesRegex(OSError, "reindex boom"):
+                self.store.delete_chapter("jm", "12345", "c1")
+        self.assertTrue(commit_called)
+
+    def test_replace_single_chapter_unlinks_stale_covers_before_regeneration(self) -> None:
+        """Single-chapter replace_pages must unlink old chapter & comic covers so regeneration refreshes image bytes."""
+        self._persist_rebuilt_chapters()
+        meta = self.store.load_meta("jm", "12345")
+        assert meta is not None
+        chap1 = meta.chapters[0]
+
+        # Pre-seed stale chapter & primary covers with solid red bytes
+        red_bytes = create_sample_image(size=(64, 64), color=(220, 20, 20))
+        chap_cover = self.store.chapter_cover_path(meta, chap1, ext="webp")
+        chap_cover.parent.mkdir(parents=True, exist_ok=True)
+        chap_cover.write_bytes(red_bytes)
+        primary_cover = self.store.cover_path(meta, 1, ext="webp")
+        primary_cover.parent.mkdir(parents=True, exist_ok=True)
+        primary_cover.write_bytes(red_bytes)
+
+        # Replace chapter c1 with a green image
+        green_bytes = create_sample_image(size=(64, 64), color=(20, 200, 40))
+        with patch("app.db.upsert_comic_index"):
+            self.store.replace_pages(
+                source="jm",
+                source_id="12345",
+                files=[("001.png", green_bytes)],
+                target_chapter="c1",
+            )
+
+        self.assertNotEqual(chap_cover.read_bytes(), red_bytes)
+        self.assertNotEqual(primary_cover.read_bytes(), red_bytes)
 
 
 if __name__ == "__main__":

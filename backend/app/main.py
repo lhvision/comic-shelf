@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .abuse import check_guest_rate_limit
 from .auth import (
+    check_cookie_csrf,
     check_hotlink_protection,
     clear_auth_cookie,
     get_client_ip,
@@ -33,7 +34,15 @@ from .auth import (
     resolve_request_auth_async,
 )
 from .auto_update import auto_update_worker
-from .config import COOKIE_NAME, ENABLE_AUTO_UPDATE, ENABLE_DOCS, LIBRARY_DIR, validate_security_config
+from .config import (
+    COOKIE_NAME,
+    ENABLE_AUTO_UPDATE,
+    ENABLE_DOCS,
+    LIBRARY_DIR,
+    get_cors_settings,
+    resolve_dist_dir,
+    validate_security_config,
+)
 from .db import (
     clean_expired_curator_sessions,
     clean_expired_direct_passes,
@@ -287,6 +296,11 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
     except HTTPException as exc:
         return _blocked_response(exc.status_code, exc.detail, exc.headers)
 
+    try:
+        check_cookie_csrf(request)
+    except HTTPException as exc:
+        return _blocked_response(exc.status_code, exc.detail, exc.headers)
+
     uid, _name, role = get_user_context(request)
 
     # Check hotlink protection for image binary endpoints (including static extension aliases).
@@ -334,9 +348,10 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
     if is_write:
         if role != "admin":
             if role == "machine":
-                # Machine token is strictly scoped to comic creation and page uploads (ADR 0008)
+                # Machine token is strictly scoped to local comic creation and local page uploads (ADR 0008)
                 is_machine_allowed_write = (
-                    path == "/api/library/local/create" or path.endswith(("/upload-pages", "/replace-pages"))
+                    path == "/api/library/local/create"
+                    or (path.startswith("/api/library/local/") and path.endswith(("/upload-pages", "/replace-pages")))
                 ) and method != "DELETE"
                 if not is_machine_allowed_write:
                     return _blocked_response(
@@ -382,14 +397,15 @@ class AuthAndSecurityMiddleware:
             return
 
         path: str = scope.get("path", "")
-        if _is_public_or_passthrough_path(path):
-            await self.app(scope, receive, send)
-            return
+        if not _is_public_or_passthrough_path(path):
+            request = Request(scope)
+            blocked = await _enforce_auth_and_security(request, path)
+            if blocked is not None:
+                await blocked(scope, receive, send)
+                return
 
-        request = Request(scope)
-        blocked = await _enforce_auth_and_security(request, path)
-        if blocked is not None:
-            await blocked(scope, receive, send)
+        if not (path.startswith(("/api/", "/mcp/")) or path == "/mcp"):
+            await self.app(scope, receive, send)
             return
 
         async def send_with_cache_control(message: Message) -> None:
@@ -406,11 +422,13 @@ class AuthAndSecurityMiddleware:
 
 # Starlette 中间件按 LIFO 包裹：CORSMiddleware 必须晚于 AuthAndSecurityMiddleware 注册，
 # 使其位于最外层，保证跨域预检 OPTIONS 放行且 401/403/429 拦截响应带 Access-Control-Allow-Origin。
+# 生产态托管内置 dist/ 时默认关闭宽泛 LAN 正则放行，仅认显式 COMIC_SHELF_CORS_ORIGINS（开发态或显式 opt-in 才开启）。
+_cors_allow_origins, _cors_allow_origin_regex = get_cors_settings()
 app.add_middleware(AuthAndSecurityMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$",
+    allow_origins=_cors_allow_origins,
+    allow_origin_regex=_cors_allow_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -464,26 +482,7 @@ class SPAStaticFiles(StaticFiles):
         return response
 
 
-def _resolve_dist_dir() -> Path:
-    env_dir = os.getenv("COMIC_SHELF_STATIC_DIR")
-    if env_dir:
-        return Path(env_dir)
-    # Check candidate directories in order:
-    # 1. Monorepo root dist (local dev: backend/app/main.py -> ../../dist)
-    # 2. Container app dist (Dockerfile: /app/app/main.py -> ../dist -> /app/dist)
-    # 3. Current working directory ./dist
-    candidates = [
-        Path(__file__).resolve().parents[2] / "dist",
-        Path(__file__).resolve().parents[1] / "dist",
-        Path.cwd() / "dist",
-    ]
-    for cand in candidates:
-        if cand.exists() and (cand / "index.html").exists():
-            return cand
-    return candidates[0]
-
-
-_DIST_DIR = _resolve_dist_dir()
+_DIST_DIR = resolve_dist_dir()
 
 if _DIST_DIR.exists() and (_DIST_DIR / "index.html").exists():
     app.mount(

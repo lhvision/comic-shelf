@@ -119,14 +119,15 @@ def test_prefetch_worker_macro_progress():
 
         broadcast_events = []
 
-        def mock_broadcast(event_name, payload, **_kwargs):
-            broadcast_events.append((event_name, payload))
+        def mock_broadcast(event_name, payload, **kwargs):
+            broadcast_events.append((event_name, payload, bool(kwargs.get("curator_only", False))))
 
         with (
-            patch.object(common_router.store, "prefetch") as mock_prefetch,
+            patch.object(common_router, "store", store),
+            patch.object(store, "prefetch") as mock_prefetch,
             patch("app.routers.common.broadcast_event", side_effect=mock_broadcast),
-            patch.object(common_router.store, "reconcile_cached_pages"),
-            patch.object(common_router.store, "cached_page_count", side_effect=[0, 6]),
+            patch.object(store, "reconcile_cached_pages"),
+            patch.object(store, "cached_page_count", side_effect=[0, 6]),
         ):
             mock_prefetch.return_value = (6, ["batch warning"])
 
@@ -137,6 +138,7 @@ def test_prefetch_worker_macro_progress():
             assert job["prefetched"] == 6, f"Expected macro prefetched 6, got {job['prefetched']}"
             assert len(broadcast_events) == 1
             assert broadcast_events[0][1]["action"] == "cache_partial"
+            assert broadcast_events[0][2] is False
             print("  ✓ Worker correctly reported macro progress (6/10) and emitted cache_partial")
 
     finally:
@@ -149,17 +151,20 @@ def test_prefetch_worker_exception_safety():
     try:
         from app.routers import common as common_router
 
+        store = ComicStore(root=tmp_dir / "library")
         fetched = create_test_comic(page_count=10)
+        store.save_fetched(fetched)
         broadcast_events = []
 
-        def mock_broadcast(event_name, payload, **_kwargs):
-            broadcast_events.append((event_name, payload))
+        def mock_broadcast(event_name, payload, **kwargs):
+            broadcast_events.append((event_name, payload, bool(kwargs.get("curator_only", False))))
 
         with (
-            patch.object(common_router.store, "prefetch", side_effect=RuntimeError("simulated network failure")),
+            patch.object(common_router, "store", store),
+            patch.object(store, "prefetch", side_effect=RuntimeError("simulated network failure")),
             patch("app.routers.common.broadcast_event", side_effect=mock_broadcast),
-            patch.object(common_router.store, "reconcile_cached_pages"),
-            patch.object(common_router.store, "cached_page_count", side_effect=[0, 2]),
+            patch.object(store, "reconcile_cached_pages"),
+            patch.object(store, "cached_page_count", side_effect=[0, 2]),
         ):
             job = {"running": True, "done": False, "prefetched": 0, "total": 0}
             try:
@@ -171,7 +176,115 @@ def test_prefetch_worker_exception_safety():
             assert job["prefetched"] == 2
             assert len(broadcast_events) == 1
             assert broadcast_events[0][1]["action"] == "cache_partial"
+            assert broadcast_events[0][2] is False
             print("  ✓ Worker successfully emitted broadcast event despite prefetch exception")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_prefetch_and_chapter_workers_live_hidden_visibility_and_cancel_guard():
+    """后台全本/单话存档必须在广播前重查实时 hidden_from_guest，并在取消或删除后抑制广播。"""
+    from app.models import Chapter
+    from app.routers import chapters as chapters_router
+    from app.routers import common as common_router
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="paper_room_test_live_vis_"))
+    try:
+        store = ComicStore(root=tmp_dir / "library")
+        fetched = create_test_comic(page_count=4)
+        fetched.meta.chapters = [Chapter(id="c1", index=1, title="第 1 话", page_count=4, start=1)]
+        for p in fetched.meta.pages:
+            p.chapter = "c1"
+        for rp in fetched.remote_pages:
+            rp.chapter = "c1"
+        store.save_fetched(fetched)
+
+        # (a) _prefetch_worker: comic starts visible, curator hides it mid-job -> curator_only=True
+        events: list[tuple[str, dict, bool]] = []
+
+        def _capture_broadcast(event_name, payload, **kwargs):
+            events.append((event_name, payload, bool(kwargs.get("curator_only", False))))
+
+        def _hide_during_prefetch(*_args, **_kwargs):
+            store.update_metadata("jm", "888888", {"hidden_from_guest": True})
+            return (4, [])
+
+        with (
+            patch.object(common_router, "store", store),
+            patch.object(store, "prefetch", side_effect=_hide_during_prefetch),
+            patch("app.routers.common.broadcast_event", side_effect=_capture_broadcast),
+            patch.object(store, "reconcile_cached_pages"),
+        ):
+            job = {"running": True, "done": False, "prefetched": 0, "total": 0}
+            common_router._prefetch_worker(job, fetched, cover_count=4, prefetch_all=True)
+
+        assert len(events) == 1 and events[0][2] is True, f"Expected curator_only=True after mid-job hide: {events}"
+
+        # (b) _prefetch_worker: comic deleted mid-job -> no broadcast emitted
+        events.clear()
+
+        def _delete_during_prefetch(*_args, **_kwargs):
+            store.delete("jm", "888888")
+            return (2, [])
+
+        with (
+            patch.object(common_router, "store", store),
+            patch.object(store, "prefetch", side_effect=_delete_during_prefetch),
+            patch("app.routers.common.broadcast_event", side_effect=_capture_broadcast),
+            patch.object(store, "reconcile_cached_pages"),
+        ):
+            job = {"running": True, "done": False, "prefetched": 0, "total": 0}
+            common_router._prefetch_worker(job, fetched, cover_count=4, prefetch_all=True)
+
+        assert events == [], f"Deleted comic must not broadcast SSE event: {events}"
+
+        # Re-create visible comic for _chapter_worker checks
+        fetched.meta.hidden_from_guest = False
+        store.save_fetched(fetched)
+        captured_workers: list = []
+
+        def _fake_start_job(_src, _sid, worker, **_kwargs):
+            captured_workers.append(worker)
+            return {"running": True}
+
+        class _CuratorReq:
+            state = type("S", (), {"user_context": ("curator", "馆长", "admin")})()
+
+        with (
+            patch.object(chapters_router, "store", store),
+            patch.object(common_router, "store", store),
+            patch.object(chapters_router, "start_job", side_effect=_fake_start_job),
+        ):
+            chapters_router.cache_chapter("jm", "888888", "c1", _CuratorReq())  # type: ignore[arg-type]
+        assert len(captured_workers) == 1
+        chapter_worker = captured_workers[0]
+
+        # (c) _chapter_worker: comic hidden mid-chapter-prefetch -> curator_only=True
+        events.clear()
+
+        def _hide_during_chapter(*_args, **_kwargs):
+            store.update_metadata("jm", "888888", {"hidden_from_guest": True})
+            return (4, [])
+
+        with (
+            patch.object(chapters_router, "store", store),
+            patch.object(store, "prefetch_chapter", side_effect=_hide_during_chapter),
+            patch("app.routers.chapters.broadcast_event", side_effect=_capture_broadcast),
+        ):
+            chapter_worker({"running": True, "done": False, "prefetched": 0, "total": 0})
+        assert len(events) == 1 and events[0][1]["action"] == "chapter_cache_complete"
+        assert events[0][2] is True, f"Chapter worker must use live hidden_from_guest=True: {events}"
+
+        # (d) _chapter_worker: cancelled job suppresses broadcast
+        events.clear()
+        with (
+            patch.object(chapters_router, "store", store),
+            patch.object(store, "prefetch_chapter", return_value=(1, [])),
+            patch("app.routers.chapters.broadcast_event", side_effect=_capture_broadcast),
+        ):
+            chapter_worker({"running": False, "done": True, "cancelled": True, "prefetched": 0, "total": 0})
+        assert events == [], f"Cancelled chapter job must not broadcast: {events}"
+        print("  ✓ Prefetch & chapter workers re-check live visibility and suppress cancelled/deleted broadcasts")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -180,4 +293,5 @@ if __name__ == "__main__":
     test_batch_prefetch_flow()
     test_prefetch_worker_macro_progress()
     test_prefetch_worker_exception_safety()
+    test_prefetch_and_chapter_workers_live_hidden_visibility_and_cancel_guard()
     print("All batch prefetch tests passed successfully!")

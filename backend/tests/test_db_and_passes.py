@@ -1062,6 +1062,42 @@ def test_connection_pool_reclaims_thread_slots_and_closes_on_pragma_error():
             pass
     fake_conn.close.assert_called_once()
 
+    # 若调用方在 with 块内意外关闭连接，pooled 与 fresh 路径都必须正确复位 slot.in_use 并自愈重开
+    try:
+        with db_mod.get_db() as c_break:
+            c_break.close()
+    except sqlite3.ProgrammingError:
+        pass
+    assert getattr(conn_mod._main_pool._local, "slot", None) is None
+    with db_mod.get_db() as c_recovered:
+        assert c_recovered.execute("SELECT 1").fetchone()[0] == 1
+    recovered_slot = getattr(conn_mod._main_pool._local, "slot", None)
+    assert recovered_slot is not None and recovered_slot.in_use is False
+
+    try:
+        with db_mod.get_db(fresh=True) as c_fresh_break:
+            c_fresh_break.close()
+    except sqlite3.ProgrammingError:
+        pass
+    with db_mod.get_db() as c_after_fresh:
+        assert c_after_fresh.execute("SELECT 1").fetchone()[0] == 1
+
+    # 若空闲池化连接在再次 acquire 前已被外部关闭，before_changes = conn.total_changes 抛错时绝不遗留 slot.in_use=True
+    idle_slot = getattr(conn_mod._main_pool._local, "slot", None)
+    assert idle_slot is not None and idle_slot.in_use is False
+    idle_slot.conn.close()
+    try:
+        with db_mod.get_db():
+            assert False, "Expected sqlite3.ProgrammingError on pre-closed pooled connection"
+    except sqlite3.ProgrammingError:
+        pass
+    assert idle_slot.in_use is False, "Closed pooled connection stranded slot.in_use=True"
+    assert getattr(conn_mod._main_pool._local, "slot", None) is None
+    with db_mod.get_db() as c_reopened:
+        assert c_reopened.execute("SELECT 1").fetchone()[0] == 1
+    reopened_slot = getattr(conn_mod._main_pool._local, "slot", None)
+    assert reopened_slot is not None and reopened_slot.in_use is False
+
 
 def test_facets_delta_tag_normalization_and_cold_migration():
     """验证 _apply_facets_delta 与 _parse_json_str_list 一致、bypass_cache=True 强制修复标签漂移、以及冷升级不重复重建。"""
@@ -1109,8 +1145,10 @@ def test_facets_delta_tag_normalization_and_cold_migration():
     facets2 = db_mod.get_library_facets(is_curator=True)
     assert facets2["top_tags"] == []
 
-    # Restore valid tag, then simulate in-place SQL drift where row counts still match FTS (comics_cnt == fts_cnt)
+    # Restore valid tag, warm guest & per-source facets caches, then simulate in-place SQL drift
     db_mod.upsert_comic_index({**base, "tags_json": '["旧标签"]'})
+    assert dict(db_mod.get_library_facets(is_curator=False)["top_tags"]) == {"旧标签": 1}
+    assert dict(db_mod.get_library_facets(is_curator=True, source="local")["top_tags"]) == {"旧标签": 1}
     with db_mod.get_db() as conn:
         conn.execute(
             "UPDATE comics_index SET tags_json = ? WHERE source = 'local' AND source_id = 't1'",
@@ -1119,6 +1157,9 @@ def test_facets_delta_tag_normalization_and_cold_migration():
         conn.commit()
     facets_repaired = db_mod.get_library_facets(is_curator=True, bypass_cache=True)
     assert dict(facets_repaired["top_tags"]) == {"漂移修复标签": 1}
+    # bypass_cache=True 必须同时失效其他已预热的 (is_curator, source) 缓存键
+    assert dict(db_mod.get_library_facets(is_curator=False)["top_tags"]) == {"漂移修复标签": 1}
+    assert dict(db_mod.get_library_facets(is_curator=True, source="local")["top_tags"]) == {"漂移修复标签": 1}
 
     # 2. Cold migration (user_version < 3 AND empty snapshot) rebuilds search/tags ONCE before snapshot
     with db_mod.get_db() as conn:

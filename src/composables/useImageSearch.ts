@@ -19,6 +19,7 @@ export const useImageSearch = createGlobalState(() => {
   const searchResults = shallowRef<ImageSearchResultItem[] | null>(null)
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let cancelInitialProbe: (() => void) | null = null
+  let statusAbortController: AbortController | null = null
   let searchAbortController: AbortController | null = null
   let autoRetryCount = 0
   let inFlightCheck: Promise<boolean> | null = null
@@ -56,11 +57,13 @@ export const useImageSearch = createGlobalState(() => {
     if (inFlightCheck) return inFlightCheck
 
     const epoch = stateEpoch
+    const controller = new AbortController()
+    statusAbortController = controller
     isChecking.value = true
     inFlightCheck = (async () => {
       try {
-        const data = await api.imageSearchStatus()
-        if (epoch !== stateEpoch) return false
+        const data = await api.imageSearchStatus({ signal: controller.signal })
+        if (controller.signal.aborted || epoch !== stateEpoch) return false
         isAvailable.value = Boolean(data.available)
         if (isAvailable.value) {
           autoRetryCount = 0
@@ -70,11 +73,14 @@ export const useImageSearch = createGlobalState(() => {
         }
         return isAvailable.value
       } catch {
-        if (epoch !== stateEpoch) return false
+        if (controller.signal.aborted || epoch !== stateEpoch) return false
         isAvailable.value = false
         scheduleRetry()
         return false
       } finally {
+        if (statusAbortController === controller) {
+          statusAbortController = null
+        }
         if (epoch === stateEpoch) {
           isChecking.value = false
           inFlightCheck = null
@@ -125,6 +131,10 @@ export const useImageSearch = createGlobalState(() => {
 
   tryOnScopeDispose(() => {
     isDisposed = true
+    if (statusAbortController) {
+      statusAbortController.abort()
+      statusAbortController = null
+    }
     if (searchAbortController) {
       searchAbortController.abort()
       searchAbortController = null
@@ -195,6 +205,10 @@ export const useImageSearch = createGlobalState(() => {
   const resetState = () => {
     stateEpoch++
     clearRetryTimer()
+    if (statusAbortController) {
+      statusAbortController.abort()
+      statusAbortController = null
+    }
     if (searchAbortController) {
       searchAbortController.abort()
       searchAbortController = null

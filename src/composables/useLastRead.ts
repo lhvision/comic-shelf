@@ -27,6 +27,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   const timeKey = computed(() => `${key.value}:ts`)
   const lastUpdated = useLocalStorage<number>(timeKey, 0, { writeDefaults: false, flush: 'sync' })
   let sessionEpoch = 0
+  let hasPendingReport = false
 
   const isSessionValid = (capturedEpoch: number, capturedUid: string) =>
     capturedEpoch === sessionEpoch &&
@@ -42,6 +43,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
       capturedSource: string,
       capturedSourceId: string,
     ) => {
+      hasPendingReport = false
       if (!isSessionValid(capturedEpoch, capturedUid)) return
       if (page > 0 && capturedSource && capturedSourceId) {
         api.saveReadingProgress(capturedSource, capturedSourceId, page).catch((err: unknown) => {
@@ -64,6 +66,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   const scheduleReport = (page: number) => {
     if (authRequired.value && !authenticated.value) return
     if (page > 0 && s.value && sid.value) {
+      hasPendingReport = true
       void reportProgress(page, sessionEpoch, uid.value, s.value, sid.value)
     }
   }
@@ -71,6 +74,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   // 会话切换/登出/401 时立即作废并取消未落盘的防抖上报，防止卸载 flushProgress 跨身份误入队
   const stopSessionReset = onSessionReset(() => {
     sessionEpoch++
+    hasPendingReport = false
     reportProgress.cancel()
   })
 
@@ -82,22 +86,21 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
       if (authRequired.value && !authenticated.value) return
       const capturedEpoch = sessionEpoch
       try {
-        const prog = await api.getReadingProgress(curS, curSid)
+        const prog = await api.getReadingProgress(curS, curSid, { priority: 'low' })
         if (!isSessionValid(capturedEpoch, curUid) || s.value !== curS || sid.value !== curSid) {
           return
         }
-        if (prog && prog.last_page > 0) {
-          const serverTime = prog.updated_at || 0
-          const localTime = lastUpdated.value || 0
-          // 仅在服务端记录严格晚于端侧最后翻页时间，或端侧尚无有效时间戳记录时对齐服务端进度；
-          // 直接写入内部 storage，绝不经由对外 setter 覆盖 lastUpdated 或触发回声上报；
-          // 若端侧最后更新晚于服务端（如故意从头重读、刚离线翻页或网络延迟），坚守端侧真理源并触发补报
-          if (serverTime > localTime || localTime === 0) {
-            storage.value = prog.last_page
-            lastUpdated.value = serverTime || Math.floor(Date.now() / 1000)
-          } else if (localTime > serverTime && storage.value > 0) {
-            scheduleReport(storage.value)
-          }
+        const serverPage = prog?.last_page ?? 0
+        const serverTime = prog?.updated_at || 0
+        const localTime = lastUpdated.value || 0
+        // 仅在服务端记录严格晚于端侧最后翻页时间，或端侧尚无有效时间戳记录时对齐服务端进度；
+        // 直接写入内部 storage，绝不经由对外 setter 覆盖 lastUpdated 或触发回声上报；
+        // 若端侧最后更新晚于服务端（如故意从头重读、刚离线翻页或服务端尚无记录 serverPage === 0），坚守端侧真理源并触发补报
+        if (serverPage > 0 && (serverTime > localTime || localTime === 0)) {
+          storage.value = serverPage
+          lastUpdated.value = serverTime || Math.floor(Date.now() / 1000)
+        } else if (storage.value > 0 && (serverPage === 0 || localTime > serverTime)) {
+          scheduleReport(storage.value)
         }
       } catch {
         /* offline or network error */
@@ -125,10 +128,12 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
 
   const flushProgress = () => {
     if (authRequired.value && !authenticated.value) {
+      hasPendingReport = false
       reportProgress.cancel()
       return
     }
-    if (storage.value > 0) {
+    if (hasPendingReport) {
+      hasPendingReport = false
       reportProgress.flush()
     }
   }
@@ -148,6 +153,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   tryOnScopeDispose(() => {
     stopSessionReset()
     flushProgress()
+    reportProgress.cancel()
   })
 
   return lastRead

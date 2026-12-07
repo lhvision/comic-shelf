@@ -121,6 +121,8 @@ export function onAuthSuccess(handler: AuthSuccessHandler): () => void {
 export type QueryParamValue = string | number | boolean | null | undefined
 export type QueryParams = Record<string, QueryParamValue | QueryParamValue[]>
 
+export type FetchPriority = 'high' | 'low' | 'auto'
+
 /**
  * 统一请求选项配置
  */
@@ -133,6 +135,10 @@ export interface RequestOptions {
   timeoutMs?: number
   /** URL 查询参数字典 */
   params?: QueryParams
+  /** 跳过全局 401 钩子（登录/认领/注销自身返回 401 时避免触发重认证循环） */
+  skipUnauthorizedHook?: boolean
+  /** Fetch 优先级提示（MWG `deprioritize-background-fetches`，后台探测/预取传入 `'low'`） */
+  priority?: FetchPriority
 }
 
 /**
@@ -242,15 +248,19 @@ export async function request<T>(
   }
 
   try {
-    const response = await fetch(fullPath, {
+    const fetchInit: RequestInit & { priority?: FetchPriority } = {
       ...init,
       headers,
       signal,
       credentials: 'same-origin',
-    })
+    }
+    if (options?.priority) {
+      fetchInit.priority = options.priority
+    }
+    const response = await fetch(fullPath, fetchInit)
 
     if (!response.ok) {
-      if (response.status === 401) {
+      if (response.status === 401 && !options?.skipUnauthorizedHook) {
         notifyUnauthorized()
       }
       let detail = `请求失败（${response.status}）`
@@ -338,10 +348,13 @@ export function peekCachedDetail(source: string, sourceId: string): ComicDetail 
 export const memoizedDetail = useMemoize(
   (source: string, sourceId: string, options?: RequestOptions): Promise<ComicDetail> => {
     const key = `${source}/${sourceId}`
+    const reqOptions: RequestOptions = {}
+    if (options?.timeoutMs !== undefined) reqOptions.timeoutMs = options.timeoutMs
+    if (options?.priority) reqOptions.priority = options.priority
     const pending = request<ComicDetail>(
       `/library/${source}/${sourceId}`,
       undefined,
-      options?.timeoutMs ? { timeoutMs: options.timeoutMs } : undefined,
+      reqOptions.timeoutMs !== undefined || reqOptions.priority ? reqOptions : undefined,
     )
     void pending.then(
       (data) => {
@@ -410,9 +423,11 @@ export const DEFAULT_PROVIDERS: ProviderInfo[] = [
 export const memoizedProviders = useMemoize(
   async (options?: RequestOptions): Promise<ProviderInfo[]> => {
     try {
-      return await request<ProviderInfo[]>('/providers', {
-        signal: options?.signal,
-      })
+      return await request<ProviderInfo[]>(
+        '/providers',
+        { signal: options?.signal },
+        { priority: 'low', ...options },
+      )
     } catch (e) {
       memoizedProviders.clear()
       throw e

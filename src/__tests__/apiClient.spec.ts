@@ -15,7 +15,14 @@ import {
   resolvePageCacheVersion,
   withWidth,
 } from '@/api/client'
-import { clearApiDetailCache, MAX_MEMOIZED_DETAIL_ENTRIES, peekCachedDetail } from '@/api/core/http'
+import {
+  clearApiCaches,
+  clearApiDetailCache,
+  MAX_MEMOIZED_DETAIL_ENTRIES,
+  onUnauthorized,
+  peekCachedDetail,
+  setStoredToken,
+} from '@/api/core/http'
 
 function mockJsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -609,5 +616,83 @@ describe('combineSignals and withWidth', () => {
     await api.detail('jm', String(MAX_MEMOIZED_DETAIL_ENTRIES + 1))
     expect(peekCachedDetail('jm', '1')).toBeDefined()
     expect(peekCachedDetail('jm', '2')).toBeUndefined()
+  })
+
+  it('skips global onUnauthorized hook on login/claimPass 401s while keeping it on regular endpoints', async () => {
+    const unauthorizedSpy = vi.fn<() => void>()
+    const stop = onUnauthorized(unauthorizedSpy)
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () => {
+      return new Response(JSON.stringify({ detail: '口令错误' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    try {
+      await expect(api.login('wrong-secret')).rejects.toThrow('口令错误')
+      await expect(api.claimPass({ token: 'bad-token', pin: '1234' })).rejects.toThrow('口令错误')
+      expect(unauthorizedSpy).not.toHaveBeenCalled()
+
+      await expect(api.library()).rejects.toThrow('口令错误')
+      expect(unauthorizedSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  })
+
+  it('forwards RequestOptions timeoutMs on getReadingProgress and sets low fetch priority on background endpoints', async () => {
+    vi.useFakeTimers()
+    clearApiCaches()
+    const capturedInits: Array<RequestInit & { priority?: string }> = []
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation((_input, init) => {
+      capturedInits.push((init ?? {}) as RequestInit & { priority?: string })
+      if (capturedInits.length === 1) {
+        // Stalled request for timeoutMs: 600 verification
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+          })
+        })
+      }
+      return Promise.resolve(mockJsonResponse([]))
+    })
+
+    try {
+      const pendingProgress = api.getReadingProgress('jm', '123', { timeoutMs: 600 })
+      const settledError = pendingProgress.then(
+        () => null,
+        (err: unknown) => err,
+      )
+      await vi.advanceTimersByTimeAsync(650)
+      const timeoutError = await settledError
+      expect(timeoutError).toBeInstanceOf(DOMException)
+      expect((timeoutError as DOMException).name).toBe('TimeoutError')
+      expect((timeoutError as DOMException).message).toContain('请求超时')
+
+      await api.cacheJobs()
+      await api.imageSearchStatus()
+      await api.providers()
+
+      expect(capturedInits[1]?.priority).toBe('low')
+      expect(capturedInits[2]?.priority).toBe('low')
+      expect(capturedInits[3]?.priority).toBe('low')
+    } finally {
+      clearApiCaches()
+      vi.useRealTimers()
+    }
+  })
+
+  it('omits auth token query parameter from discoveryCoverUrl so secrets never leak in URLs', () => {
+    setStoredToken('curator-master-secret')
+    try {
+      const url = api.discoveryCoverUrl('picacg', 'abc123', 'https://example.com/cover.jpg')
+      expect(url).toContain('/api/discovery/cover?')
+      expect(url).toContain('source=picacg')
+      expect(url).toContain('source_id=abc123')
+      expect(url).not.toContain('token=')
+      expect(url).not.toContain('curator-master-secret')
+    } finally {
+      setStoredToken('')
+    }
   })
 })

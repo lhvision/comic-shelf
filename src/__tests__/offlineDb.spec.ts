@@ -584,4 +584,47 @@ describe('offlineDb utils', () => {
       ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = prevIdb
     }
   })
+
+  it('scopes deleteCachedComicDetail to a single user when targetUserId is provided without wiping curator cache', async () => {
+    const detail = makeMockDetail('shared-101')
+    await saveComicDetail('curator', detail)
+    await saveComicDetail('guest:5', detail)
+
+    await deleteCachedComicDetail('jm', 'shared-101', 'guest:5')
+
+    expect(await getComicDetail('guest:5', 'jm', 'shared-101')).toBeNull()
+    expect((await getComicDetail('curator', 'jm', 'shared-101'))?.meta.title).toBe(
+      'Comic shared-101',
+    )
+  })
+
+  it('closes a late openOfflineDb handle when clearAllMetadataDb runs mid-open', async () => {
+    await clearAllMetadataDb()
+    const closeSpy = vi.fn<() => void>()
+    const lateDb = {
+      close: closeSpy,
+      onversionchange: null,
+      onclose: null,
+    } as unknown as IDBDatabase
+    const req = new MockIDBRequest()
+
+    const prevIdb = globalThis.indexedDB
+    ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = {
+      open: () => req,
+      deleteDatabase: (name: string) => mockIndexedDB.deleteDatabase(name),
+    }
+
+    try {
+      const openPromise = openOfflineDb()
+      await clearAllMetadataDb()
+
+      req.result = lateDb
+      req.onsuccess?.({ target: req })
+
+      expect(await openPromise).toBeNull()
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      ;(globalThis as unknown as { indexedDB: unknown }).indexedDB = prevIdb
+    }
+  })
 })

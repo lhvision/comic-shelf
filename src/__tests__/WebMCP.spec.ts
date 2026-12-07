@@ -1434,6 +1434,7 @@ describe('WebMCP Composables', () => {
       let partialDisposedCount = 0
       let shouldThrow = true
       const loader = vi.fn<() => Promise<{ tag: string }>>().mockResolvedValue({ tag: 'ok' })
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
       try {
         auth.authRequired.value = true
@@ -1460,9 +1461,10 @@ describe('WebMCP Composables', () => {
         expect(waitedPromise).toBeInstanceOf(Promise)
         await waitedPromise
 
-        // Initial load threw inside setup -> partial scope must be cleaned up immediately
+        // Initial load threw inside setup -> partial scope must be cleaned up immediately & logged
         expect(setupAttempts).toBe(1)
         expect(partialDisposedCount).toBe(1)
+        expect(warnSpy).toHaveBeenCalledTimes(1)
 
         // Reactive re-mount (cached loadedMod) throws -> must not leak scope or crash watcher
         auth.role.value = 'admin'
@@ -1470,6 +1472,7 @@ describe('WebMCP Composables', () => {
         await nextTick()
         expect(setupAttempts).toBe(2)
         expect(partialDisposedCount).toBe(2)
+        expect(warnSpy).toHaveBeenCalledTimes(2)
 
         // Subsequent clean re-mount succeeds and stays mounted until outer scope stops
         shouldThrow = false
@@ -1481,6 +1484,109 @@ describe('WebMCP Composables', () => {
 
         scope.stop()
         expect(partialDisposedCount).toBe(3)
+      } finally {
+        warnSpy.mockRestore()
+        auth.authRequired.value = prevAuthRequired
+        auth.role.value = prevRole
+        auth.authenticated.value = prevAuth
+        auth.userId.value = prevUserId
+        auth.checking.value = prevChecking
+        docHost.modelContext = originalModelContext
+      }
+    })
+
+    it('useLazyWebMCP holds a single waitForToolsUntil promise across cold-start checking and loader, settling on direct-pass or dispose', async () => {
+      const { useAuth } = await import('@/composables/useAuth')
+      const auth = useAuth()
+      const prevAuthRequired = auth.authRequired.value
+      const prevRole = auth.role.value
+      const prevAuth = auth.authenticated.value
+      const prevUserId = auth.userId.value
+      const prevChecking = auth.checking.value
+
+      const docHost = document as unknown as { modelContext?: unknown }
+      const originalModelContext = docHost.modelContext
+      const waitForToolsUntilMock = vi.fn<(p: Promise<unknown>) => void>()
+      docHost.modelContext = {
+        registerTool: vi.fn<() => void>(),
+        waitForToolsUntil: waitForToolsUntilMock,
+      }
+
+      try {
+        // 1) Cold-start checking=true -> eligible guest -> deferred loader resolves
+        auth.authRequired.value = true
+        auth.authenticated.value = true
+        auth.role.value = 'guest'
+        auth.userId.value = 'guest:10'
+        auth.checking.value = true
+
+        const deferredMod = Promise.withResolvers<{ ok: boolean }>()
+        const loader = vi.fn<() => Promise<{ ok: boolean }>>(() => deferredMod.promise)
+        const setupSpy = vi.fn<(mod: { ok: boolean }) => void>()
+
+        const scope1 = effectScope()
+        scope1.run(() => {
+          useLazyWebMCP(loader, setupSpy)
+        })
+
+        expect(waitForToolsUntilMock).toHaveBeenCalledTimes(1)
+        expect(loader).not.toHaveBeenCalled()
+        const coldStartPromise = waitForToolsUntilMock.mock.calls[0]?.[0]
+        expect(coldStartPromise).toBeInstanceOf(Promise)
+        let coldStartSettled = false
+        void coldStartPromise?.then(() => {
+          coldStartSettled = true
+        })
+
+        await Promise.resolve()
+        await nextTick()
+        expect(coldStartSettled).toBe(false)
+
+        // Auth probe completes -> triggers loader while keeping the same readiness promise pending
+        auth.checking.value = false
+        await nextTick()
+        expect(loader).toHaveBeenCalledTimes(1)
+        expect(waitForToolsUntilMock).toHaveBeenCalledTimes(1)
+        expect(coldStartSettled).toBe(false)
+        expect(setupSpy).not.toHaveBeenCalled()
+
+        // Loader resolves -> setup mounts tools, then readiness promise settles
+        deferredMod.resolve({ ok: true })
+        await coldStartPromise
+        expect(coldStartSettled).toBe(true)
+        expect(setupSpy).toHaveBeenCalledExactlyOnceWith({ ok: true })
+        scope1.stop()
+
+        // 2) Cold-start checking=true -> resolves as direct-pass -> settles immediately without loading
+        waitForToolsUntilMock.mockClear()
+        const directLoader = vi.fn<() => Promise<{ ok: boolean }>>().mockResolvedValue({ ok: true })
+        auth.checking.value = true
+        const scope2 = effectScope()
+        scope2.run(() => {
+          useLazyWebMCP(directLoader, () => {})
+        })
+        expect(waitForToolsUntilMock).toHaveBeenCalledTimes(1)
+        const directPromise = waitForToolsUntilMock.mock.calls[0]?.[0]
+        auth.userId.value = 'direct:jm:42'
+        auth.checking.value = false
+        await nextTick()
+        await directPromise
+        expect(directLoader).not.toHaveBeenCalled()
+        scope2.stop()
+
+        // 3) Cold-start checking=true -> outer scope disposes before auth probe completes -> must settle without hanging
+        waitForToolsUntilMock.mockClear()
+        auth.userId.value = 'guest:10'
+        auth.checking.value = true
+        const scope3 = effectScope()
+        scope3.run(() => {
+          useLazyWebMCP(directLoader, () => {})
+        })
+        expect(waitForToolsUntilMock).toHaveBeenCalledTimes(1)
+        const disposedPromise = waitForToolsUntilMock.mock.calls[0]?.[0]
+        scope3.stop()
+        await disposedPromise
+        expect(directLoader).not.toHaveBeenCalled()
       } finally {
         auth.authRequired.value = prevAuthRequired
         auth.role.value = prevRole

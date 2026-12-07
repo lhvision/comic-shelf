@@ -23,7 +23,11 @@ export async function getReadingProgress(
   sourceId: string,
   options?: RequestOptions,
 ): Promise<ReadingProgressInfo> {
-  return request<ReadingProgressInfo>(`/library/${source}/${sourceId}/progress`, options)
+  return request<ReadingProgressInfo>(
+    `/library/${source}/${sourceId}/progress`,
+    { signal: options?.signal },
+    options,
+  )
 }
 
 /**
@@ -43,10 +47,14 @@ export async function saveReadingProgress(
   total_pages?: number,
   options?: RequestOptions,
 ): Promise<ReadingProgressInfo> {
-  return request<ReadingProgressInfo>(`/library/${source}/${sourceId}/progress`, {
-    method: 'PUT',
-    body: JSON.stringify({ page, total_pages }),
-    signal: options?.signal,
-    keepalive: true,
-  })
+  return request<ReadingProgressInfo>(
+    `/library/${source}/${sourceId}/progress`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ page, total_pages }),
+      signal: options?.signal,
+      keepalive: true,
+    },
+    options,
+  )
 }

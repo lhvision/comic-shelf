@@ -144,9 +144,6 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
       if (isClipboardSupported.value) {
         await copyToClipboard(shareUrl)
         toast('已复制筛选直达链接到剪贴板', 'success')
-      } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(shareUrl)
-        toast('已复制筛选直达链接到剪贴板', 'success')
       } else {
         toast('当前浏览器不支持剪贴板，请手动复制地址栏', 'error')
       }
@@ -178,6 +175,7 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
   }
 
   let isUnmounted = false
+  let providersAbortController: AbortController | null = null
 
   onBeforeRouteLeave(() => {
     shelf.saveScrollPosition(window.scrollY)
@@ -186,6 +184,10 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
 
   onBeforeUnmount(() => {
     isUnmounted = true
+    if (providersAbortController) {
+      providersAbortController.abort()
+      providersAbortController = null
+    }
     store.stopPolling()
   })
 
@@ -214,9 +216,11 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
 
     // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）
     const hasHydrated = shelf.hydrateFromQuery(route.query)
+    let triggeredSourceSync = false
     if (hasHydrated && shelf.search.value && !shelfSearch.searchInput.value) {
       shelfSearch.searchInput.value = shelf.search.value
     } else if (!hasHydrated && route.query.source === undefined && shelf.persistedSource.value) {
+      const prevSource = activeSource.value
       isHydratingSource = true
       try {
         await router.replace({ query: { ...route.query, source: shelf.persistedSource.value } })
@@ -224,15 +228,24 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
         isHydratingSource = false
       }
       if (isUnmounted) return
+      triggeredSourceSync = activeSource.value !== prevSource
     }
     if (shelf.shelfScrollY.value > 0) {
       void nextTick(() => window.scrollTo({ top: shelf.shelfScrollY.value, behavior: 'instant' }))
     }
-    void fetchLibrary(true, true)
+    if (!triggeredSourceSync) {
+      void fetchLibrary(true, true)
+    }
     store.startPollingIfActive()
+    const providersController = new AbortController()
+    providersAbortController = providersController
     api
-      .providers()
-      .then((res) => (providers.value = res))
+      .providers({ signal: providersController.signal })
+      .then((res) => {
+        if (!isUnmounted && !providersController.signal.aborted) {
+          providers.value = res
+        }
+      })
       .catch(() => {})
   })
 

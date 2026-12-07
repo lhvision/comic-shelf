@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { ref } from 'vue'
 import { useChapterCache } from '@/composables/useChapterCache'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { api } from '@/api/client'
+import { api, notifySessionReset } from '@/api/client'
 import type { CacheJob, Chapter, ComicDetail } from '@/types'
 
 const mockToast = vi.fn<(msg: string, type?: string) => void>()
@@ -327,7 +327,7 @@ describe('useChapterCache composable', () => {
     }>()
     vi.spyOn(api, 'cacheAll').mockReturnValueOnce(cacheDeferred.promise)
 
-    const { cacheAll } = useChapterCache({
+    const { cacheAll, caching, runningChapterId } = useChapterCache({
       source,
       sourceId,
       detail,
@@ -335,17 +335,90 @@ describe('useChapterCache composable', () => {
     })
 
     const task = cacheAll()
-    // Switch to comic B before comic A's cacheAll resolves
+    expect(caching.value).toBe(true)
+    // Switch to comic B before comic A's cacheAll resolves -> caching lock must release immediately
     sourceId.value = '99999'
     detail.value = comicB
+    await Promise.resolve()
+    expect(caching.value).toBe(false)
+    expect(runningChapterId.value).toBeNull()
 
     cacheDeferred.resolve({ cached: 6, total: 6, complete: true })
     await task
 
-    // Updates store for captured comic A, never mutates comic B's detail
+    // Updates store for captured comic A, never mutates comic B's detail, and keeps caching unlocked
     expect(setCachedPagesLocalMock).toHaveBeenCalledWith('jm', '12345', 6)
     expect(comicB.cached_pages).toBe(0)
     expect(comicB.cache_complete).toBe(false)
+    expect(caching.value).toBe(false)
     expect(useSystemEvents().hasActiveTasks.value).toBe(false)
+  })
+
+  it('ignores stale chapter poll responses after activeChapterId switches and drops cacheAll on session reset', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+    const activeChapterId = ref<string | null>('ch-1')
+
+    const progressDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'chapterCacheProgress').mockReturnValueOnce(progressDeferred.promise)
+    vi.spyOn(api, 'cacheJob').mockResolvedValueOnce({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: 'ch-1',
+      running: false,
+      done: true,
+      total: 3,
+      prefetched: 3,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: 0,
+    })
+
+    const { startProgressPolling, caching, cacheAll } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+      activeChapterId,
+    })
+
+    caching.value = true
+    startProgressPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    // User switches to ch-2 while ch-1's poll tick is still awaiting network
+    activeChapterId.value = 'ch-2'
+    progressDeferred.resolve({ cached: 3, total: 3, complete: true })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // ch-1's completion toast must NOT fire on ch-2
+    expect(mockToast).not.toHaveBeenCalled()
+
+    // Session reset while cacheAll is in flight must reset caching and skip store mutation
+    caching.value = false
+    const allDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'cacheAll').mockReturnValueOnce(allDeferred.promise)
+    const task = cacheAll()
+    expect(caching.value).toBe(true)
+
+    notifySessionReset()
+    expect(caching.value).toBe(false)
+
+    setCachedPagesLocalMock.mockClear()
+    allDeferred.resolve({ cached: 6, total: 6, complete: true })
+    await task
+    expect(setCachedPagesLocalMock).not.toHaveBeenCalled()
   })
 })

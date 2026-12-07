@@ -749,6 +749,8 @@ class TestCopyMangaProvider(unittest.TestCase):
         with self.assertRaises(RuntimeError) as blank_ctx:
             self.provider.fetch("empty_test")
         self.assertIn("未返回有效画页列表", str(blank_ctx.exception))
+        # Drain any still-running ch1 worker from failed Step 1b before swapping mock_sess.get.side_effect
+        self.provider.shutdown()
 
         # 2. 存量 0 页空章节不得复用，必须重新拉取并补全
         broken_existing = FetchedComic(

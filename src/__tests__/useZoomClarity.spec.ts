@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/core/http'
+import { useAuth } from '@/composables/useAuth'
 import {
   AI_CLARITY_OPTION,
   CLARITY_OPTIONS,
@@ -6,19 +8,24 @@ import {
   LOW_RES_WIDTH_THRESHOLD,
   MAX_CLARITY_ENTRIES,
   getAvailableClarityOptions,
+  getClarityStorageKey,
   isLowResPageWidth,
   makeClarityComicKey,
   normalizeClarityLevel,
   resolveEffectiveClarityLevel,
   useZoomClarity,
 } from '@/composables/useZoomClarity'
-import { OVERRIDES_KEY, SETTINGS_KEY, useReaderSettings } from '@/composables/useReaderSettings'
+import { OVERRIDES_KEY, useReaderSettings } from '@/composables/useReaderSettings'
 
 describe('useZoomClarity composable', () => {
   beforeEach(() => {
-    localStorage.removeItem(CLARITY_STORAGE_KEY)
-    localStorage.removeItem(OVERRIDES_KEY)
-    localStorage.removeItem(SETTINGS_KEY)
+    localStorage.clear()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
+    notifySessionReset()
     const { setActiveComic, clearClarity, setAiUpscaleSupported, setAiUpscaleStatus } =
       useZoomClarity()
     setActiveComic(null)
@@ -252,5 +259,77 @@ describe('useZoomClarity composable', () => {
       localStorage.removeItem(CLARITY_STORAGE_KEY)
       vi.resetModules()
     }
+  })
+
+  it('namespaces clarity localStorage by userId, clears on session reset, and skips persisting for unauthenticated or direct: sessions', () => {
+    expect(getClarityStorageKey('curator', 'admin', true)).toBe(`${CLARITY_STORAGE_KEY}:curator`)
+    expect(getClarityStorageKey('guest:7', 'guest', true)).toBe(`${CLARITY_STORAGE_KEY}:guest:7`)
+    expect(getClarityStorageKey('', 'guest', true)).toBe(`${CLARITY_STORAGE_KEY}:guest:anon`)
+    expect(getClarityStorageKey('direct:jm:999', 'guest', true)).toBeNull()
+    expect(getClarityStorageKey('curator', 'unauthorized', true)).toBeNull()
+    expect(getClarityStorageKey('curator', 'admin', false)).toBe(CLARITY_STORAGE_KEY)
+
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { clarityLevel, setActiveComic, setClarityLevel } = useZoomClarity()
+
+    // 1. Curator persists into curator-scoped key only (not global base key)
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+
+    setActiveComic('jm:hidden-secret-1')
+    setClarityLevel('sharp')
+    expect(clarityLevel.value).toBe('sharp')
+    expect(localStorage.getItem(CLARITY_STORAGE_KEY)).toBeNull()
+    expect(JSON.parse(localStorage.getItem(`${CLARITY_STORAGE_KEY}:curator`) || '{}')).toEqual({
+      'jm:hidden-secret-1': 'sharp',
+    })
+
+    // 2. Session reset clears in-memory map immediately without deleting curator's saved bucket
+    notifySessionReset()
+    setActiveComic('jm:hidden-secret-1')
+    expect(clarityLevel.value).toBe('off')
+    expect(JSON.parse(localStorage.getItem(`${CLARITY_STORAGE_KEY}:curator`) || '{}')).toEqual({
+      'jm:hidden-secret-1': 'sharp',
+    })
+
+    // Same-user re-auth re-hydrates curator's saved bucket
+    notifyAuthSuccess()
+    expect(clarityLevel.value).toBe('sharp')
+
+    // 3. Switching to a guest isolates both reading and writing
+    notifySessionReset()
+    role.value = 'guest'
+    userId.value = 'guest:7'
+    setActiveComic('jm:hidden-secret-1')
+    expect(clarityLevel.value).toBe('off')
+    setClarityLevel('soft')
+    expect(JSON.parse(localStorage.getItem(`${CLARITY_STORAGE_KEY}:guest:7`) || '{}')).toEqual({
+      'jm:hidden-secret-1': 'soft',
+    })
+    expect(JSON.parse(localStorage.getItem(`${CLARITY_STORAGE_KEY}:curator`) || '{}')).toEqual({
+      'jm:hidden-secret-1': 'sharp',
+    })
+
+    // 4. direct: sandbox skips localStorage read & write completely (in-memory only)
+    notifySessionReset()
+    role.value = 'guest'
+    userId.value = 'direct:jm:hidden-secret-1'
+    setActiveComic('jm:hidden-secret-1')
+    expect(clarityLevel.value).toBe('off')
+    setClarityLevel('sharp')
+    expect(clarityLevel.value).toBe('sharp')
+    expect(localStorage.getItem(`${CLARITY_STORAGE_KEY}:direct:jm:hidden-secret-1`)).toBeNull()
+    expect(localStorage.getItem(CLARITY_STORAGE_KEY)).toBeNull()
+
+    // 5. Unauthenticated session skips localStorage read & write completely
+    notifySessionReset()
+    authenticated.value = false
+    role.value = 'unauthorized'
+    userId.value = ''
+    setActiveComic('jm:unauth-1')
+    setClarityLevel('soft')
+    expect(localStorage.getItem(CLARITY_STORAGE_KEY)).toBeNull()
   })
 })

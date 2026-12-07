@@ -320,4 +320,49 @@ describe('useLastRead LWW synchronization', () => {
     scope.stop()
     vi.useRealTimers()
   })
+
+  it('pushes offline local progress when server has last_page=0 and flushes comic A after switching to unread comic B', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem('comic-shelf:last-read:default:jm/offline-new', '15')
+    localStorage.setItem('comic-shelf:last-read:default:jm/offline-new:ts', '5000')
+
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 30,
+      updated_at: 0,
+    })
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 15,
+      total_pages: 30,
+      updated_at: 5000,
+    })
+
+    const source = ref('jm')
+    const sourceId = ref('offline-new')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    // 1. Server returns last_page=0 -> local offline progress 15 must be scheduled & pushed
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(800)
+    expect(saveSpy).toHaveBeenCalledExactlyOnceWith('jm', 'offline-new', 15)
+
+    // 2. Flip page on comic A (pending 800ms debounce), switch to unread comic B (storage=0), then pagehide
+    saveSpy.mockClear()
+    if (lastReadRef) lastReadRef.value = 16
+    sourceId.value = 'unread-comic-b'
+    await flushPromises()
+    expect(lastReadRef?.value).toBe(0)
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(saveSpy).toHaveBeenCalledExactlyOnceWith('jm', 'offline-new', 16)
+
+    scope.stop()
+    vi.useRealTimers()
+  })
 })

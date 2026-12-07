@@ -180,21 +180,23 @@ def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request
         job["prefetched"] = done
         job["total"] = chapter.page_count
         job["warnings"] = warnings
-        if not job.get("cancelled") and any(
-            p.cached and (p.w is None or p.h is None) for p in _chapter_pages_slice(meta_copy, chapter)
-        ):
+        if job.get("cancelled"):
+            return
+        if any(p.cached and (p.w is None or p.h is None) for p in _chapter_pages_slice(meta_copy, chapter)):
             store.schedule_dimension_backfill(source, source_id, ignore_active_job=True)
-        broadcast_event(
-            "library_changed",
-            {
-                "action": "chapter_cache_complete" if done >= chapter.page_count else "chapter_cache_partial",
-                "source": source,
-                "source_id": source_id,
-                "chapter_id": chapter_id,
-                "timestamp": time.time(),
-            },
-            curator_only=bool(meta_copy.hidden_from_guest),
-        )
+        cover_meta = store.load_cover_meta(source, source_id)
+        if cover_meta is not None:
+            broadcast_event(
+                "library_changed",
+                {
+                    "action": "chapter_cache_complete" if done >= chapter.page_count else "chapter_cache_partial",
+                    "source": source,
+                    "source_id": source_id,
+                    "chapter_id": chapter_id,
+                    "timestamp": time.time(),
+                },
+                curator_only=bool(cover_meta[0]),
+            )
 
     start_job(source, source_id, _chapter_worker, chapter_id=chapter_id)
     return CacheProgress(
@@ -287,36 +289,39 @@ def update_comic_groups(
         fetched.meta.raw = dict(fetched.meta.raw or {})
         fetched.meta.raw["groups_revision"] = _next_monotonic_timestamp(prev_rev)
 
-    # 2. Transactionally save updated metadata and remote page index first
-    try:
-        meta = store.save_fetched(fetched, refresh=True, reset_custom_pages=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    # 2. Transactionally save updated metadata, purge/reindex removed chapters & thumbs, then publish cache under lock
+    with store._lock_for(source, source_id):
+        try:
+            meta = store.save_fetched(fetched, refresh=True, reset_custom_pages=True, commit_cache=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    # 3. Safely purge removed chapter directories and cached covers only after metadata committed
-    for cid in removed_cids:
-        safe_cid = store._safe(cid)
-        chap_dir = store.pages_dir(source, source_id) / safe_cid
-        thumb_dir = store.thumbs_dir(source, source_id) / safe_cid
-        if chap_dir.exists():
-            shutil.rmtree(chap_dir, ignore_errors=True)
-        if thumb_dir.exists():
-            shutil.rmtree(thumb_dir, ignore_errors=True)
+        try:
+            for cid in removed_cids:
+                safe_cid = store._safe(cid)
+                chap_dir = store.pages_dir(source, source_id) / safe_cid
+                thumb_dir = store.thumbs_dir(source, source_id) / safe_cid
+                if chap_dir.exists():
+                    shutil.rmtree(chap_dir, ignore_errors=True)
+                if thumb_dir.exists():
+                    shutil.rmtree(thumb_dir, ignore_errors=True)
 
-    store._reindex_chapter_thumbs(
-        source,
-        source_id,
-        old_pages,
-        meta.pages,
-        skipped_chapters=removed_cids,
-    )
+            store._reindex_chapter_thumbs(
+                source,
+                source_id,
+                old_pages,
+                meta.pages,
+                skipped_chapters=removed_cids,
+            )
 
-    for ch in existing.meta.chapters or []:
-        if ch.id in removed_cids:
-            try:
-                store._unlink_chapter_cover_variants(existing.meta, ch)
-            except Exception:
-                pass
+            for ch in existing.meta.chapters or []:
+                if ch.id in removed_cids:
+                    try:
+                        store._unlink_chapter_cover_variants(existing.meta, ch)
+                    except Exception:
+                        pass
+        finally:
+            store._commit_written_meta(meta, remote_pages=fetched.remote_pages)
 
     sync_comic_dialogues(source, source_id)
     broadcast_event(

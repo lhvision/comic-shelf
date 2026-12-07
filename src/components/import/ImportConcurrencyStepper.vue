@@ -55,14 +55,18 @@ function handleInc() {
         id="concurrency-tip"
         tip="同时拉取的页数：调大存档更快，太高容易被 CDN 限流拖慢服务。"
         side="top"
+        toggletip
       >
-        <AppButton
-          variant="ghost"
-          size="sm"
-          icon="info"
-          class="tooltip-icon"
-          aria-label="关于下载并发"
-        />
+        <template #default="{ triggerAttrs }">
+          <AppButton
+            v-bind="triggerAttrs"
+            variant="ghost"
+            size="sm"
+            icon="info"
+            class="tooltip-icon"
+            aria-label="关于下载并发"
+          />
+        </template>
       </AppTooltip>
 
       <div

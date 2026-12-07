@@ -48,6 +48,7 @@ describe('AppPopover component', () => {
 
     // 模拟外部响应式变量变更为 true (v-model:open)
     await wrapper.setProps({ open: true } as Record<string, unknown>)
+    await nextTick()
     expect(panel.classes()).toContain('is-open')
     expect(wrapper.emitted('open')).toBeDefined()
     expect(wrapper.emitted('open')?.length).toBe(1)
@@ -137,10 +138,120 @@ describe('AppPopover component', () => {
     expect(panel.attributes('style')).toContain('--_pop-area: block-start span-inline-start')
     expect(panel.find('.app-popover-body').exists()).toBe(true)
     expect(appPopoverSource).not.toContain('updateActualSide')
+    expect(appPopoverSource).not.toContain('onClickOutside')
+    expect(appPopoverSource).not.toContain('--_pop-anchor')
+    expect(appPopoverSource).not.toContain('anchor-name:')
+    expect(appPopoverSource).not.toContain('position-anchor:')
+    expect(appPopoverSource).not.toContain('.app-popover-panel.is-open')
     expect(appPopoverSource).toContain('overflow: visible;')
     expect(appPopoverSource).toContain('margin-block-start:')
     expect(appPopoverSource).toContain('margin-block-end:')
     expect(appPopoverSource).toContain('margin-inline-start:')
     expect(appPopoverSource).toContain('margin-inline-end:')
+  })
+
+  it('passes trigger button as implicit anchor source when opening programmatically via showPopover({ source })', async () => {
+    const wrapper = mount(AppPopover, {
+      props: {
+        open: false,
+      },
+      slots: {
+        default:
+          '<template #default="{ commandProps }"><button class="invoker-btn" v-bind="commandProps">打开</button></template>',
+        content: '<div>Content</div>',
+      },
+    })
+
+    const panel = wrapper.find('.app-popover-panel')
+    const triggerBtn = wrapper.find('.invoker-btn')
+    const showPopoverSpy = vi.fn<(options?: { source?: HTMLElement }) => void>()
+    Object.defineProperty(panel.element, 'showPopover', {
+      configurable: true,
+      value: showPopoverSpy,
+    })
+
+    await wrapper.setProps({ open: true } as Record<string, unknown>)
+    await nextTick()
+
+    expect(showPopoverSpy).toHaveBeenCalledExactlyOnceWith({ source: triggerBtn.element })
+  })
+
+  it('calls showPopover synchronously BEFORE emitting open so @open nextTick focus/scroll sees :popover-open', async () => {
+    const events: string[] = []
+    let nativeOpen = false
+    let openDuringEmit = false
+    let openDuringHandlerNextTick = false
+
+    const wrapper = mount(AppPopover, {
+      attachTo: document.body,
+      props: {
+        open: false,
+        onOpen: () => {
+          events.push('emit:open')
+          openDuringEmit = panel.element.matches(':popover-open')
+          void nextTick(() => {
+            events.push('handler:nextTick')
+            openDuringHandlerNextTick = panel.element.matches(':popover-open')
+          })
+        },
+      },
+      slots: {
+        default: '<button class="test-btn">Trigger</button>',
+        content: '<input class="jump-input" />',
+      },
+    })
+
+    const panel = wrapper.find('.app-popover-panel')
+    try {
+      const origMatches = panel.element.matches.bind(panel.element)
+      vi.spyOn(panel.element, 'matches').mockImplementation((selector: string) =>
+        selector === ':popover-open' ? nativeOpen : origMatches(selector),
+      )
+      Object.defineProperty(panel.element, 'showPopover', {
+        configurable: true,
+        value: vi.fn<() => void>(() => {
+          events.push('showPopover')
+          nativeOpen = true
+        }),
+      })
+
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await nextTick()
+
+      expect(openDuringEmit).toBe(true)
+      expect(openDuringHandlerNextTick).toBe(true)
+      expect(events).toEqual(['showPopover', 'emit:open', 'handler:nextTick'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('still invokes showPopover before emitting open when panel is not yet connected to document', async () => {
+    const events: string[] = []
+    const wrapper = mount(AppPopover, {
+      props: {
+        open: false,
+        onOpen: () => {
+          events.push('emit:open')
+        },
+      },
+      slots: {
+        default: '<button class="test-btn">Trigger</button>',
+        content: '<div>Detached</div>',
+      },
+    })
+
+    const panel = wrapper.find('.app-popover-panel')
+    Object.defineProperty(panel.element, 'showPopover', {
+      configurable: true,
+      value: vi.fn<() => void>(() => {
+        events.push('showPopover')
+      }),
+    })
+
+    await wrapper.setProps({ open: true } as Record<string, unknown>)
+    await nextTick()
+
+    expect(events).toEqual(['showPopover', 'emit:open'])
   })
 })

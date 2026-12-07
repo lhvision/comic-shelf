@@ -321,6 +321,72 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     el.style.removeProperty('--pan-y')
   }
 
+  function flushPendingPanVars(activePage: number) {
+    if (panRafId === null) return
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(panRafId)
+    }
+    panRafId = null
+    const target = getConnectedZoomedFrameEl(activePage)
+    applyPanVars(target, pendingPanX, pendingPanY)
+  }
+
+  function parseTransformTranslation(transform: string): { x: number; y: number } | null {
+    if (!transform || transform === 'none') return null
+    if (typeof DOMMatrix !== 'undefined') {
+      try {
+        const matrix = new DOMMatrix(transform)
+        if (Number.isFinite(matrix.m41) && Number.isFinite(matrix.m42)) {
+          return { x: matrix.m41, y: matrix.m42 }
+        }
+      } catch {
+        // 回退至正则解析
+      }
+    }
+    const m2d = transform.match(/^matrix\(([^)]+)\)$/)
+    if (m2d?.[1]) {
+      const parts = m2d[1].split(',').map((part) => Number.parseFloat(part.trim()))
+      const tx = parts[4]
+      const ty = parts[5]
+      if (
+        parts.length === 6 &&
+        typeof tx === 'number' &&
+        Number.isFinite(tx) &&
+        typeof ty === 'number' &&
+        Number.isFinite(ty)
+      ) {
+        return { x: tx, y: ty }
+      }
+    }
+    const m3d = transform.match(/^matrix3d\(([^)]+)\)$/)
+    if (m3d?.[1]) {
+      const parts = m3d[1].split(',').map((part) => Number.parseFloat(part.trim()))
+      const tx = parts[12]
+      const ty = parts[13]
+      if (
+        parts.length === 16 &&
+        typeof tx === 'number' &&
+        Number.isFinite(tx) &&
+        typeof ty === 'number' &&
+        Number.isFinite(ty)
+      ) {
+        return { x: tx, y: ty }
+      }
+    }
+    return null
+  }
+
+  function readRenderedPan(frameEl: HTMLElement | null): { x: number; y: number } {
+    if (frameEl && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const parsed = parseTransformTranslation(window.getComputedStyle(frameEl).transform)
+      if (parsed) return parsed
+    }
+    return {
+      x: toFiniteNumber(panOffset.value.x, 0),
+      y: toFiniteNumber(panOffset.value.y, 0),
+    }
+  }
+
   function schedulePanVars(x: number, y: number) {
     pendingPanX = toFiniteNumber(x, 0)
     pendingPanY = toFiniteNumber(y, 0)
@@ -768,11 +834,14 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
     cachedViewportBounds = null
     const activePage = zoomedPage.value
     if (activePage !== null) {
+      // 同步冲刷待落盘的 rAF 位移帧，避免 rect 与渲染 transform 错帧
+      flushPendingPanVars(activePage)
+      const frameEl = getConnectedZoomedFrameEl(activePage)
       const targetEl =
         (typeof document !== 'undefined'
           ? document.querySelector<HTMLElement>(`#page-${activePage} .comic-page-img-frame`) ||
             document.querySelector<HTMLElement>(`#page-${activePage} .comic-page-img`)
-          : null) ?? getConnectedZoomedFrameEl(activePage)
+          : null) ?? frameEl
       if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
         const rect = targetEl.getBoundingClientRect()
         if (
@@ -783,11 +852,11 @@ export function usePageZoom(options: UsePageZoomOptions = {}): UsePageZoomReturn
           Number.isFinite(rect.height) &&
           rect.height > 0
         ) {
-          const panX = toFiniteNumber(panOffset.value.x, 0)
-          const panY = toFiniteNumber(panOffset.value.y, 0)
+          // 读取 .page-frame 当前实际渲染的 transform 位移，规避 CSS transition 补间中 panOffset 目标值超前引发基准中心漂移
+          const renderedPan = readRenderedPan(frameEl)
           baseFrameCenter = {
-            x: rect.left + rect.width / 2 - panX,
-            y: rect.top + rect.height / 2 - panY,
+            x: rect.left + rect.width / 2 - renderedPan.x,
+            y: rect.top + rect.height / 2 - renderedPan.y,
           }
         } else {
           baseFrameCenter = null

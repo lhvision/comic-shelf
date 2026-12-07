@@ -92,14 +92,17 @@ function handleSubmit() {
         <input v-model="prefetchAllModel" type="checkbox" />
         <span>同时存档全部画页</span>
       </label>
-      <AppTooltip :id="tooltipId" :tip="tooltipText" side="top">
-        <AppButton
-          variant="ghost"
-          size="sm"
-          icon="info"
-          class="tooltip-icon"
-          aria-label="关于存档全部画页"
-        />
+      <AppTooltip :id="tooltipId" :tip="tooltipText" side="top" toggletip>
+        <template #default="{ triggerAttrs }">
+          <AppButton
+            v-bind="triggerAttrs"
+            variant="ghost"
+            size="sm"
+            icon="info"
+            class="tooltip-icon"
+            aria-label="关于存档全部画页"
+          />
+        </template>
       </AppTooltip>
     </div>
   </div>

@@ -1014,9 +1014,12 @@ def test_mcp_handshake_url_is_credential_free_and_failures_get_locked():
                         agent_ip,
                     )
                 )
-                assert False, f"第 {i + 1} 次错凭据本该 401"
+                assert False, f"第 {i + 1} 次错凭据本该被拒"
             except HTTPException as exc:
-                assert exc.status_code == 401, (i, exc.status_code)
+                expected_status = 429 if i == 9 else 401
+                assert exc.status_code == expected_status, (i, exc.status_code)
+                if expected_status == 429:
+                    assert exc.headers is not None and exc.headers.get("Retry-After") == "300"
 
         try:
             await mcp_direct_rpc_endpoint(
@@ -1331,7 +1334,7 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
         with patch.object(passes_mod, "get_db", side_effect=AssertionError("MCP_TOKEN fast-path must not hit SQLite")):
             asyncio.run(mcp_mod._require_mcp_auth_async(req_mcp_tok))
 
-        # Curator session token succeeds via get_user_context_async (cold DB -> warm cache)
+        # Curator session token succeeds via is_curator_token_async (cold DB -> warm cache)
         curator_sess = db_mod.create_curator_session(client_ip=ip, current_secret="async-curator-secret")
         req_sess_cold = make_mock_request(
             path="/api/mcp/rpc",
@@ -1366,6 +1369,27 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
             assert exc.status_code == 401
         assert len(abuse_mod._login_failed_history.get(f"mcp:{ip}", [])) == 1
         assert ip not in abuse_mod._login_failed_history
+
+        # Trigger remaining 9 distinct wrong MCP credentials -> the 10th attempt must immediately return 429 + Retry-After
+        lock_statuses: list[int] = []
+        lock_retry_after = None
+        for i in range(9):
+            req_wrong = make_mock_request(
+                path="/api/mcp/rpc",
+                method="POST",
+                headers={"Authorization": f"Bearer wrong-mcp-guess-{i}"},
+            )
+            req_wrong.client = type("Client", (), {"host": ip})()
+            try:
+                asyncio.run(mcp_mod._require_mcp_auth_async(req_wrong))
+                assert False, "Expected HTTPException for wrong MCP token"
+            except HTTPException as exc:
+                lock_statuses.append(exc.status_code)
+                if exc.status_code == 429 and exc.headers:
+                    lock_retry_after = exc.headers.get("Retry-After")
+        assert lock_statuses == [401] * 8 + [429], f"Expected 10th distinct failure to return 429, got {lock_statuses}"
+        assert lock_retry_after == "300"
+        clear_ip_login_failures(f"mcp:{ip}")
 
         # 3. Malformed JSON in authors_json / tags_json safely falls back to [] across MCP tools & resources
         assert mcp_mod._safe_json_str_list("{corrupt") == []
@@ -1421,6 +1445,85 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_mcp_rejects_session_cookie_auth():
+    """MCP 端点必须禁用浏览器会话 Cookie 鉴权（仅接受显式请求头凭据），防止同机多端口跨源劫持。"""
+    from fastapi import HTTPException
+
+    tmp_dir = setup_test_env()
+    orig_auth = auth_mod.AUTH_SECRET
+    orig_cfg = config_mod.AUTH_SECRET
+    orig_mcp = mcp_mod.MCP_TOKEN
+    ip = "203.0.113.71"
+    curator_sess = ""
+
+    try:
+        auth_mod.AUTH_SECRET = "mcp-cookie-guard-secret"
+        config_mod.AUTH_SECRET = "mcp-cookie-guard-secret"
+        mcp_mod.MCP_TOKEN = "mcp-cookie-guard-subkey"
+        clear_ip_login_failures(f"mcp:{ip}")
+
+        curator_sess = db_mod.create_curator_session(client_ip=ip, current_secret="mcp-cookie-guard-secret")
+        rpc_payload = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}}
+
+        # 1. Valid curator session cookie, master secret cookie, MCP token cookie, and query-only token MUST be rejected
+        for label, cookies, qparams in (
+            ("curator_session_cookie", {auth_mod.COOKIE_NAME: curator_sess}, None),
+            ("master_secret_cookie", {auth_mod.COOKIE_NAME: "mcp-cookie-guard-secret"}, None),
+            ("mcp_token_cookie", {auth_mod.COOKIE_NAME: "mcp-cookie-guard-subkey"}, None),
+            ("query_only_token", None, {"token": "mcp-cookie-guard-subkey"}),
+        ):
+            clear_ip_login_failures(f"mcp:{ip}")
+            req_rpc = make_mock_request(
+                path="/api/mcp/rpc",
+                method="POST",
+                cookies=cookies,
+                query_params=qparams,
+                json_body=rpc_payload,
+            )
+            req_rpc.client = type("Client", (), {"host": ip})()
+            try:
+                asyncio.run(mcp_direct_rpc_endpoint(req_rpc))
+                assert False, f"MCP RPC must reject {label}"
+            except HTTPException as exc:
+                assert exc.status_code == 401, (label, exc.status_code)
+
+            req_sse = make_mock_request(
+                path="/api/mcp/sse",
+                method="GET",
+                cookies=cookies,
+                query_params=qparams,
+            )
+            req_sse.client = type("Client", (), {"host": ip})()
+            try:
+                asyncio.run(mcp_sse_endpoint(req_sse))
+                assert False, f"MCP SSE must reject {label}"
+            except HTTPException as exc:
+                assert exc.status_code == 401, (label, exc.status_code)
+
+        # 2. Explicit Authorization: Bearer and X-Auth-Token headers succeed
+        clear_ip_login_failures(f"mcp:{ip}")
+        for hdrs in (
+            {"Authorization": f"Bearer {curator_sess}"},
+            {"Authorization": "Bearer mcp-cookie-guard-subkey"},
+            {"X-Auth-Token": "mcp-cookie-guard-subkey"},
+        ):
+            req_ok = make_mock_request(path="/api/mcp/rpc", method="POST", headers=hdrs, json_body=rpc_payload)
+            req_ok.client = type("Client", (), {"host": ip})()
+            resp = asyncio.run(mcp_direct_rpc_endpoint(req_ok))
+            assert resp.status_code == 200, (hdrs, resp.status_code)
+
+        print("  ✓ MCP rejects session cookie auth (explicit headers only) passed")
+    finally:
+        if curator_sess:
+            db_mod.delete_curator_session(curator_sess)
+        db_mod.invalidate_auth_session_cache()
+        clear_ip_login_failures(f"mcp:{ip}")
+        auth_mod.AUTH_SECRET = orig_auth
+        config_mod.AUTH_SECRET = orig_cfg
+        mcp_mod.MCP_TOKEN = orig_mcp
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     print("Running MCP Server unit tests...")
     test_mcp_protocol_initialize_and_tools()
@@ -1443,4 +1546,5 @@ if __name__ == "__main__":
     test_mcp_search_by_meaning_forwards_reason()
     test_mcp_tool_rate_limiting()
     test_mcp_auth_async_safe_json_and_sort_schema()
+    test_mcp_rejects_session_cookie_auth()
     print("All MCP Server tests passed successfully!")

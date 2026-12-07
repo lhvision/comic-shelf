@@ -51,6 +51,9 @@ if __name__ == "__main__":
         help="Auto-reload on code change",
     )
     args = parser.parse_args()
+    if args.reload:
+        # Expose dev reload flag to Uvicorn reloader child processes so dev CORS/CSRF stays active even if dist/ exists
+        os.environ["COMIC_SHELF_RELOAD"] = "1"
 
     access_log_env = os.getenv("COMIC_SHELF_ACCESS_LOG", "true").lower()
     enable_access_log = access_log_env not in {"0", "false", "no", "off"}

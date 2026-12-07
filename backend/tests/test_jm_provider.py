@@ -2124,6 +2124,26 @@ class TestJMProvider(unittest.TestCase):
                 JMProvider._decode_page(page, raw_bytes)
         self.assertEqual(mock_open.call_count, 1)
 
+        # (c) Non-image extension (e.g. .txt) falls back to .webp while valid uppercase .PNG normalizes to .png
+        seen_exts: list[str] = []
+
+        def record_ext(_num: int, _src: object, save_path: str) -> None:
+            p = Path(save_path)
+            seen_exts.append(p.name)
+            p.write_bytes(decoded_bytes)
+
+        for ext_in, expected_name in ((".txt", "decoded.webp"), (".PNG", "decoded.png")):
+            seen_exts.clear()
+            p_ext = page.model_copy(update={"ext": ext_in})
+            with (
+                patch.object(JMProvider, "_resolve_ram_tmp_dir", return_value=None),
+                patch("jmcomic.JmImageTool.get_num_by_url", return_value=6),
+                patch("jmcomic.JmImageTool.open_image", return_value=mock_img),
+                patch("jmcomic.JmImageTool.decode_and_save", side_effect=record_ext),
+            ):
+                JMProvider._decode_page(p_ext, raw_bytes)
+            self.assertEqual(seen_exts, [expected_name])
+
     def test_fetch_via_api_double_checked_session_refresh_on_concurrent_episodes(self) -> None:
         """Concurrent MissingAlbumPhotoException across parallel episodes must refresh session only once."""
         import threading

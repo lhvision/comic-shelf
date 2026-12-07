@@ -12,7 +12,9 @@
 
 import { watch, type Ref } from 'vue'
 import { tryOnScopeDispose } from '@vueuse/core'
+import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
+import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import type { ReadingStatus, ImageSearchResultItem } from '@/types'
@@ -51,6 +53,8 @@ const UNFETCHED_SOURCE = Symbol('unfetched-facets-source')
 
 export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncReturn {
   const store = useLibraryStore()
+  const unregisterSyncOwner = store.registerSyncOwner()
+  const { isDirectPass } = useAuth()
   const { lastLibraryEvent } = useSystemEvents()
   const {
     activeSource,
@@ -205,7 +209,25 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     }
   })
 
-  tryOnScopeDispose(clearSearchDebounce)
+  // 登出、401 或身份切换时清空本地去重键，确保瞬态 401 静默续登后仍能按当前激活筛选重拉书架
+  const stopSessionReset = onSessionReset(() => {
+    clearSearchDebounce()
+    lastFetchedFilterKey = ''
+    lastFetchedFacetsSource = UNFETCHED_SOURCE
+  })
+
+  const stopAuthSuccess = onAuthSuccess(() => {
+    if (!isDirectPass.value) {
+      void executeFetch(true, false, true)
+    }
+  })
+
+  tryOnScopeDispose(() => {
+    unregisterSyncOwner()
+    stopSessionReset()
+    stopAuthSuccess()
+    clearSearchDebounce()
+  })
 
   return {
     fetchLibrary,

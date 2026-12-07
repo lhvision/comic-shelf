@@ -177,4 +177,16 @@ describe('AppProgressBar.vue', () => {
     expect(css).toContain('animation-name: app-progress-shimmer;')
     expect(css).toContain('animation-name: app-progress-simulate;')
   })
+
+  it('renders a static partial indicator for indeterminate bars under prefers-reduced-motion: reduce instead of 100% full', () => {
+    const styleBlock = appProgressBarSource.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    const css = styleBlock.replace(/\/\*[\s\S]*?\*\//g, '')
+    const reducedRule = css.match(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/,
+    )
+    expect(reducedRule).not.toBeNull()
+    expect(reducedRule?.[1]).toContain('.app-progress-bar.is-indeterminate .app-progress-bar__fill')
+    expect(reducedRule?.[1]).toContain('transform: scaleX(0.35);')
+    expect(reducedRule?.[1]).toContain('opacity: 0.7;')
+  })
 })

@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import { api, onAuthSuccess, onSessionReset } from '@/api/client'
+import { api, ApiError, onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
 import { getTaskId, useSystemEvents } from '@/composables/useSystemEvents'
 import { useAuth } from '@/composables/useAuth'
@@ -171,8 +171,11 @@ export const useLibraryStore = defineStore('library', () => {
   })
 
   let libraryAbortController: AbortController | null = null
+  let loadMoreAbortController: AbortController | null = null
   let facetsAbortController: AbortController | null = null
   let facetsRequestSeq = 0
+  let querySeq = 0
+  let lastAppendSucceeded = false
   let snapshotPersistTimer: ReturnType<typeof setTimeout> | null = null
   let sessionEpoch = 0
 
@@ -310,11 +313,27 @@ export const useLibraryStore = defineStore('library', () => {
     targetUserId?: string,
   ) {
     const epoch = sessionEpoch
-    if (!append && libraryAbortController) {
-      libraryAbortController.abort()
-    }
-    const controller = new AbortController()
     if (!append) {
+      querySeq += 1
+      if (libraryAbortController) {
+        libraryAbortController.abort()
+      }
+      if (loadMoreAbortController) {
+        loadMoreAbortController.abort()
+        loadMoreAbortController = null
+        loadingMore.value = false
+      }
+    } else {
+      lastAppendSucceeded = false
+      if (loadMoreAbortController) {
+        loadMoreAbortController.abort()
+      }
+    }
+    const seq = querySeq
+    const controller = new AbortController()
+    if (append) {
+      loadMoreAbortController = controller
+    } else {
       libraryAbortController = controller
     }
 
@@ -345,8 +364,10 @@ export const useLibraryStore = defineStore('library', () => {
 
     try {
       const data = await api.library(queryParams, { signal: controller.signal })
-      if (epoch !== sessionEpoch) return
-      if (!append && libraryAbortController !== controller) return
+      if (epoch !== sessionEpoch || seq !== querySeq) return
+      if (append ? loadMoreAbortController !== controller : libraryAbortController !== controller) {
+        return
+      }
 
       if (append) {
         const existingKeys = new Set(items.value.map((i) => `${i.source}:${i.source_id}`))
@@ -355,6 +376,7 @@ export const useLibraryStore = defineStore('library', () => {
           (i) => !existingKeys.has(`${i.source}:${i.source_id}`),
         )
         items.value = [...items.value, ...uniqueIncoming]
+        lastAppendSucceeded = true
       } else {
         items.value = Array.isArray(data?.items) ? data.items : []
       }
@@ -379,7 +401,7 @@ export const useLibraryStore = defineStore('library', () => {
         })
       }
     } catch (e) {
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (controller.signal.aborted || epoch !== sessionEpoch || seq !== querySeq) return
       const msg = e instanceof Error ? e.message : String(e)
 
       // 探测是否属于断网或离线故障
@@ -402,14 +424,17 @@ export const useLibraryStore = defineStore('library', () => {
       }
 
       // 仅在非未授权且当前界面完全空屏时暴露错误，有离线缓存时保持从容
-      if (!msg.includes('401') && !msg.includes('未授权') && items.value.length === 0) {
+      const isUnauthorized =
+        (e instanceof ApiError && e.status === 401) || msg.includes('401') || msg.includes('未授权')
+      if (!isUnauthorized && items.value.length === 0) {
         error.value = msg
       }
     } finally {
       if (epoch === sessionEpoch) {
-        if (append) {
+        if (append && loadMoreAbortController === controller) {
           loadingMore.value = false
-        } else if (libraryAbortController === controller) {
+          loadMoreAbortController = null
+        } else if (!append && libraryAbortController === controller) {
           loading.value = false
           libraryAbortController = null
         }
@@ -424,21 +449,38 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function loadAll(maxCap = 240) {
     if (loadingMore.value || !hasMore.value) return
-    while (hasMore.value && items.value.length < maxCap) {
-      const remaining = Math.min(MAX_LIBRARY_PAGE_SIZE, maxCap - items.value.length)
+    const startEpoch = sessionEpoch
+    const startSeq = querySeq
+    while (
+      hasMore.value &&
+      items.value.length < maxCap &&
+      sessionEpoch === startEpoch &&
+      querySeq === startSeq
+    ) {
+      const prevLen = items.value.length
+      const remaining = Math.min(MAX_LIBRARY_PAGE_SIZE, maxCap - prevLen)
       await loadItems(true, true, {
-        offset: items.value.length,
+        offset: prevLen,
         page_size: remaining,
       })
+      if (!lastAppendSucceeded || items.value.length <= prevLen) {
+        break
+      }
     }
   }
 
   function resetSessionState(): void {
     sessionEpoch += 1
     facetsRequestSeq += 1
+    querySeq += 1
+    lastAppendSucceeded = false
     if (libraryAbortController) {
       libraryAbortController.abort()
       libraryAbortController = null
+    }
+    if (loadMoreAbortController) {
+      loadMoreAbortController.abort()
+      loadMoreAbortController = null
     }
     if (facetsAbortController) {
       facetsAbortController.abort()
@@ -467,11 +509,25 @@ export const useLibraryStore = defineStore('library', () => {
     catalogVersion.value += 1
   }
 
-  // Reload data automatically as soon as auth succeeds (skip shelf load in single-book direct-pass sandbox)
+  let activeSyncOwners = 0
+
+  /** 注册当前接管书架筛选拉取的视图同步器（如 useLibrarySync），避免 onAuthSuccess 触发冗余无筛选 load() */
+  function registerSyncOwner(): () => void {
+    activeSyncOwners += 1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeSyncOwners = Math.max(0, activeSyncOwners - 1)
+    }
+  }
+
+  // Reload data automatically as soon as auth succeeds (skip shelf load in single-book direct-pass sandbox
+  // or when an active useLibrarySync instance already owns filtered shelf fetching)
   const stopAuthSuccess = onAuthSuccess(() => {
     error.value = ''
     detailCache.value = {}
-    if (!isDirectPass.value) {
+    if (!isDirectPass.value && activeSyncOwners === 0) {
       void load()
     }
   })
@@ -540,7 +596,11 @@ export const useLibraryStore = defineStore('library', () => {
       }
     } catch {
       /* transient; keep whatever we had and pause polling to avoid hammering failing backend/WAF */
-      if (epoch === sessionEpoch) {
+      if (
+        epoch === sessionEpoch &&
+        refreshAbortController === controller &&
+        !controller.signal.aborted
+      ) {
         endTask(getTaskId.liveCache())
         poll.pause()
       }
@@ -574,6 +634,14 @@ export const useLibraryStore = defineStore('library', () => {
   tryOnScopeDispose(() => {
     stopAuthSuccess()
     stopSessionReset()
+    if (libraryAbortController) {
+      libraryAbortController.abort()
+      libraryAbortController = null
+    }
+    if (loadMoreAbortController) {
+      loadMoreAbortController.abort()
+      loadMoreAbortController = null
+    }
     if (facetsAbortController) {
       facetsAbortController.abort()
       facetsAbortController = null
@@ -844,5 +912,6 @@ export const useLibraryStore = defineStore('library', () => {
     stopPolling,
     setImportMessage,
     clearImportMessage,
+    registerSyncOwner,
   }
 })

@@ -77,16 +77,16 @@
 | CSS Subgrid (`subgrid`)                                |              117+               |               71+                |                  16+                  |                   ✅ Baseline 2023                   |                                                     ⏳ 候选/评估中（卡片网格跨卡片行高刚性对齐候选）                                                     |
 | **Standard Scrollbars (`scrollbar-width/color`)**      |              121+               |               64+                |                 17.2+                 |                   ✅ Baseline 2024                   |                                                     ✅ 已落地（`main.css` / 跨端标准墨色纸本滚动条）                                                     |
 | **HTML Popover (`auto`/`manual`)**                     |              114+               |               125+               |                  17+                  |                   ✅ Baseline 2024                   |                                               ✅ 已落地（`AppPopover` / `AppDropdown` / `StoragePopover`）                                               |
-| **HTML Popover (`hint`)**                              |   151+<br>_(133–150 partial)_   |               153+               |                 27.3+                 |                   ✅ Baseline 2026                   |                                      ✅ 渐进增强（`AppTooltip.vue`；因 Chrome/Android 139–150 仅部分支持保留兜底）                                       |
+| **HTML Popover (`hint`)**                              |   151+<br>_(133–150 partial)_   |               153+               |                  ⏳                   |               🔶 Limited Availability                |  ✅ 渐进增强（`AppTooltip.vue`；Safari/iOS 27.3 未支持且 Chrome/Android 139–150 仅部分支持，保留 `Escape` 守卫并在 Toggletip 降级为 `popover="auto"`）   |
 | **CSS Carousel (`::scroll-marker/button`)**            |              135+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2025                |                                 ✅ 渐进增强（`CoverCarousel.vue` 零 JS 标记与切换，构建时 LightningCSS 提示非致命告警）                                  |
 | **CSS Gap Decorations (`row-rule` / `column-rule`)**   |              149+               |                ⏳                |                  ⏳                   |               🔶 Newly Available 2026                |                                                    ✅ 渐进增强（`MetadataPanel.vue` 双列网格装饰线）                                                     |
 | **`flex-wrap: balance`**                               |              150+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |                                          ✅ 渐进增强（`main.css` `.cluster` / `TagFilterBar.vue` 标签平衡换行）                                          |
 | **HTML5 `<dialog>` (Top Layer)**                       |               37+               |               98+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                                          ✅ 已落地（`Modal.vue` 核心弹窗基建）                                                           |
 | **`<dialog closedby="any">`**                          |              134+               |               141+               |                 27.3+                 |                   ✅ Baseline 2026                   |                           ✅ 已落地（`Modal.vue`；保留蒙层点击兜底防 Chrome 134–153 触控穿透 `crbug 425579196` 及淡出/jsdom）                            |
-| **Invoker Commands (`commandfor`)**                    |              135+               |               144+               |                 26.2+                 |                ✅ Baseline 2025/2026                 |                                                   ✅ 渐进增强（支持原生调用，由 ToggleEvent 联动同步）                                                   |
+| **Invoker Commands (`commandfor`)**                    |              135+               |               144+               |                 26.2+                 |                ✅ Baseline 2025/2026                 |                                     ✅ 已落地（`Modal` / `AppPopover` 原生调用 + 隐式锚点绑定，`ToggleEvent` 同步）                                      |
 | **`ToggleEvent` (`beforetoggle/toggle`)**              | 114+ (popover)<br>132+ (dialog) | 125+ (popover)<br>133+ (dialog)  |     17+ (popover)<br>26+ (dialog)     |                ✅ Baseline 2025/2026                 |                                                    ✅ 已落地（`Modal.vue` / `AppPopover.vue` 状态机）                                                    |
 | **Interest Invokers (`interestfor`)**                  |              149+               |                ⏳                |                  ⏳                   |               🔶 Limited Availability                |     📋 储备特性（HTML 规范仅对 `<button>`/`<a>`/`<area>` 生效；通用容器 `AppTooltip.vue` 已移除非法挂载，改由纯 CSS Anchor + `popover="hint"` 驱动）     |
-| **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                                              ✅ 已落地（`AppPopover` / `AppTooltip` 原生关键字自适应翻转）                                               |
+| **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                                  ✅ 已落地（`AppPopover` 隐式锚点 / `AppTooltip` 惰性锚点 / `SegmentedTabs` 胶囊滑块）                                   |
 | **`@container anchored(fallback)`**                    |              143+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                                               ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                                                |
 | **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                                    ✅ 已落地（`src/router/index.ts` 跨页面路由推进）                                                     |
 | **`-webkit-line-clamp` / `line-clamp`**                | 6+ (前缀)<br>_(Preview 无前缀)_ | 68+ (前缀)<br>_(Preview 无前缀)_ | 5+ (前缀)<br>_(18.2-18.3 误开已回退)_ | ✅ W3C 兼容事实标准（前缀）<br>⏳ 规范草案（无前缀） |                                                   ✅ 已落地（`AppTextClamp.vue` / `main.css` 实用类）                                                    |
@@ -110,7 +110,7 @@
 | **`text-fit`**                                         |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                           ✅ 渐进增强（`ReaderTopBar` `.text-fit-shrink` / `MetadataPanel` `.meta-id`，Safari 回退 ellipsis）                            |
 | **`border-shape` / `shape()`**                         |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                                               📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                                                |
 | CSS `if()` 行内条件                                    |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                                          ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）                                          |
-| CSS `@function`                                        |              139+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                                    ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）                                    |
+| CSS `@function`                                        |              139+               |                ❌                |        27.3+ _(MWG BCD 未录)_         |       🔶 Limited Availability（双引擎已就绪）        |                                    ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）                                    |
 | **`field-sizing: content`**                            |              123+               |               152+               |                 26.2+                 |                   ✅ Baseline 2026                   |                                           ✅ 已落地（`main.css` `.field-textarea` 自动撑高 + `4.5lh`–`14lh`）                                            |
 | **HTML `<search>` 语义元素**                           |              118+               |               118+               |                  17+                  |                   ✅ Baseline 2023                   |                                         ✅ 已落地（`LibraryView.vue` 原生 `<search>` 取代 `div[role="search"]`）                                         |
 | **Media / Container 范围语法 (`width <= ...`)**        |           104+ / 105+           |            63+ / 110+            |              16.4+ / 16+              |                   ✅ Baseline 2023                   |                                         ✅ 已落地（全站 24 处 `@media` / `@container` 升级至 Level 4 范围语法）                                          |
@@ -391,22 +391,24 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
     display var(--duration-1) var(--ease-out) allow-discrete;
 }
 
-/* 激活态（原生 :popover-open 与受控降级态 .is-open） */
-.app-popover-panel:popover-open,
-.app-popover-panel.is-open {
+/* 激活态（纯 :popover-open 驱动，避免 .is-open 干扰 Top Layer overlay + allow-discrete 退场过渡） */
+.app-popover-panel:popover-open {
+  display: flex;
+  flex-direction: column;
   opacity: 1;
   scale: 1;
 }
 
 /* 入场前初始帧 */
 @starting-style {
-  .app-popover-panel:popover-open,
-  .app-popover-panel.is-open {
+  .app-popover-panel:popover-open {
     opacity: 0;
     scale: 0.96;
   }
 }
 ```
+
+> 同步调用护栏：`AppPopover.vue` 在面板已接入文档（`isConnected`）时同步调用 `panel.showPopover({ source })` 后再触发 `emit('open')`，确保父组件 `@open` 回调中的 `focus()` / `scrollIntoView()` 执行时面板已处于 `:popover-open`（脱离 UA `display: none`）。`AppTooltip.vue` 同样采用纯 `:popover-open` 进退场过渡，并在 `lazy: true` 模式下通过 `hasOpenedOnce` 首次打开后保留 DOM，确保 `allow-discrete` 退场过渡完整播放。
 
 ---
 
@@ -425,21 +427,17 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
    - **高级定制回退（`@position-try`）**：当主方向与镜像翻转均放不下完整高度（如弹窗内百话章节下拉）或需要非镜像避让时，通过 `@position-try --name { ... }` 声明专属高度封顶/重排策略（如 `AppPopover.vue` 的 `--popover-fit-comfort` 与 `--popover-fit-block`）并在 `position-try-fallbacks` 末尾挂载组合引用；
 3. **物理滑动胶囊动效（`SegmentedTabs.vue`）**：利用 `anchor-name` 给当前激活项赋予锚点名，滑块指示器纯 CSS 绑定锚点四边，实现 0 JS 重排的 120Hz 满帧跟手滑动。
 
-**纸间生产落地范式 A（`AppPopover.vue` 浮层锚定，全仓已清零 `<style> v-bind()`，通过内联静态自定义属性传递锚点与方位以规避 Vue `useCssVars` 根级 `MutationObserver` 开销）**：
+**纸间生产落地范式 A（`AppPopover.vue` 隐式锚点定位，全仓已清零 `<style> v-bind()`；通过 `commandfor` / `showPopover({ source })` 自动建立隐式锚点，无需手写 `anchor-name` / `position-anchor`，外层保持 `overflow: visible` + 内层 `.app-popover-body` 滚动隔离防裁切小三角）**：
 
 ```css
-.app-popover-trigger {
-  anchor-name: var(--_pop-anchor);
-}
-
 .app-popover-panel {
+  overflow: visible;
   max-height: min(80dvh, 36rem);
-  overflow-y: auto;
   position: fixed;
-  position-anchor: var(--_pop-anchor);
-  position-area: var(--_pop-area);
-  justify-self: var(--_pop-justify);
-  align-self: var(--_pop-align);
+  /* 隐式锚点由 commandfor 或 showPopover({ source }) 自动绑定，无需 position-anchor */
+  position-area: var(--_pop-area, block-end span-inline-end);
+  justify-self: var(--_pop-justify, start);
+  align-self: var(--_pop-align, auto);
   position-try-fallbacks:
     flip-block,
     flip-inline,
@@ -466,7 +464,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 }
 ```
 
-> 注：在 Chromium 139+（桌面端及 Android）& Safari / iOS / iPadOS 27.3+ 双引擎基线下，CSS Anchor Positioning 已全量原生支持（Chrome Android / WebView 125+、`position-area` 129+，Samsung Internet 27+），生产代码中已移除 `@supports not (anchor-name: ...)` 绝对定位回退；仅保留 Chrome 独有的 `@container anchored(fallback)`（Chrome / Chrome Android 143+）小三角翻转渐进增强（已在 `main.css` 收敛为 `.anchored-arrow`）。
+> 注：在 Chromium 139+（桌面端及 Android）& Safari / iOS / iPadOS 27.3+ 双引擎基线下，CSS Anchor Positioning 已全量原生支持（Chrome Android / WebView 125+、`position-area` 129+，Samsung Internet 27+），生产代码中已移除 `@supports not (anchor-name: ...)` 绝对定位回退；`AppTooltip.vue` 保留惰性 `anchor-name: var(--_tip-anchor, none)` 服务悬停/聚焦气泡；仅保留 Chrome 独有的 `@container anchored(fallback)`（Chrome / Chrome Android 143+）小三角翻转渐进增强，并在 `src/styles/main.css` 收敛为全逻辑属性（`inline-size`/`block-size`/`inset-block-*`/`inset-inline-*`/`border-block-*`/`border-inline-*`）的 `.anchored-arrow`。
 
 **纸间生产落地范式 B（`SegmentedTabs.vue` 纯 CSS 滑动胶囊指示器）**：
 
@@ -543,9 +541,9 @@ overflow: hidden;
 
 1. **Vue 视图层优先使用 `<AppTextClamp>`**：
    - 业务组件（如卡片标题、作者、简介）一律使用 `<AppTextClamp :lines="2" :text="item.title">`；
-   - 优势：不仅自动处理跨浏览器 line-clamp，还结合了 `ResizeObserver` 仅在**真实发生截断**时才激活原生 HTML Popover + CSS Anchor Positioning 浮层，鼠标悬浮或 Tab 聚焦即可阅读全文，短文本 0 DOM 冗余；
+   - 优势：不仅自动处理跨浏览器 line-clamp，还采用 JIT 按需几何探测（仅在 `pointerenter` / `touchstart` / `focusin` 瞬间单次测量，零首屏 `ResizeObserver` 与 Forced Reflow），仅在**真实发生截断**时才激活原生 HTML Popover + CSS Anchor Positioning 浮层，鼠标悬浮或 Tab 聚焦即可阅读全文，短文本 0 DOM 冗余；
 2. **纯静态 HTML 片段使用全局实用类**：
-   - 在 `src/styles/main.css` 提供了 `.line-clamp-1`、`.line-clamp-2`、`.line-clamp-3` 实用类（包含在 `@layer utilities` 中）；
+   - 在 `src/styles/main.css` 提供了 `.line-clamp-1`、`.line-clamp-2`、`.line-clamp-3` 实用类（包含在 `@layer utilities` 中，统一声明 `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: N; overflow: hidden;` 并在 `.line-clamp-1` 附带 `text-overflow: ellipsis`）；
    - 如纯静态 HTML 骨架或片段直接复用该实用类，严禁在业务组件 `<style scoped>` 中重复手写样板代码；
 3. **属性级联顺序与过时前缀清理**：
    - **级联顺序**：在 Chromium 139+ & Safari 27.3+ 基线下，`backdrop-filter`、`mask-image`、`scrollbar-width`/`scrollbar-color` 已全部使用无前缀标准属性（历史 `-webkit-backdrop-filter`、`-webkit-mask-image`、`::-webkit-scrollbar` 已全仓清理）；仅保留仍需前缀的 `-webkit-line-clamp` / `-webkit-text-size-adjust` 与 iOS 触控选择属性。若未来引入实验性前缀与标准属性并存，仍遵循“前缀在前、标准在后”；
@@ -898,7 +896,7 @@ overflow: hidden;
 **MDN**：[@function](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@function) · `css.at-rules.function`  
 **规范状态**：CSS Functions and Mixins Module Level 1（Standard Track，`experimental: false`）  
 **可用性（MDN BCD 2026-12）**：Chrome / Edge / Chrome Android / WebView **139+**（2025-08 起免 Flag；Android 端自 139 起要求 Android 10+；Samsung Internet **30+**）、Safari / iOS **27.3+** · Firefox ❌  
-**构建工具链实测**：`LightningCSS 1.33.0` minify 完整保留规则与调用，仅输出非致命告警 `Unknown at rule: @function`（与 `CoverCarousel` `::scroll-marker`、`AppTooltip` `:interest-target` 同属可接受提示）  
+**构建工具链实测**：`LightningCSS 1.33.0` minify 完整保留规则与调用，仅输出非致命告警 `Unknown at rule: @function`（与 `CoverCarousel` `::scroll-marker`、`@container anchored` 同属由 `src/__tests__/LightningCssGuard.spec.ts` 白名单放行的已知上游解析缺口）  
 **参考**：[张鑫旭 CSS @function at-rules](https://www.zhangxinxu.com/wordpress/2025/09/css-function-at-rules/) · `modern-web-guidance` (`reduce-style-repetition`)  
 **本项目落地状态**：✅ **已落地（全局 `--mix()` 统一 OKLab 混色 + 局部 `--reader-bubble-glow()` 收敛多帧光晕）**
 
@@ -1220,7 +1218,7 @@ details[open]::details-content {
 > 💡 **工程避坑守则（现行浏览器落地实录）**：
 >
 > 1. **物理分层（避免幽灵滚动条与箭头裁切）**：当浮层内有超长内容需要滚动时，**绝对禁止**将 `overflow-y: auto` 施加在包含 `::before`（小三角）与 `::after`（安全桥）的根浮层容器上，否则负边距伪元素会被裁切或计入溢出导致短内容常驻滚动条；`AppTooltip`（`.tooltip__content`）与 `AppPopover`（`.app-popover-body`）均保持外层 `overflow: visible`，将滚动严格收敛至内层独立容器；
-> 2. **纯 CSS 锚点容器查询翻转、构建容错与渐进增强（零 JS 重排）**：`AppTooltip.vue` 与 `AppPopover.vue` 已彻底移除 JS `updateActualSide()` 与 `window` `scroll`/`resize` 监听，统一以逻辑 `position-area`（`block-start` / `span-inline-end` 等）配合 `@supports (container-type: anchored)` + W3C Level 2 `<anchored-query>` 组内或写法 `@container anchored((fallback: flip-block) or ...)` 纯 CSS 驱动小三角与悬停安全桥翻转；不支持 `container-type: anchored` 的 Safari 27.3 / Chrome 139–142 依 MWG 渐进省略方向箭头并使用对称悬停桥；`vite.config.ts` 开启 `css.lightningcss.errorRecovery: true` 以确保 `lightningcss@1.33.0`（`#1176`）在生产构建中完整保留 `@container anchored(...)`。
+> 2. **纯 CSS 锚点容器查询翻转、构建容错与单测防吞错守卫（零 JS 重排）**：`AppTooltip.vue` 与 `AppPopover.vue` 已彻底移除 JS `updateActualSide()` 与 `window` `scroll`/`resize` 监听，统一以逻辑 `position-area`（`block-start` / `span-inline-end` 等）配合 `@supports (container-type: anchored)` + W3C Level 2 `<anchored-query>` 组内或写法 `@container anchored((fallback: flip-block) or ...)` 纯 CSS 驱动全逻辑属性 `.anchored-arrow` 小三角与悬停安全桥翻转；不支持 `container-type: anchored` 的 Safari 27.3 / Chrome 139–142 依 MWG 渐进省略方向箭头并使用对称悬停桥；`vite.config.ts` 开启 `css.lightningcss.errorRecovery: true` 以确保 `lightningcss@1.33.0`（`#1176`）在生产构建中完整保留 `@container anchored(...)`，同时以 `src/__tests__/LightningCssGuard.spec.ts` 全量扫描 `src/styles/*.css` 与所有 `.vue` SFC `<style>` 编译产物，仅放行已知上游缺口白名单，彻底杜绝 `errorRecovery: true` 静默吞掉真实 CSS 语法错误（见 PITFALLS #199）。
 
 ---
 
@@ -1244,7 +1242,7 @@ details[open]::details-content {
 
 **MDN**：[Using interest invokers](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using_interest_invokers)  
 **规范阶段**：HTML / OpenUI Standard Track · Stage 2  
-**可用**：Chrome / Chrome Android / WebView 142+（2025-10 免 Flag 发布） · Firefox / Safari 规划中  
+**可用**：Chrome / Chrome Android / WebView 149+（2026-06 发布，与第 1 节快查表对齐） · Firefox / Safari 规划中  
 **参考**：[张鑫旭 CSS interestfor 与 Invoker Target/Source 机制](https://www.zhangxinxu.com/wordpress/2026/03/css-interestfor-invoker-target-source/) · [张鑫旭 新时代下的tooltip提示效果的最佳实现](https://www.zhangxinxu.com/wordpress/2026/09/best-tooltip-effect/)  
 **本项目落地状态**：📋 储备特性（规范仅对 `<button>`/`<a>`/`<area>` 生效且 Safari 尚未支持；通用包裹器 `AppTooltip.vue` 已移除非法的 `<span>` 挂载，改由纯 CSS Anchor + `popover="hint"` + `toggle`/`Escape` 闭环实现）
 
@@ -1279,8 +1277,8 @@ details[open]::details-content {
        }
      })
      ```
-3. **隐式无障碍控制关系**：
-   - 相比手写 `@click`，浏览器根据 `commandfor` 自动在可访问性树（A11y Tree）中建立触发者与目标弹窗/浮层的控制关系（`aria-controls` / invoker relationship），提升读屏器体验。
+3. **隐式无障碍控制与隐式 CSS 锚点关系**：
+   - 相比手写 `@click`，浏览器根据 `commandfor` 自动在可访问性树（A11y Tree）中建立触发者与目标弹窗/浮层的控制关系（`aria-controls` / invoker relationship），并在展开 Popover 时同步建立隐式 CSS Anchor 关系（程序化展开由 `showPopover({ source })` 补齐），使 `AppPopover.vue` 彻底免去手写 `anchor-name` / `position-anchor`。
 
 ---
 

@@ -204,4 +204,36 @@ describe('AppTextClamp', () => {
 
     expect(clampEl.classes()).toContain('is-truncated')
   })
+
+  it('opens tooltip on first focusin before disabled prop propagates and does not double-trigger touchstart', async () => {
+    const wrapper = mount(AppTextClamp, {
+      props: {
+        text: '首次键盘聚焦也能立即唤起气泡的超长文本',
+        lines: 1,
+        delay: 40,
+      },
+    })
+
+    const clampEl = wrapper.find('.app-text-clamp')
+    Object.defineProperty(clampEl.element, 'scrollHeight', { value: 20, configurable: true })
+    Object.defineProperty(clampEl.element, 'clientHeight', { value: 20, configurable: true })
+    Object.defineProperty(clampEl.element, 'scrollWidth', { value: 320, configurable: true })
+    Object.defineProperty(clampEl.element, 'clientWidth', { value: 120, configurable: true })
+
+    // First focusin when isTruncated starts false must still schedule tooltip after prop sync
+    await clampEl.trigger('focusin')
+    await nextTick()
+    vi.advanceTimersByTime(40)
+    await nextTick()
+
+    const tip = wrapper.find('.tooltip__tip')
+    expect(tip.exists()).toBe(true)
+    expect(tip.classes()).toContain('is-visible')
+
+    // Single touchstart on clamped text must fire only once (no duplicate listener on AppTooltip wrapper)
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+    await clampEl.trigger('touchstart')
+    await nextTick()
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(1)
+  })
 })

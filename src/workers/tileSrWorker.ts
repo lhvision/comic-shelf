@@ -5,14 +5,15 @@
  * 架构与安全护栏：
  * 1. **硬门禁与零慢速 CPU 回退**：严格先探测 `navigator.gpu.requestAdapter()` 与 `adapter.features.has('shader-f16')`，
  *    不满足时直接返回不支持，绝不动态加载 `onnxruntime-web/webgpu` 或退回慢速 WASM CPU 推理；
- * 2. **零外部 CDN 与本地自托管缓存**：显式通过 `onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url`
- *    构造 `{ wasm }` 对象式 `wasmPaths`（保留内联 Emscripten `.mjs` 胶水、免额外 `.mjs` 请求），
- *    模型权重 `2x_ModernSpanimationV1.onnx` 由本地同源加载并经 Worker Cache API 按内容哈希持久缓存；
+ * 2. **零外部 CDN 与按需 Cache API 自托管缓存**：模型权重 `2x_ModernSpanimationV1.onnx` 与 ~28 MB
+ *    `ort-wasm-simd-threaded.asyncify.wasm` 仅在首次启用高清修复时按需拉取并经 Worker Cache API
+ *    （`comic-shelf:sr-models:v2`）按内容哈希持久缓存；WASM 字节经 `ort.env.wasm.wasmBinary` 直传（初始化完成立即置空释放堆引用）
+ *    并保留对象式 `{ wasm }` `wasmPaths` 兜底（保留内联 Emscripten `.mjs` 胶水、0 CDN 请求）；
  * 3. **单会话顺序推理与 `< 100 MB` VRAM 守卫**：采用静态 `[1, 3, 256, 256]` 瓦片 + `storageBufferCacheMode: 'simple'`
  *    复用定长显存缓冲；每次 `session.run()` 均包裹 `'out-of-memory'` 与 `'validation'` error scopes，
  *    并在 `try/finally` 中立即 `tensor.dispose()`；监听 `uncapturederror`（不覆写 ORT 内部回调）与 `device.lost`；
- * 4. **即时抢占取消与零拷贝回传**：在模型下载前后及每块瓦片推理前后均检查取消令牌，
- *    拼接完成后通过 `OffscreenCanvas.transferToImageBitmap()` 零拷贝回传主线程。
+ * 4. **即时抢占取消、首帧零延迟回传与空闲异步缓存编码**：拼接完成后先立即回传 `ImageBitmap` 保障首帧 0ms 额外延迟，
+ *    仅在未被取消且无后续排队任务时再异步执行 `OffscreenCanvas.convertToBlob()` 压缩回传主线程内存 LRU。
  */
 
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url'
@@ -33,9 +34,14 @@ import {
 } from '@/utils/tileSrMath'
 import { runInWebGpuErrorScopes } from '@/utils/webgpuErrorScope'
 
-/** Worker 内持久缓存自托管 ONNX 权重的 Cache API 存储名（含模型元数据修订版本，确保开发态自动淘汰旧缓存） */
+/** Worker 内持久缓存自托管 ONNX 权重与 ORT WASM 的 Cache API 存储名（含元数据修订版本） */
 const MODEL_CACHE_PREFIX = 'comic-shelf:sr-models:'
 const MODEL_CACHE_NAME = `${MODEL_CACHE_PREFIX}v2`
+
+/** 内存缓存编码质量与 Safari PNG 回落重编码阈值（2 MiB） */
+const SR_CACHE_WEBP_QUALITY = 0.92
+const SR_CACHE_JPEG_QUALITY = 0.92
+const SR_CACHE_PNG_REENCODE_THRESHOLD_BYTES = 2 * 1024 * 1024
 
 /** 主线程发往 Tile SR Worker 的消息协议 */
 export type TileSrWorkerRequest =
@@ -53,8 +59,15 @@ export type TileSrWorkerResponse =
       totalTiles?: number
     }
   | { type: 'result'; jobId: number; bitmap: ImageBitmap; tileCount: number }
+  | { type: 'encoded-cache'; jobId: number; blob: Blob }
   | { type: 'skipped'; jobId: number; reason: string }
-  | { type: 'error'; jobId: number; reason: string; fatalDeviceLost?: boolean }
+  | {
+      type: 'error'
+      jobId: number
+      reason: string
+      fatalDeviceLost?: boolean
+      fatalWasmInit?: boolean
+    }
   | { type: 'device-lost'; reason: string }
 
 type OrtModule = typeof import('onnxruntime-web/webgpu')
@@ -85,6 +98,9 @@ const lostTrackedDevices = new WeakSet<GPUDevice>()
 let activeBundle: SessionBundle | null = null
 let sessionInitPromise: Promise<SessionBundle> | null = null
 let initEmittedDownloading = false
+let ortWasmInitialized = false
+let wasmInitFailed = false
+let preferJpegCacheEncoding: boolean | null = null
 let sessionEpoch = 0
 let deviceLostSignaled = false
 
@@ -105,6 +121,10 @@ function postMsg(msg: TileSrWorkerResponse, transfer?: Transferable[]) {
 
 function isJobCancelled(jobId: number): boolean {
   return jobId <= cancelledJobId || deviceLostSignaled
+}
+
+function hasPendingWork(): boolean {
+  return queuedJob !== null || pendingRelease
 }
 
 function resolveAbsoluteUrl(relativeOrAbsolute: string): string {
@@ -145,11 +165,21 @@ async function probeHardware(): Promise<{
   }
 }
 
-interface LoadedModelPayload {
+interface LoadedAssetPayload {
   bytes: Uint8Array
   fromCache: boolean
   cacheStorage: CacheStorage | null
   cacheClone: Response | null
+}
+
+function isValidWasmBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d
+  )
 }
 
 function getSafeCacheStorage(): CacheStorage | null {
@@ -161,33 +191,40 @@ function getSafeCacheStorage(): CacheStorage | null {
   }
 }
 
-async function persistModelToCache(
+function emitDownloadingStatusOnce(jobId: number): void {
+  if (initEmittedDownloading) return
+  initEmittedDownloading = true
+  postMsg({ type: 'status', jobId: queuedJob?.jobId ?? jobId, status: 'downloading' })
+}
+
+async function persistAssetToCache(
   cacheStorage: CacheStorage | null,
-  resolvedModelUrl: string,
+  resolvedUrl: string,
   cacheClone: Response | null,
+  keepUrls: ReadonlySet<string>,
 ): Promise<void> {
   if (!cacheStorage || !cacheClone) return
   try {
     const cache = await cacheStorage.open(MODEL_CACHE_NAME)
-    await cache.put(resolvedModelUrl, cacheClone)
-    // 清理旧版本内容哈希权重，防止长期累积占满配额
+    await cache.put(resolvedUrl, cacheClone)
+    // 清理旧版本内容哈希权重或 WASM，同时保留当前活跃的 .onnx 与 .wasm
     const existingKeys = await cache.keys()
     await Promise.all(
-      existingKeys.filter((req) => req.url !== resolvedModelUrl).map((req) => cache.delete(req)),
+      existingKeys.filter((req) => !keepUrls.has(req.url)).map((req) => cache.delete(req)),
     )
   } catch {
     // 忽略缓存写入配额异常，已取到的内存字节照常推理
   }
 }
 
-async function evictModelFromCache(
+async function evictAssetFromCache(
   cacheStorage: CacheStorage | null,
-  resolvedModelUrl: string,
+  resolvedUrl: string,
 ): Promise<void> {
   if (!cacheStorage) return
   try {
     const cache = await cacheStorage.open(MODEL_CACHE_NAME)
-    await cache.delete(resolvedModelUrl)
+    await cache.delete(resolvedUrl)
   } catch {
     // ignore cache eviction errors
   }
@@ -200,7 +237,7 @@ async function evictModelFromCache(
 async function loadSelfHostedModelBytes(
   jobId: number,
   resolvedModelUrl: string,
-): Promise<LoadedModelPayload> {
+): Promise<LoadedAssetPayload> {
   const cacheStorage = getSafeCacheStorage()
 
   if (cacheStorage) {
@@ -227,8 +264,7 @@ async function loadSelfHostedModelBytes(
     }
   }
 
-  initEmittedDownloading = true
-  postMsg({ type: 'status', jobId: queuedJob?.jobId ?? jobId, status: 'downloading' })
+  emitDownloadingStatusOnce(jobId)
 
   const response = await fetch(resolvedModelUrl, { credentials: 'same-origin' })
   if (!response.ok) {
@@ -246,6 +282,49 @@ async function loadSelfHostedModelBytes(
   }
 
   return { bytes, fromCache: false, cacheStorage, cacheClone }
+}
+
+/**
+ * 按需经 Worker Cache API 读取或同源拉取 ~28 MB ORT `.wasm` 二进制（严格校验 `\0asm` 魔数）。
+ * 当 Cache API 不可用或响应未通过校验时返回 `null`，平滑回退至 ORT 原生 `wasmPaths` 加载，绝不阻断推理。
+ */
+async function loadCachedWasmBytes(
+  jobId: number,
+  resolvedWasmUrl: string,
+  cacheStorage: CacheStorage | null,
+): Promise<LoadedAssetPayload | null> {
+  if (!cacheStorage) return null
+  try {
+    const cache = await cacheStorage.open(MODEL_CACHE_NAME)
+    const hit = await cache.match(resolvedWasmUrl)
+    if (hit && hit.ok) {
+      const hitContentType = (hit.headers?.get?.('content-type') ?? '').toLowerCase()
+      const cachedBytes = new Uint8Array(await hit.arrayBuffer())
+      if (!hitContentType.includes('text/html') && isValidWasmBytes(cachedBytes)) {
+        return { bytes: cachedBytes, fromCache: true, cacheStorage, cacheClone: null }
+      }
+      await cache.delete(resolvedWasmUrl)
+    }
+
+    emitDownloadingStatusOnce(jobId)
+
+    const response = await fetch(resolvedWasmUrl, { credentials: 'same-origin' })
+    if (!response.ok) {
+      return null
+    }
+    const contentType = (response.headers?.get?.('content-type') ?? '').toLowerCase()
+    if (contentType.includes('text/html')) {
+      return null
+    }
+    const cacheClone = typeof response.clone === 'function' ? response.clone() : null
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (!isValidWasmBytes(bytes)) {
+      return null
+    }
+    return { bytes, fromCache: false, cacheStorage, cacheClone }
+  } catch {
+    return null
+  }
 }
 
 function resolveTensorDtype(
@@ -364,7 +443,16 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
     }
 
     const resolvedModelUrl = resolveAbsoluteUrl(modelUrl)
+    const resolvedWasmUrl = resolveAbsoluteUrl(wasmUrl)
     const modelPayload = await loadSelfHostedModelBytes(jobId, resolvedModelUrl)
+    if (initEpoch !== sessionEpoch || deviceLostSignaled) {
+      throw new Error('session-released-during-init')
+    }
+
+    // 仅在本 Worker 尚未初始化 ORT WASM 时按需从 Cache API 预取/复用 28 MB .wasm，避免重复拉取网络
+    const wasmPayload = ortWasmInitialized
+      ? null
+      : await loadCachedWasmBytes(jobId, resolvedWasmUrl, modelPayload.cacheStorage)
     if (initEpoch !== sessionEpoch || deviceLostSignaled) {
       throw new Error('session-released-during-init')
     }
@@ -380,8 +468,10 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
     const ort = await import('onnxruntime-web/webgpu')
     ort.env.wasm.numThreads = 1
     ort.env.wasm.proxy = false
-    // 仅覆写对象式 `{ wasm }`（不传字符串前缀），保留内联 Emscripten `.mjs` 胶水并确保 0 CDN 请求
-    ort.env.wasm.wasmPaths = { wasm: resolveAbsoluteUrl(wasmUrl) }
+    // 仅覆写对象式 `{ wasm }`（不传字符串前缀），保留内联 Emscripten `.mjs` 胶水并确保 0 CDN 请求；
+    // 命中或拉取到合法 WASM 字节时直传 `wasmBinary` 跳过 Emscripten 内部 fetch，初始化结束后即刻置空释放 28 MB JS 堆引用
+    ort.env.wasm.wasmPaths = { wasm: resolvedWasmUrl }
+    ort.env.wasm.wasmBinary = wasmPayload ? wasmPayload.bytes : undefined
     ort.env.webgpu.adapter = hw.adapter
 
     const webgpuEpOptions = explicitDevice
@@ -399,19 +489,40 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
         graphOptimizationLevel: 'all',
       })
     } catch (err) {
-      // 若命中损坏的持久化缓存导致会话创建失败，立即驱逐该缓存条目以自愈
+      // 若命中损坏的持久化缓存导致会话创建失败，立即驱逐对应缓存条目以自愈
       if (modelPayload.fromCache) {
-        await evictModelFromCache(modelPayload.cacheStorage, resolvedModelUrl)
+        await evictAssetFromCache(modelPayload.cacheStorage, resolvedModelUrl)
+      }
+      if (wasmPayload?.fromCache) {
+        await evictAssetFromCache(wasmPayload.cacheStorage, resolvedWasmUrl)
+      }
+      if (!ortWasmInitialized) {
+        // ORT 在首次 WASM 初始化失败后会永久锁存模块级失败标记，须通知主线程终止并重建 Worker 自愈
+        wasmInitFailed = true
       }
       throw err
+    } finally {
+      ort.env.wasm.wasmBinary = undefined
     }
 
-    // 仅在 ONNX 会话成功校验模型字节后才持久化至 Cache API，彻底防止坏响应投毒
+    ortWasmInitialized = true
+
+    // 仅在 ONNX 会话成功校验通过后再持久化至 Cache API，彻底防止坏响应投毒，并保留当前活跃的 .onnx 与 .wasm
+    const keepUrls = new Set([resolvedModelUrl, resolvedWasmUrl])
     if (!modelPayload.fromCache) {
-      await persistModelToCache(
+      await persistAssetToCache(
         modelPayload.cacheStorage,
         resolvedModelUrl,
         modelPayload.cacheClone,
+        keepUrls,
+      )
+    }
+    if (wasmPayload && !wasmPayload.fromCache) {
+      await persistAssetToCache(
+        wasmPayload.cacheStorage,
+        resolvedWasmUrl,
+        wasmPayload.cacheClone,
+        keepUrls,
       )
     }
 
@@ -468,6 +579,41 @@ async function ensureSession(jobId: number): Promise<SessionBundle> {
       sessionInitPromise = null
       initEmittedDownloading = false
     }
+  }
+}
+
+/**
+ * 将已拼接的 2× `OffscreenCanvas` 异步编码为压缩 `Blob`（优先 WebP q0.92；若 Safari/iOS 回落大图 PNG 则探测切 JPEG q0.92）。
+ */
+async function encodeCanvasToCachedBlob(canvas: OffscreenCanvas): Promise<Blob | null> {
+  if (typeof canvas.convertToBlob !== 'function') {
+    return null
+  }
+  try {
+    if (preferJpegCacheEncoding === true) {
+      return await canvas.convertToBlob({
+        type: 'image/jpeg',
+        quality: SR_CACHE_JPEG_QUALITY,
+      })
+    }
+    const blob = await canvas.convertToBlob({
+      type: 'image/webp',
+      quality: SR_CACHE_WEBP_QUALITY,
+    })
+    if (blob.type === 'image/webp') {
+      preferJpegCacheEncoding = false
+      return blob
+    }
+    preferJpegCacheEncoding = true
+    if (blob.size > SR_CACHE_PNG_REENCODE_THRESHOLD_BYTES) {
+      return await canvas.convertToBlob({
+        type: 'image/jpeg',
+        quality: SR_CACHE_JPEG_QUALITY,
+      })
+    }
+    return blob
+  } catch {
+    return null
   }
 }
 
@@ -672,7 +818,10 @@ async function executeUpscaleJob(job: {
     accWeight = null
 
     const outCanvas = new OffscreenCanvas(plan.outW, plan.outH)
-    let resultBitmap: ImageBitmap
+    const canEncodeCache =
+      typeof outCanvas.convertToBlob === 'function' && typeof createImageBitmap === 'function'
+    let resultBitmap: ImageBitmap | null = null
+    let shouldEncodeCache = false
     try {
       const outCtx = outCanvas.getContext('2d')
       if (!outCtx) {
@@ -680,25 +829,59 @@ async function executeUpscaleJob(job: {
       }
       outCtx.putImageData(new ImageData(stitchedRgba, plan.outW, plan.outH), 0, 0)
       stitchedRgba = null
-      resultBitmap = outCanvas.transferToImageBitmap()
+
+      if (isJobCancelled(jobId)) {
+        postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
+        return
+      }
+
+      // 仅在无后续排队任务且支持异步压缩时保留 outCanvas 供首帧后编码，否则直走零拷贝 transferToImageBitmap
+      if (canEncodeCache && !hasPendingWork()) {
+        try {
+          resultBitmap = await createImageBitmap(outCanvas)
+          shouldEncodeCache = true
+        } catch {
+          resultBitmap = outCanvas.transferToImageBitmap()
+        }
+      } else {
+        resultBitmap = outCanvas.transferToImageBitmap()
+      }
+
+      if (isJobCancelled(jobId)) {
+        resultBitmap.close()
+        resultBitmap = null
+        postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
+        return
+      }
+
+      try {
+        postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: totalTiles }, [
+          resultBitmap,
+        ])
+        resultBitmap = null
+      } catch (err) {
+        resultBitmap?.close()
+        resultBitmap = null
+        throw err
+      }
+
+      // 首帧 ImageBitmap 已零延迟发出；仅在仍未被取消且无排队新任务时异步压缩回传缓存 Blob，绝不阻塞快切/快移
+      if (shouldEncodeCache && !isJobCancelled(jobId) && !hasPendingWork()) {
+        const encodedBlob = await encodeCanvasToCachedBlob(outCanvas)
+        if (encodedBlob && encodedBlob.size > 0 && !isJobCancelled(jobId) && !hasPendingWork()) {
+          postMsg({ type: 'encoded-cache', jobId, blob: encodedBlob })
+        }
+      }
     } finally {
+      if (resultBitmap) {
+        try {
+          resultBitmap.close()
+        } catch {
+          // ignore
+        }
+      }
       outCanvas.width = 0
       outCanvas.height = 0
-    }
-
-    if (isJobCancelled(jobId)) {
-      resultBitmap.close()
-      postMsg({ type: 'skipped', jobId, reason: 'cancelled' })
-      return
-    }
-
-    try {
-      postMsg({ type: 'result', jobId, bitmap: resultBitmap, tileCount: totalTiles }, [
-        resultBitmap,
-      ])
-    } catch (err) {
-      resultBitmap.close()
-      throw err
     }
   } catch (err) {
     postMsg({
@@ -706,6 +889,7 @@ async function executeUpscaleJob(job: {
       jobId,
       reason: err instanceof Error ? err.message : String(err),
       fatalDeviceLost: deviceLostSignaled,
+      ...(wasmInitFailed ? { fatalWasmInit: true } : {}),
     })
   } finally {
     try {

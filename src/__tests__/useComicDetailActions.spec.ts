@@ -8,7 +8,7 @@ import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useToast } from '@/composables/useToast'
 import { useLibraryStore } from '@/stores/library'
-import { api } from '@/api/client'
+import { api, notifySessionReset } from '@/api/client'
 import type { Chapter, ComicDetail, ComicSource } from '@/types'
 
 describe('useComicDetailActions entry animation rAF cleanup and modal error recovery', () => {
@@ -218,5 +218,80 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
     expect(detail.value?.meta.favorite).toBe(true)
     expect(store.byId('jm', '1001')?.favorite).toBe(true)
     expect(broadcastSpy).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates concurrent toggleComicFavorite clicks and skips rollback after session reset', async () => {
+    const store = useLibraryStore()
+    store.items = [
+      {
+        source: 'jm',
+        source_id: '2002',
+        display_id: '2002',
+        title: 'Race Comic',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        favorite: false,
+        page_count: 10,
+        cached_pages: 10,
+        cover_count: 1,
+        cover_paths: [],
+        views: '0',
+        likes: '0',
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+      },
+    ]
+
+    const detail = ref<ComicDetail | null>({
+      meta: {
+        source: 'jm',
+        source_id: '2002',
+        display_id: '2002',
+        title: 'Race Comic',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 10,
+        cover_count: 1,
+        cover_indices: [],
+        pages: [],
+        chapters: [],
+        views: '0',
+        likes: '0',
+        comment_count: 0,
+        favorite: false,
+        source_url: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 10,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    const deferred = Promise.withResolvers<{ ok: boolean; favorite: boolean }>()
+    const favSpy = vi.spyOn(api, 'setFavorite').mockReturnValueOnce(deferred.promise)
+
+    const first = toggleComicFavorite({ source: 'jm', sourceId: '2002', detail, userId: 'curator' })
+    // Rapid second tap while first is in flight is ignored
+    await toggleComicFavorite({ source: 'jm', sourceId: '2002', detail, userId: 'curator' })
+    expect(favSpy).toHaveBeenCalledTimes(1)
+
+    // Session reset fires before failure -> rollback must NOT mutate new session store
+    const setFavLocalSpy = vi.spyOn(store, 'setFavoriteLocal')
+    notifySessionReset()
+    deferred.reject(new Error('401 after reset'))
+    await expect(first).rejects.toThrow('401 after reset')
+    expect(setFavLocalSpy).not.toHaveBeenCalled()
   })
 })

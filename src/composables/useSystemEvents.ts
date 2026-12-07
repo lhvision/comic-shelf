@@ -92,6 +92,7 @@ export const useSystemEvents = createGlobalState(() => {
   let hasConnectedOnce = false
   let lastReconcileTime = 0
   let hiddenSince: number | null = null
+  let sessionEpoch = 0
   const RECONCILE_THROTTLE_MS = 3000
   const DETAIL_CACHE_CLEAR_AWAY_MS = 30_000
 
@@ -185,7 +186,7 @@ export const useSystemEvents = createGlobalState(() => {
       endTask(getTaskId.import(data.source, data.source_id))
     }
     if (
-      data.action === 'chapter_cache_complete' &&
+      (data.action === 'chapter_cache_complete' || data.action === 'chapter_cache_partial') &&
       data.source &&
       data.source_id &&
       data.chapter_id
@@ -246,15 +247,19 @@ export const useSystemEvents = createGlobalState(() => {
     }
   }
 
-  // 监听来自同源其他标签页的本地广播，0 毫秒零流量同步（严格按会话身份指纹隔离）
-  watch(localBroadcastData, (incoming) => {
-    if (!incoming || isEventsBlockedByAuth()) return
-    const currentIdentity = getCurrentSessionIdentity()
-    if (!incoming.sessionIdentity || incoming.sessionIdentity !== currentIdentity) {
-      return
-    }
-    handleLibraryChanged(incoming)
-  })
+  // 监听来自同源其他标签页的本地广播，0 毫秒零流量同步（严格按会话身份指纹隔离；flush: 'sync' 防止同 tick 多条广播被覆写丢弃）
+  watch(
+    localBroadcastData,
+    (incoming) => {
+      if (!incoming || isEventsBlockedByAuth()) return
+      const currentIdentity = getCurrentSessionIdentity()
+      if (!incoming.sessionIdentity || incoming.sessionIdentity !== currentIdentity) {
+        return
+      }
+      handleLibraryChanged(incoming)
+    },
+    { flush: 'sync' },
+  )
 
   /**
    * 向同源其他标签页广播本地书库变动（不占用后端长连接与网络带宽）
@@ -278,9 +283,11 @@ export const useSystemEvents = createGlobalState(() => {
    * 与后端 /api/cache/jobs 真实运行任务对齐，清理因离线/阅读器避让期间丢失完成事件导致的僵尸任务
    */
   async function reconcileActiveTasks(): Promise<void> {
-    if (activeTasks.value.size === 0) return
+    if (activeTasks.value.size === 0 || isEventsBlockedByAuth()) return
+    const epoch = sessionEpoch
     try {
       const jobs = await api.cacheJobs()
+      if (epoch !== sessionEpoch || isEventsBlockedByAuth()) return
       const running = jobs.filter((j) => j.running)
       const runningMap = new Set<string>()
       for (const job of running) {
@@ -324,10 +331,11 @@ export const useSystemEvents = createGlobalState(() => {
       return
     }
     lastReconcileTime = now
+    const epoch = sessionEpoch
 
     try {
       await reconcileActiveTasks()
-      if (isEventsBlockedByAuth()) return
+      if (epoch !== sessionEpoch || isEventsBlockedByAuth()) return
 
       // 沉浸阅读路由内切回标签页仅清理僵尸任务，不清空详情缓存也不发起书架全量请求，避免干扰翻页
       if (isReaderRoute.value) {
@@ -343,6 +351,7 @@ export const useSystemEvents = createGlobalState(() => {
       if (router.currentRoute.value?.name !== 'library') {
         const libraryStore = useLibraryStore()
         await libraryStore.load(true)
+        if (epoch !== sessionEpoch || isEventsBlockedByAuth()) return
       }
 
       // 若对齐后仍应连接但此前由于离线/重试耗尽处于断开状态，自愈拉起
@@ -452,6 +461,7 @@ export const useSystemEvents = createGlobalState(() => {
    * 显式注销并切断系统事件流（重置活跃任务、冷却定时器与末次事件快照）
    */
   function disconnect(): void {
+    sessionEpoch += 1
     clearTeardownCooldown()
     activeTasks.value = new Set()
     lastLibraryEvent.value = null

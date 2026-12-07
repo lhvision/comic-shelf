@@ -39,6 +39,21 @@ export interface UseChapterPageInfoOptions {
   lastRead?: Ref<number>
 }
 
+const ACTIVE_DIALOG_OR_MENU_SELECTOR =
+  'dialog[open], [role="dialog"]:not([popover]), [role="menu"]:not([popover])'
+const OPEN_NON_HINT_POPOVER_SELECTOR = '[popover]:popover-open:not([popover="hint"])'
+
+function hasBlockingOverlay(): boolean {
+  if (typeof document === 'undefined') return false
+  if (document.querySelector(ACTIVE_DIALOG_OR_MENU_SELECTOR)) return true
+  try {
+    return Boolean(document.querySelector(OPEN_NON_HINT_POPOVER_SELECTOR))
+  } catch {
+    // jsdom 等不支持 :popover-open 伪类的测试环境忽略选择器异常
+    return false
+  }
+}
+
 export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
   const { source, sourceId, chapterId, chapters, detail, caching, runningChapterId, cacheChapter } =
     options
@@ -178,11 +193,8 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
     // 忽略带修饰键的浏览器/系统组合键（如 macOS Cmd+[ 为浏览器后退）
     if (e.metaKey || e.ctrlKey || e.altKey) return
 
-    // 忽略活动对话框或浮层菜单状态，防止交互中误切底层章节
-    if (
-      typeof document !== 'undefined' &&
-      document.querySelector('dialog[open], [role="dialog"], [role="menu"]')
-    ) {
+    // 忽略活动对话框、非 popover 浮层或已展开的非 hint 原生 Popover，避免顶栏常驻关闭态 [popover][role="dialog"] 误拦截快捷键
+    if (hasBlockingOverlay()) {
       return
     }
 

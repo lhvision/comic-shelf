@@ -2,9 +2,14 @@ import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
 import { setActivePinia, createPinia } from 'pinia'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
-import { api, notifySessionReset } from '@/api/client'
+import { api, ApiError, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
-import type { ComicDetail, LibraryFacetsResponse, LibrarySummary } from '@/types'
+import type {
+  ComicDetail,
+  LibraryFacetsResponse,
+  LibraryPageResponse,
+  LibrarySummary,
+} from '@/types'
 
 describe('useLibraryStore offline resilience', () => {
   beforeEach(() => {
@@ -501,5 +506,128 @@ describe('useLibraryStore offline resilience', () => {
 
     expect(await lookup).toBeNull()
     expect(store.getDetail('jm', 'secret-id')).toBeUndefined()
+  })
+
+  it('aborts and discards stale loadMore response when filter changes mid-flight', async () => {
+    const store = useLibraryStore()
+    const makeItem = (source: 'jm' | 'picacg', id: string): LibrarySummary => ({
+      source,
+      source_id: id,
+      display_id: id,
+      title: `Book ${id}`,
+      authors: [],
+      works: [],
+      actors: [],
+      tags: [],
+      page_count: 10,
+      cover_count: 1,
+      cover_paths: [],
+      cached_pages: 10,
+      views: '0',
+      likes: '0',
+      favorite: false,
+      hidden_from_guest: false,
+      uploaded_at: '',
+      published_at: '',
+      updated_at: '',
+      imported_at: '',
+    })
+
+    store.items = [makeItem('picacg', 'p1')]
+    store.hasMore = true
+    store.page = 1
+
+    const loadMoreDeferred = Promise.withResolvers<LibraryPageResponse>()
+    let capturedLoadMoreSignal: AbortSignal | undefined
+    vi.spyOn(api, 'library')
+      .mockImplementationOnce((_params, opts) => {
+        capturedLoadMoreSignal = opts?.signal
+        return loadMoreDeferred.promise
+      })
+      .mockResolvedValueOnce({
+        items: [makeItem('jm', 'j1')],
+        page: 1,
+        page_size: 24,
+        total: 1,
+        has_more: false,
+      })
+
+    const moreTask = store.loadMore()
+    expect(store.loadingMore).toBe(true)
+
+    // User switches source filter to 'jm' while unfiltered loadMore is still in flight
+    await store.loadItems(false, false, { source: 'jm' })
+    expect(capturedLoadMoreSignal?.aborted).toBe(true)
+    expect(store.loadingMore).toBe(false)
+
+    // Stale unfiltered page-2 resolves late -> must NOT append into filtered 'jm' list
+    loadMoreDeferred.resolve({
+      items: [makeItem('picacg', 'stale-p2')],
+      page: 2,
+      page_size: 24,
+      total: 99,
+      has_more: true,
+    })
+    await moreTask
+
+    expect(store.items.map((i) => i.source_id)).toEqual(['j1'])
+    expect(store.total).toBe(1)
+    expect(store.hasMore).toBe(false)
+  })
+
+  it('breaks loadAll loop immediately on API failure or zero-progress page without infinite looping', async () => {
+    const store = useLibraryStore()
+    store.items = [
+      {
+        source: 'jm',
+        source_id: 'initial',
+        display_id: 'initial',
+        title: 'Initial',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        page_count: 10,
+        cover_count: 1,
+        cover_paths: [],
+        cached_pages: 10,
+        views: '0',
+        likes: '0',
+        favorite: false,
+        hidden_from_guest: false,
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '',
+      },
+    ]
+    store.hasMore = true
+    store.page = 1
+
+    // 1. Server 500 error stops loop after 1 attempt
+    const libSpy = vi.spyOn(api, 'library').mockRejectedValue(new ApiError(500, 'Server Error'))
+    await store.loadAll(240)
+    expect(libSpy).toHaveBeenCalledTimes(1)
+    expect(store.loadingMore).toBe(false)
+
+    // 2. Duplicate/empty page with has_more=true also terminates instead of looping forever
+    libSpy.mockReset()
+    libSpy.mockResolvedValue({
+      items: [],
+      page: 2,
+      page_size: 24,
+      total: 100,
+      has_more: true,
+    })
+    await store.loadAll(240)
+    expect(libSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('suppresses store.error on ApiError(401) even when detail text omits 401/未授权', async () => {
+    const store = useLibraryStore()
+    vi.spyOn(api, 'library').mockRejectedValueOnce(new ApiError(401, '访问需要通行口令'))
+
+    await store.loadItems(false, false)
+    expect(store.error).toBe('')
   })
 })

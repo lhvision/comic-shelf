@@ -411,6 +411,63 @@ def test_library_query_q_max_length_validation():
     assert resp_too_long.status_code == 422, resp_too_long.text
 
 
+def test_direct_pass_comic_detail_hides_mirrors():
+    """单本直达沙箱（direct:）访问 GET /api/library/{source}/{source_id} 必须清空 mirrors 且跳过 find_comic_mirrors。"""
+    import app.routers.library as library_router_mod
+
+    store = main_mod.store
+    store.save_fetched(
+        FetchedComic(
+            meta=ComicMeta(
+                source="local",
+                source_id="direct_dup_a",
+                display_id="LOC_direct_dup_a",
+                title="[测试社团] 同名沙箱测试本",
+                hidden_from_guest=False,
+            ),
+            remote_pages=[],
+        )
+    )
+    from app.models import PageRecord
+
+    store.save_fetched(
+        FetchedComic(
+            meta=ComicMeta(
+                source="jm",
+                source_id="889900",
+                display_id="JM889900",
+                title="[另一汉化] 同名沙箱测试本",
+                page_count=1,
+                pages=[PageRecord(index=1, file="00001.webp", ext=".webp")],
+                hidden_from_guest=False,
+            ),
+            remote_pages=[],
+        )
+    )
+    auth_mod.AUTH_SECRET = "admin-secret-123"
+
+    # Regular curator & guest both see the cross-source mirror
+    req_cur = make_mock_request("/api/library/local/direct_dup_a", token="admin-secret-123")
+    cur_detail = comic_detail("local", "direct_dup_a", req_cur)
+    assert len(cur_detail.mirrors) == 1 and cur_detail.mirrors[0].source_id == "889900"
+
+    req_guest = make_mock_request("/api/library/local/direct_dup_a")
+    req_guest.state.user_context = ("guest:1", "VisGuest", "guest")
+    guest_detail = comic_detail("local", "direct_dup_a", req_guest)
+    assert len(guest_detail.mirrors) == 1 and guest_detail.mirrors[0].source_id == "889900"
+
+    # Direct-pass reader MUST get mirrors == [] and MUST NOT even invoke find_comic_mirrors
+    req_direct = make_mock_request("/api/library/local/direct_dup_a")
+    req_direct.state.user_context = ("direct:local:direct_dup_a", "临时单本读者", "guest")
+    with patch.object(
+        library_router_mod,
+        "find_comic_mirrors",
+        side_effect=AssertionError("direct-pass must skip find_comic_mirrors"),
+    ):
+        direct_detail = comic_detail("local", "direct_dup_a", req_direct)
+    assert direct_detail.mirrors == []
+
+
 if __name__ == "__main__":
     test_visibility_filtering()
     test_detail_favorite_stays_per_reader()
@@ -421,4 +478,5 @@ if __name__ == "__main__":
     test_discovery_cover_router()
     test_sniff_image_media_type_avif()
     test_library_query_q_max_length_validation()
+    test_direct_pass_comic_detail_hides_mirrors()
     print("Visibility & Discovery unit tests passed successfully!")

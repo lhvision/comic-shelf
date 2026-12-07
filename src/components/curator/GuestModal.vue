@@ -82,14 +82,18 @@ watch(activeTab, async (tab) => {
           side="right"
           align="center"
           width="16rem"
+          toggletip
         >
-          <AppButton
-            variant="ghost"
-            size="xs"
-            icon="info"
-            class="title-info-btn"
-            aria-label="查看权限隔离说明"
-          />
+          <template #default="{ triggerAttrs }">
+            <AppButton
+              v-bind="triggerAttrs"
+              variant="ghost"
+              size="xs"
+              icon="info"
+              class="title-info-btn"
+              aria-label="查看权限隔离说明"
+            />
+          </template>
         </AppTooltip>
       </div>
     </template>

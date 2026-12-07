@@ -1,18 +1,28 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
-import { ref, nextTick } from 'vue'
+import { effectScope, ref, nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
+import { api, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import { useLibrarySync } from '@/composables/useLibrarySync'
 import { useLibraryStore } from '@/stores/library'
 import type { ReadingStatus, ImageSearchResultItem } from '@/types'
 import type { SortKey } from '@/composables/useLibraryFilter'
 
 describe('useLibrarySync composable', () => {
+  let activeScope: ReturnType<typeof effectScope> | null = null
+  let activePinia: ReturnType<typeof createPinia> | null = null
+
   beforeEach(() => {
-    setActivePinia(createPinia())
+    activePinia = createPinia()
+    setActivePinia(activePinia)
+    activeScope = effectScope()
     vi.useFakeTimers()
   })
 
   afterEach(() => {
+    activeScope?.stop()
+    activeScope = null
+    ;(activePinia as unknown as { _e?: { stop: () => void } } | null)?._e?.stop()
+    activePinia = null
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -29,14 +39,16 @@ describe('useLibrarySync composable', () => {
     const readingStatus = ref<ReadingStatus>('all')
     const sortBy = ref<SortKey>('recent')
 
-    useLibrarySync({
-      activeSource,
-      search,
-      activeTags,
-      favoritesOnly,
-      readingStatus,
-      sortBy,
-      debounceMs: 100,
+    activeScope!.run(() => {
+      useLibrarySync({
+        activeSource,
+        search,
+        activeTags,
+        favoritesOnly,
+        readingStatus,
+        sortBy,
+        debounceMs: 100,
+      })
     })
 
     // Mutate filters
@@ -77,15 +89,17 @@ describe('useLibrarySync composable', () => {
     const sortBy = ref<SortKey>('recent')
     const imageSearchResults = ref<ImageSearchResultItem[] | null>(null)
 
-    useLibrarySync({
-      activeSource,
-      search,
-      activeTags,
-      favoritesOnly,
-      readingStatus,
-      sortBy,
-      imageSearchResults,
-      debounceMs: 50,
+    activeScope!.run(() => {
+      useLibrarySync({
+        activeSource,
+        search,
+        activeTags,
+        favoritesOnly,
+        readingStatus,
+        sortBy,
+        imageSearchResults,
+        debounceMs: 50,
+      })
     })
 
     imageSearchResults.value = [
@@ -137,15 +151,17 @@ describe('useLibrarySync composable', () => {
       cover_count: 0,
     }))
 
-    const { fetchLibrary } = useLibrarySync({
-      activeSource: ref(''),
-      search: ref(''),
-      activeTags: ref<string[]>([]),
-      favoritesOnly: ref(false),
-      readingStatus: ref<ReadingStatus>('all'),
-      sortBy: ref<SortKey>('recent'),
-      debounceMs: 10,
-    })
+    const { fetchLibrary } = activeScope!.run(() =>
+      useLibrarySync({
+        activeSource: ref(''),
+        search: ref(''),
+        activeTags: ref<string[]>([]),
+        favoritesOnly: ref(false),
+        readingStatus: ref<ReadingStatus>('all'),
+        sortBy: ref<SortKey>('recent'),
+        debounceMs: 10,
+      }),
+    )!
 
     void fetchLibrary(true, true)
     vi.advanceTimersByTime(20)
@@ -168,14 +184,16 @@ describe('useLibrarySync composable', () => {
   it('preserves shelf state in memory without invoking router or writing to url query', async () => {
     const activeTags = ref<string[]>([])
 
-    useLibrarySync({
-      activeSource: ref(''),
-      search: ref(''),
-      activeTags,
-      favoritesOnly: ref(false),
-      readingStatus: ref<ReadingStatus>('all'),
-      sortBy: ref<SortKey>('recent'),
-      debounceMs: 10,
+    activeScope!.run(() => {
+      useLibrarySync({
+        activeSource: ref(''),
+        search: ref(''),
+        activeTags,
+        favoritesOnly: ref(false),
+        readingStatus: ref<ReadingStatus>('all'),
+        sortBy: ref<SortKey>('recent'),
+        debounceMs: 10,
+      })
     })
 
     activeTags.value = ['同人', '全彩']
@@ -183,5 +201,72 @@ describe('useLibrarySync composable', () => {
 
     // activeTags updates in memory without any side effects on location or router
     expect(activeTags.value).toEqual(['同人', '全彩'])
+  })
+
+  it('clears dedup key on session reset and re-fetches active filters on transient-401 auth recovery without wasted unfiltered store.load()', async () => {
+    const apiLibrarySpy = vi.spyOn(api, 'library').mockResolvedValue({
+      items: [],
+      page: 1,
+      page_size: 24,
+      total: 0,
+      has_more: false,
+    })
+    const apiFacetsSpy = vi.spyOn(api, 'libraryFacets').mockResolvedValue({
+      stats: { total_books: 0, total_pages: 0, cached_pages: 0 },
+      top_tags: [],
+    })
+
+    const activeSource = ref('jm')
+    const search = ref('')
+    const activeTags = ref<string[]>(['全彩'])
+    const favoritesOnly = ref(true)
+    const readingStatus = ref<ReadingStatus>('reading')
+    const sortBy = ref<SortKey>('recent')
+
+    const scope = effectScope()
+    scope.run(() => {
+      const { fetchLibrary } = useLibrarySync({
+        activeSource,
+        search,
+        activeTags,
+        favoritesOnly,
+        readingStatus,
+        sortBy,
+        debounceMs: 10,
+      })
+      void fetchLibrary(true, false)
+    })
+
+    await Promise.resolve()
+    apiLibrarySpy.mockClear()
+    apiFacetsSpy.mockClear()
+
+    // Simulate transient 401 reset followed by silent same-user re-authentication
+    notifySessionReset()
+    notifyAuthSuccess()
+    await Promise.resolve()
+
+    // useLibrarySync owns fetching while mounted, so store's own unfiltered load() must NOT fire a wasted request
+    expect(apiLibrarySpy).toHaveBeenCalledTimes(1)
+    expect(apiLibrarySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'jm',
+        tags: '全彩',
+        favorite: true,
+        status: 'reading',
+      }),
+      expect.anything(),
+    )
+    expect(apiFacetsSpy).toHaveBeenCalledTimes(1)
+    expect(apiFacetsSpy).toHaveBeenCalledWith('jm', false, expect.anything())
+    scope.stop()
+
+    // Once useLibrarySync disposes, store's own onAuthSuccess falls back to unfiltered load()
+    apiLibrarySpy.mockClear()
+    apiFacetsSpy.mockClear()
+    notifyAuthSuccess()
+    await Promise.resolve()
+    expect(apiLibrarySpy).toHaveBeenCalledTimes(1)
+    expect(apiFacetsSpy).toHaveBeenCalledTimes(1)
   })
 })

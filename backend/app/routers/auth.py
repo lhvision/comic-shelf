@@ -16,20 +16,21 @@ from ..abuse import (
     record_pin_failure_and_check_lock,
 )
 from ..auth import (
+    check_cookie_csrf,
     clear_auth_cookie,
     clear_device_cookie,
     extract_device_token,
     extract_token,
     get_client_ip,
-    get_user_context,
     is_auth_required,
     is_request_secure,
     require_curator,
+    resolve_request_auth,
     safe_compare_digest,
     set_auth_cookie,
     set_device_cookie,
 )
-from ..config import AUTH_SECRET, COOKIE_NAME
+from ..config import AUTH_SECRET, COOKIE_NAME, DEVICE_COOKIE_NAME
 from ..db import (
     claim_guest_pass,
     create_curator_session,
@@ -79,7 +80,7 @@ def auth_status(request: Request, response: Response) -> AuthStatusResponse:
     """Returns the current authentication and permission status of the calling client."""
     response.headers["Cache-Control"] = "no-store"
     auth_req = is_auth_required()
-    user_id, username, role = get_user_context(request)
+    user_id, username, role = resolve_request_auth(request)
     curator = role == "admin"
     guest = role == "guest"
     authed = curator or guest
@@ -93,6 +94,13 @@ def auth_status(request: Request, response: Response) -> AuthStatusResponse:
     if authed and token and not request.cookies.get(COOKIE_NAME):
         if curator and token.startswith("cs_curator_"):
             set_auth_cookie(response, token, secure=is_sec)
+
+    # Clear stale invalid cookies on unlocked status checks so browsers drop expired/revoked tokens cleanly
+    if not authed:
+        if request.cookies.get(COOKIE_NAME):
+            clear_auth_cookie(response, secure=is_sec)
+        if request.cookies.get(DEVICE_COOKIE_NAME):
+            clear_device_cookie(response, secure=is_sec)
 
     requires_claim = False
     requires_pin = False
@@ -301,8 +309,16 @@ def auth_claim(req: ClaimGuestPassRequest, request: Request, response: Response)
 def auth_logout(request: Request, response: Response, all: bool = False) -> dict[str, bool]:
     """Clears client session cookies and revokes active device session token."""
     response.headers["Cache-Control"] = "no-store"
+    check_cookie_csrf(request, force_write=True)
     all_devices = all or request.query_params.get("all") in ("1", "true") or request.headers.get("x-logout-all") == "1"
     if all_devices:
+        if is_auth_required() and is_ip_login_locked(get_client_ip(request)):
+            raise HTTPException(
+                status_code=429,
+                detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
+                headers={"Retry-After": "300"},
+            )
+        resolve_request_auth(request)
         require_curator(request)
         delete_all_curator_sessions()
     else:
@@ -317,6 +333,7 @@ def auth_logout(request: Request, response: Response, all: bool = False) -> dict
     is_sec = is_request_secure(request)
     clear_auth_cookie(response, secure=is_sec)
     clear_device_cookie(response, secure=is_sec)
+    response.headers["Clear-Site-Data"] = '"cache"'
     return {"ok": True}
 
 

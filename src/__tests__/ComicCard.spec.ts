@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vite-plus/test'
+import { describe, it, expect, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
+import { api } from '@/api/client'
 import ComicCard from '@/components/ComicCard.vue'
 import type { LibrarySummary } from '@/types'
 
@@ -244,5 +245,32 @@ describe('ComicCard component', () => {
 
     await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'mouse' })
     expect(wrapper.findAll('.deck-leaf-img').length).toBe(3)
+  })
+
+  it('passes priority: low when hover-prefetching comic detail', async () => {
+    vi.useFakeTimers()
+    const detailSpy = vi.spyOn(api, 'detail').mockResolvedValue(undefined as never)
+    try {
+      const comic = createSampleComic({ source: 'jm', source_id: '765432' })
+      const wrapper = mount(ComicCard, {
+        props: { comic },
+        global: {
+          stubs: {
+            RouterLink: { template: '<a><slot /></a>' },
+            AppTextClamp: true,
+            FavoriteButton: true,
+          },
+        },
+      })
+
+      await wrapper.find('.comic-card').trigger('pointerenter', { pointerType: 'mouse' })
+      vi.advanceTimersByTime(100)
+
+      expect(detailSpy).toHaveBeenCalledExactlyOnceWith('jm', '765432', { priority: 'low' })
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+      detailSpy.mockRestore()
+    }
   })
 })

@@ -78,7 +78,7 @@
 
 ### 2.6 现代 CSS 架构与浏览器基线
 
-- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`@container anchored`）及基线内低版本仅部分支持特性（`popover="hint"` 在 Safari 27.3+ 已支持，因 Chrome/Android 139–150 仅部分支持保留兜底）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
+- **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`::scroll-marker`、`interpolate-size`、`@container anchored`、`popover="hint"`）及基线内低版本仅部分支持特性（`popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
 - **级联与洁净契约（ADR 0021）**：`src/styles/main.css` 确立 `@layer reset, base, components, utilities;`（具体共享类名以 `main.css` 为准，保持零死类且不引入原子拼接类）；除 `tokens.css` 外全站 0 Hex、0 `var(--x, #fallback)` 虚假兜底；SFC 嵌套 ≤3 层；严禁 `<style scoped>` 覆写 `@layer components` 共享类名；纯色用 `transition: background-color`、渐变用 `@property` 插值（禁 `transition: all/background`）；通用 `@keyframes` 收敛至 `main.css`。
 
 ---
@@ -90,7 +90,7 @@
 - **通用弹窗（`Modal.vue`）**：基于 HTML5 `<dialog>` + `<Teleport to="body">` + `v-if="open"` + `<Transition>`（`::backdrop` 透明，视觉遮罩由内部元素过渡），支持 `variant="paper" | "reader"`、`size="sm|md|lg|xl"`、`watermark`、`preventClose`（批处理/提交中锁定遮罩、ESC 与取消钮，触发 `is-shaking` 微弹并注入 `beforeunload` 防逃逸）、声明式 `commandfor`/`command="close"`、内嵌 `popover="auto"` 展开时 `Escape` 优先放行关闭浮层并由浮层归还焦点（仅匹配 `popover="auto"` / 空值，不误拦 `popover="hint"` 气泡）与关闭后焦点归还（WCAG 2.4.3）。
 - **单本借阅笺弹窗（`DirectPassModal`）**：采用古籍借阅笺虚线装订隐喻（`1px dashed var(--line-strong)`），4 档黄金时效（2h / 24h / 3d / 7d）挂载 WAI-ARIA `role="radiogroup"` / `role="radio"` 键盘循环切换，页码实时夹取且回车直发。
 - **系统门禁（`GateView.vue`）**：未鉴权时根级 Zero-DOM 物理隔离，三态表单复用 `GatePasswordInput.vue`。
-- **顶层浮层 vs Combobox Listbox 正交防线**：按钮触发的独立面板（`AppPopover` / `AppTooltip` / `AppDropdown`）基于 Popover API + CSS Anchor Positioning（`position-try-fallbacks` 含 `flip-block`/`flip-inline` 与 `@position-try --popover-fit-comfort` / `--popover-fit-block` 高度封顶兜底 + 悬停安全桥）；其中 `AppDropdown` 透传 `AppPopover` 的 `commandProps`（`commandfor`/`command="toggle-popover"`）消除展开态点击 Light Dismiss 重入竞态，展开期于 `window` capture 阶段拦截 `Escape` 并在关闭/选定后归还焦点至触发器，并通过 `ariaLabelledby`（拼接外部标签与内部当前值 id）与 `triggerId` 关联表单标签（避免与 `<label for>` 联用引发二次切换与读屏遮蔽）；搜索输入框附属候选列表（`SearchCommandMenu` / `SearchHistoryMenu`）必须保持普通 DOM 内联 Combobox Listbox，**不复用 `popover="auto"`**，避免打字/IME 触发 Light Dismiss 闪退或劫持三阶 `Escape` 退场。
+- **顶层浮层 vs Combobox Listbox 正交防线**：按钮触发的独立面板（`AppPopover` / `AppTooltip` / `AppDropdown`）基于 Popover API + CSS Anchor Positioning（`AppPopover` 通过 `commandfor` / `showPopover({ source })` 建立隐式锚点、纯 `:popover-open` + `allow-discrete` 进退场，`position-try-fallbacks` 含 `flip-block`/`flip-inline` 与 `@position-try --popover-fit-comfort` / `--popover-fit-block` 高度封顶兜底 + 悬停安全桥）；其中 `AppDropdown` 透传 `AppPopover` 的 `commandProps`（`commandfor`/`command="toggle-popover"`）消除展开态点击 Light Dismiss 重入竞态，展开期于 `window` capture 阶段拦截 `Escape` 并在关闭/选定后归还焦点至触发器，并通过 `ariaLabelledby`（拼接外部标签与内部当前值 id）与 `triggerId` 关联表单标签（避免与 `<label for>` 联用引发二次切换与读屏遮蔽）；搜索输入框附属候选列表（`SearchCommandMenu` / `SearchHistoryMenu`）必须保持普通 DOM 内联 Combobox Listbox，**不复用 `popover="auto"`**，避免打字/IME 触发 Light Dismiss 闪退或劫持三阶 `Escape` 退场。
 
 ### 3.2 矢量图标单源契约
 
@@ -107,14 +107,14 @@
 
 ### 3.4 进度条（AppProgressBar）
 
-统一收口 `track` (3px 药丸槽) / `line` (3px 贴边细线) / `gauge` (6px 标尺槽)；由原生 CSS `progress()` 驱动合成层 `transform: scaleX(...)` 实现零 Reflow；浮点注入经 `truncateProgressFloat` 截断至 4 位小数；业务百分比经 `@/utils/progress` 在未达终态时封顶 99%；未定态采用 `--ease-progress` 非线性缓动模拟。
+统一收口 `track` (3px 药丸槽) / `line` (3px 贴边细线) / `gauge` (6px 标尺槽)；由原生 CSS `progress()` 驱动合成层 `transform: scaleX(...)` 实现零 Reflow；浮点注入经 `truncateProgressFloat` 截断至 4 位小数；业务百分比经 `@/utils/progress` 在未达终态时封顶 99%；未定态采用 `--ease-progress` 非线性缓动模拟，在 `prefers-reduced-motion: reduce` 下回落静置局部占位（`scaleX(0.35)`）防 100% 满格误导。
 
 ### 3.5 多行截断与气泡（AppTextClamp & AppTooltip）
 
 - 书架卡片标题 2 行、作者页数 1 行（350ms 唤起延迟，触控端禁用）；详情页元数据 2 行截断，长篇叙述采用 3 行内联折叠（`Inline Disclosure`）。
-- 性能铁律：默认 `lazy: true` 休眠 0 DOM 与 0 `window` 监听；严禁在 `onMounted` / `useResizeObserver` 批量测量高度，推迟至 `pointerenter` / `focusin` JIT 按需测量（0 首屏 Forced Reflow）。
-- 物理分层：`.tooltip__tip` 保持 `overflow: visible; padding: 0` 保护外置小三角与安全桥，内层 `.tooltip__content` 承接 `padding` 与 `overflow-y: auto` 杜绝幽灵滚动条；碰撞翻转同步更新 `actualSide` / `actualAlign`。
-- 触发器与对齐约定：辅助说明 `ⓘ` 触发器不另拆薄包装组件，统一组合 `<AppTooltip>` + `<AppButton variant="ghost" size="sm" icon="info" class="tooltip-icon" />`（由 `main.css` `.btn.tooltip-icon` 通过 `--btn-size: 14px` 渲染无框紧凑态，使触发器与 `14px` 图标和复选框保持同高同奇偶像素，避免 1.5× 等非整数 DPR 下亚像素取整错位，同时自动继承 `.touch-target` 触控热区与 DEV 无障碍校验）；单行「复选框 / 标题 + 图标」标签文字统一声明 `text-box: trim-both cap alphabetic` 消除字体不对称上下留白，并将原生 checkbox `margin` 归零。
+- 性能铁律：默认 `lazy: true` 首次打开前 0 DOM 与 0 `window` 监听（首次打开后经 `hasOpenedOnce` 保留 DOM 以完整播放纯 `:popover-open` + `allow-discrete` 退场过渡）；严禁在 `onMounted` / `useResizeObserver` 批量测量高度，推迟至 `pointerenter` / `touchstart` / `focusin` JIT 按需测量（0 首屏 Forced Reflow）。
+- 物理分层：`.tooltip__tip` 保持 `overflow: visible; padding: 0` 保护外置小三角与安全桥，内层 `.tooltip__content` 承接 `padding` 与 `overflow-y: auto` 杜绝幽灵滚动条；碰撞翻转由纯 CSS `@container anchored(fallback: ...)` 驱动全逻辑属性 `.anchored-arrow` 与安全桥自适应（不支持的引擎对称扩展安全桥）。
+- 触发器与对齐约定：辅助说明 `ⓘ` 触发器不另拆薄包装组件，统一组合 `<AppTooltip toggletip>` 与作用域插槽 `#default="{ triggerAttrs }"`，将 `v-bind="triggerAttrs"`（`aria-describedby` / `popovertarget` / `aria-expanded` / `aria-controls`）直接透传给 `<AppButton variant="ghost" size="sm" icon="info" class="tooltip-icon" />`（由 `main.css` `.btn.tooltip-icon` 通过 `--btn-size: 14px` 渲染无框紧凑态，使触发器与 `14px` 图标和复选框保持同高同奇偶像素，避免 1.5× 等非整数 DPR 下亚像素取整错位，同时自动继承 `.touch-target` 触控热区与 DEV 无障碍校验；不支持 `popover="hint"` 的引擎自动降级 `popover="auto"`）；单行「复选框 / 标题 + 图标」标签文字统一声明 `text-box: trim-both cap alphabetic` 消除字体不对称上下留白，并将原生 checkbox `margin` 归零。
 
 ### 3.6 通用微件胶囊（AppChip）
 

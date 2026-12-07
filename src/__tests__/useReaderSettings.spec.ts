@@ -1,18 +1,25 @@
 import { describe, it, expect, beforeEach } from 'vite-plus/test'
 import { nextTick } from 'vue'
+import { notifyAuthSuccess, notifySessionReset } from '@/api/core/http'
+import { useAuth } from '@/composables/useAuth'
 import {
   useReaderSettings,
   DEFAULT_SETTINGS,
-  SETTINGS_KEY,
   OVERRIDES_KEY,
   MAX_OVERRIDES,
   clampSettings,
+  getReaderOverridesStorageKey,
 } from '@/composables/useReaderSettings'
 
 describe('useReaderSettings composable', () => {
   beforeEach(() => {
-    localStorage.removeItem(SETTINGS_KEY)
-    localStorage.removeItem(OVERRIDES_KEY)
+    localStorage.clear()
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
+    notifySessionReset()
     const { clearActiveComic, reset } = useReaderSettings()
     clearActiveComic()
     reset()
@@ -317,6 +324,78 @@ describe('useReaderSettings composable', () => {
     await nextTick()
     expect(settings.autoTurn).toBe(false)
     expect(settings.autoTurnInterval).toBe(10)
+
+    clearActiveComic()
+  })
+
+  it('namespaces per-comic overrides by userId, clears in-memory state on session reset, and skips persisting for unauthenticated or direct: sessions', () => {
+    expect(getReaderOverridesStorageKey('curator', 'admin', true)).toBe(`${OVERRIDES_KEY}:curator`)
+    expect(getReaderOverridesStorageKey('guest:3', 'guest', true)).toBe(`${OVERRIDES_KEY}:guest:3`)
+    expect(getReaderOverridesStorageKey('', 'guest', true)).toBe(`${OVERRIDES_KEY}:guest:anon`)
+    expect(getReaderOverridesStorageKey('direct:jm:518074', 'guest', true)).toBeNull()
+    expect(getReaderOverridesStorageKey('curator', 'unauthorized', true)).toBeNull()
+    expect(getReaderOverridesStorageKey('curator', 'admin', false)).toBe(OVERRIDES_KEY)
+
+    const { authRequired, authenticated, role, userId } = useAuth()
+    const { settings, hasActiveOverride, applyComicPreferences, clearActiveComic } =
+      useReaderSettings()
+
+    // 1. Curator auto-detecting a hidden strip comic writes only to curator's namespaced key
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+
+    applyComicPreferences('jm', 'hidden-strip-1', ['条漫'])
+    expect(settings.seamless).toBe(true)
+    expect(hasActiveOverride.value).toBe(true)
+    expect(localStorage.getItem(OVERRIDES_KEY)).toBeNull()
+    expect(JSON.parse(localStorage.getItem(`${OVERRIDES_KEY}:curator`) || '{}')).toEqual({
+      'jm:hidden-strip-1': { seamless: true },
+    })
+
+    // 2. Session reset wipes in-memory overrides and active comic without erasing curator's disk bucket
+    notifySessionReset()
+    expect(hasActiveOverride.value).toBe(false)
+    expect(settings.seamless).toBe(false)
+
+    // Same-user re-auth restores curator's persisted overrides
+    notifyAuthSuccess()
+    applyComicPreferences('jm', 'hidden-strip-1', [])
+    expect(hasActiveOverride.value).toBe(true)
+    expect(settings.seamless).toBe(true)
+
+    // 3. Switching to guest cannot see curator's hidden comic override and writes to guest's own key
+    notifySessionReset()
+    role.value = 'guest'
+    userId.value = 'guest:3'
+    applyComicPreferences('jm', 'hidden-strip-1', [])
+    expect(hasActiveOverride.value).toBe(false)
+    expect(settings.seamless).toBe(false)
+    settings.direction = 'rtl'
+    expect(JSON.parse(localStorage.getItem(`${OVERRIDES_KEY}:guest:3`) || '{}')).toMatchObject({
+      'jm:hidden-strip-1': expect.objectContaining({ direction: 'rtl' }),
+    })
+    expect(JSON.parse(localStorage.getItem(`${OVERRIDES_KEY}:curator`) || '{}')).toEqual({
+      'jm:hidden-strip-1': { seamless: true },
+    })
+
+    // 4. direct: sandbox works in memory for strip detection but NEVER persists to localStorage
+    notifySessionReset()
+    role.value = 'guest'
+    userId.value = 'direct:jm:hidden-strip-1'
+    applyComicPreferences('jm', 'hidden-strip-1', ['韩漫'])
+    expect(settings.seamless).toBe(true)
+    expect(localStorage.getItem(`${OVERRIDES_KEY}:direct:jm:hidden-strip-1`)).toBeNull()
+    expect(localStorage.getItem(OVERRIDES_KEY)).toBeNull()
+
+    // 5. Unauthenticated session skips reading/persisting per-comic overrides
+    notifySessionReset()
+    authenticated.value = false
+    role.value = 'unauthorized'
+    userId.value = ''
+    applyComicPreferences('jm', 'unauth-strip', ['条漫'])
+    expect(localStorage.getItem(OVERRIDES_KEY)).toBeNull()
 
     clearActiveComic()
   })

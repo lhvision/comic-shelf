@@ -4,7 +4,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useReaderData, type UseReaderDataReturn } from '@/composables/useReaderData'
 import { useLibraryStore } from '@/stores/library'
-import { api, ApiError } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { api, ApiError, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
 
@@ -425,7 +426,7 @@ describe('useReaderData', () => {
     await flushPromises()
 
     expect(removeSpy).toHaveBeenCalledWith('jm', 'A')
-    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', 'A')
+    expect(deleteIdbSpy).toHaveBeenCalledWith('jm', 'A', expect.any(String))
     expect(hookResult.detail.value).toBeNull()
     expect(hookResult.loading.value).toBe(false)
     expect(mockToast).toHaveBeenCalledWith('无权查看', 'error')
@@ -487,5 +488,115 @@ describe('useReaderData', () => {
     await flushPromises()
 
     expect(hookResult.detail.value).toBeNull()
+  })
+
+  it('drops in-flight detail on session reset and reloads in place without redirecting on transient 401 re-auth', async () => {
+    const store = useLibraryStore()
+    const { authRequired, authenticated, role, userId, reauthenticating } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    reauthenticating.value = false
+
+    const makeDetail = (title: string): ComicDetail => ({
+      meta: {
+        source: 'jm',
+        source_id: '123',
+        display_id: '123',
+        title,
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 3,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 3,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    // 1. Transient 401 while silent re-auth is in flight must NOT redirect away
+    const detailSpy = vi
+      .spyOn(api, 'detail')
+      .mockImplementationOnce(async () => {
+        reauthenticating.value = true
+        throw new ApiError(401, 'Session expired')
+      })
+      .mockResolvedValueOnce(makeDetail('Recovered After Reauth'))
+
+    let hookResult!: UseReaderDataReturn
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+    expect(mockReplace).not.toHaveBeenCalled()
+    expect(mockToast).not.toHaveBeenCalled()
+
+    reauthenticating.value = false
+    notifyAuthSuccess()
+    await flushPromises()
+    expect(hookResult.detail.value?.meta.title).toBe('Recovered After Reauth')
+
+    // 2. Real http.ts 401 order: notifySessionReset() runs synchronously before reauthenticating=true;
+    //    loading must stay true during silent re-auth and settle to false if re-auth fails
+    const reauthReloadDeferred = Promise.withResolvers<ComicDetail>()
+    detailSpy.mockReturnValueOnce(reauthReloadDeferred.promise)
+    notifySessionReset()
+    reauthenticating.value = true
+    expect(hookResult.detail.value).toBeNull()
+    expect(hookResult.loading.value).toBe(true)
+
+    notifyAuthSuccess()
+    reauthenticating.value = false
+    expect(hookResult.loading.value).toBe(true)
+    reauthReloadDeferred.resolve(makeDetail('Recovered Real 401'))
+    await flushPromises()
+    expect(hookResult.detail.value?.meta.title).toBe('Recovered Real 401')
+    expect(hookResult.loading.value).toBe(false)
+
+    // If silent re-auth fails (reauthenticating -> false, authenticated -> false), loading settles cleanly to false
+    reauthenticating.value = true
+    notifySessionReset()
+    expect(hookResult.loading.value).toBe(true)
+    reauthenticating.value = false
+    authenticated.value = false
+    role.value = 'unauthorized'
+    expect(hookResult.loading.value).toBe(false)
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+
+    // 3. Session reset while a reload is in flight must drop the stale response
+    const staleDeferred = Promise.withResolvers<ComicDetail>()
+    detailSpy.mockReturnValueOnce(staleDeferred.promise)
+    const setDetailSpy = vi.spyOn(store, 'setDetail')
+    const reloadTask = hookResult.loadDetail()
+    notifySessionReset()
+    staleDeferred.resolve(makeDetail('Stale Curator Book'))
+    await reloadTask
+    expect(hookResult.detail.value).toBeNull()
+    expect(setDetailSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
   })
 })

@@ -5,10 +5,19 @@ import time
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
-from .auth import can_read, get_client_ip, get_current_user_id, is_curator, resolve_request_auth_async
+from .auth import (
+    can_read,
+    clear_auth_cookie,
+    get_client_ip,
+    get_current_user_id,
+    is_curator,
+    is_request_secure,
+    resolve_request_auth_async,
+)
+from .config import COOKIE_NAME
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
@@ -122,7 +131,17 @@ async def sse_event_stream(request: Request) -> StreamingResponse:
     # 事件里带着"刚收录了哪本书"，匿名旁听等于持续读取私密书架。
     await resolve_request_auth_async(request)
     if not can_read(request):
-        raise HTTPException(status_code=401, detail="事件流需要有效的通行口令或访客设备会话")
+        headers = {"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"}
+        if request.cookies.get(COOKIE_NAME):
+            tmp = Response()
+            clear_auth_cookie(tmp, secure=is_request_secure(request))
+            if set_cookie := tmp.headers.get("set-cookie"):
+                headers["Set-Cookie"] = set_cookie
+        raise HTTPException(
+            status_code=401,
+            detail="事件流需要有效的通行口令或访客设备会话",
+            headers=headers,
+        )
     # 直达票据只许看那一本：事件广播的是全库（含隐藏本）的书号，不能让分享出去的链接持续旁听
     if get_current_user_id(request).startswith("direct:"):
         raise HTTPException(status_code=403, detail="临时直达通行证仅限阅读指定画集，不能订阅书库事件")

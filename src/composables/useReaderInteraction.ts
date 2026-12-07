@@ -14,7 +14,11 @@ import { useReaderKeyboard } from '@/composables/useReaderKeyboard'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { usePageZoom } from '@/composables/usePageZoom'
 import { makeClarityComicKey, useZoomClarity } from '@/composables/useZoomClarity'
-import { destroyRegisteredZoomRuntimes } from '@/utils/rcasLifecycle'
+import {
+  cancelIdleZoomRuntimeCleanup,
+  ensureZoomRuntimeHardTeardownHooks,
+  scheduleIdleZoomRuntimeCleanup,
+} from '@/utils/rcasLifecycle'
 import { useReaderPip } from '@/composables/useReaderPip'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
@@ -128,6 +132,10 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     refreshAiUpscaleCapability,
   } = useZoomClarity()
 
+  // 重进阅读器时取消退出宽限期销毁定时，复用温热 GPU/Worker，并确保全局切后台/登出硬回收守卫已挂载
+  cancelIdleZoomRuntimeCleanup()
+  ensureZoomRuntimeHardTeardownHooks()
+
   // 延迟探测 WebGPU shader-f16 能力至空闲或首次放大/打开设置，避免首屏挂载即发起 GPU Adapter IPC 争抢首张画页 LCP
   let capabilityProbed = false
   let cancelCapabilityProbeTask: (() => void) | null = null
@@ -155,10 +163,11 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     timeout: 1500,
   })
 
+  // 同步当前作品至清晰度偏好状态机；纳入 detail 存在性确保瞬态 401 静默续登重载后重新绑定 activeComicKey
   watch(
-    [source, sourceId],
-    ([s, sid]) => {
-      setClarityComic(makeClarityComicKey(s, sid))
+    [source, sourceId, () => Boolean(detail.value)],
+    ([s, sid, hasDetail]) => {
+      setClarityComic(hasDetail ? makeClarityComicKey(s, sid) : null)
     },
     { immediate: true },
   )
@@ -424,7 +433,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   tryOnScopeDispose(() => {
     cancelDeferredCapabilityProbe()
     setClarityComic(null)
-    destroyRegisteredZoomRuntimes()
+    scheduleIdleZoomRuntimeCleanup()
     if (clickDebounceTimer) {
       clearTimeout(clickDebounceTimer)
       clickDebounceTimer = null

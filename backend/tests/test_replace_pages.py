@@ -998,6 +998,157 @@ class TestReplacePages(unittest.TestCase):
                 fn("bad_pdf_400", files=[("broken.pdf", bad_pdf)])
             self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_machine_token_hidden_isolation_and_local_only_on_upload_and_replace(self):
+        """machine 令牌在 /upload-pages 与 /replace-pages 上不得触碰 hidden_from_guest 作品或非 local 源。"""
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from fastapi import UploadFile
+
+        import app.auth as auth_mod
+        from app.routers import common as common_mod
+        from app.routers import local_comic as local_comic_mod
+
+        def _make_req(role: str, user_id: str) -> MagicMock:
+            req = MagicMock()
+            req.state = type("State", (), {"user_context": (user_id, role, role)})()
+            req.headers.get = lambda k, default="": ""
+            req.cookies.get = lambda k, default="": ""
+            req.query_params.get = lambda k, default="": ""
+            return req
+
+        def _make_upload(name: str, data: bytes) -> UploadFile:
+            return UploadFile(filename=name, file=io.BytesIO(data))
+
+        hidden_local = self._setup_sample_comic("local", "hidden_local_1")
+        hidden_local.meta.hidden_from_guest = True
+        self.store.save_fetched(hidden_local)
+
+        visible_local = self._setup_sample_comic("local", "visible_local_1")
+        visible_local.meta.hidden_from_guest = False
+        self.store.save_fetched(visible_local)
+
+        jm_comic = self._setup_sample_comic("jm", "523607")
+        jm_comic.meta.hidden_from_guest = False
+        self.store.save_fetched(jm_comic)
+
+        img = self._create_sample_img("green")
+        orig_auth = auth_mod.AUTH_SECRET
+        auth_mod.AUTH_SECRET = "replace-curator-secret"
+        try:
+            with (
+                patch.object(local_comic_mod, "store", self.store),
+                patch.object(common_mod, "store", self.store),
+                patch.object(local_comic_mod, "sync_comic_dialogues"),
+                patch.object(local_comic_mod, "broadcast_event"),
+            ):
+                # 1. machine token targeting hidden local comic -> 404 (pages untouched)
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(
+                        local_comic_mod.upload_comic_pages(
+                            "local",
+                            "hidden_local_1",
+                            _make_req("machine", "machine"),
+                            chapter_id="",
+                            new_chapter_title="",
+                            files=[_make_upload("01.webp", img)],
+                        )
+                    )
+                self.assertEqual(ctx.exception.status_code, 404)
+
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(
+                        local_comic_mod.replace_comic_pages(
+                            "local",
+                            "hidden_local_1",
+                            _make_req("machine", "machine"),
+                            chapter_id="",
+                            files=[_make_upload("01.webp", img)],
+                        )
+                    )
+                self.assertEqual(ctx.exception.status_code, 404)
+                hidden_after = self.store.load_meta("local", "hidden_local_1")
+                self.assertIsNotNone(hidden_after)
+                self.assertEqual(hidden_after.page_count, 4)
+
+                # 2. machine token targeting non-local source (jm) -> 403
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(
+                        local_comic_mod.upload_comic_pages(
+                            "jm",
+                            "523607",
+                            _make_req("machine", "machine"),
+                            chapter_id="",
+                            new_chapter_title="",
+                            files=[_make_upload("01.webp", img)],
+                        )
+                    )
+                self.assertEqual(ctx.exception.status_code, 403)
+
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(
+                        local_comic_mod.replace_comic_pages(
+                            "jm",
+                            "523607",
+                            _make_req("machine", "machine"),
+                            chapter_id="",
+                            files=[_make_upload("01.webp", img)],
+                        )
+                    )
+                self.assertEqual(ctx.exception.status_code, 403)
+                jm_after = self.store.load_meta("jm", "523607")
+                self.assertIsNotNone(jm_after)
+                self.assertEqual(jm_after.page_count, 4)
+
+                # 3. machine token targeting visible local comic -> succeeds
+                detail_up = asyncio.run(
+                    local_comic_mod.upload_comic_pages(
+                        "local",
+                        "visible_local_1",
+                        _make_req("machine", "machine"),
+                        chapter_id="",
+                        new_chapter_title="",
+                        files=[_make_upload("05.webp", img)],
+                    )
+                )
+                self.assertEqual(detail_up.meta.page_count, 5)
+
+                detail_rep = asyncio.run(
+                    local_comic_mod.replace_comic_pages(
+                        "local",
+                        "visible_local_1",
+                        _make_req("machine", "machine"),
+                        chapter_id="",
+                        files=[_make_upload("01.webp", img)],
+                    )
+                )
+                self.assertEqual(detail_rep.meta.page_count, 1)
+
+                # 4. curator (admin) can still upload/replace hidden local & non-local comics
+                detail_cur_hidden = asyncio.run(
+                    local_comic_mod.replace_comic_pages(
+                        "local",
+                        "hidden_local_1",
+                        _make_req("admin", "curator"),
+                        chapter_id="",
+                        files=[_make_upload("01.webp", img)],
+                    )
+                )
+                self.assertEqual(detail_cur_hidden.meta.page_count, 1)
+
+                detail_cur_jm = asyncio.run(
+                    local_comic_mod.replace_comic_pages(
+                        "jm",
+                        "523607",
+                        _make_req("admin", "curator"),
+                        chapter_id="",
+                        files=[_make_upload("01.webp", img)],
+                    )
+                )
+                self.assertEqual(detail_cur_jm.meta.page_count, 1)
+        finally:
+            auth_mod.AUTH_SECRET = orig_auth
+
 
 if __name__ == "__main__":
     unittest.main()

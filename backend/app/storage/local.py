@@ -1192,8 +1192,10 @@ class ComicStoreLocalMixin:
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                 if old_pages_for_thumbs:
                     self.save_fetched(fetched, refresh=False, commit_cache=False)
-                    self._reindex_chapter_thumbs(source, source_id, old_pages_for_thumbs, meta.pages)
-                    self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
+                    try:
+                        self._reindex_chapter_thumbs(source, source_id, old_pages_for_thumbs, meta.pages)
+                    finally:
+                        self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
                 else:
                     self.save_fetched(fetched, refresh=False)
                 return meta
@@ -1449,17 +1451,25 @@ class ComicStoreLocalMixin:
                     meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                     self.save_fetched(fetched, refresh=False, backup_dir=backup_dir, commit_cache=False)
 
-                    chap_thumbs_dir = self.thumbs_dir(source, source_id) / self._safe(target_chapter)
-                    if chap_thumbs_dir.exists():
-                        shutil.rmtree(chap_thumbs_dir, ignore_errors=True)
-                    self._reindex_chapter_thumbs(
-                        source,
-                        source_id,
-                        old_pages_for_thumbs,
-                        meta.pages,
-                        skipped_chapters={target_chapter},
-                    )
-                    self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
+                    try:
+                        chap_thumbs_dir = self.thumbs_dir(source, source_id) / self._safe(target_chapter)
+                        if chap_thumbs_dir.exists():
+                            shutil.rmtree(chap_thumbs_dir, ignore_errors=True)
+                        self._reindex_chapter_thumbs(
+                            source,
+                            source_id,
+                            old_pages_for_thumbs,
+                            meta.pages,
+                            skipped_chapters={target_chapter},
+                        )
+                        self._unlink_chapter_cover_variants(meta, target_ch)
+                        if target_ch.start <= 4:
+                            for i in range(1, 5):
+                                for ext in ("jpg", "webp"):
+                                    for width in (None, COVER_THUMB_WIDTH):
+                                        self.cover_path(meta, i, width, ext=ext).unlink(missing_ok=True)
+                    finally:
+                        self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
 
                     try:
                         self.ensure_webp_chapter_cover(meta, fetched, target_ch)
@@ -1571,13 +1581,15 @@ class ComicStoreLocalMixin:
                 meta.updated_at = _next_monotonic_timestamp(meta.updated_at)
                 self.save_fetched(fetched, refresh=False, backup_dir=backup_dir, commit_cache=False)
 
-                thumbs_dir = self.thumbs_dir(source, source_id)
-                covers_dir = self.covers_dir(source, source_id)
-                shutil.rmtree(thumbs_dir, ignore_errors=True)
-                shutil.rmtree(covers_dir, ignore_errors=True)
-                thumbs_dir.mkdir(parents=True, exist_ok=True)
-                covers_dir.mkdir(parents=True, exist_ok=True)
-                self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
+                try:
+                    thumbs_dir = self.thumbs_dir(source, source_id)
+                    covers_dir = self.covers_dir(source, source_id)
+                    shutil.rmtree(thumbs_dir, ignore_errors=True)
+                    shutil.rmtree(covers_dir, ignore_errors=True)
+                    thumbs_dir.mkdir(parents=True, exist_ok=True)
+                    covers_dir.mkdir(parents=True, exist_ok=True)
+                finally:
+                    self._commit_written_meta(meta, remote_pages=fetched.remote_pages)
 
                 if meta.chapters:
                     for ch in meta.chapters:
