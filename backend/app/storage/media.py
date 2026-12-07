@@ -238,10 +238,7 @@ class ComicStoreMediaMixin:
                 finally:
                     if invalidate_stale:
                         with self._cache_guard:
-                            self._meta_cache.pop(key, None)
-                            self._compact_detail_cache.pop(key, None)
-                            self._cover_meta_cache.pop(key, None)
-                            self._fetched_cache.pop(key, None)
+                            self._evict_meta_caches_unlocked(source, source_id, include_fetched=True)
 
     def _flush_batch_persist(self: Any, source: str, source_id: str, *, blocking: bool = True) -> bool:
         """将当前累积的已存档页标记与尺寸一次性原子合并写入 album.json 与 SQLite。"""
@@ -455,9 +452,7 @@ class ComicStoreMediaMixin:
                 if new_stamp is not None:
                     self._cache_meta_unlocked(meta.source, meta.source_id, new_stamp, updated)
                 else:
-                    self._meta_cache.pop((meta.source, meta.source_id), None)
-                    self._compact_detail_cache.pop((meta.source, meta.source_id), None)
-                    self._cover_meta_cache.pop((meta.source, meta.source_id), None)
+                    self._evict_meta_caches_unlocked(meta.source, meta.source_id)
             cached_count_to_sync = self.cached_page_count(updated)
 
         if cached_count_to_sync is not None:
@@ -688,9 +683,7 @@ class ComicStoreMediaMixin:
                     updated_meta = self._copy_meta_with_page_updates(cached_entry[1], applied_updates)
                     self._cache_meta_unlocked(source, source_id, new_stamp, updated_meta)
                 else:
-                    self._meta_cache.pop((source, source_id), None)
-                    self._compact_detail_cache.pop((source, source_id), None)
-                    self._cover_meta_cache.pop((source, source_id), None)
+                    self._evict_meta_caches_unlocked(source, source_id)
             cached_count_to_sync = sum(1 for it in pages_data if isinstance(it, dict) and it.get("cached"))
 
         if cached_count_to_sync is not None:

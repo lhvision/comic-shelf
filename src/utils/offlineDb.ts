@@ -323,6 +323,14 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
   return promise
 }
 
+function safeDecodeDetail(raw: ComicDetail | CompactComicDetailWire): ComicDetail | null {
+  try {
+    return decodeCompactDetail(raw)
+  } catch {
+    return null
+  }
+}
+
 function touchDetailLruInBackground(db: IDBDatabase, record: CachedComicDetailRecord): void {
   const now = Date.now()
   if (now - (record.timestamp || 0) < DETAIL_LRU_TOUCH_INTERVAL_MS) return
@@ -371,8 +379,9 @@ export async function getComicDetail(
           resolve(null)
           return
         }
-        resolve(decodeCompactDetail(res.detail))
-        touchDetailLruInBackground(db, res)
+        const decoded = safeDecodeDetail(res.detail)
+        resolve(decoded)
+        if (decoded) touchDetailLruInBackground(db, res)
         return
       }
 
@@ -395,8 +404,9 @@ export async function getComicDetail(
           }
         }
         if (match?.detail) {
-          resolve(decodeCompactDetail(match.detail))
-          touchDetailLruInBackground(db, match)
+          const decoded = safeDecodeDetail(match.detail)
+          resolve(decoded)
+          if (decoded) touchDetailLruInBackground(db, match)
         } else {
           resolve(null)
         }
@@ -435,7 +445,12 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
       if (!allowCuratorAccess) {
         rawDetails = rawDetails.filter((d) => !d.meta?.hidden_from_guest)
       }
-      resolve(rawDetails.map(decodeCompactDetail))
+      const decoded: ComicDetail[] = []
+      for (const raw of rawDetails) {
+        const item = safeDecodeDetail(raw)
+        if (item) decoded.push(item)
+      }
+      resolve(decoded)
     }
     req.onerror = () => resolve([])
     tx.onerror = () => resolve([])

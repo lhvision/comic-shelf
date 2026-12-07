@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
 import logging
@@ -405,10 +406,7 @@ class ComicStoreBase:
         moved: list[tuple[Path, Path]] | None = None,
     ) -> None:
         with self._cache_guard:
-            self._meta_cache.pop((source, source_id), None)
-            self._compact_detail_cache.pop((source, source_id), None)
-            self._cover_meta_cache.pop((source, source_id), None)
-            self._fetched_cache.pop((source, source_id), None)
+            self._evict_meta_caches_unlocked(source, source_id, include_fetched=True)
         for original, destination in reversed(moved or []):
             destination.replace(original)
         for path in paths:
@@ -592,6 +590,21 @@ class ComicStoreBase:
         max_covers = len(meta.cover_indices) if meta.cover_indices else meta.cover_count
         return (bool(getattr(meta, "hidden_from_guest", False)), int(meta.page_count), int(max_covers))
 
+    def _evict_meta_caches_unlocked(
+        self,
+        source: str,
+        source_id: str,
+        *,
+        include_fetched: bool = False,
+    ) -> None:
+        """从元数据关联内存缓存中统一剔除指定作品（调用方需持有 _cache_guard）。"""
+        key = (source, source_id)
+        self._meta_cache.pop(key, None)
+        self._compact_detail_cache.pop(key, None)
+        self._cover_meta_cache.pop(key, None)
+        if include_fetched:
+            self._fetched_cache.pop(key, None)
+
     def _cache_cover_meta_unlocked(
         self,
         source: str,
@@ -756,10 +769,7 @@ class ComicStoreBase:
 
     def _invalidate_cache(self, source: str, source_id: str) -> None:
         with self._cache_guard:
-            self._meta_cache.pop((source, source_id), None)
-            self._compact_detail_cache.pop((source, source_id), None)
-            self._cover_meta_cache.pop((source, source_id), None)
-            self._fetched_cache.pop((source, source_id), None)
+            self._evict_meta_caches_unlocked(source, source_id, include_fetched=True)
         with self._dim_backfill_guard:
             self._dim_backfill_last_run.pop((source, source_id), None)
         try:
@@ -947,9 +957,7 @@ class ComicStoreBase:
             except OSError:
                 mtime = None
             with self._cache_guard:
-                self._meta_cache.pop((source, source_id), None)
-                self._cover_meta_cache.pop((source, source_id), None)
-                self._fetched_cache.pop((source, source_id), None)
+                self._evict_meta_caches_unlocked(source, source_id, include_fetched=True)
             with self._dim_backfill_guard:
                 self._dim_backfill_last_run.pop((source, source_id), None)
         from ..db import retire_comic_auto_update_index
@@ -973,8 +981,7 @@ class ComicStoreBase:
                     if stamp is not None:
                         self._cache_meta_unlocked(source, source_id, stamp, meta_copy)
                     else:
-                        self._meta_cache.pop((source, source_id), None)
-                        self._cover_meta_cache.pop((source, source_id), None)
+                        self._evict_meta_caches_unlocked(source, source_id)
         from ..db import record_comic_auto_checked
 
         record_comic_auto_checked(source, source_id, checked_at, mtime=new_mtime)
@@ -1233,13 +1240,12 @@ class ComicStoreBase:
             return fetched
 
     def _get_or_build_compact_bundle(self, meta: ComicMeta) -> tuple[CompactComicMeta, int, bool, list[str]]:
-        """Return cached or freshly encoded compact wire metadata for an immutable ``ComicMeta`` snapshot."""
+        """Return cached or freshly encoded compact wire metadata for the active ``_meta_cache`` snapshot."""
         key = (meta.source, meta.source_id)
         with self._cache_guard:
-            ref = self._shared_meta_refs.get(id(meta))
             cur = self._meta_cache.get(key)
-            is_shared = (ref is not None and ref() is meta) or (cur is not None and cur[1] is meta)
-            if is_shared:
+            is_current = cur is not None and cur[1] is meta
+            if is_current:
                 cached_bundle = self._compact_detail_cache.get(key)
                 if cached_bundle is not None and cached_bundle[0] is meta:
                     self._compact_detail_cache.move_to_end(key)
@@ -1248,7 +1254,7 @@ class ComicStoreBase:
         compact_meta, cached_count, needs_dim_backfill = encode_compact_meta(meta)
         cover_paths = meta.cover_paths()
 
-        if is_shared:
+        if is_current:
             with self._cache_guard:
                 cur = self._meta_cache.get(key)
                 if cur is not None and cur[1] is meta:
@@ -1267,6 +1273,7 @@ class ComicStoreBase:
 
     @staticmethod
     def _clone_compact_meta_isolated(compact_meta: CompactComicMeta) -> CompactComicMeta:
+        """Clone mutable metadata containers while intentionally sharing read-only ``chapters_compact``/``pages_compact``."""
         return compact_meta.model_copy(
             update={
                 "authors": list(compact_meta.authors),
@@ -1274,7 +1281,7 @@ class ComicStoreBase:
                 "actors": list(compact_meta.actors),
                 "tags": list(compact_meta.tags),
                 "cover_indices": list(compact_meta.cover_indices),
-                "raw": dict(compact_meta.raw),
+                "raw": copy.deepcopy(compact_meta.raw),
             }
         )
 
@@ -1287,11 +1294,7 @@ class ComicStoreBase:
         """Build wire-compact ``CompactComicDetail`` directly from in-memory metadata (zero deep-copy / scandir)."""
         compact_meta, cached, needs_dim_backfill, cover_paths = self._get_or_build_compact_bundle(meta)
         if needs_dim_backfill:
-            from ..jobs import get_job
-
-            active_job = get_job(meta.source, meta.source_id)
-            if active_job is None or not active_job.get("running"):
-                self.schedule_dimension_backfill(meta.source, meta.source_id)
+            self.schedule_dimension_backfill(meta.source, meta.source_id)
         return CompactComicDetail.model_construct(
             meta=self._clone_compact_meta_isolated(compact_meta),
             cached_pages=cached,

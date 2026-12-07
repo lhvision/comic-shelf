@@ -1110,15 +1110,123 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertIsNone(pc.indices)
         self.assertIsNone(pc.chapter_rle)
 
-        # Caller mutations on returned CompactComicDetail/CompactComicMeta do not leak into _compact_detail_cache
+        # Caller mutations on returned CompactComicDetail/CompactComicMeta (including nested raw) do not leak into cache
         first.meta.favorite = True
         first.meta.tags.append("mutated-by-caller")
         first.meta.raw["poison"] = "bad"
+        first.meta.raw["selected_groups"].append("mutated-group")
+        first.meta.raw["available_groups"]["injected"] = "x"
         self.assertFalse(second.meta.favorite)
         third = self.store.compact_detail(cached_meta)
         self.assertFalse(third.meta.favorite)
         self.assertNotIn("mutated-by-caller", third.meta.tags)
         self.assertNotIn("poison", third.meta.raw)
+        self.assertEqual(third.meta.raw["selected_groups"], ["default"])
+        self.assertEqual(third.meta.raw["available_groups"], {"default": "默认"})
+        self.assertEqual(cached_meta.raw["selected_groups"], ["default"])
+
+    def test_compact_meta_schema_parity_edge_cases_and_cache_eviction(self) -> None:
+        from app.models import CompactComicMeta, encode_compact_meta
+
+        # 1. Scalar field parity between ComicMeta and CompactComicMeta
+        self.assertEqual(
+            set(CompactComicMeta.model_fields) - {"chapters_compact", "pages_compact"},
+            set(ComicMeta.model_fields) - {"chapters", "pages"},
+        )
+
+        # Every scalar field populated with non-default values must round-trip through encode_compact_meta
+        full_scalar = ComicMeta(
+            source="jm",
+            source_id="parity-1",
+            display_id="JM-PARITY-1",
+            title="Schema Parity",
+            authors=["A"],
+            works=["W"],
+            actors=["C"],
+            tags=["T"],
+            description="Desc",
+            uploader="Up",
+            page_count=2,
+            published_at="2025-01-01T00:00:00+00:00",
+            updated_at="2026-01-02T00:00:00+00:00",
+            views="1.2W",
+            likes="3.4K",
+            comment_count=7,
+            favorite=True,
+            hidden_from_guest=True,
+            cover_count=2,
+            cover_indices=[1, 2],
+            custom_pages=True,
+            source_url="https://example.com/1",
+            imported_at="2025-02-01T00:00:00+00:00",
+            last_checked_at="2026-01-03T00:00:00+00:00",
+            raw={"selected_groups": ["default"], "secret": "drop"},
+            auto_update_interval_days=7,
+            last_auto_checked_at="2026-01-04T00:00:00+00:00",
+            pages=[
+                PageRecord(index=10, file="a.jpg", ext=".jpg", cached=True, chapter="orphan", w=800, h=None),
+                PageRecord(index=20, file="b.png", ext=".png", cached=False, chapter=""),
+            ],
+            chapters=[],
+        )
+        encoded, cached_count, needs_backfill = encode_compact_meta(full_scalar)
+        for field_name in set(CompactComicMeta.model_fields) - {"chapters_compact", "pages_compact", "raw"}:
+            self.assertEqual(getattr(encoded, field_name), getattr(full_scalar, field_name), field_name)
+        self.assertEqual(encoded.raw, {"selected_groups": ["default"]})
+        self.assertEqual(cached_count, 1)
+        self.assertTrue(needs_backfill)
+        self.assertEqual(encoded.pages_compact.indices, [10, 20])
+        self.assertEqual(encoded.pages_compact.chapter_rle, [("orphan", 1), ("", 1)])
+        self.assertEqual(encoded.pages_compact.dims, [[800, None], 1])
+
+        # Empty comic encodes cleanly
+        empty_meta = ComicMeta(source="local", source_id="empty-1", display_id="L-1", title="Empty")
+        empty_encoded, empty_cached, empty_backfill = encode_compact_meta(empty_meta)
+        self.assertEqual(empty_encoded.pages_compact.n, 0)
+        self.assertEqual(empty_encoded.pages_compact.dims, [])
+        self.assertEqual(empty_cached, 0)
+        self.assertFalse(empty_backfill)
+
+        # 2. retire_auto_update and record_auto_checked (stat-miss fallback) must evict _compact_detail_cache
+        retire_meta = ComicMeta(
+            source="jm",
+            source_id="retire-compact",
+            display_id="JM-RETIRE",
+            title="Retire Cache Eviction",
+            page_count=1,
+            pages=[PageRecord(index=1, file="00001.webp", ext=".webp", cached=True, w=100, h=200)],
+        )
+        with patch("app.db.upsert_comic_index"):
+            self.store.save_fetched(
+                FetchedComic(
+                    meta=retire_meta,
+                    remote_pages=[
+                        RemotePage(index=1, url="https://example.com/1.webp", file="00001.webp", ext=".webp")
+                    ],
+                ),
+                refresh=False,
+            )
+        hot = self.store.load_meta("jm", "retire-compact")
+        assert hot is not None
+        self.store.compact_detail(hot)
+        self.assertIn(("jm", "retire-compact"), self.store._compact_detail_cache)
+
+        with patch("app.db.retire_comic_auto_update_index"):
+            self.assertTrue(self.store.retire_auto_update("jm", "retire-compact"))
+        self.assertNotIn(("jm", "retire-compact"), self.store._meta_cache)
+        self.assertNotIn(("jm", "retire-compact"), self.store._compact_detail_cache)
+
+        reloaded = self.store.load_meta("jm", "retire-compact")
+        assert reloaded is not None
+        self.store.compact_detail(reloaded)
+        self.assertIn(("jm", "retire-compact"), self.store._compact_detail_cache)
+        with (
+            patch.object(self.store, "_stat_stamp_and_mtime", return_value=None),
+            patch("app.db.record_comic_auto_checked"),
+        ):
+            self.store.record_auto_checked("jm", "retire-compact", "2026-12-08T00:00:00+00:00")
+        self.assertNotIn(("jm", "retire-compact"), self.store._meta_cache)
+        self.assertNotIn(("jm", "retire-compact"), self.store._compact_detail_cache)
 
     def test_cache_all_does_not_mutate_shared_meta_and_schedules_backfill_and_delete_clears_cooldown(self):
         from starlette.requests import Request

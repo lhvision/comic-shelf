@@ -77,7 +77,8 @@ function decodeChapters(raw: CompactComicMetaWire): Chapter[] {
   const rows = raw.chapters_compact
   const chapters: Chapter[] = []
   for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!
+    const row = rows[i]
+    if (!Array.isArray(row) || row.length < 5) continue
     const ch: Chapter = {
       id: row[0],
       index: row[1],
@@ -136,10 +137,18 @@ function decodePages(pc: CompactPagesWire, chapters: Chapter[]): PageRecord[] {
       curExt = ''
     }
 
-    while (
-      cachedIdx < cachedRanges.length &&
-      (!Array.isArray(cachedRanges[cachedIdx]) || pos > cachedRanges[cachedIdx]![1])
-    ) {
+    while (cachedIdx < cachedRanges.length) {
+      const range = cachedRanges[cachedIdx]
+      if (
+        Array.isArray(range) &&
+        typeof range[0] === 'number' &&
+        Number.isFinite(range[0]) &&
+        typeof range[1] === 'number' &&
+        Number.isFinite(range[1]) &&
+        pos <= range[1]
+      ) {
+        break
+      }
       cachedIdx++
     }
     const isCached = cachedIdx < cachedRanges.length && pos >= cachedRanges[cachedIdx]![0]
@@ -151,9 +160,14 @@ function decodePages(pc: CompactPagesWire, chapters: Chapter[]): PageRecord[] {
         curH = undefined
         dimRem = Number.isFinite(run) ? Math.trunc(run) : 0
       } else if (Array.isArray(run)) {
-        curW = run[0] ?? undefined
-        curH = run[1] ?? undefined
-        dimRem = run.length >= 3 ? (Number.isFinite(run[2]) ? Math.trunc(run[2]!) : 1) : 1
+        curW = typeof run[0] === 'number' && Number.isFinite(run[0]) ? run[0] : undefined
+        curH = typeof run[1] === 'number' && Number.isFinite(run[1]) ? run[1] : undefined
+        dimRem =
+          run.length >= 3
+            ? typeof run[2] === 'number' && Number.isFinite(run[2])
+              ? Math.trunc(run[2])
+              : 1
+            : 1
       }
     }
     if (dimRem > 0) {

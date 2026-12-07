@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
+import * as compactDetail from '@/utils/compactDetail'
 import {
   openOfflineDb,
   saveShelfSnapshot,
@@ -659,10 +660,36 @@ describe('offlineDb utils', () => {
       source: 'jm',
       sourceId: 'legacy-88',
       detail: legacyDetail,
-      timestamp: Date.now(),
+      timestamp: Date.now() - 10 * 60 * 1000,
     })
     const legacyRestored = await getComicDetail('curator', 'jm', 'legacy-88')
     expect(legacyRestored?.meta.source_id).toBe('legacy-88')
     expect(legacyRestored?.meta.pages).toEqual(legacyDetail.meta.pages)
+    // Expired legacy record is self-compacted during background LRU touch
+    const compactedLegacy = rawStore?.data.get('curator/jm/legacy-88') as
+      | { detail: { meta: Record<string, unknown> } }
+      | undefined
+    expect(compactedLegacy?.detail.meta.pages).toBeUndefined()
+    expect(compactedLegacy?.detail.meta.pages_compact).toBeDefined()
+  })
+
+  it('gracefully skips corrupt records when decode throws inside IndexedDB callbacks', async () => {
+    await saveComicDetail('curator', makeMockDetail('healthy-1'))
+    await saveComicDetail('curator', makeMockDetail('corrupt-1'))
+
+    const origDecode = compactDetail.decodeCompactDetail
+    const spy = vi.spyOn(compactDetail, 'decodeCompactDetail').mockImplementation((raw) => {
+      if (raw?.meta?.source_id === 'corrupt-1') {
+        throw new TypeError('corrupt idb payload')
+      }
+      return origDecode(raw)
+    })
+    try {
+      await expect(getComicDetail('curator', 'jm', 'corrupt-1')).resolves.toBeNull()
+      const all = await getAllCachedComicDetails('curator')
+      expect(all.map((d) => d.meta.source_id)).toEqual(['healthy-1'])
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

@@ -3,7 +3,7 @@
  * @description 验证作品详情紧凑编码（ADR 0043）的无损往返、异构宽高/缺宽高保真、3.3 万页压缩比及 API/IDB 透明适配。
  */
 
-import { describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   decodeCompactDetail,
   decodeCompactImportResult,
@@ -61,6 +61,11 @@ function buildBaseDetail(pages: PageRecord[], chapters: Chapter[] = []): ComicDe
 }
 
 describe('compactDetail lossless codec', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    clearApiCaches()
+  })
+
   it('round-trips heterogeneous, uniform, and missing page dimensions with 100% fidelity', () => {
     const chapters: Chapter[] = [
       { id: 'ch-1', index: 1, title: '第 1 话', page_count: 4, start: 1, group: 'default' },
@@ -247,6 +252,31 @@ describe('compactDetail lossless codec', () => {
       },
     }
     expect(decodeCompactDetail(nonFinite).meta.pages).toEqual([])
+
+    // Malformed chapters_compact rows, invalid cached ranges, and non-numeric dims do not throw or poison runs
+    const malformed = {
+      ...truncated,
+      meta: {
+        ...truncated.meta,
+        chapters_compact: [null, ['too-short'], ['c1', 1, 'ok', 4, 1]],
+        pages_compact: {
+          n: 4,
+          ext: [['.webp', 4]],
+          cached: [[], [0], [0, Number.NaN], [2, 3]],
+          dims: [['bad', Number.NaN, 1], [800, null], 2],
+        },
+      },
+    } as unknown as CompactComicDetailWire
+    const decodedMalformed = decodeCompactDetail(malformed)
+    expect(decodedMalformed.meta.chapters).toEqual([
+      { id: 'c1', index: 1, title: 'ok', page_count: 4, start: 1 },
+    ])
+    expect(decodedMalformed.meta.pages).toEqual([
+      { index: 1, file: '', ext: '.webp', cached: false, chapter: 'c1' },
+      { index: 2, file: '', ext: '.webp', cached: false, chapter: 'c1', w: 800 },
+      { index: 3, file: '', ext: '.webp', cached: true, chapter: 'c1' },
+      { index: 4, file: '', ext: '.webp', cached: true, chapter: 'c1' },
+    ])
   })
 
   it('decodes compact API responses transparently in api.detail and api.importComic', async () => {
@@ -309,7 +339,7 @@ describe('compactDetail lossless codec', () => {
           headers: { 'Content-Type': 'application/json' },
         }),
       )
-    globalThis.fetch = fetchMock
+    vi.stubGlobal('fetch', fetchMock)
 
     const detail = await api.detail('jm', '555')
     expect(detail.meta.uploader).toBeNull()

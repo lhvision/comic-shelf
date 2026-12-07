@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
@@ -40,12 +41,8 @@ class Chapter(BaseModel):
     group: str | None = Field(default=None, description="Optional group key, e.g. 'default', 'tankobon'")
 
 
-class ComicMeta(BaseModel):
-    """Provider-neutral comic metadata.
-
-    Providers translate their native format into this shape, so the UI and the
-    on-disk cache never need to know about a specific comic site.
-    """
+class _ComicMetaFields(BaseModel):
+    """Shared scalar metadata fields inherited by both ``ComicMeta`` and ``CompactComicMeta``."""
 
     source: str = Field(description="Provider key, e.g. 'jm'")
     source_id: str = Field(description="Original id, e.g. '523607'")
@@ -78,14 +75,9 @@ class ComicMeta(BaseModel):
         description="True if pages were manually replaced by curator, preventing remote auto-overwrite",
     )
     source_url: str = ""
-    pages: list[PageRecord] = Field(default_factory=list)
     imported_at: str = ""
     last_checked_at: str = ""
     raw: dict[str, Any] = Field(default_factory=dict)
-    chapters: list[Chapter] = Field(
-        default_factory=list,
-        description="Chapter/section list for multi-chapter albums; empty for single-chapter",
-    )
     auto_update_interval_days: int = Field(
         default=15,
         description="Auto update check interval in days for multi-chapter comics; 0 disables auto update",
@@ -93,6 +85,20 @@ class ComicMeta(BaseModel):
     last_auto_checked_at: str = Field(
         default="",
         description="ISO timestamp when the comic was last checked by the auto-update worker",
+    )
+
+
+class ComicMeta(_ComicMetaFields):
+    """Provider-neutral comic metadata.
+
+    Providers translate their native format into this shape, so the UI and the
+    on-disk cache never need to know about a specific comic site.
+    """
+
+    pages: list[PageRecord] = Field(default_factory=list)
+    chapters: list[Chapter] = Field(
+        default_factory=list,
+        description="Chapter/section list for multi-chapter albums; empty for single-chapter",
     )
 
     def cover_paths(self) -> list[str]:
@@ -168,38 +174,11 @@ class CompactPages(BaseModel):
     chapter_rle: list[tuple[str, int]] | None = None
 
 
-class CompactComicMeta(BaseModel):
+class CompactComicMeta(_ComicMetaFields):
     """Wire-compact projection of ``ComicMeta`` keeping scalar fields at identical paths."""
 
-    source: str
-    source_id: str
-    display_id: str
-    title: str
-    authors: list[str] = Field(default_factory=list)
-    works: list[str] = Field(default_factory=list)
-    actors: list[str] = Field(default_factory=list)
-    tags: list[str] = Field(default_factory=list)
-    description: str = ""
-    uploader: str | None = None
-    page_count: int = 0
-    published_at: str = ""
-    updated_at: str = ""
-    views: str = ""
-    likes: str = ""
-    comment_count: int = 0
-    favorite: bool = False
-    hidden_from_guest: bool = False
-    cover_count: int = 4
-    cover_indices: list[int] = Field(default_factory=list)
-    custom_pages: bool = False
-    source_url: str = ""
-    imported_at: str = ""
-    last_checked_at: str = ""
-    raw: dict[str, Any] = Field(default_factory=dict)
     chapters_compact: list[list[Any]] = Field(default_factory=list)
     pages_compact: CompactPages = Field(default_factory=CompactPages)
-    auto_update_interval_days: int = 15
-    last_auto_checked_at: str = ""
 
 
 class CompactComicDetail(BaseModel):
@@ -326,7 +305,7 @@ def encode_compact_meta(meta: ComicMeta) -> tuple[CompactComicMeta, int, bool]:
     ]
 
     raw_src = meta.raw
-    raw_trimmed = {k: raw_src[k] for k in _CLIENT_RAW_KEYS if k in raw_src} if raw_src else {}
+    raw_trimmed = {k: copy.deepcopy(raw_src[k]) for k in _CLIENT_RAW_KEYS if k in raw_src} if raw_src else {}
 
     compact_meta = CompactComicMeta.model_construct(
         source=meta.source,
