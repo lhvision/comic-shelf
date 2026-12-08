@@ -75,7 +75,7 @@ watch(activeTab, async (tab) => {
     @cancel="closeModal"
   >
     <template #title>
-      <div class="guest-modal-title">
+      <div class="guest-modal-title inline-flex items-center gap-2">
         <span>纸间 · 访客簿</span>
         <AppTooltip
           tip="派发专属访问通行证，阅读进度与收藏红心相互隔离。"
@@ -98,9 +98,11 @@ watch(activeTab, async (tab) => {
       </div>
     </template>
 
-    <div class="guest-modal-container">
+    <div class="flex flex-col gap-3">
       <!-- 分段标签页导航 -->
-      <div class="tabs-nav-bar">
+      <div
+        class="tabs-nav-bar sticky top-[calc(-1*var(--space-5))] z-nav bg-paper-0 -mx-fluid-5 -mt-fluid-5 pt-4 px-fluid-5 pb-3 mb-1 border-b border-line shadow-1"
+      >
         <SegmentedTabs
           v-model="activeTab"
           :items="tabs"
@@ -135,24 +137,11 @@ watch(activeTab, async (tab) => {
 </template>
 
 <style scoped>
-.guest-modal-container {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: 0;
-}
-
-/* 标题栏集成提示信息 */
-.guest-modal-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .guest-modal-title > span {
   text-box: trim-both cap alphabetic;
 }
 
+/* 覆写 AppButton 紧凑纯图标尺寸（--btn-size）与 hover 态 */
 .title-info-btn {
   --btn-size: 22px;
   border-radius: var(--radius-1);
@@ -165,20 +154,5 @@ watch(activeTab, async (tab) => {
   background: var(--accent-soft);
   box-shadow: none;
   transform: none;
-}
-
-/* 分段选项卡条（吸顶固定） */
-.tabs-nav-bar {
-  position: sticky;
-  top: calc(-1 * var(--space-5));
-  z-index: var(--z-nav);
-  background: var(--paper-0);
-  margin-left: calc(-1 * var(--space-5));
-  margin-right: calc(-1 * var(--space-5));
-  margin-top: calc(-1 * var(--space-5));
-  padding: var(--space-4) var(--space-5) var(--space-3) var(--space-5);
-  margin-bottom: var(--space-1);
-  border-bottom: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
 }
 </style>

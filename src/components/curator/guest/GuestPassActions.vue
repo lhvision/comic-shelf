@@ -53,13 +53,16 @@ async function handleCopyToken() {
 </script>
 
 <template>
-  <div class="guest-pass-actions" :class="`variant-${variant}`">
+  <div class="flex flex-col" :class="isVoucher ? 'gap-2.5' : 'gap-2'">
     <AppButton
       :variant="copiedLink ? 'success' : 'soft'"
       :size="isVoucher ? 'md' : 'sm'"
       block
-      class="pass-link-btn"
-      :class="{ 'is-copied': copiedLink }"
+      class="pass-link-btn rounded-1"
+      :class="[
+        isVoucher ? 'min-h-11.5 text-md' : 'min-h-10.5 text-caption',
+        { 'font-semibold': copiedLink },
+      ]"
       :title="isVoucher ? undefined : `复制「${pass.username}」免密直达专属链接`"
       @click="handleCopyLink"
     >
@@ -73,8 +76,13 @@ async function handleCopyToken() {
       :variant="copiedToken ? 'success' : 'ghost'"
       :size="isVoucher ? 'md' : 'sm'"
       block
-      class="pass-token-btn"
-      :class="{ 'is-copied': copiedToken }"
+      class="pass-token-btn rounded-1"
+      :class="[
+        isVoucher ? 'min-h-11.5 text-md' : 'min-h-10.5 text-caption',
+        copiedToken
+          ? 'font-semibold'
+          : 'bg-paper-1 border-dashed border-line text-ink-1 font-mono hover:border-ink-0 hover:text-ink-0',
+      ]"
       :title="isVoucher ? undefined : `复制通行口令：${pass.token}`"
       @click="handleCopyToken"
     >
@@ -85,49 +93,3 @@ async function handleCopyToken() {
     </AppButton>
   </div>
 </template>
-
-<style scoped>
-.guest-pass-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.guest-pass-actions.variant-voucher {
-  gap: var(--space-2-5);
-}
-
-.pass-link-btn,
-.pass-token-btn {
-  border-radius: var(--radius-1);
-}
-
-.variant-card .pass-link-btn,
-.variant-card .pass-token-btn {
-  min-height: 2.625rem;
-  font-size: var(--text-caption);
-}
-
-.variant-voucher .pass-link-btn,
-.variant-voucher .pass-token-btn {
-  min-height: 2.875rem;
-  font-size: var(--text-md);
-}
-
-.pass-token-btn:not(.is-copied) {
-  background: var(--paper-1);
-  border-style: dashed;
-  border-color: var(--line);
-  color: var(--ink-1);
-  font-family: var(--font-mono);
-}
-
-.pass-token-btn:not(.is-copied):hover {
-  border-color: var(--ink-0);
-  color: var(--ink-0);
-}
-
-.is-copied {
-  font-weight: 600;
-}
-</style>

@@ -206,10 +206,10 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
     const modal = page.locator('dialog.modal-dialog')
     await expect(modal).toBeVisible()
 
-    // 2. 验证访客簿标题栏信息说明图标按钮（收敛为 AppButton 方块形态）
+    // 2. 验证访客簿标题栏信息说明图标按钮（收敛为 AppButton 纯图标形态）
     const titleInfoBtn = modal.locator('.title-info-btn')
     await expect(titleInfoBtn).toBeVisible()
-    await expect(titleInfoBtn).toHaveClass(/btn-shape-square/)
+    await expect(titleInfoBtn).toHaveClass(/is-icon-only/)
     await expect(titleInfoBtn).toHaveClass(/btn-ghost/)
     await expect(titleInfoBtn).toHaveAttribute('aria-label', '查看权限隔离说明')
 
@@ -218,12 +218,12 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
     await expect(guestCard).toBeVisible()
 
     // 复制直达链接大按钮（AppButton variant="soft"）
-    const copyLinkBtn = guestCard.locator('.hero-btn.primary')
+    const copyLinkBtn = guestCard.locator('.pass-link-btn')
     await expect(copyLinkBtn).toBeVisible()
     await expect(copyLinkBtn).toHaveClass(/btn-soft/)
 
     // 复制口令大按钮（AppButton variant="ghost"）
-    const copyTokenBtn = guestCard.locator('.hero-btn.secondary')
+    const copyTokenBtn = guestCard.locator('.pass-token-btn')
     await expect(copyTokenBtn).toBeVisible()
     await expect(copyTokenBtn).toHaveClass(/btn-ghost/)
 

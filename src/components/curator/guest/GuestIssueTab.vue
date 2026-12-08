@@ -98,7 +98,7 @@ defineExpose({
 <template>
   <section
     id="tabpanel-issue"
-    class="tab-content issue-pane"
+    class="flex flex-col gap-3"
     role="tabpanel"
     aria-label="登记印发新通行证"
   >
@@ -111,9 +111,9 @@ defineExpose({
     />
 
     <!-- 场景 B：常规录入表单 -->
-    <form v-else class="issue-form" @submit.prevent="handleCreate">
+    <form v-else class="paper-card p-fluid-5 flex flex-col gap-4" @submit.prevent="handleCreate">
       <div class="field-group">
-        <label for="modal-guest-name-input" class="issue-label text-caption">
+        <label for="modal-guest-name-input" class="text-caption font-semibold text-ink-1">
           访客名称 / 备注
         </label>
         <input
@@ -121,19 +121,19 @@ defineExpose({
           ref="inputRef"
           v-model="newUsername"
           type="text"
-          class="field-input issue-name-input"
+          class="field-input min-h-control-md text-md"
           placeholder="如：好友xx / 客厅 iPad (1~20字)"
           maxlength="20"
           required
         />
-        <p class="field-hint">
+        <p class="m-0 text-caption text-ink-2 leading-snug">
           登记访客专属名称。朋友首次打开直达链接将引导自设 PIN 码认领锁定，杜绝群聊扩散互挤。
         </p>
       </div>
 
       <div class="field-group">
-        <label class="issue-label text-caption">有效期限</label>
-        <div class="days-selector" role="radiogroup" aria-label="有效期限选择">
+        <label class="text-caption font-semibold text-ink-1">有效期限</label>
+        <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="有效期限选择">
           <button
             v-for="opt in dayOptions"
             :key="String(opt.value)"
@@ -150,8 +150,8 @@ defineExpose({
       </div>
 
       <div class="field-group">
-        <label class="issue-label text-caption">允许同时登入设备数（席位）</label>
-        <div class="days-selector" role="radiogroup" aria-label="设备席位配额选择">
+        <label class="text-caption font-semibold text-ink-1">允许同时登入设备数（席位）</label>
+        <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="设备席位配额选择">
           <button
             v-for="opt in deviceOptions"
             :key="opt.value"
@@ -165,7 +165,7 @@ defineExpose({
             {{ opt.label }}
           </button>
         </div>
-        <p class="field-hint">
+        <p class="m-0 text-caption text-ink-2 leading-snug">
           允许同时授权的物理设备上限。超出时自动置换挤出最久未活跃设备，防止口令群发扩散。
         </p>
       </div>
@@ -175,7 +175,8 @@ defineExpose({
         variant="primary"
         size="md"
         icon="plus"
-        class="issue-submit-btn"
+        block
+        class="issue-submit-btn mt-2"
         :loading="creating"
         :disabled="!newUsername.trim()"
       >
@@ -186,46 +187,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.tab-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-/* 登记印发表单 */
-.issue-form {
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.issue-label {
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
-.issue-name-input {
-  min-height: var(--control-md);
-  font-size: var(--text-md);
-}
-
-.field-hint {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.days-selector {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
+/* 预设单选胶囊（两处单选组复用，含 hover 与 active 优先级状态机） */
 .day-pill {
   min-height: 40px;
   padding: 0 var(--space-3);
@@ -254,11 +216,5 @@ defineExpose({
   border-color: var(--accent);
   color: var(--accent-contrast);
   font-weight: 600;
-}
-
-.issue-submit-btn {
-  width: 100%;
-  min-height: 44px;
-  margin-top: var(--space-2);
 }
 </style>

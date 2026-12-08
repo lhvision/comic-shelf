@@ -48,22 +48,33 @@ function confirmKick(deviceId: number) {
 </script>
 
 <template>
-  <ul v-if="devices && devices.length > 0" class="device-chip-list">
-    <li v-for="dev in devices" :key="dev.id" class="device-chip">
-      <div class="device-chip-meta">
-        <span class="device-name">{{ dev.device_name }}</span>
-        <span class="device-time">活跃于 {{ formatRelativeTime(dev.last_active_at) }}</span>
-        <span v-if="dev.last_ip" class="device-ip">{{ dev.last_ip }}</span>
+  <ul v-if="devices && devices.length > 0" class="list-none m-0 p-0 flex flex-col gap-1.5">
+    <li
+      v-for="dev in devices"
+      :key="dev.id"
+      class="flex-between gap-2 bg-paper-0 border border-line rounded-1 py-1 px-2"
+    >
+      <div class="flex items-center flex-wrap gap-2 min-w-0">
+        <span class="font-semibold text-xs text-ink-0">{{ dev.device_name }}</span>
+        <span class="text-caption text-ink-2">
+          活跃于 {{ formatRelativeTime(dev.last_active_at) }}
+        </span>
+        <span
+          v-if="dev.last_ip"
+          class="font-mono text-caption text-ink-2 py-px px-1 bg-paper-2 rounded-1"
+        >
+          {{ dev.last_ip }}
+        </span>
       </div>
 
       <!-- 单设备踢除二次确认防误触 -->
-      <div class="device-kick-wrapper">
+      <div class="inline-flex items-center gap-1">
         <template v-if="confirmKickDeviceId === dev.id">
-          <span class="device-kick-confirm-text">下线？</span>
+          <span class="text-caption font-semibold text-accent">下线？</span>
           <AppButton
             variant="danger"
             size="xs"
-            class="device-kick-action confirm-yes"
+            class="device-kick-action confirm-yes text-caption py-0.5 px-1.5 min-h-6 font-semibold"
             :disabled="operatingId !== null"
             @click="confirmKick(dev.id)"
           >
@@ -72,7 +83,7 @@ function confirmKick(deviceId: number) {
           <AppButton
             variant="ghost"
             size="xs"
-            class="device-kick-action confirm-no"
+            class="device-kick-action confirm-no text-caption py-0.5 px-1.5 min-h-6"
             @click="cancelKick"
           >
             取消
@@ -96,76 +107,6 @@ function confirmKick(deviceId: number) {
 </template>
 
 <style scoped>
-.device-chip-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.device-chip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  padding: var(--space-1) var(--space-2);
-  gap: var(--space-2);
-}
-
-.device-chip-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.device-name {
-  font-weight: 600;
-  font-size: var(--text-xs);
-  color: var(--ink-0);
-}
-
-.device-time {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.device-ip {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  padding: 1px var(--space-1);
-  background: var(--paper-2);
-  border-radius: var(--radius-1);
-}
-
-.device-kick-wrapper {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.device-kick-confirm-text {
-  font-size: var(--text-caption);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.device-kick-action {
-  font-size: var(--text-caption);
-  padding: var(--space-0-5) var(--space-1-5);
-  min-height: 24px;
-}
-
-.device-kick-action.confirm-yes {
-  font-weight: 600;
-}
-
 .device-kick-btn {
   color: var(--ink-2);
 }

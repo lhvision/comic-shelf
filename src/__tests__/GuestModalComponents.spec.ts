@@ -11,7 +11,6 @@ import GuestModal from '@/components/curator/GuestModal.vue'
 import Modal from '@/components/Modal.vue'
 import SegmentedTabs from '@/components/SegmentedTabs.vue'
 import { useGuestPasses } from '@/composables/useGuestPasses'
-import guestIssueTabSource from '@/components/curator/guest/GuestIssueTab.vue?raw'
 import type { GuestPass } from '@/types'
 
 const mockToast = vi.fn<(msg: string, type?: string) => void>()
@@ -241,14 +240,9 @@ describe('Guest Modal Components', () => {
       const input = wrapper.find('#modal-guest-name-input')
       expect(input.exists()).toBe(true)
       expect(input.classes()).toContain('field-input')
-      expect(input.classes()).toContain('issue-name-input')
+      expect(input.classes()).toContain('min-h-control-md')
+      expect(input.classes()).toContain('text-md')
       expect(input.classes()).not.toContain('field-input--lg')
-      const issueNameInputBlock = guestIssueTabSource.match(
-        /\.issue-name-input\s*\{([^}]*)\}/s,
-      )?.[1]
-      expect(issueNameInputBlock).toBeDefined()
-      expect(issueNameInputBlock).toMatch(/min-height:\s*var\(--control-md\);/)
-      expect(issueNameInputBlock).toMatch(/font-size:\s*var\(--text-md\);/)
       await input.setValue('NewVisitor')
       const submitBtn = wrapper.findComponent({ name: 'AppButton' })
       expect(submitBtn.exists()).toBe(true)

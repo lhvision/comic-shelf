@@ -28,11 +28,17 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="issued-voucher-card">
-    <div class="voucher-head">
-      <span class="voucher-seal">〔 通行凭据已印发 〕</span>
-      <h3 class="voucher-title">{{ pass.username }}</h3>
-      <p class="voucher-sub">
+  <div class="issued-voucher-card flex flex-col gap-4 bg-paper-0 rounded-2 p-fluid-5 shadow-2">
+    <div
+      class="flex flex-col items-center gap-1 text-center pb-3 border-b border-dashed border-line"
+    >
+      <span class="font-mono text-caption font-semibold text-accent tracking-[0.08em]">
+        〔 通行凭据已印发 〕
+      </span>
+      <h3 class="m-0 font-display text-lg font-bold text-ink-0 max-w-full wrap-anywhere">
+        {{ pass.username }}
+      </h3>
+      <p class="m-0 text-caption text-ink-2">
         专属通行证已印发，有效期至
         {{ formatTimestamp(pass.expires_at) }}，支持 {{ pass.max_devices }} 台席位（首次打开自设 PIN
         码绑定）。
@@ -41,17 +47,22 @@ const emit = defineEmits<{
 
     <GuestPassActions :pass="pass" variant="voucher" />
 
-    <div class="voucher-foot">
+    <div class="flex-between gap-3 pt-3 border-t border-line">
       <AppButton
         variant="secondary"
         size="md"
         icon="plus"
-        class="voucher-nav-btn"
+        class="voucher-nav-btn flex-1"
         @click="emit('issueNext')"
       >
         <span>继续登记下一张</span>
       </AppButton>
-      <AppButton variant="ghost" size="md" class="voucher-nav-btn" @click="emit('viewRoster')">
+      <AppButton
+        variant="ghost"
+        size="md"
+        class="voucher-nav-btn flex-1"
+        @click="emit('viewRoster')"
+      >
         <span>查看现存名册</span>
       </AppButton>
     </div>
@@ -59,62 +70,8 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-/* 印发成功实体凭据卡 */
+/* 双色 --mix 边框留在 scoped */
 .issued-voucher-card {
-  background: var(--paper-0);
   border: 1px solid --mix(var(--accent), 35%, var(--line));
-  border-radius: var(--radius-2);
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  box-shadow: var(--shadow-2);
-}
-
-.voucher-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  text-align: center;
-  align-items: center;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px dashed var(--line);
-}
-
-.voucher-seal {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--accent);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-}
-
-.voucher-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  color: var(--ink-0);
-  font-weight: 700;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.voucher-sub {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.voucher-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
-}
-
-.voucher-nav-btn {
-  flex: 1;
 }
 </style>

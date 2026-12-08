@@ -95,21 +95,24 @@ function resetFilters() {
 <template>
   <section
     id="tabpanel-roster"
-    class="tab-content roster-pane"
+    class="flex flex-col gap-3"
     role="tabpanel"
     aria-label="现存名册列表"
   >
-    <div class="roster-toolbar">
-      <div class="roster-summary">
-        <span class="roster-tip">共登记 {{ passes.length }} 位访客</span>
+    <div class="flex-between gap-2 px-1">
+      <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <span class="text-caption text-ink-2">共登记 {{ passes.length }} 位访客</span>
       </div>
-      <div class="roster-toolbar-right">
-        <div v-if="passes.length > 2" class="roster-search-box">
-          <AppIcon name="search" size="xs" class="search-icon" />
+      <div class="flex items-center gap-2 max-sm:gap-1.5 max-sm:ml-auto">
+        <div
+          v-if="passes.length > 2"
+          class="inline-flex items-center gap-1 px-2 h-8 bg-paper-1 border border-line rounded-pill text-ink-2 transition-colors focus-within:border-accent focus-within:bg-paper-0 focus-within:text-ink-0"
+        >
+          <AppIcon name="search" size="xs" />
           <input
             v-model="searchQuery"
             type="search"
-            class="roster-search-input"
+            class="roster-search-input border-0 bg-transparent outline-none text-caption text-ink-0 min-w-[90px] max-sm:w-[90px] placeholder:text-ink-2"
             placeholder="搜索访客..."
             aria-label="搜索访客名称"
           />
@@ -118,7 +121,7 @@ function resetFilters() {
           variant="text"
           size="xs"
           icon="refresh"
-          class="refresh-btn"
+          class="refresh-btn shrink-0"
           title="重新获取最新名册数据"
           :loading="loading"
           @click="emit('refresh')"
@@ -131,7 +134,7 @@ function resetFilters() {
     <!-- 状态快捷筛选胶囊 -->
     <div
       v-if="passes.length > 0"
-      class="filter-bar scrollbar-none"
+      class="filter-bar scrollbar-none flex items-center gap-1.5 overflow-x-auto pt-0.5 px-1 pb-1"
       role="group"
       aria-label="名册激活状态筛选"
     >
@@ -155,119 +158,37 @@ function resetFilters() {
     <!-- 接口异常 -->
     <div v-else-if="fetchError && passes.length === 0" class="state-panel error">
       <AppIcon name="info" size="lg" />
-      <p class="state-msg">{{ fetchError }}</p>
+      <p>{{ fetchError }}</p>
       <AppButton variant="soft" size="md" @click="emit('refresh')">重新翻阅名册</AppButton>
     </div>
 
     <!-- 暂无名册（无数据） -->
-    <div v-else-if="passes.length === 0" class="state-panel empty">
+    <div v-else-if="passes.length === 0" class="state-panel">
       <div class="empty-seal">暂无访客</div>
-      <p class="empty-hint">尚未印发任何通行证，点击下方按钮即可派发。</p>
+      <p class="text-caption text-ink-2 mb-2">尚未印发任何通行证，点击下方按钮即可派发。</p>
       <AppButton variant="primary" size="md" icon="plus" @click="emit('issueFirst')">
         <span>登记第一张通行证</span>
       </AppButton>
     </div>
 
     <!-- 筛选无结果 -->
-    <div v-else-if="filteredPasses.length === 0" class="state-panel empty">
+    <div v-else-if="filteredPasses.length === 0" class="state-panel">
       <div class="empty-seal">无匹配通行证</div>
-      <p class="empty-hint">当前筛选或搜索条件下暂无访客卡片。</p>
+      <p class="text-caption text-ink-2 mb-2">当前筛选或搜索条件下暂无访客卡片。</p>
       <AppButton variant="secondary" size="sm" @click="resetFilters">
         <span>重置筛选并查看全部 {{ passes.length }} 位访客</span>
       </AppButton>
     </div>
 
     <!-- 借书卡名册卡片列表 -->
-    <ul v-else class="pass-card-list">
+    <ul v-else class="list-none m-0 p-0 flex flex-col gap-3">
       <GuestCard v-for="item in filteredPasses" :key="item.id" :item="item" />
     </ul>
   </section>
 </template>
 
 <style scoped>
-.tab-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-/* 名册面板顶部信息 */
-.roster-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0 var(--space-1);
-}
-
-.roster-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.roster-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.roster-search-box {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
-  height: 32px;
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  color: var(--ink-2);
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.roster-search-box:focus-within {
-  border-color: var(--accent);
-  background: var(--paper-0);
-  color: var(--ink-0);
-}
-
-.roster-search-input {
-  border: none;
-  background: transparent;
-  outline: none;
-  font-size: var(--text-caption);
-  color: var(--ink-0);
-  min-width: 90px;
-}
-
-.roster-search-input::placeholder {
-  color: var(--ink-2);
-}
-
-.roster-tip {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.refresh-btn {
-  flex-shrink: 0;
-}
-
-/* 状态快捷筛选胶囊栏 */
-.filter-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  overflow-x: auto;
-  padding: var(--space-0-5) var(--space-1) var(--space-1) var(--space-1);
-}
-
-/* 状态占位 */
+/* 状态占位（4 处复用） */
 .state-panel {
   padding: var(--space-8) var(--space-4);
   text-align: center;
@@ -283,6 +204,7 @@ function resetFilters() {
   color: var(--accent);
 }
 
+/* 空态印章（2 处复用） */
 .empty-seal {
   font-family: var(--font-display);
   font-size: var(--text-lg);
@@ -293,47 +215,7 @@ function resetFilters() {
   background: var(--paper-1);
 }
 
-.empty-hint {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  margin-bottom: var(--space-2);
-}
-
-/* 名册卡片列表（随 Modal 单源平滑滚动） */
-.pass-card-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
 .spin-icon {
   animation: if(media(prefers-reduced-motion: reduce): none; else: spin 1s linear infinite);
-}
-
-@media (width <= 680px) {
-  .roster-toolbar {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-
-  .roster-toolbar-right {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1-5);
-    margin-left: auto;
-  }
-
-  .roster-search-box {
-    width: auto;
-  }
-
-  .roster-search-input {
-    width: 90px;
-  }
 }
 </style>
