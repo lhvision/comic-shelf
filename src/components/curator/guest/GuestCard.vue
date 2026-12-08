@@ -130,7 +130,7 @@ function handleRemovePass() {
     <GuestPassActions :pass="item" variant="card" />
 
     <!-- 物理设备与会话托盘 -->
-    <div class="stack-2 bg-paper-1 border border-line rounded-1 py-2 px-3">
+    <div class="flex flex-col gap-2 bg-paper-1 border border-line rounded-1 py-2 px-3">
       <!-- 异常告警条（频发争抢锁定 / 速率超标） -->
       <div v-if="item.is_cooling_locked" class="device-abuse-alert lock">
         <AppIcon name="info" size="xs" />
@@ -144,7 +144,7 @@ function handleRemovePass() {
         <span>检测到高频翻页/下载图片请求（>180页/分钟），已触发轻量限流保护。</span>
       </div>
 
-      <div class="flex-between gap-2 text-ink-1">
+      <div class="flex-between gap-2">
         <div class="inline-flex items-center gap-1 text-caption font-semibold text-ink-0">
           <AppIcon name="users" size="xs" />
           <span>授权设备（{{ item.device_count }} / {{ item.max_devices }}）</span>

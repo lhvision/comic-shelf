@@ -86,12 +86,12 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 
 - **`tokens.css` + `main.css`（语义令牌与全局基座）**：
   - `src/styles/tokens.css` 为全站唯一视觉令牌真相源；
-  - `src/styles/main.css` 确立 `@layer reset, base, components, utilities;` 四层级联，其中 `@layer reset` 统一提供 `border-width: 0; border-style: solid;`，使 `border` / `border-t` / `border-dashed` / `border-0` 原生走 `presetWind4` 规则；
-  - `src/main.ts` 第 1–2 行固定按 `import './styles/main.css'` → `import 'virtual:uno.css'` 顺序导入以锁定层序；`main.css` 单源管理的共享类名（如 `.container`、`.truncate`、`.line-clamp-*`、`.scrollbar-*`）由 `uno.config.ts` `preprocess` 避让，杜绝重复生成。
+  - `src/styles/main.css` 确立 `@layer reset, base, components, utilities;` 四层级联，其中 `@layer reset` 统一提供 `border: 0 solid;`（同步清空 UA `border-color`），使 `border` / `border-t` / `border-dashed` / `border-0` 原生走 `presetWind4` 规则；
+  - `src/main.ts` 第 1–2 行固定按 `import './styles/main.css'` → `import 'virtual:uno.css'` 顺序导入以锁定层序；`main.css` 单源管理的共享类名（如 `.container`、`.truncate`、`.line-clamp-*`、`.scrollbar-*`）由 `uno.config.ts` `preprocess` 避让，杜绝重复生成（原 `main.css` 中带 `font-size-adjust: ch-width 0.48` 的 `.text-caption` 已退役，统一交由 UnoCSS 按纯 `font-size: var(--text-caption)` 生成，避免将 11px 中文/日期二次压缩至 ~8.8px；`font-size-adjust` 仅按需显式声明于封面与阅读器微缩角标的 `<style scoped>` 中）。
 - **UnoCSS（`S1-fluid` 混合原子层）**：
   - 仅用于**新建或重构**的布局壳、间距与基础排版，**存量 91 个非图标业务组件原样不动**（仅试点迁移 `CreateComicView.vue` 与 `GuestCard.vue`，不强制全量重写）；
-  - 间距执行 **S1-fluid** 策略：`0..4` 线性 4pt（等价 `--space-0..4`），大号盒模型间距（`p*`/`m*`/`gap*` ≥ 5，含负值与小数）强制使用流体令牌 `fluid-5..16`（`--space-5..16`），`w-`/`h-`/`size-`/`min-*`/`max-*` 线性尺寸放行；
-  - 通过 `extendTheme` 清零默认 Tailwind 色板并 100% 映射 `tokens.css`（配合 `preflights.theme.process` 过滤同名自引用循环变量），提供 `max-xs`/`max-sm`/`max-md`/`hover-only`/`coarse` 三轴变体；经 `outputToCssLayers` 将 `shortcuts` 写入 `@layer components`、其余工具类写入 `@layer utilities`。
+  - 间距执行 **S1-fluid** 策略：`0..4` 线性 4pt（等价 `--space-0..4`），大号盒模型间距（`p*`/`m*`/`gap*`/`space-[xy]` ≥ 5，含负值、小数与逻辑/别名形式）强制使用流体令牌 `fluid-5..16`（`--space-5..16`），`w-`/`h-`/`size-`/`min-*`/`max-*` 线性尺寸放行；
+  - 锁定 `separators: [':']` 防止旧 Windi `-` 分隔符误拆存量 kebab-case 类名；通过 `extendTheme` 清零默认 Tailwind 色板并 100% 映射 `tokens.css`（含 `default.transition` 对齐 `--duration-1` / `--ease-out`，配合 `preflights.theme.process` 过滤同名自引用循环变量），提供按宽到窄递增 `parentOrder` 且支持嵌套组合的 `max-md`/`max-sm`/`max-xs`/`hover-only` 自定义变体（粗指针直接复用 Wind4 原生 `pointer-coarse:`）；经 `outputToCssLayers` 将 `shortcuts`（仅保留高频复用的 `flex-between` / `paper-card`）写入 `@layer components`、其余工具类写入 `@layer utilities`。
 - **`<style scoped>`（现代 CSS 与复杂交互层）**：
   - 现代 CSS 原语（`if()`、`--mix()`、`@container`、Anchor Positioning、`scroll-timeline`/`view-timeline`、`@property`）、复杂组件状态机与双色混色继续收敛在 SFC `<style scoped>`，不强行原子化。
 
@@ -102,5 +102,5 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 
 ### 3. 治理门禁
 
-- **Vue `<template>` `class`-only 提取器**：`uno.config.ts` 限定 `.vue` 流水线、关闭默认提取器（`extractorDefault: false`），改用 `vue-template-class-only` 仅提取 `<template>` 静态 `class` 与 `:class` 静态字面量（跳过 `<script>`、`<style>`、注释与非 `class` 属性），从根源消除盲扫产生的幽灵 CSS；
-- **单测守门（`src/__tests__/UnoGovernance.spec.ts`）**：纳入前端单测流水线，持续守卫四项红线——全仓 `.vue` 防 Slop（0 `blocklist`、0 `!` important、0 魔法任意值、0 未映射 Tailwind 默认色板）、`uno.config.ts` ↔ `src/styles/tokens.css` 令牌单源一致、核心规则与提取器生成回归（含 0 循环自定义属性），以及正反向拦截用例自检。
+- **Vue `<template>` `class`-only 提取器**：`uno.config.ts` 限定 `.vue` 流水线、关闭默认提取器（`extractorDefault: false`），改用 `vue-template-class-only` 仅提取 `<template>` 静态 `class` 与内联 `:class` 静态字面量（跳过 `<script>`、`<style>`、注释与非 `class` 属性），从根源消除盲扫产生的幽灵 CSS；**契约红线**：UnoCSS 原子类必须写在 `<template>` `class` 或内联 `:class` 字面量中，禁止放入 `<script setup>` `computed()` 变量透传（否则既不生成样式也不会触发单测扫描）；
+- **引擎 `blocklist` + 单测守门（`src/__tests__/UnoGovernance.spec.ts`）**：纳入前端单测流水线，持续守卫四项红线——全仓 `.vue` 防 Slop（0 `blocklist`、0 `!`/`important:`、0 魔法任意值、0 未映射 Tailwind 默认色板）、`uno.config.ts` ↔ `src/styles/tokens.css` 令牌单源一致、核心规则与提取器生成回归（含桌面优先断点顺序、复合 `@media` 嵌套、默认过渡令牌与 0 循环自定义属性），以及正反向拦截用例自检。

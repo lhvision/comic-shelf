@@ -221,8 +221,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
   *::before,
   *::after {
     box-sizing: border-box;
-    border-width: 0;
-    border-style: solid;
+    border: 0 solid;
   }
 }
 @layer base {
@@ -1760,7 +1759,7 @@ text-fit: <fit-type> <fit-target>;
 #### 架构决策（为何不作 UnoCSS 全局预设引入）
 
 1. **与 UnoCSS 方案 B（S1-fluid）防 Slop 门禁对立**：通用 `attr-*` 预设的 `type(*)` / `type(<color>)` 会暴露无约束任意值后门，直接绕过 `uno.config.ts` `blocklist` 与 `src/__tests__/UnoGovernance.spec.ts`（仅扫描 `class` / `:class`），击穿 `tokens.css` 令牌体系与 Z-Index 标尺。
-2. **单属性模型与三轴变体及级联冲突**：单一 HTML 属性无法承载 `hover:` / `max-sm:` / `hover-only:` / `coarse:` 响应式变体；若归入 `@layer utilities`，其优先级低于未分层的 Vue `<style scoped>`，无法像内联 `:style` 那样稳定覆写；且全量 `safelist` 会向首屏注入约 3 KB 死 CSS。
+2. **单属性模型与三轴变体及级联冲突**：单一 HTML 属性无法承载 `hover:` / `max-sm:` / `hover-only:` / `pointer-coarse:` 响应式变体；若归入 `@layer utilities`，其优先级低于未分层的 Vue `<style scoped>`，无法像内联 `:style` 那样稳定覆写；且全量 `safelist` 会向首屏注入约 3 KB 死 CSS。
 3. **Vue `:style` 局部 CSS 变量 + `progress()` 已完备覆盖**：全仓动态数据样式（`AppProgressBar` `--value`/`--max`、`ComicPageImage` 比例占位、`ReaderBubbleOverlay` 坐标、`AppPopover`/`AppTooltip`/`SegmentedTabs` 锚点变量）通过 `:style` 传递受控数据变量，零首屏冗余 CSS、受 TS 类型约束且在全浏览器与 jsdom 下 100% 稳态。
 
 ---

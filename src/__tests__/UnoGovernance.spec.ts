@@ -12,16 +12,17 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { createGenerator, type UnoGenerator } from 'unocss'
-import { describe, expect, it } from 'vite-plus/test'
-import unoConfig, { extractVueTemplateClasses } from '../../uno.config'
+import { beforeAll, describe, expect, it } from 'vite-plus/test'
+import unoConfig, {
+  DURATION_TOKENS,
+  extractVueTemplateClasses,
+  TEXT_SIZE_TOKENS,
+  Z_INDEX_TOKENS,
+} from '../../uno.config'
 
-/** 已被 `uno.config.ts` 清空的 Tailwind 默认色板（用于检出未生成样式的 AI 惯性色阶） */
+/** 已被 `uno.config.ts` 清空的 Tailwind 默认色板（含 `b-` / 方向边框别名与任意透明度，用于检出未生成样式的 AI 惯性色阶） */
 const DEFAULT_TAILWIND_COLOR_RE =
-  /^(?:bg|text|border|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-(?:black|white|(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|light|dark)(?:-\d{2,3})?)(?:\/\d+)?$/
-
-/** 禁止绕过 `tokens.css` 的任意方括号 px / rem / 硬编码色魔法值 */
-const ARBITRARY_MAGIC_RE =
-  /^(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|text|rounded|shadow|bg|border|outline|ring)-\[[^\]]*(?:px|rem|#|rgb\(|hsl\(|oklch\()[^\]]*\]$/i
+  /^(?:bg|text|(?:border|b)(?:-(?:[xytrblse]|block|inline|[bi][se]))?|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-(?:black|white|(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|light|dark)(?:-\d{2,3})?)(?:\/(?:\d+|\[[^\]]+\]))?$/
 
 /** 检测循环自定义属性声明（如 `--font-mono: var(--font-mono)`） */
 const CIRCULAR_CSS_VAR_RE = /(--[a-z0-9-]+)\s*:\s*var\(\s*\1\s*\)/i
@@ -66,6 +67,8 @@ function stripVariantPrefixes(token: string): string {
 
 /**
  * 校验单个 class 词元是否触发 UnoCSS 防 Slop 门禁。
+ * `blocklist` 规则单源收敛于 `uno.config.ts`（覆盖 `!`/`important:`、渐变、毛玻璃、非流体盒间距、非令牌圆角与魔法任意值），
+ * 此处额外守卫已清空的默认 Tailwind 色板（防止写出静默不生成样式的色阶）。
  *
  * @param uno UnoCSS 生成器实例
  * @param token 待检词元
@@ -73,10 +76,6 @@ function stripVariantPrefixes(token: string): string {
  */
 async function checkUnoToken(uno: UnoGenerator, token: string): Promise<string | null> {
   const bare = stripVariantPrefixes(token)
-
-  if (token.startsWith('!') || bare.startsWith('!') || bare.endsWith('!')) {
-    return '[important] 严禁在 UnoCSS 工具类中使用 `!` important 修饰符，应通过 `@layer` 层序解决覆盖'
-  }
 
   const blocked = uno.getBlocked(token) ?? (bare !== token ? uno.getBlocked(bare) : undefined)
   if (blocked) {
@@ -86,10 +85,6 @@ async function checkUnoToken(uno: UnoGenerator, token: string): Promise<string |
         ? meta.message(token)
         : (meta?.message ?? '命中 uno.config.ts blocklist')
     return `[blocklist] ${msg}`
-  }
-
-  if (ARBITRARY_MAGIC_RE.test(bare)) {
-    return '[magic-value] 严禁绕过 tokens.css 编写任意 px/rem/颜色方括号魔法值'
   }
 
   if (DEFAULT_TAILWIND_COLOR_RE.test(bare)) {
@@ -121,19 +116,24 @@ function parseDefinedTokens(css: string): Set<string> {
 }
 
 describe('UnoCSS 方案 B 架构治理守卫', () => {
+  let sharedUno: UnoGenerator
+
+  beforeAll(async () => {
+    sharedUno = await createGenerator(unoConfig)
+  })
+
   it('全仓 src/**/*.vue <template> 静态 class 与 :class 满足 0 违规门禁', async () => {
     const cwd = process.cwd()
     const files = collectVueFiles(resolve(cwd, 'src'))
     expect(files.length).toBeGreaterThan(0)
 
-    const uno = await createGenerator(unoConfig)
     const violations: string[] = []
 
     for (const file of files) {
       const rel = relative(cwd, file)
       const source = readFileSync(file, 'utf8')
       for (const token of new Set(extractVueTemplateClasses(source))) {
-        const reason = await checkUnoToken(uno, token)
+        const reason = await checkUnoToken(sharedUno, token)
         if (reason) {
           violations.push(`${rel} "${token}" ${reason}`)
         }
@@ -159,34 +159,13 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       if (m[1]) referenced.add(m[1])
     }
 
-    // 同步覆盖动态规则（text-* / duration-* / z-*）生成的 var(--*)
-    const uno = await createGenerator(unoConfig)
+    // 同步覆盖动态规则（与 uno.config.ts 导出清单单源对齐，防漏检）
     const dynamicRuleTokens = [
-      'text-caption',
-      'text-xs',
-      'text-sm',
-      'text-md',
-      'text-lg',
-      'text-xl',
-      'text-2xl',
-      'text-3xl',
-      'duration-1',
-      'duration-2',
-      'duration-3',
-      'z-base',
-      'z-card-stamp',
-      'z-nav',
-      'z-back-to-top',
-      'z-dropdown',
-      'z-header',
-      'z-tooltip',
-      'z-popover',
-      'z-toast',
-      'z-banner',
-      'z-modal',
-      'z-gate',
+      ...TEXT_SIZE_TOKENS.map((k) => `text-${k}`),
+      ...DURATION_TOKENS.map((n) => `duration-${n}`),
+      ...Z_INDEX_TOKENS.map((k) => `z-${k}`),
     ]
-    const { css } = await uno.generate(dynamicRuleTokens, { preflights: false })
+    const { css } = await sharedUno.generate(dynamicRuleTokens, { preflights: false })
     for (const m of css.matchAll(/var\(\s*(--[a-z0-9-]+)\s*\)/g)) {
       const name = m[1]
       if (name && !name.startsWith('--un-') && !name.startsWith('--default-')) {
@@ -202,16 +181,19 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
   })
 
   it('核心规则生成回归与 vue-template-class-only 提取器精准度守卫', async () => {
+    // 使用独立生成器隔离 preflights 主题依赖追踪，确保 :root 与 @property 断言不受前置用例影响
     const uno = await createGenerator(unoConfig)
     expect(uno.config.extractors.map((e) => e.name)).toEqual(['vue-template-class-only'])
+    expect(uno.config.separators).toEqual([':'])
 
-    const { css } = await uno.generate([
+    const { css, matched } = await uno.generate([
       'border',
       'border-t',
       'border-dashed',
       'border-0',
       'paper-card',
       'text-caption',
+      'max-sm:text-caption',
       'text-xl',
       'text-xl/tight',
       'leading-none',
@@ -219,8 +201,14 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       'w-6',
       'max-h-70',
       'hover-only:hover:text-accent',
+      'max-md:p-4',
+      'max-sm:p-2',
+      'max-xs:p-1',
       'max-sm:flex-col',
       'dark:text-ink-0',
+      'dark:max-sm:bg-paper-1',
+      'max-sm:hover-only:hover:text-accent',
+      'max-sm:pointer-coarse:min-h-control-sm',
       'transition-colors',
       'duration-1',
       'font-mono',
@@ -228,6 +216,7 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       'rounded-2',
       'shadow-1',
       'ease-out',
+      'is-active-filter',
     ])
 
     // 1. 原生 Wind4 border 规则与 paper-card shortcut
@@ -240,8 +229,12 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(css).toContain('var(--paper-1)')
     expect(css).toContain('var(--radius-2)')
 
-    // 2. 字阶无 IACVT line-height；带斜杠走 Wind4 原生行高；leading-none 正常生成
+    // 2. 字阶仅设纯 font-size（不隐式附带 font-size-adjust 二次缩字、无 IACVT 行高）；带斜杠走 Wind4 原生行高
     expect(css).toMatch(/\.text-caption\{font-size:var\(--text-caption\);\}/)
+    expect(css).not.toContain('font-size-adjust')
+    expect(css).toMatch(
+      /@media \(width <= 680px\)\{[\s\S]*\.max-sm\\:text-caption\{font-size:var\(--text-caption\);\}/,
+    )
     expect(css).toMatch(/\.text-xl\{font-size:var\(--text-xl\);\}/)
     expect(css).not.toContain('--text-xl-lineHeight')
     expect(css).toContain('--text-xl-fontSize: var(--text-xl)')
@@ -250,7 +243,7 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     )
     expect(css).toMatch(/\.leading-none\{[^}]*line-height:var\(--leading-none\)/)
 
-    // 3. S1-fluid 间距、线性尺寸与自定义变体
+    // 3. S1-fluid 间距、线性尺寸、桌面优先断点顺序（960 -> 680 -> 480）与复合 @media 变体保真
     expect(css).toMatch(/\.p-fluid-5\{padding:var\(--spacing-fluid-5\);\}/)
     expect(css).toContain('--spacing-fluid-5: var(--space-5)')
     expect(css).toMatch(/\.w-6\{width:calc\(var\(--spacing\) \* 6\);\}/)
@@ -264,22 +257,39 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(css).toMatch(
       /@media \(prefers-color-scheme:\s*dark\)\{[\s\S]*\.dark\\:text-ink-0\{color:/,
     )
+    const idxMd = css.indexOf('.max-md\\:p-4')
+    const idxSm = css.indexOf('.max-sm\\:p-2')
+    const idxXs = css.indexOf('.max-xs\\:p-1')
+    expect(idxMd).toBeGreaterThan(-1)
+    expect(idxSm).toBeGreaterThan(idxMd)
+    expect(idxXs).toBeGreaterThan(idxSm)
+    expect(css).toMatch(
+      /@media \(prefers-color-scheme:\s*dark\)\{@media \(width <= 680px\)\{[\s\S]*\.dark\\:max-sm\\:bg-paper-1\{/,
+    )
+    expect(css).toMatch(
+      /@media \(width <= 680px\)\{@media \(hover: hover\)\{[\s\S]*\.max-sm\\:hover-only\\:hover\\:text-accent:hover\{/,
+    )
+    expect(css).toMatch(
+      /@media \(width <= 680px\)\{@media \(pointer: coarse\)\{[\s\S]*\.max-sm\\:pointer-coarse\\:min-h-control-sm\{/,
+    )
 
-    // 4. 动效过渡与 duration-1 协同
+    // 4. 动效默认过渡对齐 tokens.css（不回退 Tailwind 150ms）与 duration-1 协同；separators 锁死 ':' 后无误拆
+    expect(css).toContain('--default-transition-duration: var(--duration-1)')
+    expect(css).toContain('--default-transition-timingFunction: var(--ease-out)')
+    expect(css).not.toContain('150ms')
     expect(css).toMatch(/\.transition-colors\{[^}]*transition-duration:var\(--un-duration,/)
     expect(css).toMatch(
       /\.duration-1\{--un-duration:var\(--duration-1\);transition-duration:var\(--duration-1\);\}/,
     )
+    expect(matched).not.toContain('is-active-filter')
 
     // 5. 0 循环自定义属性（如 `--font-mono: var(--font-mono)`）
     expect(css).not.toMatch(CIRCULAR_CSS_VAR_RE)
 
-    // 6. 提取器跳过 <script>、<style>、顶层/内部注释、data-class、focus-blur、SVG d 与 === 比较值，
-    //    精准提取换行 class、嵌套 <template #slot>、多行 :class 与 ?vue&type=template 片段
+    // 6. 提取器跳过 <script>、<style>、顶层/内部注释（含注释中的 <script>）、data-class、focus-blur、SVG d 与 === 比较值，
+    //    精准提取换行 class、嵌套 <template #slot>、转义引号字面量、多行 :class 与 ?vue&type=template 片段
     const syntheticSfc = [
-      '<script setup lang="ts">',
-      "const decoy = 'p-4 text-accent border-dashed </template>'",
-      '</script>',
+      '<!-- note: <script> inside comment before template must not swallow template -->',
       '<!-- <template><div class="bg-danger">commented-root</div></template> -->',
       '<template>',
       '  <!-- <div class="text-danger bg-accent">commented</div> -->',
@@ -296,12 +306,16 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       '      :class="[',
       "        ok ? 'gap-2' : 'gap-3',",
       "        cond && 'ml-1',",
-      "        { hidden: !open, 'max-sm:flex-col': narrow, 'text-accent': mode === 'grid' },",
+      "        label === 'don\\'t' ? 'inline-flex' : 'block',",
+      "        { hidden: !open, 'max-sm:flex-col': narrow, 'text-accent': mode === 'grid', 'is-active-filter': active },",
       '        `flex ${extra}`,',
       '      ]"',
       '    />',
       '  </template>',
       '</template>',
+      '<script setup lang="ts">',
+      "const decoy = '<!-- p-4 text-accent border-dashed </template>'",
+      '</script>',
       '<style scoped>.foo { content: "mt-4"; }</style>',
     ].join('\n')
 
@@ -311,11 +325,14 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(extracted.matched).toContain('gap-2')
     expect(extracted.matched).toContain('gap-3')
     expect(extracted.matched).toContain('ml-1')
+    expect(extracted.matched).toContain('inline-flex')
+    expect(extracted.matched).toContain('block')
     expect(extracted.matched).toContain('hidden')
     expect(extracted.matched).toContain('max-sm:flex-col')
     expect(extracted.matched).toContain('text-accent')
     expect(extracted.matched).toContain('flex')
     expect(extracted.matched).not.toContain('focus-blur')
+    expect(extracted.matched).not.toContain('is-active-filter')
     expect(extracted.matched).not.toContain('p-4')
     expect(extracted.matched).not.toContain('border-dashed')
     expect(extracted.matched).not.toContain('text-danger')
@@ -361,34 +378,84 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(unoProperties.every((name) => name?.startsWith('--un-'))).toBe(true)
   })
 
-  it('反向用例精准拦截违规词元，正向用例零误报放行', async () => {
-    const uno = await createGenerator(unoConfig)
-
+  it('反向用例精准拦截违规词元（含引擎级阻断），正向用例零误报放行', async () => {
     const shouldBlock = [
       'bg-gray-500',
+      'bg-gray-500/[0.5]',
+      'b-gray-500',
+      'border-t-gray-500',
       'bg-[#fff]',
+      'fill-[#fff]',
+      'b-[#fff]',
+      'border-t-[#fff]',
+      'bg-[rgba(0,0,0,0.5)]',
+      'shadow-[0_0_1em_rgba(0,0,0,0.5)]',
+      'bg-[linear-gradient(to_right,purple,blue)]',
+      'bg-[radial-gradient(circle,red,blue)]',
       'p-6',
+      'p-06',
       '-m-6',
       'p-5.5',
+      'pa-6',
+      'ma-6',
+      'p-block-6',
+      'pbs-6',
+      'gap-row-6',
+      'space-x-6',
       '!p-2',
       'p-2!',
       'hover:!p-2',
+      'max-sm:!hover:p-2',
+      'important:p-2',
+      'hover:important:p-2',
       'max-sm:p-6',
       'rounded-lg',
+      'rounded-4xl',
+      'rounded-5',
+      'rounded-t-lg',
+      'rd-lg',
       'backdrop-blur-md',
       'bg-linear-to-r',
       'bg-radial',
       'bg-conic',
       'p-[13px]',
+      '-m-[13px]',
     ]
     const blockedResults = await Promise.all(
-      shouldBlock.map(async (token) => ({ token, reason: await checkUnoToken(uno, token) })),
+      shouldBlock.map(async (token) => ({
+        token,
+        reason: await checkUnoToken(sharedUno, token),
+      })),
     )
     expect(blockedResults.filter((item) => item.reason === null)).toEqual([])
 
-    const shouldAllow = ['w-6', 'max-h-70', 'p-fluid-5', 'bg-paper-1', 'btn']
+    // 引擎级双保险：即使脱离单测在 dev/build 中使用，上述违规词元及旧 `-` 变体也均生成 0 条规则
+    const engineBlocked = await sharedUno.generate(
+      [...shouldBlock, 'hover-p-6', 'important-p-2', 'hover-p-[13px]'],
+      { preflights: false },
+    )
+    expect([...engineBlocked.matched]).toEqual([])
+
+    const shouldAllow = [
+      'w-6',
+      'max-h-70',
+      'p-fluid-5',
+      'bg-paper-1',
+      'btn',
+      'tracking-[0.04em]',
+      'rounded-l-2',
+      'rounded-l-none',
+      'rounded-full',
+      'text-caption',
+      'max-sm:text-caption',
+      'min-h-control-sm',
+      'is-active-filter',
+    ]
     const allowedResults = await Promise.all(
-      shouldAllow.map(async (token) => ({ token, reason: await checkUnoToken(uno, token) })),
+      shouldAllow.map(async (token) => ({
+        token,
+        reason: await checkUnoToken(sharedUno, token),
+      })),
     )
     expect(allowedResults.filter((item) => item.reason !== null)).toEqual([])
   })

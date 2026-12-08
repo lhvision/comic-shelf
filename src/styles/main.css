@@ -7,8 +7,7 @@
   *::before,
   *::after {
     box-sizing: border-box;
-    border-width: 0;
-    border-style: solid;
+    border: 0 solid;
   }
 
   html {
@@ -1290,11 +1289,6 @@
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-
-  .text-caption {
-    font-size: var(--text-caption);
-    font-size-adjust: ch-width 0.48;
   }
 
   .text-muted {

@@ -3,30 +3,30 @@
  * @description 纸间 · Paper Room UnoCSS 混合方案（方案 B / S1-fluid）配置。
  *
  * 设计契约：
- * - 基于 `presetWind4`（Tailwind v4 语义），关闭内置 reset 并由 `src/styles/main.css` `@layer reset`
- *   统一提供 `border-width: 0; border-style: solid;`，使 `border` / `border-t` / `border-dashed` / `border-0`
- *   完全走 `presetWind4` 原生规则；
+ * - 基于 `presetWind4`（Tailwind v4 语义）并锁定 `separators: [':']`，关闭内置 reset 并由 `src/styles/main.css`
+ *   `@layer reset` 统一提供 `border: 0 solid;`，使 `border` / `border-t` / `border-dashed` / `border-0`
+ *   完全走 `presetWind4` 原生规则且消除旧 Windi `-` 变体分隔符对存量 kebab-case 类名的误拆；
  * - 仅面向 `.vue` 流水线并关闭默认全文件盲扫，改用 `vue-template-class-only` 提取器，排除 `?vue&type=script/style`
  *   及 `?raw/?url` 子请求，只从 `<template>`（含 `?vue&type=template` 片段）静态 `class` 与 `:class` 静态字面量提取词元，
- *   跳过 `<script>`、`<style>`、HTML 注释与非 class 属性；
- * - 通过 `extendTheme` 整表替换色板、间距、字体、字阶、行高、圆角、阴影、缓动与断点，100% 映射 `src/styles/tokens.css`，
+ *   跳过 `<script>`、`<style>`、HTML 注释与非 class 属性（因此原子类须写在 `<template>` 而非 `<script>` `computed` 中）；
+ * - 通过 `extendTheme` 整表替换色板、间距、字体、字阶、行高、圆角、阴影、缓动、默认过渡与断点，100% 映射 `src/styles/tokens.css`，
  *   清零默认 Tailwind 魔法色板，从引擎层杜绝 AI Slop；
  * - 通过 `preflights.theme.process` 过滤与 `tokens.css` 同名的自引用变量（如 `--font-mono: var(--font-mono)`），
  *   避免生成循环自定义属性导致全局令牌失效；
- * - 通过 `preprocess` 排除 `main.css` 单源管理的共享类名与 `:class` 中的业务语义冲突词元；
+ * - 通过 `preprocess` 排除 `main.css` 单源管理的共享类名，杜绝重复生成；
  * - Spacing 采用 S1-fluid 策略：`0..4` 线性 4pt 等价 `--space-0..4`；`w-/h-/size-/min-* /max-*` 线性尺寸放行；
- *   大号盒模型间距强制使用流体令牌 `fluid-5..16`（经 `blocklist` 拦截 `p/m/gap` ≥5 的正负整数与小数）；
+ *   大号盒模型间距强制使用流体令牌 `fluid-5..16`（经 `blocklist` 拦截 `p/m/gap/space` ≥5 的正负整数、小数与逻辑/别名形式）；
  * - 通过 `outputToCssLayers` 对接 `main.css` 的 `@layer reset, base, components, utilities;` 四层级联。
  */
 
 import { defineConfig, presetWind4, type Extractor, type PresetWind4Theme } from 'unocss'
 
-const SCRIPT_OR_STYLE_BLOCK_RE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi
+/** 单遍交替匹配 HTML 注释与 `<script>`/`<style>` 块，避免注释中的 `<script>` 误吞 `<template>` 或脚本串内 `<!--` 越界 */
+const NON_TEMPLATE_BLOCK_RE = /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi
 const TEMPLATE_BLOCK_RE = /<template\b[^>]*>([\s\S]*)<\/template>/
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g
 const STATIC_CLASS_ATTR_RE = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 const DYNAMIC_CLASS_ATTR_RE = /(?:^|\s)(?::|v-bind:)class\s*=\s*(?:"([^"]*)"|'([^']*)')/g
-const QUOTED_LITERAL_RE = /'([^'\\]*)'|"([^"\\]*)"/g
+const QUOTED_LITERAL_RE = /'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g
 const TEMPLATE_LITERAL_RE = /`([^`\\]*)`/g
 const TEMPLATE_INTERP_TOKEN_RE = /\S*\$\{[^}]*\}\S*/g
 const UNQUOTED_OBJ_KEY_RE = /(?:[{,]\s*)([A-Za-z_][\w-]*)\s*(?=:)/g
@@ -36,20 +36,17 @@ const VUE_IGNORED_QUERY_RE = /[?&](?:type=(?!template\b)|(?:raw|url)(?:&|$))/
 
 /**
  * 从 Vue SFC `<template>`（或 `?vue&type=template` 原始模板片段）中提取静态 `class` 与 `:class` / `v-bind:class` 静态字面量词元。
- * 先剥离 `<script>`、`<style>` 与 HTML 注释（含顶层注释包裹的 `<template>`），再定位最外层 `<template>...</template>`，
+ * 通过单遍交替正则剥离 `<script>`、`<style>` 与 HTML 注释，再定位最外层 `<template>...</template>`，
  * 跳过非 class 属性（如 `data-class`、`focus-blur`、SVG `d="..."`）及 `===`/`!==` 比较右值；
- * 支持动态 `:class` 的数组、三元、对象引号/无引号键与反引号模板中的静态词元。
+ * 支持动态 `:class` 的数组、三元、转义引号字面量、对象引号/无引号键与反引号模板中的静态词元。
  *
  * @param source Vue SFC 完整源码，或 `?vue&type=template` 子请求的原始模板内容
  * @param isTemplateFragment 是否已是剥离外层 `<template>` 标签的模板片段
  * @returns 候选 class 词元列表
  */
 export function extractVueTemplateClasses(source: string, isTemplateFragment = false): string[] {
-  const clean = isTemplateFragment
-    ? source.replace(HTML_COMMENT_RE, '')
-    : (TEMPLATE_BLOCK_RE.exec(
-        source.replace(SCRIPT_OR_STYLE_BLOCK_RE, '').replace(HTML_COMMENT_RE, ''),
-      )?.[1] ?? '')
+  const stripped = source.replace(NON_TEMPLATE_BLOCK_RE, '')
+  const clean = isTemplateFragment ? stripped : (TEMPLATE_BLOCK_RE.exec(stripped)?.[1] ?? '')
   if (!clean) return []
 
   const tokens: string[] = []
@@ -88,8 +85,8 @@ const vueTemplateClassExtractor: Extractor = {
 }
 
 /**
- * 保留给 `src/styles/main.css` 单源管理或在 `:class` 内易被 Wind4 误拆分的最小词元集。
- * 在 `preprocess` 阶段跳过生成，防止覆盖 `.container` / `.scrollbar-thin` 或将 `is-active-filter` 误拆为 `:is(:active) filter`。
+ * 保留给 `src/styles/main.css` 单源管理的共享类名集合。
+ * 在 `preprocess` 阶段跳过裸词元生成，杜绝与 `main.css` 重复产出。
  */
 const RESERVED_NON_UNO_TOKENS = new Set([
   'container',
@@ -99,16 +96,62 @@ const RESERVED_NON_UNO_TOKENS = new Set([
   'line-clamp-3',
   'scrollbar-none',
   'scrollbar-thin',
-  'is-active-filter',
 ])
 
-/** 纸间响应式与交互能力自定义媒体查询变体表 */
-const MEDIA_VARIANTS: ReadonlyArray<readonly [name: string, query: string]> = [
-  ['max-xs', '(width <= 480px)'],
-  ['max-sm', '(width <= 680px)'],
-  ['max-md', '(width <= 960px)'],
-  ['hover-only', '(hover: hover)'],
-  ['coarse', '(pointer: coarse)'],
+/** 纸间字阶动态规则键表（与 `src/styles/tokens.css` `--text-*` 单源对齐） */
+export const TEXT_SIZE_TOKENS = ['caption', 'xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'] as const
+
+/** 纸间过渡时长动态规则键表（与 `src/styles/tokens.css` `--duration-1..3` 单源对齐） */
+export const DURATION_TOKENS = ['1', '2', '3'] as const
+
+/** 纸间 Z-Index 动态规则键表（与 `src/styles/tokens.css` `--z-*` 单源对齐） */
+export const Z_INDEX_TOKENS = [
+  'base',
+  'card-stamp',
+  'nav',
+  'back-to-top',
+  'dropdown',
+  'header',
+  'tooltip',
+  'popover',
+  'toast',
+  'banner',
+  'modal',
+  'gate',
+] as const
+
+const TEXT_SIZE_RULE_RE = new RegExp(`^text-(${TEXT_SIZE_TOKENS.join('|')})$`)
+const DURATION_RULE_RE = new RegExp(`^(?:transition-)?duration-(${DURATION_TOKENS.join('|')})$`)
+const Z_INDEX_RULE_RE = new RegExp(`^z-(${Z_INDEX_TOKENS.join('|')})$`)
+
+const BOX_SPACING_PREFIX =
+  '(?:p(?:a|-?[xytrblse]|-?(?:block|inline|[bi][se]))?|m(?:a|-?[xytrblse]|-?(?:block|inline|[bi][se]))?|(?:flex-|grid-)?gap(?:-(?:x|y|col|row))?|space-[xy])'
+const ROUNDED_PREFIX =
+  '(?:(?:border|b)-)?(?:rounded|rd)(?:-(?:[trblse]|[trbl]{2}|[bi][se](?:-[bi][se])?))?'
+const BORDER_COLOR_PREFIX = '(?:border|b)(?:-(?:[xytrblse]|block|inline|[bi][se]))?'
+
+const BLOCKED_BOX_SPACING_RE = new RegExp(
+  `^-?${BOX_SPACING_PREFIX}-?(?:0*[5-9]|0*[1-9]\\d+)(?:\\.\\d+)?$`,
+)
+const BLOCKED_ROUNDED_RE = new RegExp(
+  `^${ROUNDED_PREFIX}-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|(?:0*[5-9]|0*[1-9]\\d+)(?:\\.\\d+)?)$`,
+)
+const BLOCKED_ARBITRARY_MAGIC_RE = new RegExp(
+  `^-?(?:${BOX_SPACING_PREFIX}|text|${ROUNDED_PREFIX}|shadow|bg|${BORDER_COLOR_PREFIX}|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-\\[[^\\]]*(?:px|rem|#|rgba?\\(|hsla?\\(|oklch\\(|oklab\\(|lab\\(|lch\\(|hwb\\(|color\\()[^\\]]*\\]$`,
+  'i',
+)
+
+/**
+ * 纸间响应式与悬停能力自定义媒体查询变体表。
+ * - 桌面优先 `max-*` 断点按从宽到窄递增 `parentOrder`（960px → 680px → 480px），精确使用 Level 4 `width <= ...`；
+ * - `hover-only` 对应 `@media (hover: hover)`（Wind4 内置 `@hover:` 额外限制 `pointer: fine`）；
+ * - 粗指针设备直接使用 Wind4 原生 `pointer-coarse:`，不另造别名。
+ */
+const MEDIA_VARIANTS: ReadonlyArray<readonly [name: string, query: string, parentOrder: number]> = [
+  ['max-md', '(width <= 960px)', 3002],
+  ['max-sm', '(width <= 680px)', 3003],
+  ['max-xs', '(width <= 480px)', 3004],
+  ['hover-only', '(hover: hover)', 3010],
 ]
 
 export default defineConfig<PresetWind4Theme>({
@@ -119,6 +162,7 @@ export default defineConfig<PresetWind4Theme>({
     },
   },
 
+  separators: [':'],
   extractorDefault: false,
   extractors: [vueTemplateClassExtractor],
 
@@ -128,14 +172,12 @@ export default defineConfig<PresetWind4Theme>({
       preflights: {
         reset: false,
         theme: {
-          mode: 'on-demand',
           process: (entry) => {
             if (typeof entry[1] === 'string' && entry[1].trim() === `var(${entry[0]})`) {
               entry[1] = undefined
             }
           },
         },
-        property: true,
       },
     }),
   ],
@@ -228,16 +270,7 @@ export default defineConfig<PresetWind4Theme>({
       body: 'var(--font-body)',
       mono: 'var(--font-mono)',
     },
-    text: {
-      caption: { fontSize: 'var(--text-caption)' },
-      xs: { fontSize: 'var(--text-xs)' },
-      sm: { fontSize: 'var(--text-sm)' },
-      md: { fontSize: 'var(--text-md)' },
-      lg: { fontSize: 'var(--text-lg)' },
-      xl: { fontSize: 'var(--text-xl)' },
-      '2xl': { fontSize: 'var(--text-2xl)' },
-      '3xl': { fontSize: 'var(--text-3xl)' },
-    },
+    text: Object.fromEntries(TEXT_SIZE_TOKENS.map((k) => [k, { fontSize: `var(--text-${k})` }])),
     leading: {
       none: '1',
       tight: 'var(--leading-tight)',
@@ -247,13 +280,13 @@ export default defineConfig<PresetWind4Theme>({
       body: 'var(--leading-body)',
     },
     radius: {
+      // 注：`rounded-full` 由 presetWind4 内置直接输出 `calc(infinity * 1px)`，无需在 theme.radius 重复声明
       none: '0',
       1: 'var(--radius-1)',
       2: 'var(--radius-2)',
       3: 'var(--radius-3)',
       4: 'var(--radius-4)',
       pill: 'var(--radius-pill)',
-      full: '50%',
     },
     shadow: {
       none: 'none',
@@ -266,30 +299,41 @@ export default defineConfig<PresetWind4Theme>({
       spring: 'var(--ease-spring)',
       progress: 'var(--ease-progress)',
     },
+    default: {
+      ...theme.default,
+      transition: {
+        duration: 'var(--duration-1)',
+        timingFunction: 'var(--ease-out)',
+      },
+    },
     breakpoint: {
       wide: '1800px',
     },
   }),
 
-  variants: MEDIA_VARIANTS.map(([name, query]) => ({
+  variants: MEDIA_VARIANTS.map(([name, query, parentOrder]) => ({
     name,
-    order: -1,
     match: (matcher) =>
       matcher.startsWith(`${name}:`)
-        ? { matcher: matcher.slice(name.length + 1), parent: `@media ${query}` }
+        ? {
+            matcher: matcher.slice(name.length + 1),
+            handle: (input, next) =>
+              next({
+                ...input,
+                parent: `${input.parent ? `${input.parent} $$ ` : ''}@media ${query}`,
+                parentOrder,
+              }),
+          }
         : undefined,
   })),
 
   rules: [
     // 无斜杠字阶仅设 `font-size`，规避 Wind4 未定义 `--text-*-lineHeight` 触发 CSS IACVT 破坏行高；
     // 带斜杠如 `text-xl/tight` 保持走 Wind4 内置规则。
-    [
-      /^text-(caption|xs|sm|md|lg|xl|2xl|3xl)$/,
-      ([, key]) => (key ? { 'font-size': `var(--text-${key})` } : undefined),
-    ],
+    [TEXT_SIZE_RULE_RE, ([, key]) => (key ? { 'font-size': `var(--text-${key})` } : undefined)],
     // Wind4 原生 `duration-(.+)` 仅走 `h.time()` 不读取 `theme.duration`，保留极简规则对齐 `--duration-1..3`
     [
-      /^(?:transition-)?duration-([123])$/,
+      DURATION_RULE_RE,
       ([, n]) =>
         n
           ? {
@@ -298,28 +342,24 @@ export default defineConfig<PresetWind4Theme>({
             }
           : undefined,
     ],
-    [
-      /^z-(base|card-stamp|nav|back-to-top|dropdown|header|tooltip|popover|toast|banner|modal|gate)$/,
-      ([, key]) => (key ? { 'z-index': `var(--z-${key})` } : undefined),
-    ],
+    [Z_INDEX_RULE_RE, ([, key]) => (key ? { 'z-index': `var(--z-${key})` } : undefined)],
   ],
 
   shortcuts: {
-    'flex-center': 'flex items-center justify-center',
     'flex-between': 'flex items-center justify-between',
-    'stack-2': 'flex flex-col gap-2',
-    'stack-3': 'flex flex-col gap-3',
-    'stack-4': 'flex flex-col gap-4',
     'paper-card': 'border border-line rounded-2 bg-paper-1',
   },
 
   blocklist: [
     [
-      /^(?:bg|text|border|outline|ring)-\[(?:#|rgb|hsl|oklch)/i,
-      { message: '严禁硬编码颜色魔法值，请使用 tokens.css 映射色阶' },
+      /(?:^|:)(?:!|important:)|!$/,
+      {
+        message:
+          '严禁在 UnoCSS 工具类中使用 `!` / `important:` 修饰符，应通过 `@layer` 层序解决覆盖',
+      },
     ],
     [
-      /^bg-(?:gradient|linear|radial|conic)(?:-|$)/,
+      /^bg-(?:(?:gradient|linear|radial|conic)(?:-|$)|\[(?:repeating-)?(?:linear|radial|conic)-gradient\()/i,
       { message: 'DESIGN_NOTES §1.2 禁任意渐变原子类，纸间背景渐变须留在 scoped 或 main.css' },
     ],
     [
@@ -327,12 +367,16 @@ export default defineConfig<PresetWind4Theme>({
       { message: 'DESIGN_NOTES §1.2 严禁卡片/浮层滥用毛玻璃，暗室磨砂统一走 .reader-glass' },
     ],
     [
-      /^-?(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y)-?(?:[5-9]|[1-9]\d+)(?:\.\d+)?$/,
+      BLOCKED_BOX_SPACING_RE,
       { message: '大号盒模型间距请使用流体令牌 fluid-5/6/8/10/12/16，禁用非令牌线性数值' },
     ],
     [
-      /^rounded-(?:xs|sm|md|lg|xl|2xl|3xl)$/,
+      BLOCKED_ROUNDED_RE,
       { message: '圆角仅允许 rounded-1..4 / rounded-pill / rounded-full / rounded-none' },
+    ],
+    [
+      BLOCKED_ARBITRARY_MAGIC_RE,
+      { message: '严禁绕过 tokens.css 编写任意 px/rem/颜色方括号魔法值' },
     ],
   ],
 })

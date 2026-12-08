@@ -147,7 +147,7 @@ const {
               >
                 <input
                   v-model="ch.title"
-                  class="border-0 bg-transparent w-22 text-xs text-ink-0 focus:outline-1 focus:outline-solid focus:outline-accent"
+                  class="border-0 bg-transparent w-22 text-xs text-ink-0 focus:outline-1 focus:outline-accent"
                   type="text"
                   @click.stop
                 />
