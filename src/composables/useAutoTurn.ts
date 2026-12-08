@@ -114,7 +114,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
   })
 
   function startAutoTurnCountdown() {
-    // useCountdown.start() 内部未先调 pause()，先 stop() 再 start() 以重置亚秒相位
+    // 先停表并复位剩余秒数，确保下方 !canAutoTurnRun() 早返回分支亦能暂停旧计时器与重置展示值
     stopAutoTurnCountdown()
     if (!canAutoTurnRun()) return
     startCountdown()

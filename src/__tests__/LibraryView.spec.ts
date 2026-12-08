@@ -102,47 +102,47 @@ describe('LibraryView', () => {
     const imageSearch = useImageSearch()
     imageSearch.resetState()
     const searchSpy = vi.spyOn(api, 'imageSearch').mockResolvedValue([])
-    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:drop-test')
-    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:drop-test')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
 
     const { wrapper } = await mountLibraryView('/')
-    const rootEl = wrapper.find('.library-view').element
-    const imageFile = new File(['png'], 'sample.png', { type: 'image/png' })
+    try {
+      const rootEl = wrapper.find('.library-view').element
+      const imageFile = new File(['png'], 'sample.png', { type: 'image/png' })
 
-    const dragOverDataTransfer = { dropEffect: 'none' }
-    const dragOverEvent = new Event('dragover', { bubbles: true, cancelable: true })
-    Object.defineProperty(dragOverEvent, 'dataTransfer', { value: dragOverDataTransfer })
-    rootEl.dispatchEvent(dragOverEvent)
-    expect(dragOverEvent.defaultPrevented).toBe(true)
-    expect(dragOverDataTransfer.dropEffect).toBe('none')
+      const dragOverDataTransfer = { dropEffect: 'none' }
+      const dragOverEvent = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragOverEvent, 'dataTransfer', { value: dragOverDataTransfer })
+      rootEl.dispatchEvent(dragOverEvent)
+      expect(dragOverEvent.defaultPrevented).toBe(true)
+      expect(dragOverDataTransfer.dropEffect).toBe('none')
 
-    const dispatchDrop = () => {
-      const event = new Event('drop', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', {
-        value: {
-          files: [imageFile],
-        },
-      })
-      rootEl.dispatchEvent(event)
-      return event
+      const dispatchDrop = () => {
+        const event = new Event('drop', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'dataTransfer', {
+          value: {
+            files: [imageFile],
+          },
+        })
+        rootEl.dispatchEvent(event)
+        return event
+      }
+
+      imageSearch.isAvailable.value = false
+      const ignoredEvent = dispatchDrop()
+      await flushPromises()
+      expect(ignoredEvent.defaultPrevented).toBe(true)
+      expect(searchSpy).not.toHaveBeenCalled()
+
+      imageSearch.isAvailable.value = true
+      const handledEvent = dispatchDrop()
+      await flushPromises()
+      expect(handledEvent.defaultPrevented).toBe(true)
+      expect(searchSpy).toHaveBeenCalledTimes(1)
+      expect(searchSpy).toHaveBeenCalledWith(imageFile, expect.anything())
+    } finally {
+      wrapper.unmount()
+      imageSearch.resetState()
     }
-
-    imageSearch.isAvailable.value = false
-    const ignoredEvent = dispatchDrop()
-    await flushPromises()
-    expect(ignoredEvent.defaultPrevented).toBe(true)
-    expect(searchSpy).not.toHaveBeenCalled()
-
-    imageSearch.isAvailable.value = true
-    const handledEvent = dispatchDrop()
-    await flushPromises()
-    expect(handledEvent.defaultPrevented).toBe(true)
-    expect(searchSpy).toHaveBeenCalledTimes(1)
-    expect(searchSpy).toHaveBeenCalledWith(imageFile, expect.anything())
-
-    wrapper.unmount()
-    imageSearch.resetState()
-    createUrlSpy.mockRestore()
-    revokeUrlSpy.mockRestore()
   })
 })

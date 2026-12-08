@@ -68,7 +68,15 @@ export const usePwaUpdate = createGlobalState(() => {
     if (document.readyState === 'complete') {
       scheduleRegistration()
     } else {
-      useEventListener(window, 'load', scheduleRegistration, { once: true })
+      const stopLoadListener = useEventListener(
+        window,
+        'load',
+        () => {
+          stopLoadListener()
+          scheduleRegistration()
+        },
+        { once: true },
+      )
     }
 
     // 1. 当页面从后台唤醒重新可见时，按 5 分钟节流静默探测 Service Worker 变更 (0 业务接口请求)

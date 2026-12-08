@@ -1,6 +1,6 @@
 import { computed, ref, onMounted, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useFileDialog, useDropZone } from '@vueuse/core'
+import { tryOnScopeDispose, useFileDialog, useDropZone } from '@vueuse/core'
 import { api } from '@/api/client'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
@@ -49,6 +49,10 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
   const { toast } = useToast()
   const { broadcastLocalChange } = useSystemEvents()
   const { isUploading, progress, completedCount, totalCount, uploadFiles } = useUploadQueue()
+  let disposed = false
+  tryOnScopeDispose(() => {
+    disposed = true
+  })
 
   onMounted(() => {
     if (!canWrite.value) {
@@ -329,10 +333,13 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
       timestamp: Date.now(),
     })
     toast(formatLocalImportToast(comic.meta, kindLabel), 'info')
-    void router.replace(`/comic/${comic.meta.source}/${sourceId}`)
+    if (!disposed) {
+      void router.replace(`/comic/${comic.meta.source}/${sourceId}`)
+    }
   }
 
   async function submit() {
+    if (submitting.value) return
     if (!title.value.trim()) {
       toast('请输入作品标题', 'error')
       return
@@ -421,11 +428,13 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
       if (isMulti.value) {
         for (const ch of chapters.value) {
           if (ch.files.length > 0) {
-            await uploadFiles(sourceId, ch.files, ch.id, ch.title)
+            const uploaded = await uploadFiles(sourceId, ch.files, ch.id, ch.title)
+            if (!uploaded) return
           }
         }
       } else {
-        await uploadFiles(sourceId, singleFiles.value, '', '')
+        const uploaded = await uploadFiles(sourceId, singleFiles.value, '', '')
+        if (!uploaded) return
       }
 
       await finishImport(created)

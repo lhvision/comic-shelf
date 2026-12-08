@@ -95,9 +95,16 @@ async function submit() {
         return
       }
 
-      await uploadFiles(props.meta.source_id, selectedFiles.value, targetChap, newTitle, {
-        source: props.meta.source,
-      })
+      const uploaded = await uploadFiles(
+        props.meta.source_id,
+        selectedFiles.value,
+        targetChap,
+        newTitle,
+        {
+          source: props.meta.source,
+        },
+      )
+      if (!uploaded) return
       broadcastLocalChange({
         action: 'update_pages',
         source: props.meta.source,
@@ -220,7 +227,7 @@ async function submit() {
 
       <div v-if="isUploading" class="upload-progress-card">
         <div class="progress-info">
-          <span>正在推送到书库（3 路并发）…</span>
+          <span>正在推送到书库…</span>
           <span>{{ completedCount }} / {{ totalCount }} 页（{{ progress }}%）</span>
         </div>
         <AppProgressBar

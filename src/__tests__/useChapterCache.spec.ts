@@ -521,4 +521,80 @@ describe('useChapterCache composable', () => {
     expect(progressSignals[1]?.aborted).toBe(true)
     expect(jobSignals[1]?.aborted).toBe(true)
   })
+
+  it('does not stall new polling ticks or break mutex when a previously aborted poll settles late', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    const firstProgress = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    const firstJob = Promise.withResolvers<CacheJob>()
+    const secondProgress = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    const secondJob = Promise.withResolvers<CacheJob>()
+
+    const progressSpy = vi
+      .spyOn(api, 'cacheProgress')
+      .mockImplementationOnce(() => firstProgress.promise)
+      .mockImplementationOnce(() => secondProgress.promise)
+    const jobSpy = vi
+      .spyOn(api, 'cacheJob')
+      .mockImplementationOnce(() => firstJob.promise)
+      .mockImplementationOnce(() => secondJob.promise)
+
+    const { startProgressPolling, pauseProgressPolling } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+    })
+
+    // First poll is in-flight
+    startProgressPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSpy).toHaveBeenCalledTimes(1)
+
+    // Pause + restart before first poll settles: second poll must still run on next tick
+    pauseProgressPolling()
+    startProgressPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSpy).toHaveBeenCalledTimes(2)
+    expect(jobSpy).toHaveBeenCalledTimes(2)
+
+    // Late settlement of the aborted first poll must NOT release the active second poll's mutex
+    firstProgress.reject(new DOMException('Aborted', 'AbortError'))
+    firstJob.reject(new DOMException('Aborted', 'AbortError'))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSpy).toHaveBeenCalledTimes(2)
+
+    // Once the second poll finishes, mutex is cleanly released
+    secondProgress.resolve({ cached: 3, total: 6, complete: false })
+    secondJob.resolve({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: null,
+      running: true,
+      done: false,
+      total: 6,
+      prefetched: 3,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: 0,
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    pauseProgressPolling()
+  })
 })

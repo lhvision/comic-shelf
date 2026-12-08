@@ -41,7 +41,6 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   const caching = ref(false)
   const runningChapterId = ref<string | null>(null)
 
-  let isPollingProgress = false
   let pollAbortController: AbortController | null = null
   let pendingTriggerScheduled = false
   let sessionEpoch = 0
@@ -154,8 +153,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
 
   const { pause: pauseInterval, resume: resumeProgressPolling } = useIntervalFn(
     async () => {
-      if (isPollingProgress) return
-      isPollingProgress = true
+      if (pollAbortController) return
       const epoch = sessionEpoch
       const reqSource = source.value
       const reqSourceId = sourceId.value
@@ -240,7 +238,6 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         if (pollAbortController === controller) {
           pollAbortController = null
         }
-        isPollingProgress = false
       }
     },
     1000,
@@ -452,7 +449,6 @@ export function useChapterCache(options: UseChapterCacheOptions) {
     runningChapterId,
     startProgressPolling,
     pauseProgressPolling,
-    resumeProgressPolling,
     syncJobState,
     cacheAll,
     cacheChapter,

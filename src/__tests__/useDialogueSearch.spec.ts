@@ -247,4 +247,51 @@ describe('useDialogueSearch', () => {
     })
     scope.stop()
   })
+
+  it('aborts in-flight search when source switches while panel is closed', async () => {
+    let capturedSignal: AbortSignal | undefined
+    const pending = Promise.withResolvers<DialogueSearchResponse>()
+    vi.mocked(api.searchDialogue).mockImplementationOnce((_q, _src, _limit, opts) => {
+      capturedSignal = opts?.signal
+      return pending.promise
+    })
+
+    const scope = effectScope()
+    await scope.run(async () => {
+      const source = ref<string | undefined>('jm')
+      const { query, results, isOpen, isSearching, executeSearch } = useDialogueSearch({ source })
+
+      query.value = '老师'
+      const task = executeSearch('老师')
+      expect(isSearching.value).toBe(true)
+      expect(capturedSignal?.aborted).toBe(false)
+
+      // Switching source while panel is closed aborts the old source's request
+      source.value = 'local'
+      await nextTick()
+      expect(capturedSignal?.aborted).toBe(true)
+      expect(isSearching.value).toBe(false)
+
+      // Late resolution from the old source must neither populate results nor pop open the panel
+      pending.resolve({
+        results: [
+          {
+            source: 'jm',
+            source_id: '1',
+            title: 'Old Source',
+            page_index: 1,
+            text: '老师',
+            box: [0, 0, 1, 1],
+            other_boxes: [],
+            rank_score: 1,
+          },
+        ],
+        total: 1,
+      })
+      await task
+      expect(results.value).toEqual([])
+      expect(isOpen.value).toBe(false)
+    })
+    scope.stop()
+  })
 })

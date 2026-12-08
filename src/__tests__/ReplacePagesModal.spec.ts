@@ -22,6 +22,7 @@ vi.mock('@/api/client', () => ({
   api: {
     replaceComicPages: vi.fn<typeof api.replaceComicPages>(),
     replaceComicPagesFromPath: vi.fn<typeof api.replaceComicPagesFromPath>(),
+    uploadPages: vi.fn<typeof api.uploadPages>(),
   },
 }))
 
@@ -307,5 +308,61 @@ describe('ReplacePagesModal Component', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  it('does not toast, broadcast, or emit appended when AppendPagesModal unmounts mid-upload', async () => {
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(api.uploadPages).mockImplementationOnce(
+      (_src, _id, _chunk, _chap, _title, options) => {
+        capturedSignal = options?.signal
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          )
+        })
+      },
+    )
+
+    const wrapper = mount(AppendPagesModal, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        meta: baseMeta,
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+          AppIcon: {
+            template: '<span class="app-icon" :data-name="name" />',
+            props: ['name'],
+          },
+        },
+      },
+    })
+
+    const dropZone = wrapper.findComponent({ name: 'FileStagingDropZone' })
+    const file = new File(['img'], '001.jpg', { type: 'image/jpeg' })
+    dropZone.vm.$emit('update:files', [file])
+    await nextTick()
+
+    const submitBtn = wrapper
+      .findAllComponents(AppButton)
+      .find((btn) => btn.text().includes('确认追加'))
+    expect(submitBtn).toBeDefined()
+    await submitBtn!.trigger('click')
+    await nextTick()
+
+    expect(capturedSignal?.aborted).toBe(false)
+
+    // Unmounting mid-upload must abort without firing false success toast, broadcast, or emit
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(mockToast).not.toHaveBeenCalled()
+    expect(mockBroadcastLocalChange).not.toHaveBeenCalled()
+    expect(wrapper.emitted('appended')).toBeUndefined()
   })
 })

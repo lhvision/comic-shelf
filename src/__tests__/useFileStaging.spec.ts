@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { naturalSortFiles, filterImageFiles, useFileStaging } from '@/composables/useFileStaging'
+import {
+  naturalSortFiles,
+  parseCompositeChapterNumber,
+  filterImageFiles,
+  useFileStaging,
+} from '@/composables/useFileStaging'
 
 const mockToast = vi.fn<(msg: string, type?: string) => void>()
 vi.mock('@/composables/useToast', () => ({
@@ -46,6 +51,15 @@ describe('useFileStaging', () => {
     // Clear
     clearFiles()
     expect(files.value.length).toBe(0)
+  })
+
+  it('parseCompositeChapterNumber extracts chapter index across composite naming patterns', () => {
+    expect(parseCompositeChapterNumber('ch1-01.jpg')).toBe(1)
+    expect(parseCompositeChapterNumber('第02话_003.png')).toBe(2)
+    expect(parseCompositeChapterNumber('[vol 12] 004.webp')).toBe(12)
+    expect(parseCompositeChapterNumber('3-1.avif')).toBe(3)
+    expect(parseCompositeChapterNumber('001.jpg')).toBeNull()
+    expect(parseCompositeChapterNumber('cover.png')).toBeNull()
   })
 
   it('respects disabled state and ignores staging', () => {

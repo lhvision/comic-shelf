@@ -14,6 +14,8 @@ import { useFileDialog, useDropZone } from '@vueuse/core'
 import { useToast } from '@/composables/useToast'
 
 const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const COMPOSITE_CHAPTER_FILENAME_RE =
+  /^(?:\[?(?:c|ch|ep|vol|第)?\s*(\d+)\s*(?:话|話|回|卷|期)?\]?)[-_.#\s]+(\d+)/i
 
 /**
  * 自然文件名排序算法（Natural Alphanumeric Sort）
@@ -24,6 +26,19 @@ const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensit
  */
 export function naturalSortFiles(files: File[]): File[] {
   return files.toSorted((a, b) => naturalFileCollator.compare(a.name, b.name))
+}
+
+/**
+ * 解析复合章节文件名中的章节号（如 `ch1-01.jpg`、`第02话_003.png`、`1-1.avif`）。
+ * 供批量上传自动分话与重订预览共享，保证分话识别规则单一真理源。
+ *
+ * @param fileName 原始文件名（含或不含扩展名）
+ * @returns 识别到的章节数字编号；非复合命名返回 `null`
+ */
+export function parseCompositeChapterNumber(fileName: string): number | null {
+  const stem = fileName.replace(/\.[^/.]+$/, '')
+  const match = COMPOSITE_CHAPTER_FILENAME_RE.exec(stem)
+  return match?.[1] ? Number.parseInt(match[1], 10) : null
 }
 
 export function isPdfFile(file: File): boolean {

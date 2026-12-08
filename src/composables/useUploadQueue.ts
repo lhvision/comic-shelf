@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { tryOnScopeDispose } from '@vueuse/core'
 import { api } from '@/api/client'
-import { naturalSortFiles } from '@/composables/useFileStaging'
+import { naturalSortFiles, parseCompositeChapterNumber } from '@/composables/useFileStaging'
 import type { ComicDetail } from '@/types'
 import { calculateProgressPercent } from '@/utils/progress'
 
@@ -22,6 +22,7 @@ export function useUploadQueue() {
   const currentFileName = ref('')
   const error = ref<string | null>(null)
   let activeAbortController: AbortController | null = null
+  let disposed = false
 
   function cancel() {
     activeAbortController?.abort()
@@ -29,7 +30,10 @@ export function useUploadQueue() {
     isUploading.value = false
   }
 
-  tryOnScopeDispose(cancel)
+  tryOnScopeDispose(() => {
+    disposed = true
+    cancel()
+  })
 
   async function uploadFiles(
     sourceId: string,
@@ -38,7 +42,7 @@ export function useUploadQueue() {
     newChapterTitle = '',
     options: UploadQueueOptions = {},
   ): Promise<ComicDetail | null> {
-    if (files.length === 0) return null
+    if (disposed || files.length === 0) return null
 
     const source = options.source ?? 'local'
 
@@ -56,17 +60,15 @@ export function useUploadQueue() {
     progress.value = 0
 
     // Detect if this is an auto-split multi-chapter upload (no explicit chapterId, and composite filenames detected across >= 2 chapters)
-    const compositeRe =
-      /^(?:\[?(?:c|ch|ep|vol|第)?\s*(\d+)\s*(?:话|話|回|卷|期)?\]?)[-_.#\s]+(\d+)/i
+    const parsedChapters: Array<number | null> = []
     const matchedChapters = new Map<number, File[]>()
     let matchedCount = 0
 
     for (const f of sortedFiles) {
-      const stem = f.name.replace(/\.[^/.]+$/, '')
-      const m = compositeRe.exec(stem)
-      if (m && m[1]) {
+      const cnum = parseCompositeChapterNumber(f.name)
+      parsedChapters.push(cnum)
+      if (cnum !== null) {
         matchedCount++
-        const cnum = parseInt(m[1], 10)
         const list = matchedChapters.get(cnum) ?? []
         list.push(f)
         matchedChapters.set(cnum, list)
@@ -98,13 +100,12 @@ export function useUploadQueue() {
       for (const cnum of sortedChapNums) {
         chapGroupMap.set(cnum, [])
       }
-      for (const f of sortedFiles) {
-        const stem = f.name.replace(/\.[^/.]+$/, '')
-        const m = compositeRe.exec(stem)
-        if (m && m[1]) {
-          currChap = parseInt(m[1], 10)
+      for (let i = 0; i < sortedFiles.length; i++) {
+        const cnum = parsedChapters[i]
+        if (cnum != null) {
+          currChap = cnum
         }
-        chapGroupMap.get(currChap)?.push(f)
+        chapGroupMap.get(currChap)?.push(sortedFiles[i]!)
       }
 
       for (let cIdx = 0; cIdx < sortedChapNums.length; cIdx++) {
@@ -184,12 +185,10 @@ export function useUploadQueue() {
       progress.value = 100
       return latestDetail
     } catch (err) {
-      const isAbortError =
-        (err instanceof DOMException || err instanceof Error) && err.name === 'AbortError'
-      if (controller.signal.aborted || isAbortError) {
+      if (controller.signal.aborted) {
         return null
       }
-      error.value = err instanceof Error ? err.message : String(err)
+      error.value = err instanceof Error || err instanceof DOMException ? err.message : String(err)
       throw err
     } finally {
       if (activeAbortController === controller) {

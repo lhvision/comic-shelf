@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
+import { tryOnScopeDispose } from '@vueuse/core'
 import Modal from '@/components/Modal.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppDropdown, { type DropdownOption } from '@/components/AppDropdown.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FileStagingDropZone from '@/components/form/FileStagingDropZone.vue'
 import { api } from '@/api/client'
-import { useFileStaging } from '@/composables/useFileStaging'
+import { parseCompositeChapterNumber, useFileStaging } from '@/composables/useFileStaging'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import type { ComicMeta } from '@/types'
@@ -37,7 +38,14 @@ const selectedChapterId = ref('')
 const serverPath = ref('')
 const submitting = ref(false)
 const ackReplace = ref(false)
-const uploadAbortController = ref<AbortController | null>(null)
+let uploadAbortController: AbortController | null = null
+
+function abortInFlightUpload() {
+  if (uploadAbortController) {
+    uploadAbortController.abort()
+    uploadAbortController = null
+  }
+}
 
 const dropZoneEl = useTemplateRef<HTMLElement>('dropZoneEl')
 
@@ -58,21 +66,13 @@ function cancelModal() {
   emit('cancel')
 }
 
-onBeforeUnmount(() => {
-  if (uploadAbortController.value) {
-    uploadAbortController.value.abort()
-    uploadAbortController.value = null
-  }
-})
+tryOnScopeDispose(abortInFlightUpload)
 
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
-      if (uploadAbortController.value) {
-        uploadAbortController.value.abort()
-        uploadAbortController.value = null
-      }
+      abortInFlightUpload()
       mode.value = 'upload'
       if (props.initialChapterId) {
         replaceScope.value = 'chapter'
@@ -93,13 +93,11 @@ watch(
 
 const detectedCompositeChapters = computed(() => {
   if (selectedFiles.value.length === 0) return []
-  const compositeRe = /^(?:\[?(?:c|ch|ep|vol|第)?\s*(\d+)\s*(?:话|話|回|卷|期)?\]?)[-_.#\s]+(\d+)/i
   const set = new Set<number>()
   for (const f of selectedFiles.value) {
-    const stem = f.name.replace(/\.[^/.]+$/, '')
-    const m = compositeRe.exec(stem)
-    if (m && m[1]) {
-      set.add(parseInt(m[1], 10))
+    const cnum = parseCompositeChapterNumber(f.name)
+    if (cnum !== null) {
+      set.add(cnum)
     }
   }
   return Array.from(set).sort((a, b) => a - b)
@@ -171,7 +169,7 @@ async function submit() {
 
   submitting.value = true
   const controller = new AbortController()
-  uploadAbortController.value = controller
+  uploadAbortController = controller
 
   try {
     const targetChap =
@@ -187,6 +185,7 @@ async function submit() {
         targetChap,
         { signal: controller.signal },
       )
+      if (controller.signal.aborted) return
       toast(`已成功重新装订 ${selectedFiles.value.length} 页新画页，并开启保护`, 'success')
     } else {
       await api.replaceComicPagesFromPath(
@@ -196,6 +195,7 @@ async function submit() {
         targetChap,
         { signal: controller.signal },
       )
+      if (controller.signal.aborted) return
       toast('已成功从服务器本地路径扫描并完成重新装订，已开启保护', 'success')
     }
     broadcastLocalChange({
@@ -209,8 +209,8 @@ async function submit() {
     if (controller.signal.aborted) return
     toast(err instanceof Error ? err.message : String(err), 'error')
   } finally {
-    if (uploadAbortController.value === controller) {
-      uploadAbortController.value = null
+    if (uploadAbortController === controller) {
+      uploadAbortController = null
       submitting.value = false
     }
   }

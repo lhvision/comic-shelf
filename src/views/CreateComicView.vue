@@ -243,7 +243,7 @@ const {
           <!-- Upload Progress -->
           <div v-if="isUploading" class="upload-progress-card">
             <div class="progress-info">
-              <span>正在分批推送到书库（3 路并发）…</span>
+              <span>正在分批推送到书库…</span>
               <span>{{ completedCount }} / {{ totalCount }} 页（{{ progress }}%）</span>
             </div>
             <AppProgressBar

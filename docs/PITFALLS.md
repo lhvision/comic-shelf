@@ -1069,9 +1069,9 @@
 
 ### 201. VueUse 15 定时器/轮询原语的生命周期与并发误区（`useDebounceFn` 不随作用域取消、`useTimeoutPoll` 无法替代重入锁）
 
-- **症状**：将手写防抖迁移为 `useDebounceFn` 后，组件卸载或切页仍会在后台触发残留回调；将 `useIntervalFn` 替换为 `useTimeoutPoll` 并删除 `isPolling` 互斥锁后，频繁 `pause()`/`resume()` 或开启 `immediateCallback` 仍发生并发重入请求；直接对运行中的 `useCountdown` 调 `start()` 重置倒计时出现亚秒相位提前跳变。
-- **根因**：实证 `@vueuse/shared@15.1.0` 的 `debounceFilter` 仅用裸 `setTimeout` 且未注册 `tryOnScopeDispose`；`@vueuse/core@15.1.0` 的 `useTimeoutPoll.pause()` 仅置 `isActive = false` 未停止挂起定时器，且 `await fn()` 结束后无条件 `start()`；`useCountdown.start()` 未先调用 `pause()` 即 `resume()`，沿用旧 interval 相位。
-- **红线**：作用域销毁需取消的防抖/延时优先用自动清理的 `useTimeoutFn`，使用 `useDebounceFn` 时必须显式 `tryOnScopeDispose(() => fn.cancel())`；异步轮询严禁借 `useTimeoutPoll` 移除重入互斥锁与 `AbortController`（保持 `useIntervalFn` + `isPolling` + `AbortController`，见 #31）；重置运行中的 `useCountdown` 须先 `stop()` 再 `start()`（见 `docs/agents/frontend.md` §10）。
+- **症状**：将手写防抖迁移为 `useDebounceFn` 后，组件卸载或切页仍会在后台触发残留回调；将 `useIntervalFn` 替换为 `useTimeoutPoll` 并删除在途互斥锁后，频繁 `pause()`/`resume()` 或开启 `immediateCallback` 仍发生并发重入请求。
+- **根因**：实证 `@vueuse/shared@15.1.0` 的 `debounceFilter` 仅用裸 `setTimeout` 且未注册 `tryOnScopeDispose`；`@vueuse/core@15.1.0` 的 `useTimeoutPoll.pause()` 仅置 `isActive = false` 未停止挂起定时器，且 `await fn()` 结束后无条件 `start()`。
+- **红线**：作用域销毁需取消的防抖/延时优先用自动清理的 `useTimeoutFn`，使用 `useDebounceFn` 时必须显式 `tryOnScopeDispose(() => fn.cancel())`；异步轮询严禁借 `useTimeoutPoll` 移除重入互斥锁与 `AbortController`（保持 `useIntervalFn` + 单源在途互斥锁 + `AbortController`，见 #31；见 `docs/agents/frontend.md` §10）。
 
 ---
 

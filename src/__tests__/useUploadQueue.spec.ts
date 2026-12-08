@@ -182,22 +182,24 @@ describe('useUploadQueue', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('aborts in-flight upload when effect scope is disposed', async () => {
+  it('aborts in-flight upload when effect scope is disposed and ignores subsequent uploads', async () => {
     const mockFiles = [new File(['dummy'], '001.jpg', { type: 'image/jpeg' })]
     let capturedSignal: AbortSignal | undefined
 
-    vi.spyOn(api, 'uploadPages').mockImplementation((_src, _id, _chunk, _chap, _title, options) => {
-      capturedSignal = options?.signal
-      return new Promise((_resolve, reject) => {
-        options?.signal?.addEventListener(
-          'abort',
-          () => {
-            reject(new DOMException('Aborted', 'AbortError'))
-          },
-          { once: true },
-        )
+    const spy = vi
+      .spyOn(api, 'uploadPages')
+      .mockImplementation((_src, _id, _chunk, _chap, _title, options) => {
+        capturedSignal = options?.signal
+        return new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        })
       })
-    })
 
     const scope = effectScope()
     const queue = scope.run(() => useUploadQueue())!
@@ -210,15 +212,27 @@ describe('useUploadQueue', () => {
     await expect(uploadPromise).resolves.toBeNull()
     expect(queue.error.value).toBeNull()
     expect(queue.isUploading.value).toBe(false)
+
+    // Subsequent uploads on a disposed queue must no-op immediately without hitting API
+    await expect(queue.uploadFiles('test', mockFiles)).resolves.toBeNull()
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('rethrows non-abort upload errors and records error message', async () => {
+  it('rethrows non-abort and external unexpected AbortError upload errors and records error message', async () => {
     const queue = useUploadQueue()
     const mockFiles = [new File(['dummy'], '001.jpg', { type: 'image/jpeg' })]
     vi.spyOn(api, 'uploadPages').mockRejectedValueOnce(new Error('Upload failed'))
 
     await expect(queue.uploadFiles('test', mockFiles)).rejects.toThrow('Upload failed')
     expect(queue.error.value).toBe('Upload failed')
+    expect(queue.isUploading.value).toBe(false)
+
+    // External AbortError when our controller was not aborted must surface as an error
+    vi.spyOn(api, 'uploadPages').mockRejectedValueOnce(
+      new DOMException('Network aborted', 'AbortError'),
+    )
+    await expect(queue.uploadFiles('test', mockFiles)).rejects.toThrow('Network aborted')
+    expect(queue.error.value).toBe('Network aborted')
     expect(queue.isUploading.value).toBe(false)
   })
 })

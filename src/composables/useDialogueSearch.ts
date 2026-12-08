@@ -182,14 +182,11 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
   })
 
   /**
-   * 监听 source 切换，清空旧缓存，若面板开启则刷新
+   * 监听 source 切换，中止旧图源在途检索并清空缓存，若面板开启则按新图源重查
    */
   if (source) {
     watch(source, () => {
-      results.value = []
-      total.value = 0
-      focusedIndex.value = -1
-      lastSearchedQuery.value = ''
+      resetState(false)
       if (query.value.trim() && isOpen.value) {
         void executeSearch()
       }

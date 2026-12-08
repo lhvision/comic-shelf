@@ -422,7 +422,7 @@ export const useLibraryStore = defineStore('library', () => {
             allowOverwriteHydrated: true,
           })
         }
-        if (epoch !== sessionEpoch) return
+        if (epoch !== sessionEpoch || seq !== querySeq || controller.signal.aborted) return
       }
 
       // 仅在非未授权且当前界面完全空屏时暴露错误，有离线缓存时保持从容
