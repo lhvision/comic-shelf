@@ -7,7 +7,7 @@
 - 术语：`GLOSSARY.md`；架构决策：`docs/adr/`
 - 后端 / 存储 / Provider / 安全 / 后端测试：`docs/agents/architecture.md`
 - 前端 / 阅读器 / 路由 / VueUse / 契约注释：`docs/agents/frontend.md`；新增或重构 Vue 组件 / composable 前优先激活 `vueuse-functions` 技能
-- 新 UI 组件或视觉重构：`docs/agents/ui.md` + `DESIGN_NOTES.md`
+- 新 UI 组件或视觉重构：`docs/agents/ui.md` + `DESIGN_NOTES.md`（CSS / UnoCSS 契约见 `uno.config.ts` 与 `docs/adr/0021-css-governance-modern-properties-and-tokens.md`）
 - 踩坑记录：`docs/PITFALLS.md`（按编号或关键词查，不必通读）
 - 引入新 CSS / JS 特性前：查阅 `docs/CSS_RADAR.md` / `docs/JS_RADAR.md`；架构重构优先激活 `modern-web-guidance` 并反哺雷达
 - Chrome 插件（`extension/`）：激活 `chrome-extensions`，严格遵循 MV3 纯异步生命周期与存储规范
@@ -19,7 +19,7 @@
 2. JM 图片必须经 `JmImageTool.get_num_by_url()` + `decode_and_save()`，不直接存下载字节。
 3. 多章节页码按全书拍平为 1..`page_count`，每页带 `chapter`；阅读器、封面、API 都用全局页号。
 4. `views/*.vue` 只做布局与顶层编排（状态与业务逻辑下沉到 `src/composables/`；`<script setup>` 常规建议 ≤150 行、重编排视图硬上限 ≤250 行，禁止用 `// prettier-ignore` 压行凑数）；Composable 返回的 Ref 在 `<script setup>` 顶层解构，只解构实际用到的项；新增模块必须编写完整 JSDoc。
-5. 样式：颜色、间距、动效走 `src/styles/tokens.css`；禁止紫色渐变、玻璃拟态堆叠、第三方轮播。
+5. 样式：颜色、间距、动效走 `src/styles/tokens.css`；新建/重构表单与布局页可按 `uno.config.ts`（`S1-fluid`：`0..4` 线性、`fluid-5..16` 流体，`w-/h-` 线性放行）使用 UnoCSS，存量组件原样不动，现代 CSS 与复杂交互态留 `<style scoped>`（普通组件无需包 `@layer components`）；严禁默认 Tailwind 色板、魔法值、`!` important、启用 `presetIcons`、紫色渐变、玻璃拟态堆叠与第三方轮播，由 `src/__tests__/UnoGovernance.spec.ts` 守门。
 6. **浏览器支持策略（Browser Support）**：目标基线为 **Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox 兼容）**。双引擎已就绪的现代 CSS 特性（`if()`、`@function`、`progress()`、`@container style()` 等）可直接使用，无需编写 Firefox 专属回退；对 Safari 27.3 仍未支持的 Chrome 特性（如 `text-fit`、`row-rule`、`interpolate-size`、`@container anchored`；`::scroll-marker` 实践已归档于 `docs/CSS_RADAR.md`）、基线内低版本仅部分支持的特性（如 `popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）及桌面端/安全上下文/高版本硬件限定能力（Document PiP、WebMCP、Android 12+ Vulkan WebGPU 与 `shader-f16`）仍须保留特性探测与渐进增强回退。
 7. 图标只用 `src/components/icons/`（`IconXxx` / `<AppIcon>`），新增图标基于 `BaseIcon.vue`，不写 Unicode 伪图标或内联 `<svg>`。
 8. View Transitions 只用于跨页面跳转，阅读器内翻页、切话不用；`ready` / `finished` / `updateCallbackDone` 必须 catch；弹窗用 `<Transition>`。

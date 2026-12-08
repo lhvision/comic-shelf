@@ -53,8 +53,10 @@ const {
 </script>
 
 <template>
-  <div class="create-view container">
-    <header class="create-head surface">
+  <div class="create-view container grid gap-fluid-6 pt-fluid-6 pb-fluid-10">
+    <header
+      class="create-head surface flex items-center gap-4 px-fluid-5 py-4 max-sm:flex-col max-sm:items-start max-sm:gap-2"
+    >
       <AppButton
         class="back-btn"
         shape="circle"
@@ -66,34 +68,40 @@ const {
         @click="goUpFromCreate"
       />
       <div>
-        <h1>收录自建图集与本地拆帧</h1>
+        <h1 class="text-xl">收录自建图集与本地拆帧</h1>
       </div>
     </header>
 
     <div class="create-grid">
       <!-- Left Column: Staging / Upload zone -->
-      <section class="staging-col surface" aria-labelledby="staging-title">
-        <div class="col-head">
-          <h2 id="staging-title">① 画面与章节编排</h2>
+      <section class="surface grid gap-4 p-fluid-5 max-sm:p-4" aria-labelledby="staging-title">
+        <div class="flex-between flex-wrap gap-2">
+          <h2 id="staging-title" class="text-md font-display">① 画面与章节编排</h2>
           <SegmentedTabs v-model="mode" :items="modeTabs" size="sm" />
         </div>
 
         <!-- PDF Inspection Progress -->
-        <div v-if="isInspectingPdf" class="pdf-inspect-card">
+        <div
+          v-if="isInspectingPdf"
+          class="flex items-center gap-3 px-4 py-3 border border-accent rounded-2 bg-paper-1 text-accent-strong"
+        >
           <AppIcon name="book-open" size="md" />
-          <div class="pdf-inspect-text">
-            <strong>正在无损抽取并智能切分 PDF 章节...</strong>
+          <div class="grid gap-0.5 text-xs text-ink-1">
+            <strong class="text-sm text-ink-0">正在无损抽取并智能切分 PDF 章节...</strong>
             <span>基于双轨探测（PDF 电子大纲 + 本地轻量 OCR 扉页识别），预计数秒完成</span>
           </div>
         </div>
 
         <!-- PDF Staged Banner -->
-        <div v-else-if="stagedPdfMeta" class="pdf-staged-banner">
-          <div class="pdf-staged-left">
-            <span class="pdf-badge">PDF 就绪</span>
-            <div class="pdf-staged-title">
-              <strong>{{ stagedPdfMeta.title }}</strong>
-              <span class="pdf-staged-meta">
+        <div v-else-if="stagedPdfMeta" class="flex-between gap-3 px-4 py-3 paper-card">
+          <div class="flex items-center gap-3">
+            <span
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-1 bg-accent text-accent-contrast text-caption font-semibold tracking-[0.04em]"
+              >PDF 就绪</span
+            >
+            <div class="grid gap-0.5">
+              <strong class="text-sm text-ink-0">{{ stagedPdfMeta.title }}</strong>
+              <span class="text-xs text-ink-2">
                 共 {{ stagedPdfMeta.total_pages }} 页 · 已智能切分 {{ chapters.length }} 话 （{{
                   stagedPdfMeta.detection_track === 'toc'
                     ? '电子书签'
@@ -116,24 +124,34 @@ const {
           </AppButton>
         </div>
 
-        <div v-if="mode === 'upload'" class="upload-flow">
-          <label class="multi-toggle">
+        <div v-if="mode === 'upload'" class="grid gap-3">
+          <label
+            class="multi-toggle inline-flex items-center gap-2 text-xs leading-none text-ink-1 cursor-pointer"
+          >
             <input v-model="isMulti" type="checkbox" />
             <span>开启多章节（分话合集）</span>
           </label>
 
           <!-- Multi-chapter tabs -->
-          <div v-if="isMulti" class="chapter-tabs-bar">
-            <div class="chapter-tabs">
+          <div
+            v-if="isMulti"
+            class="chapter-tabs-bar flex flex-wrap items-center gap-2 p-2 border border-line rounded-2"
+          >
+            <div class="flex flex-wrap gap-1.5">
               <div
                 v-for="(ch, idx) in chapters"
                 :key="ch.id"
-                class="chapter-tab"
+                class="chapter-tab inline-flex items-center gap-1 px-1 py-badge-y rounded-1 text-xs cursor-pointer"
                 :class="{ 'is-active': activeChapterIdx === idx }"
                 @click="activeChapterIdx = idx"
               >
-                <input v-model="ch.title" class="chap-title-input" type="text" @click.stop />
-                <span class="chap-badge">{{ ch.files.length }}P</span>
+                <input
+                  v-model="ch.title"
+                  class="border-0 bg-transparent w-22 text-xs text-ink-0 focus:outline-1 focus:outline-solid focus:outline-accent"
+                  type="text"
+                  @click.stop
+                />
+                <span class="font-mono text-caption text-ink-2">{{ ch.files.length }}P</span>
                 <AppButton
                   v-if="chapters.length > 1"
                   class="chap-del-btn"
@@ -153,16 +171,18 @@ const {
           </div>
 
           <!-- PDF Chapter Breakdown Panel (when PDF is staged) -->
-          <div v-if="stagedPdfMeta" class="pdf-breakdown-card">
-            <div class="pdf-breakdown-head">
+          <div v-if="stagedPdfMeta" class="grid gap-3 p-4 paper-card">
+            <div class="flex items-center gap-2 text-ink-0">
               <AppIcon name="book-open" size="sm" />
-              <h3>PDF 画卷切分清单（{{ chapters.length }} 话 · {{ totalStagedFilesCount }} 页）</h3>
+              <h3 class="text-sm font-display">
+                PDF 画卷切分清单（{{ chapters.length }} 话 · {{ totalStagedFilesCount }} 页）
+              </h3>
             </div>
-            <div class="pdf-breakdown-list">
+            <div class="grid gap-1.5 max-h-70 overflow-y-auto overscroll-contain pr-1">
               <div
                 v-for="(ch, idx) in chapters"
                 :key="ch.id"
-                class="pdf-breakdown-item"
+                class="pdf-breakdown-item flex items-center gap-2.5 px-3 py-2 rounded-2 bg-paper-0 cursor-pointer"
                 :class="{ 'is-active': activeChapterIdx === idx }"
                 role="button"
                 tabindex="0"
@@ -170,21 +190,20 @@ const {
                 @keydown.enter.self.prevent="activeChapterIdx = idx"
                 @keydown.space.self.prevent="activeChapterIdx = idx"
               >
-                <span class="pdf-item-idx">#{{ idx + 1 }}</span>
+                <span class="font-mono text-xs text-ink-2 min-w-6">#{{ idx + 1 }}</span>
                 <input
                   v-model="ch.title"
-                  class="pdf-item-title-input"
+                  class="pdf-item-title-input flex-1 min-w-0 px-2 py-1 rounded-1 text-xs text-ink-0"
                   type="text"
                   placeholder="章节标题"
                   @click.stop
                 />
-                <span class="pdf-item-range">
+                <span class="font-mono text-xs text-ink-1 whitespace-nowrap">
                   P{{ chapterRanges[idx]?.start }} ~ P{{ chapterRanges[idx]?.end }}
-                  <small>({{ chapterRanges[idx]?.count }}P)</small>
+                  <small class="text-ink-2 ml-1">({{ chapterRanges[idx]?.count }}P)</small>
                 </span>
                 <AppButton
                   v-if="chapters.length > 1"
-                  class="pdf-item-del"
                   shape="circle"
                   variant="ghost"
                   size="xs"
@@ -195,7 +214,7 @@ const {
                 />
               </div>
             </div>
-            <p class="pdf-breakdown-note">
+            <p class="flex items-start gap-1.5 text-xs text-ink-2 leading-normal mt-1">
               <AppIcon name="info" size="xs" />
               <span
                 >画卷已在本地完成无损解包。如需调整，可直接修改各话标题或点击删除图标与相邻话次合并。</span
@@ -221,7 +240,7 @@ const {
               @clear="clearCurrentStaged"
             >
               <template #summary>
-                <div class="staged-summary">
+                <div class="flex-between px-3 py-2 rounded-1 bg-paper-1 text-xs">
                   <span>
                     已暂存：<strong>{{ totalStagedFilesCount }}</strong> 张画面
                     <template v-if="isMulti">（共 {{ chapters.length }} 话）</template>
@@ -257,8 +276,11 @@ const {
           </div>
         </div>
 
-        <div v-else class="path-flow">
-          <div v-if="serverPath.trim().toLowerCase().endsWith('.pdf')" class="server-pdf-bar">
+        <div v-else class="grid gap-4">
+          <div
+            v-if="serverPath.trim().toLowerCase().endsWith('.pdf')"
+            class="flex justify-start mb-2"
+          >
             <AppButton
               variant="secondary"
               size="sm"
@@ -279,12 +301,12 @@ const {
             path-placeholder="如：/storage/comics/manga.pdf 或 /app/data/comics/vol1"
           >
             <template #path-guide>
-              <div class="path-guide">
-                <h3>
+              <div class="path-guide paper-card px-4 py-3 text-xs text-ink-1 leading-relaxed">
+                <h3 class="inline-flex items-center gap-1 text-xs mb-1">
                   <AppIcon name="book-open" size="xs" />
                   <span>路径识别、分话与标识规则：</span>
                 </h3>
-                <ul>
+                <ul class="pl-4 grid gap-1">
                   <li>
                     <strong>单文件/合订 PDF</strong>：直接输入 <code>.pdf</code> 路径（如
                     <code>/storage/comics/与你相恋到生命尽头第1卷.pdf</code
@@ -311,10 +333,10 @@ const {
       </section>
 
       <!-- Right Column: Catalog Card Form -->
-      <section class="form-col surface" aria-labelledby="form-title">
-        <h2 id="form-title">② 典藏卡片与元数据</h2>
+      <section class="surface grid gap-4 p-fluid-5 max-sm:p-4" aria-labelledby="form-title">
+        <h2 id="form-title" class="text-md font-display">② 典藏卡片与元数据</h2>
 
-        <form class="meta-form" @submit.prevent="submit">
+        <form class="grid gap-4" @submit.prevent="submit">
           <div class="field-group">
             <label class="form-label" for="meta-title">作品标题 *</label>
             <input
@@ -330,12 +352,15 @@ const {
           <div class="grid-2">
             <div class="field-group">
               <label class="form-label" for="meta-slug">本地标识 Slug（选填，留空自动生成）</label>
-              <div class="slug-field">
-                <span class="slug-prefix">LOC_</span>
+              <div class="flex items-center">
+                <span
+                  class="px-2.5 py-2 border border-r-0 border-line rounded-l-2 bg-paper-1 font-mono text-xs text-accent-strong"
+                  >LOC_</span
+                >
                 <input
                   id="meta-slug"
                   v-model="slugId"
-                  class="field-input slug-input"
+                  class="field-input rounded-l-none"
                   type="text"
                   placeholder="tiya-frames"
                 />
@@ -410,15 +435,21 @@ const {
             />
           </div>
 
-          <div class="form-actions">
-            <AppButton variant="ghost" size="lg" type="button" @click="goUpFromCreate">
+          <div class="flex justify-end gap-3 mt-2 max-sm:flex-col-reverse">
+            <AppButton
+              class="max-sm:w-full"
+              variant="ghost"
+              size="lg"
+              type="button"
+              @click="goUpFromCreate"
+            >
               取消
             </AppButton>
             <AppButton
               variant="primary"
               size="lg"
               type="submit"
-              class="btn-submit"
+              class="px-fluid-5 max-sm:w-full"
               :loading="submitting || isUploading"
               :disabled="
                 !title.trim() ||
@@ -436,64 +467,11 @@ const {
 </template>
 
 <style scoped>
-.create-view {
-  padding-block: var(--space-6) var(--space-10);
-  display: grid;
-  gap: var(--space-6);
-}
-
-.create-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-}
-
-.create-head h1 {
-  font-size: var(--text-xl);
-}
-
 .create-grid {
   display: grid;
   grid-template-columns: if(media(width <= 960px): 1fr; else: minmax(0, 1.15fr) minmax(0, 0.85fr));
   gap: var(--space-5);
   align-items: start;
-}
-
-.staging-col,
-.form-col {
-  padding: var(--space-5);
-  display: grid;
-  gap: var(--space-4);
-}
-
-.col-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.staging-col h2,
-.form-col h2 {
-  font-size: var(--text-md);
-  font-family: var(--font-display);
-}
-
-.upload-flow {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.multi-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  line-height: 1;
-  color: var(--ink-1);
-  cursor: pointer;
 }
 
 .multi-toggle > span {
@@ -507,55 +485,17 @@ const {
 }
 
 .chapter-tabs-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
   background: --mix(var(--paper-1), 40%);
 }
 
-.chapter-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
 .chapter-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-badge-y) var(--space-1);
   border: 1px solid var(--line);
-  border-radius: var(--radius-1);
   background: var(--paper-0);
-  font-size: var(--text-xs);
-  cursor: pointer;
 }
 
 .chapter-tab.is-active {
   border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-.chap-title-input {
-  border: 0;
-  background: transparent;
-  width: 5.5rem;
-  font-size: var(--text-xs);
-  color: var(--ink-0);
-}
-
-.chap-title-input:focus {
-  outline: 1px solid var(--accent);
-}
-
-.chap-badge {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
 }
 
 @media (hover: hover) {
@@ -568,123 +508,8 @@ const {
   color: var(--accent-strong);
 }
 
-.staged-summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-1);
-  background: var(--paper-1);
-  font-size: var(--text-xs);
-}
-
-.pdf-inspect-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-  color: var(--accent-strong);
-}
-
-.pdf-inspect-text {
-  display: grid;
-  gap: var(--space-0-5);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.pdf-inspect-text strong {
-  color: var(--ink-0);
-  font-size: var(--text-sm);
-}
-
-.pdf-staged-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-}
-
-.pdf-staged-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.pdf-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-1);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: var(--text-caption);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.pdf-staged-title {
-  display: grid;
-  gap: var(--space-0-5);
-}
-
-.pdf-staged-title strong {
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-}
-
-.pdf-staged-meta {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.pdf-breakdown-card {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-}
-
-.pdf-breakdown-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-0);
-}
-
-.pdf-breakdown-head h3 {
-  font-size: var(--text-sm);
-  font-family: var(--font-display);
-}
-
-.pdf-breakdown-list {
-  display: grid;
-  gap: var(--space-1-5);
-  max-height: 17.5rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: var(--space-1);
-}
-
 .pdf-breakdown-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-  cursor: pointer;
   transition: border-color var(--duration-1) var(--ease-out);
 }
 
@@ -697,22 +522,9 @@ const {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-.pdf-item-idx {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  min-width: 1.5rem;
-}
-
 .pdf-item-title-input {
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
-  border-radius: var(--radius-1);
   background: transparent;
-  color: var(--ink-0);
-  font-size: var(--text-xs);
   transition:
     background-color var(--duration-1) var(--ease-out),
     border-color var(--duration-1) var(--ease-out);
@@ -724,122 +536,8 @@ const {
   border-color: var(--accent);
 }
 
-.pdf-item-range {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-  white-space: nowrap;
-}
-
-.pdf-item-range small {
-  color: var(--ink-2);
-  margin-left: var(--space-1);
-}
-
-.pdf-breakdown-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.5;
-  margin-top: var(--space-1);
-}
-
-.server-pdf-bar {
-  display: flex;
-  justify-content: flex-start;
-  margin-bottom: var(--space-2);
-}
-
-.path-flow {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.path-guide {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-  line-height: var(--leading-relaxed);
-}
-
-.path-guide h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  margin-bottom: var(--space-1);
-}
-
-.path-guide ul {
-  padding-left: var(--space-4);
-  display: grid;
-  gap: var(--space-1);
-}
-
 .path-guide code {
   font-family: var(--font-mono);
   color: var(--accent-strong);
-}
-
-.meta-form {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.slug-field {
-  display: flex;
-  align-items: center;
-}
-
-.slug-prefix {
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid var(--line);
-  border-right: 0;
-  border-radius: var(--radius-2) 0 0 var(--radius-2);
-  background: var(--paper-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--accent-strong);
-}
-
-.slug-input {
-  border-radius: 0 var(--radius-2) var(--radius-2) 0;
-}
-
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-}
-
-.btn-submit {
-  padding-inline: var(--space-5);
-}
-
-@media (width <= 680px) {
-  .create-head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-2);
-  }
-
-  .staging-col,
-  .form-col {
-    padding: var(--space-4);
-  }
-
-  .form-actions {
-    flex-direction: column-reverse;
-  }
-
-  .form-actions .btn {
-    width: 100%;
-  }
 }
 </style>

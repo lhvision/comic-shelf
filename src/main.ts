@@ -1,10 +1,11 @@
+import './styles/main.css'
+import 'virtual:uno.css'
 import { createApp, vaporInteropPlugin } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import { registerPwa } from './pwa'
 import { installChunkErrorRecovery } from './utils/chunkRecovery'
-import './styles/main.css'
 
 installChunkErrorRecovery()
 

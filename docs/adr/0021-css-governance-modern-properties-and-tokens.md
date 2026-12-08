@@ -77,3 +77,30 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
    - 维持**双轨混合制**与反原子类拼装底线：不手写 `.flex` / `.items-center` / `.gap-2` 单属性工具类，常规组件布局留在 SFC 语义类中，仅在 `@layer utilities` 保留 `.cluster` / `.grid-2` 等极少数纯结构排版原语，以及 `.truncate` / `.text-caption` / `.text-muted` / `.text-fit-shrink` 文本辅助类；
    - 保持**阅览室（Reader Room）**暗室域样式与全局 `main.css` 隔离；
    - 坚持全局样式**零死类**与**禁止 `<style scoped>` 同名覆盖 `@layer components`**（清理未接入业务的 `.btn-small`、`.error-banner`、`.progress-ring`、`.container-narrow` / `--narrow-width` 及 `AppProgressBar` 迁至原生 `progress()` 后退役的 `--progress-ratio`，雷达文档仅保留示例，保留 `:class` 动态拼接的 `.line-clamp-*` 与 `.btn-soft`，并将 `.text-fit-shrink` 接入 `ReaderTopBar.vue`）。
+
+## 后续演进：UnoCSS 方案 B（S1-fluid 混合方案，2026-12）
+
+在保留上述 Token 单源化、`@property` 与现代 CSS 治理基线的前提下，团队正式落地受控的 **UnoCSS 方案 B（S1-fluid 混合方案）**（`uno.config.ts`，基于 `presetWind4` 且关闭内置 reset 与 `presetIcons`），取代早期“纯手写布局样板”与“无约束原子类”的二元对立，确立以下架构契约：
+
+### 1. 三轨分工
+
+- **`tokens.css` + `main.css`（语义令牌与全局基座）**：
+  - `src/styles/tokens.css` 为全站唯一视觉令牌真相源；
+  - `src/styles/main.css` 确立 `@layer reset, base, components, utilities;` 四层级联，其中 `@layer reset` 统一提供 `border-width: 0; border-style: solid;`，使 `border` / `border-t` / `border-dashed` / `border-0` 原生走 `presetWind4` 规则；
+  - `src/main.ts` 第 1–2 行固定按 `import './styles/main.css'` → `import 'virtual:uno.css'` 顺序导入以锁定层序；`main.css` 单源管理的共享类名（如 `.container`、`.truncate`、`.line-clamp-*`、`.scrollbar-*`）由 `uno.config.ts` `preprocess` 避让，杜绝重复生成。
+- **UnoCSS（`S1-fluid` 混合原子层）**：
+  - 仅用于**新建或重构**的布局壳、间距与基础排版，**存量 91 个非图标业务组件原样不动**（仅试点迁移 `CreateComicView.vue` 与 `GuestCard.vue`，不强制全量重写）；
+  - 间距执行 **S1-fluid** 策略：`0..4` 线性 4pt（等价 `--space-0..4`），大号盒模型间距（`p*`/`m*`/`gap*` ≥ 5，含负值与小数）强制使用流体令牌 `fluid-5..16`（`--space-5..16`），`w-`/`h-`/`size-`/`min-*`/`max-*` 线性尺寸放行；
+  - 通过 `extendTheme` 清零默认 Tailwind 色板并 100% 映射 `tokens.css`（配合 `preflights.theme.process` 过滤同名自引用循环变量），提供 `max-xs`/`max-sm`/`max-md`/`hover-only`/`coarse` 三轴变体；经 `outputToCssLayers` 将 `shortcuts` 写入 `@layer components`、其余工具类写入 `@layer utilities`。
+- **`<style scoped>`（现代 CSS 与复杂交互层）**：
+  - 现代 CSS 原语（`if()`、`--mix()`、`@container`、Anchor Positioning、`scroll-timeline`/`view-timeline`、`@property`）、复杂组件状态机与双色混色继续收敛在 SFC `<style scoped>`，不强行原子化。
+
+### 2. `@layer components` 极简规则
+
+- **普通页面与业务组件**：`<style scoped>` **无需**包裹 `@layer components`——无层 scoped 规则天然高于 `@layer utilities`，既允许模板原子类覆写 `main.css` `@layer components` 基座，又避免模板工具类压死组件自身的 `:hover` / `.is-active` / `.disabled` 交互态；
+- **公共基础组件**：仅当某个基础组件在设计上明确需要允许外部透传 `class` 覆写其自身 `<style scoped>` 样式时，才按需将其内部样式包入 `@layer components`；全站仍严禁 `<style scoped>` 同名覆写 `main.css` `@layer components` 共享类。
+
+### 3. 治理门禁
+
+- **Vue `<template>` `class`-only 提取器**：`uno.config.ts` 限定 `.vue` 流水线、关闭默认提取器（`extractorDefault: false`），改用 `vue-template-class-only` 仅提取 `<template>` 静态 `class` 与 `:class` 静态字面量（跳过 `<script>`、`<style>`、注释与非 `class` 属性），从根源消除盲扫产生的幽灵 CSS；
+- **单测守门（`src/__tests__/UnoGovernance.spec.ts`）**：纳入前端单测流水线，持续守卫四项红线——全仓 `.vue` 防 Slop（0 `blocklist`、0 `!` important、0 魔法任意值、0 未映射 Tailwind 默认色板）、`uno.config.ts` ↔ `src/styles/tokens.css` 令牌单源一致、核心规则与提取器生成回归（含 0 循环自定义属性），以及正反向拦截用例自检。

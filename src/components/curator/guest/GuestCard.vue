@@ -81,10 +81,12 @@ function handleRemovePass() {
       full: item.activation_status === 'full',
     }"
   >
-    <div class="pass-card-top">
-      <div class="pass-identity">
-        <strong class="pass-name truncate">{{ item.username }}</strong>
-        <span class="pass-date">{{ formatTimestamp(item.created_at) }} 印发</span>
+    <div class="flex items-start justify-between gap-3">
+      <div class="flex flex-col gap-0.5 min-w-0">
+        <strong class="pass-name truncate text-md font-bold text-ink-0">{{ item.username }}</strong>
+        <span class="font-mono text-caption text-ink-2">
+          {{ formatTimestamp(item.created_at) }} 印发
+        </span>
       </div>
 
       <!-- 典藏印章（支持展示争抢锁定与速率受限异常印章） -->
@@ -100,24 +102,24 @@ function handleRemovePass() {
                 : item.activation_status,
         ]"
       >
-        <span v-if="item.is_cooling_locked" class="seal-content">
+        <span v-if="item.is_cooling_locked" class="inline-flex items-center gap-1">
           <AppIcon name="lock" size="xs" />
           <span>〔 争抢锁定 〕</span>
         </span>
-        <span v-else-if="item.is_rate_limited" class="seal-content">
+        <span v-else-if="item.is_rate_limited" class="inline-flex items-center gap-1">
           <AppIcon name="info" size="xs" />
           <span>〔 速率受限 〕</span>
         </span>
         <span v-else-if="item.activation_status === 'disabled'">〔 已停用 〕</span>
         <span v-else-if="item.activation_status === 'expired'">〔 已过期 〕</span>
-        <span v-else-if="!item.is_claimed" class="seal-content">
+        <span v-else-if="!item.is_claimed" class="inline-flex items-center gap-1">
           <AppIcon name="lock" size="xs" />
           <span>〔 待认领 (未设 PIN) 〕</span>
         </span>
         <span v-else-if="item.activation_status === 'full'">
           〔 满额 · {{ item.device_count }}/{{ item.max_devices }}台 〕
         </span>
-        <span v-else class="seal-content">
+        <span v-else class="inline-flex items-center gap-1">
           <AppIcon name="users" size="xs" />
           <span>〔 活跃 · {{ item.device_count }}/{{ item.max_devices }}台 〕</span>
         </span>
@@ -128,7 +130,7 @@ function handleRemovePass() {
     <GuestPassActions :pass="item" variant="card" />
 
     <!-- 物理设备与会话托盘 -->
-    <div class="device-tray">
+    <div class="stack-2 bg-paper-1 border border-line rounded-1 py-2 px-3">
       <!-- 异常告警条（频发争抢锁定 / 速率超标） -->
       <div v-if="item.is_cooling_locked" class="device-abuse-alert lock">
         <AppIcon name="info" size="xs" />
@@ -142,20 +144,18 @@ function handleRemovePass() {
         <span>检测到高频翻页/下载图片请求（>180页/分钟），已触发轻量限流保护。</span>
       </div>
 
-      <div class="device-tray-head">
-        <div class="device-tray-title">
+      <div class="flex-between gap-2 text-ink-1">
+        <div class="inline-flex items-center gap-1 text-caption font-semibold text-ink-0">
           <AppIcon name="users" size="xs" />
           <span>授权设备（{{ item.device_count }} / {{ item.max_devices }}）</span>
         </div>
-        <span v-if="item.activation_status === 'pending'" class="device-tray-status pending">
+        <span v-if="item.activation_status === 'pending'" class="text-xs text-ink-2">
           尚未绑定任何设备（可安全转赠/分发）
         </span>
-        <span v-else-if="item.activation_status === 'full'" class="device-tray-status full">
+        <span v-else-if="item.activation_status === 'full'" class="text-xs font-medium text-accent">
           席位已满，新端登入将按 LRU 置换最旧端
         </span>
-        <span v-else class="device-tray-status active">
-          已绑定 {{ item.device_count }} 台设备
-        </span>
+        <span v-else class="text-xs text-success"> 已绑定 {{ item.device_count }} 台设备 </span>
       </div>
 
       <!-- 设备名册列表子组件 -->
@@ -168,21 +168,23 @@ function handleRemovePass() {
     </div>
 
     <!-- 辅助信息与次要管理工具栏 -->
-    <div class="card-footer">
-      <div class="expiry-info">
-        <span class="expiry-label">有效期至：</span>
-        <span class="expiry-val">{{ formatTimestamp(item.expires_at) }}</span>
+    <div
+      class="flex-between flex-wrap gap-2 pt-2 border-t border-line max-sm:flex-col max-sm:items-stretch"
+    >
+      <div class="flex items-center gap-0.5 text-caption">
+        <span class="text-ink-2">有效期至：</span>
+        <span class="font-mono text-ink-1">{{ formatTimestamp(item.expires_at) }}</span>
       </div>
 
-      <div class="sub-toolbar">
+      <div class="flex items-center gap-1.5 max-sm:w-full max-sm:flex-wrap max-sm:gap-2">
         <!-- 席位配额调节 -->
         <div
-          class="quota-stepper"
+          class="inline-flex items-center gap-0.5 px-1 min-h-control-sm bg-paper-0 border border-line rounded-1 max-sm:mr-auto"
           role="group"
           :aria-label="`访客「${item.username}」的设备席位上限`"
           title="调整允许同时绑定的设备数（1~5台）"
         >
-          <span class="quota-label">席位:</span>
+          <span class="text-ink-2 text-caption pl-0.5">席位:</span>
           <button
             type="button"
             class="quota-step-btn"
@@ -192,7 +194,9 @@ function handleRemovePass() {
           >
             <AppIcon name="minus" size="xs" />
           </button>
-          <span class="quota-val">{{ item.max_devices }}</span>
+          <span class="font-mono font-semibold text-ink-0 px-1 text-xs">
+            {{ item.max_devices }}
+          </span>
           <button
             type="button"
             class="quota-step-btn"
@@ -216,7 +220,7 @@ function handleRemovePass() {
         </AppButton>
 
         <!-- 重置密钥 -->
-        <div class="confirm-wrapper">
+        <div class="inline-flex">
           <AppButton
             v-if="!isConfirmingReset"
             variant="ghost"
@@ -229,7 +233,7 @@ function handleRemovePass() {
             <span>重置</span>
           </AppButton>
           <div v-else class="confirm-pop">
-            <span class="confirm-text">换新密钥？</span>
+            <span class="text-caption text-ink-1">换新密钥？</span>
             <AppButton
               variant="danger"
               size="xs"
@@ -245,7 +249,7 @@ function handleRemovePass() {
         </div>
 
         <!-- 清空 PIN 码 -->
-        <div v-if="item.is_claimed" class="confirm-wrapper">
+        <div v-if="item.is_claimed" class="inline-flex">
           <AppButton
             v-if="!isConfirmingResetPin"
             variant="ghost"
@@ -258,7 +262,7 @@ function handleRemovePass() {
             <span>清空PIN</span>
           </AppButton>
           <div v-else class="confirm-pop">
-            <span class="confirm-text">清空PIN？</span>
+            <span class="text-caption text-ink-1">清空PIN？</span>
             <AppButton
               variant="danger"
               size="xs"
@@ -287,7 +291,7 @@ function handleRemovePass() {
         </AppButton>
 
         <!-- 注销 -->
-        <div class="confirm-wrapper">
+        <div class="inline-flex">
           <AppButton
             v-if="!isConfirmingDelete"
             variant="danger"
@@ -300,7 +304,7 @@ function handleRemovePass() {
             <span>注销</span>
           </AppButton>
           <div v-else class="confirm-pop">
-            <span class="confirm-text">彻底注销？</span>
+            <span class="text-caption text-ink-1">彻底注销？</span>
             <AppButton
               variant="danger"
               size="xs"
@@ -345,33 +349,7 @@ function handleRemovePass() {
   border-color: --mix(var(--ink-2), 30%, var(--line));
 }
 
-.pass-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.pass-identity {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
-
-.pass-name {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--ink-0);
-}
-
-.pass-date {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-/* 典藏印章（四态流转） */
+/* 典藏印章（七态流转：双色 --mix 叠底不可用 bg-accent/10 替代） */
 .status-seal {
   display: inline-flex;
   align-items: center;
@@ -381,12 +359,6 @@ function handleRemovePass() {
   padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-1);
   border: 1px solid transparent;
-}
-
-.seal-content {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .status-seal.pending {
@@ -429,6 +401,7 @@ function handleRemovePass() {
   border-color: var(--line);
 }
 
+/* 异常告警条（双色 --mix 叠底与双态复用） */
 .device-abuse-alert {
   display: flex;
   align-items: flex-start;
@@ -452,111 +425,7 @@ function handleRemovePass() {
   border: 1px solid --mix(var(--warning), 30%);
 }
 
-/* 物理设备与会话托盘 */
-.device-tray {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  padding: var(--space-2) var(--space-3);
-}
-
-.device-tray-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-}
-
-.device-tray-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-weight: 600;
-  color: var(--ink-0);
-}
-
-.device-tray-status {
-  font-size: var(--text-xs);
-}
-
-.device-tray-status.pending {
-  color: var(--ink-2);
-}
-
-.device-tray-status.full {
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.device-tray-status.active {
-  color: var(--success);
-}
-
-/* 卡片底栏 */
-.card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--line);
-}
-
-.expiry-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-0-5);
-  font-size: var(--text-caption);
-}
-
-.expiry-label {
-  color: var(--ink-2);
-}
-
-.expiry-val {
-  font-family: var(--font-mono);
-  color: var(--ink-1);
-}
-
-.sub-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-/* 席位配额微调 */
-.quota-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-0-5);
-  padding: 0 var(--space-1);
-  min-height: 36px;
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  font-size: var(--text-caption);
-}
-
-.quota-label {
-  color: var(--ink-2);
-  font-size: var(--text-caption);
-  padding-left: var(--space-0-5);
-}
-
-.quota-val {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--ink-0);
-  padding: 0 var(--space-1);
-  font-size: var(--text-xs);
-}
-
+/* 席位步进微调按钮 + 触控热区扩充（pointer: coarse 下保证 >= 44px，桌面维持 36px） */
 .quota-step-btn {
   position: relative;
   display: inline-flex;
@@ -576,7 +445,6 @@ function handleRemovePass() {
     background-color var(--duration-1) var(--ease-out);
 }
 
-/* 触控热区扩充（pointer: coarse 下保证 >= 44px，桌面维持 36px） */
 .quota-step-btn::before {
   content: '';
   position: absolute;
@@ -598,6 +466,7 @@ function handleRemovePass() {
   cursor: not-allowed;
 }
 
+/* 次要工具按钮（5 处复用 + 覆写 AppButton .btn-xs） */
 .sub-tool-btn {
   min-height: 36px;
   padding: 0 var(--space-2);
@@ -610,11 +479,7 @@ function handleRemovePass() {
   color: var(--accent);
 }
 
-/* 二次确认浮层 */
-.confirm-wrapper {
-  display: inline-flex;
-}
-
+/* 二次确认浮层（3 处复用） */
 .confirm-pop {
   display: inline-flex;
   align-items: center;
@@ -625,30 +490,7 @@ function handleRemovePass() {
   border-radius: var(--radius-1);
 }
 
-.confirm-text {
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-}
-
 @media (width <= 680px) {
-  .card-footer {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
-  }
-
-  .sub-toolbar {
-    width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .quota-stepper {
-    margin-right: auto;
-  }
-
   .sub-tool-btn {
     padding: 0 var(--space-2-5);
   }

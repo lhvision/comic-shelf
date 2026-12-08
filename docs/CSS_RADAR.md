@@ -54,6 +54,7 @@
    - [4.6 `text-fit` — 容器宽度文字自动适配（Stage 1-2 / Chrome 150+）](#46-text-fit--容器宽度文字自动适配stage-1-2--chrome-150)
    - [4.7 CSS `border-shape` 与 `shape()` 一体化气泡轮廓裁切（Stage 1-2 / 实验草案）](#47-css-border-shape-与-shape-一体化气泡轮廓裁切stage-1-2--实验草案)
    - [4.8 `contrast-color()` — 背景对比色自动推导（Baseline 2026 / 评估否决）](#48-contrast-color--背景对比色自动推导baseline-2026--评估否决)
+   - [4.9 `attr()` — CSS Values Level 5 高级类型解析（双引擎已就绪 / 评估归档）](#49-attr--css-values-level-5-高级类型解析双引擎已就绪--评估归档)
 5. [升级路线图（Roadmap）](#5-升级路线图roadmap)
 6. [参考资源（MDN & 博客专栏）](#6-参考资源mdn--博客专栏)
 
@@ -68,7 +69,7 @@
 | `light-dark()`                                         |              123+               |               120+               |                 17.5+                 |                   ✅ Baseline 2024                   |                                     ⚠️ 审慎评估（`tokens.css` 已清剿 `oklch()` 前冗余 `#hex`，保留暗色 `@media` 块）                                     |
 | `color-mix(in oklab, ...)`                             |              111+               |               113+               |                 16.2+                 |                   ✅ Baseline 2023                   |                                                         ✅ 已落地（tokens.css / 柔和半透明色阶）                                                         |
 | `@container (inline-size)`                             |              105+               |               110+               |                  16+                  |                   ✅ Baseline 2023                   |                                      ✅ 已落地（`ComicCard` / `MetadataPanel` / `ChapterCard` / `DirectPassModal`）                                      |
-| `@layer`                                               |               99+               |               97+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                                          ✅ 已落地（main.css 顶层样式层级声明）                                                          |
+| `@layer`                                               |               99+               |               97+                |                 15.4+                 |                   ✅ Baseline 2022                   |                                           ✅ 已落地（main.css 四层级联声明，对接 UnoCSS `outputToCssLayers`）                                            |
 | CSS Nesting (`&`)                                      |              120+               |               117+               |                 17.2+                 |                   ✅ Baseline 2024                   |                                                      ✅ 已落地（全站 SFC 样式规范，限制最大 3 层）                                                       |
 | `@property`                                            |               85+               |               128+               |                 16.4+                 |                   ✅ Baseline 2024                   |                                       ✅ 已落地（遮罩变量 / --shimmer-pos / --card-glow-color / --card-glow-size）                                       |
 | `:has()` (Parent / Relational Selector)                |              105+               |               121+               |                 15.4+                 |                   ✅ Baseline 2023                   |                                        ✅ 已落地（body:has(dialog[open]) 锁屏与 .input-wrap:has(:user-invalid)）                                         |
@@ -115,6 +116,7 @@
 | **HTML `<search>` 语义元素**                           |              118+               |               118+               |                  17+                  |                   ✅ Baseline 2023                   |                                         ✅ 已落地（`LibraryView.vue` 原生 `<search>` 取代 `div[role="search"]`）                                         |
 | **Media / Container 范围语法 (`width <= ...`)**        |           104+ / 105+           |            63+ / 110+            |              16.4+ / 16+              |                   ✅ Baseline 2023                   |                                         ✅ 已落地（全站 24 处 `@media` / `@container` 升级至 Level 4 范围语法）                                          |
 | **`contrast-color()`**                                 |              147+               |               146+               |                  26+                  |               🔶 Newly Available 2026                |                                          🚫 经 ui.md 评估否决（抽干纸墨暖调致水泥灰，击穿 WCAG AA 且暗室穿透）                                           |
+| **`attr()`（Values Level 5 类型解析）**                |              133+               |               155+               |                 27.3+                 |               🔶 Newly Available 2026                |                           🚫 不作 UnoCSS 全局预设（动态样式走 Vue `:style` 变量 + `progress()`；仅纯声明式 `data-*` 特例直写）                           |
 
 **图例**：✅ 可用 · 🔶 部分支持 · 🧪 实验旗 · 🚩 需开 Flag · ❌ 未支持 · 🚫 本项目不采用
 
@@ -215,7 +217,13 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 @layer reset, base, components, utilities;
 
 @layer reset {
-  /* ... */
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+  }
 }
 @layer base {
   /* ... */
@@ -223,7 +231,12 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 @layer components {
   /* ... */
 }
+@layer utilities {
+  /* ... */
+}
 ```
+
+> **与 UnoCSS 方案 B 协同（ADR 0021）**：`src/main.ts` 第 1–2 行按 `main.css` → `virtual:uno.css` 顺序锁层；`uno.config.ts` 通过 `outputToCssLayers` 将 `shortcuts` 归入 `@layer components`、其余工具类归入 `@layer utilities`；普通页面与业务组件的 `<style scoped>` 保持无层（天然高于 `@layer utilities`），仅允许外部透传 `class` 覆写自身 scoped 样式的公共基础组件按需包裹 `@layer components`。
 
 ---
 
@@ -1713,6 +1726,45 @@ text-fit: <fit-type> <fit-target>;
 
 ---
 
+### 4.9 `attr()` — CSS Values Level 5 高级类型解析（双引擎已就绪 / 评估归档）
+
+**MDN / 规范**：[attr()](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/attr) · [CSS Values and Units Module Level 5 #attr-notation](https://drafts.csswg.org/css-values-5/#attr-notation)  
+**可用性（MDN BCD 2026-12）**：Chrome / Edge / Chrome Android / WebView **133+**、Firefox **155+**、Safari / iOS / iPadOS **27.3+**（双引擎已就绪；jsdom 29 单测环境不支持）  
+**构建工具链实测**：`LightningCSS 1.33.0`（无论 `errorRecovery` 开关）均 **0 错误、0 警告**原样透传 `attr(...)`（作为不透明替换 Token，构建期不会拦截非法旧文法）  
+**本项目落地决策**：🚫 **不作为 UnoCSS 全局预设引入**；全站动态数据样式继续采用 Vue `:style="{ '--_xxx': val }"` 局部 CSS 变量 + 原生 `progress()` / `@property`；**仅限极个别纯声明式 `data-*` 特例按需原生直写**。
+
+#### 正式文法与避坑要点
+
+```css
+/* W3C CSS Values Level 5 最终文法 */
+/* attr() = attr( <attr-name> <attr-type>? , <declaration-value>? ) */
+/* <attr-type> = type( <syntax> ) | raw-string | number | <attr-unit> */
+
+/* 仅限极个别纯声明式 data-* 特例按需原生直写 */
+.demo-chip[data-accent] {
+  --_chip-color: attr(data-accent type(<color>), var(--accent));
+  --_chip-order: attr(data-order type(<integer>), 0);
+  color: var(--_chip-color);
+  order: var(--_chip-order);
+}
+
+.demo-chip[data-label]::before {
+  content: attr(data-label raw-string, '');
+}
+```
+
+1. **废止旧草案裸关键字**：仅 `raw-string`、`number` 与单位缩写 `<attr-unit>`（如 `px` / `rem` / `%` / `deg`）允许裸写；`<color>`、`<integer>`、`<length>`、`<percentage>`、`<angle>`、`<string>` 与通配 `*` 均须包裹在 `type(...)` 内（`type(<color>)` / `type(<integer>)`）；旧草案的 `color`、`integer`、`string` 裸关键字已废止（`string` 更名为 `raw-string`），且规范禁止 `type(<url>)`。
+2. **静默失效陷阱**：`CSS.supports('color: attr(x color)')` 在 Chromium 解析期仍返回 `true`，到计算值期才静默回退/IACVT，且 LightningCSS 原样透传不会告警，必须严格按正式文法书写。
+3. **仅用合法 `data-*` kebab-case 属性**：避免非标属性或驼峰属性在 SVG/XML 大小写敏感解析及 Vue `fallthrough attrs` 中引发歧义。
+
+#### 架构决策（为何不作 UnoCSS 全局预设引入）
+
+1. **与 UnoCSS 方案 B（S1-fluid）防 Slop 门禁对立**：通用 `attr-*` 预设的 `type(*)` / `type(<color>)` 会暴露无约束任意值后门，直接绕过 `uno.config.ts` `blocklist` 与 `src/__tests__/UnoGovernance.spec.ts`（仅扫描 `class` / `:class`），击穿 `tokens.css` 令牌体系与 Z-Index 标尺。
+2. **单属性模型与三轴变体及级联冲突**：单一 HTML 属性无法承载 `hover:` / `max-sm:` / `hover-only:` / `coarse:` 响应式变体；若归入 `@layer utilities`，其优先级低于未分层的 Vue `<style scoped>`，无法像内联 `:style` 那样稳定覆写；且全量 `safelist` 会向首屏注入约 3 KB 死 CSS。
+3. **Vue `:style` 局部 CSS 变量 + `progress()` 已完备覆盖**：全仓动态数据样式（`AppProgressBar` `--value`/`--max`、`ComicPageImage` 比例占位、`ReaderBubbleOverlay` 坐标、`AppPopover`/`AppTooltip`/`SegmentedTabs` 锚点变量）通过 `:style` 传递受控数据变量，零首屏冗余 CSS、受 TS 类型约束且在全浏览器与 jsdom 下 100% 稳态。
+
+---
+
 ## 5. 升级路线图（Roadmap）
 
 ### 已落地（2026-08 / 2026-09）
@@ -1757,6 +1809,8 @@ text-fit: <fit-type> <fit-target>;
 
 - [MDN CSS 参考](https://developer.mozilla.org/en-US/docs/Web/CSS)
 - [MDN contrast-color() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/contrast-color)
+- [MDN attr() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/attr)
+- [W3C CSS Values and Units Module Level 5: attr()](https://drafts.csswg.org/css-values-5/#attr-notation)
 - [MDN color-mix() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/color-mix)
 - [MDN row-rule 属性](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/row-rule)
 - [MDN column-rule 属性](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/column-rule)
