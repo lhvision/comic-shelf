@@ -106,4 +106,11 @@ defineEmits<{
   display: flex;
   gap: if(media(width <= 680px): var(--space-1); else: var(--space-2));
 }
+
+.text-fit-shrink {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
+}
 </style>

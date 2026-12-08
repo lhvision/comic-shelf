@@ -420,6 +420,12 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       'bg-conic',
       'p-[13px]',
       '-m-[13px]',
+      'p-[13px_17px]',
+      'text-[15px]',
+      'text-[15px]/tight',
+      'rounded-[10px]',
+      'bg-[#fff]/50',
+      'shadow-[0_0_0_1px_#000]',
     ]
     const blockedResults = await Promise.all(
       shouldBlock.map(async (token) => ({
@@ -436,6 +442,15 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     )
     expect([...engineBlocked.matched]).toEqual([])
 
+    const allowedArbitraryTokens = [
+      'border-[1.5px]',
+      'outline-[2px]',
+      'ring-[1px]',
+      'shadow-[0_0_0_1px_var(--accent)]',
+      'pb-[clamp(6rem,25dvh,16rem)]',
+      'pt-[calc(var(--header-h)+1rem)]',
+      'gap-[clamp(1rem,3vw,2rem)]',
+    ]
     const shouldAllow = [
       'w-6',
       'max-h-70',
@@ -450,6 +465,7 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       'max-sm:text-caption',
       'min-h-control-sm',
       'is-active-filter',
+      ...allowedArbitraryTokens,
     ]
     const allowedResults = await Promise.all(
       shouldAllow.map(async (token) => ({
@@ -458,5 +474,18 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       })),
     )
     expect(allowedResults.filter((item) => item.reason !== null)).toEqual([])
+
+    // 放行的边框宽度与合法 CSS 函数公式须在引擎层生成有效 CSS（无静默吞掉）
+    const allowedGenerated = await sharedUno.generate(allowedArbitraryTokens, { preflights: false })
+    for (const token of allowedArbitraryTokens) {
+      expect(allowedGenerated.matched).toContain(token)
+    }
+    expect(allowedGenerated.css).toContain('border-width:1.5px;')
+    expect(allowedGenerated.css).toContain('outline-width:2px;')
+    expect(allowedGenerated.css).toContain('calc(1px + var(--un-ring-offset-width))')
+    expect(allowedGenerated.css).toContain('0 0 0 1px var(--un-shadow-color, var(--accent))')
+    expect(allowedGenerated.css).toContain('padding-bottom:clamp(6rem,25dvh,16rem);')
+    expect(allowedGenerated.css).toContain('padding-top:calc(var(--header-h) + 1rem);')
+    expect(allowedGenerated.css).toContain('gap:clamp(1rem,3vw,2rem);')
   })
 })

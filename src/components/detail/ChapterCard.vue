@@ -70,7 +70,9 @@ function onCoverError() {
       />
     </div>
     <div class="chapter-info">
-      <p class="eyebrow">第 {{ chapter.index }} 話</p>
+      <p class="font-mono text-xs tracking-[0.18em] uppercase text-accent">
+        第 {{ chapter.index }} 話
+      </p>
       <AppTextClamp
         as="h3"
         class="chapter-title"

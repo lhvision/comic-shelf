@@ -32,7 +32,7 @@ const { toasts, dismiss } = useToast()
   position: fixed;
   right: max(var(--space-4), env(safe-area-inset-right));
   bottom: max(var(--space-5), env(safe-area-inset-bottom));
-  z-index: 60;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

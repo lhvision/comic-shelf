@@ -13,7 +13,7 @@ describe('AppTextClamp', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders customized HTML tag with line clamp classes', () => {
+  it('renders customized HTML tag with --_clamp-lines style variable', () => {
     const wrapper = mount(AppTextClamp, {
       props: {
         text: '测试超长标题内容',
@@ -25,9 +25,19 @@ describe('AppTextClamp', () => {
 
     const heading = wrapper.find('h2.app-text-clamp')
     expect(heading.exists()).toBe(true)
-    expect(heading.classes()).toContain('line-clamp-2')
+    expect(heading.attributes('style')).toContain('--_clamp-lines: 2')
     expect(heading.classes()).toContain('is-mono')
     expect(heading.text()).toBe('测试超长标题内容')
+
+    const fourLineWrapper = mount(AppTextClamp, {
+      props: {
+        text: '测试任意多行截断',
+        lines: 4,
+      },
+    })
+    expect(fourLineWrapper.find('.app-text-clamp').attributes('style')).toContain(
+      '--_clamp-lines: 4',
+    )
   })
 
   it('keeps tooltip disabled when element has no overflow', async () => {
@@ -95,6 +105,7 @@ describe('AppTextClamp', () => {
     })
 
     const clampEl = wrapper.find('.app-text-clamp')
+    expect(clampEl.attributes('style')).toContain('--_clamp-lines: 1')
     Object.defineProperty(clampEl.element, 'scrollWidth', { value: 300, configurable: true })
     Object.defineProperty(clampEl.element, 'clientWidth', { value: 100, configurable: true })
 
@@ -130,6 +141,7 @@ describe('AppTextClamp', () => {
     })
 
     const clampEl = wrapper.find('.app-text-clamp')
+    expect(clampEl.attributes('style')).toContain('--_clamp-lines: 1')
     Object.defineProperty(clampEl.element, 'scrollWidth', { value: 300, configurable: true })
     Object.defineProperty(clampEl.element, 'clientWidth', { value: 100, configurable: true })
 
@@ -153,6 +165,7 @@ describe('AppTextClamp', () => {
     })
 
     const clampEl = wrapper.find('.app-text-clamp')
+    expect(clampEl.attributes('style')).toContain('--_clamp-lines: 1')
     Object.defineProperty(clampEl.element, 'scrollWidth', { value: 300, configurable: true })
     Object.defineProperty(clampEl.element, 'clientWidth', { value: 100, configurable: true })
 

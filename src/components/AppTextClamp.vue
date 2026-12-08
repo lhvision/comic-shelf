@@ -135,7 +135,8 @@ watch(
     v-if="disabled"
     :is="as"
     class="app-text-clamp"
-    :class="[`line-clamp-${lines}`, { 'is-mono': mono, 'is-block': block }]"
+    :class="{ 'is-mono': mono, 'is-block': block }"
+    :style="{ '--_clamp-lines': lines }"
   >
     <slot>{{ text }}</slot>
   </component>
@@ -160,7 +161,8 @@ watch(
       :is="as"
       ref="textRef"
       class="app-text-clamp"
-      :class="[`line-clamp-${lines}`, { 'is-mono': mono, 'is-truncated': isTruncated }]"
+      :class="{ 'is-mono': mono, 'is-truncated': isTruncated }"
+      :style="{ '--_clamp-lines': lines }"
       :tabindex="isTruncated ? 0 : undefined"
       :role="isTruncated ? 'note' : undefined"
       :aria-label="isTruncated ? text : undefined"
@@ -196,6 +198,10 @@ watch(
 .app-text-clamp {
   --_focus-offset: 2px;
   --_focus-radius: var(--radius-1);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--_clamp-lines, 1);
+  overflow: hidden;
   overflow-wrap: anywhere;
   text-wrap: wrap;
   max-width: 100%;

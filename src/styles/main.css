@@ -394,32 +394,6 @@
     }
   }
 
-  /* Badges */
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-badge-y) var(--space-badge-x);
-    border-radius: var(--radius-1);
-    background: var(--paper-1);
-    border: 1px solid var(--line);
-    font-family: var(--font-mono);
-    font-size: var(--text-caption);
-    color: var(--ink-1);
-    line-height: 1.3;
-  }
-
-  /* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 驱动) */
-  .skeleton-shimmer {
-    background: linear-gradient(
-      90deg,
-      var(--paper-1) calc(var(--shimmer-pos) - 25%),
-      --mix(var(--paper-2), 65%) var(--shimmer-pos),
-      var(--paper-1) calc(var(--shimmer-pos) + 25%)
-    );
-    animation: shimmer-sweep 1.8s var(--ease-out) infinite;
-  }
-
   /* Form Fields */
   .form-label {
     font-family: var(--font-body);
@@ -435,36 +409,6 @@
     flex-direction: column;
     gap: var(--space-1-5);
     min-width: 0;
-  }
-
-  .drop-zone {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    min-height: 9rem;
-    padding: var(--space-6) var(--space-4);
-    border: 2px dashed var(--line-strong);
-    border-radius: var(--radius-3);
-    background: --mix(var(--paper-0), 65%);
-    cursor: pointer;
-    text-align: center;
-    transition:
-      border-color var(--duration-1) var(--ease-out),
-      background-color var(--duration-1) var(--ease-out),
-      transform var(--duration-1) var(--ease-out);
-
-    &:hover {
-      border-color: var(--accent);
-      background: --mix(var(--paper-0), 90%);
-    }
-
-    &.is-dragover {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      transform: scale(0.99);
-    }
   }
 
   .field-input,
@@ -508,14 +452,6 @@
   .field-input--lg {
     font-size: var(--text-md);
     font-family: var(--font-display);
-  }
-
-  .eyebrow {
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--accent);
   }
 
   .skeleton {
@@ -1269,54 +1205,10 @@
     gap: var(--space-2);
   }
 
-  .line-clamp-1 {
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .line-clamp-2 {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .line-clamp-3 {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .text-muted {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
-  }
-
-  .text-fit-shrink {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
-  }
-
   .grid-2 {
     display: grid;
     grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(2, minmax(0, 1fr)));
     gap: var(--space-3);
-  }
-
-  .truncate {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .scrollbar-none {
-    scrollbar-width: none;
   }
 
   .scrollbar-thin {
@@ -1486,15 +1378,6 @@ html:active-view-transition-type(backward) {
   }
 }
 
-@keyframes shimmer-sweep {
-  0% {
-    --shimmer-pos: -30%;
-  }
-  100% {
-    --shimmer-pos: 130%;
-  }
-}
-
 /* 无障碍：减弱动效时关闭 View Transitions 与位移动画，保留色彩/边框等非位移反馈 */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -1507,14 +1390,12 @@ html:active-view-transition-type(backward) {
     animation: none !important;
   }
 
-  .skeleton-shimmer,
   .skeleton::after {
     animation: none;
   }
 
   .btn,
   .chip-button,
-  .drop-zone,
   .header-badge-btn,
   .fold-card,
   .radio-card,

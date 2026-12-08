@@ -185,7 +185,7 @@ useIntersectionObserver(
   justify-items: center;
   text-align: center;
   padding: calc(var(--reader-chrome-h) + var(--space-4)) var(--space-4);
-  color: var(--reader-text);
+  color: var(--reader-ink);
   box-sizing: border-box;
 }
 
@@ -227,13 +227,13 @@ useIntersectionObserver(
   font-size: var(--text-2xl);
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--reader-text);
+  color: var(--reader-ink);
   margin: 0;
 }
 
 .end-sub {
   font-size: var(--text-sm);
-  color: --mix(var(--reader-text), 62%);
+  color: --mix(var(--reader-ink), 62%);
   margin: 0;
 }
 
@@ -249,7 +249,7 @@ useIntersectionObserver(
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: --mix(var(--reader-text), 75%);
+  color: --mix(var(--reader-ink), 75%);
 }
 
 .rec-icon {
@@ -350,7 +350,7 @@ useIntersectionObserver(
 
 .rec-status-badge.is-unread {
   background: --mix(var(--paper-0), 10%, var(--reader-bg));
-  color: --mix(var(--reader-text), 85%);
+  color: --mix(var(--reader-ink), 85%);
   border: 1px solid --mix(var(--paper-0), 18%);
 }
 
@@ -365,14 +365,14 @@ useIntersectionObserver(
 .rec-title {
   font-size: var(--text-xs);
   font-weight: 500;
-  color: var(--reader-text);
+  color: var(--reader-ink);
   margin: 0;
 }
 
 .rec-author {
   font-size: var(--text-caption);
   font-size-adjust: ch-width 0.48;
-  color: --mix(var(--reader-text), 55%);
+  color: --mix(var(--reader-ink), 55%);
   margin: 0;
 }
 

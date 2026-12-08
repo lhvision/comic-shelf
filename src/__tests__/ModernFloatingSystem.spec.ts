@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import appTextClampSource from '@/components/AppTextClamp.vue?raw'
 import AppTooltip from '@/components/AppTooltip.vue'
 import appTooltipSource from '@/components/AppTooltip.vue?raw'
 import AppPopover from '@/components/AppPopover.vue'
@@ -267,16 +268,12 @@ describe('Modern Floating System', () => {
       expect(mainCssSource).toContain('inset-inline-start:')
       expect(mainCssSource).toContain('border-block-start:')
       expect(mainCssSource).toContain('border-inline-start:')
-      expect(mainCssSource).toMatch(
-        /\.line-clamp-1\s*\{[^}]*-webkit-line-clamp:\s*1;[^}]*overflow:\s*hidden;/s,
-      )
-      expect(mainCssSource).toMatch(
-        /\.line-clamp-2\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*overflow:\s*hidden;/s,
-      )
-      expect(mainCssSource).toMatch(
-        /\.line-clamp-3\s*\{[^}]*-webkit-line-clamp:\s*3;[^}]*overflow:\s*hidden;/s,
-      )
-      expect(mainCssSource).not.toMatch(/\.line-clamp-[123]\s*\{[^}]*overflow:\s*clip;/s)
+      const clampBlock = appTextClampSource.match(/^\.app-text-clamp\s*\{[^}]+\}/m)?.[0] ?? ''
+      expect(clampBlock).toMatch(/display:\s*-webkit-box\b/)
+      expect(clampBlock).toMatch(/-webkit-box-orient:\s*vertical\b/)
+      expect(clampBlock).toMatch(/-webkit-line-clamp:\s*var\(--_clamp-lines,\s*1\)/)
+      expect(clampBlock).toMatch(/overflow:\s*hidden\b/)
+      expect(clampBlock).not.toMatch(/overflow:\s*clip\b/)
       expect(mainCssSource).toContain('(fallback: flip-block)')
       expect(mainCssSource).toContain('(fallback: --popover-fit-comfort flip-block)')
       expect(mainCssSource).toContain('(fallback: --popover-fit-block flip-inline)')

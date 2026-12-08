@@ -67,7 +67,7 @@ const isVisible = computed(() => showPrompt.value && !isReaderView.value)
   left: 50%;
   bottom: max(var(--space-5), env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  z-index: 70;
+  z-index: var(--z-banner);
   pointer-events: none;
   width: min(calc(100vw - 2 * var(--space-4)), 32rem);
 }

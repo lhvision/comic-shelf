@@ -375,7 +375,7 @@ dialog:not([open]) {
 .modal-root {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
   padding: var(--space-5);

@@ -131,7 +131,10 @@ onMounted(() => {
           >
             更新于 {{ formatRelativeTime(feed.updated_at) }}
           </span>
-          <span v-if="totalCount > 0" class="badge">
+          <span
+            v-if="totalCount > 0"
+            class="inline-flex items-center gap-1 py-badge-y px-badge-x rounded-1 bg-paper-1 border border-line font-mono text-caption text-ink-1 leading-[1.3]"
+          >
             已收录 {{ inLibraryCount }} / {{ totalCount }}
           </span>
           <AppButton
@@ -348,5 +351,31 @@ onMounted(() => {
   height: var(--control-xs);
   border-radius: var(--radius-2);
   margin-top: var(--space-2);
+}
+
+/* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 驱动) */
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--paper-1) calc(var(--shimmer-pos) - 25%),
+    --mix(var(--paper-2), 65%) var(--shimmer-pos),
+    var(--paper-1) calc(var(--shimmer-pos) + 25%)
+  );
+  animation: shimmer-sweep 1.8s var(--ease-out) infinite;
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    --shimmer-pos: -30%;
+  }
+  100% {
+    --shimmer-pos: 130%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+  }
 }
 </style>

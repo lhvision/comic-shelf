@@ -409,25 +409,82 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
     await page.keyboard.press('Escape')
   }
 
-  // 4. 验证 .line-clamp-1 / .line-clamp-2 / .line-clamp-3 保持 overflow: hidden 与真实多行截断高度约束
+  // 4. 验证 Wind4 .line-clamp-2 与 AppTextClamp（--_clamp-lines: 1/2/3）保持 overflow: hidden 与真实多行截断高度约束
+  const hasLineClamp2Rule = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('p')
+      probe.className = 'line-clamp-2'
+      document.body.appendChild(probe)
+      try {
+        return getComputedStyle(probe).getPropertyValue('-webkit-line-clamp').trim() === '2'
+      } finally {
+        probe.remove()
+      }
+    })
+
+  // 开发态（vp dev）下 UnoCSS 按 Vite 模块 transform 按需提取，若尚未加载唯一使用 .line-clamp-2 的台词浮层则先触发挂载
+  if (!(await hasLineClamp2Rule())) {
+    const searchInput = page.locator('.search-field input[role="combobox"]')
+    await expect(searchInput).toBeVisible()
+    await searchInput.click()
+    await searchInput.pressSequentially('/dialogue')
+    await searchInput.press('Enter')
+    await expect.poll(hasLineClamp2Rule, { timeout: 10000 }).toBe(true)
+    await searchInput.press('Backspace')
+  }
+
   const clampMetrics = await page.evaluate(() => {
+    const scanAppClampRule = (
+      rules: CSSRuleList,
+    ): { found: boolean; scopeAttr: string | null } | null => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSStyleRule) {
+          if (rule.cssText.includes('--_clamp-lines')) {
+            const match = rule.selectorText.match(/\.app-text-clamp\[(data-v-[\w-]+)\]/)
+            if (match?.[1]) return { found: true, scopeAttr: match[1] }
+            if (/\.app-text-clamp\b/.test(rule.selectorText)) {
+              return { found: true, scopeAttr: null }
+            }
+          }
+        } else if ('cssRules' in rule) {
+          const nested = scanAppClampRule((rule as CSSGroupingRule).cssRules)
+          if (nested) return nested
+        }
+      }
+      return null
+    }
+
+    let appClampRule: { found: boolean; scopeAttr: string | null } | null = null
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        appClampRule = scanAppClampRule(sheet.cssRules)
+        if (appClampRule) break
+      } catch {
+        // 忽略跨域样式表 SecurityError
+      }
+    }
+
     const host = document.createElement('div')
     host.style.cssText =
       'position:fixed;left:0;top:0;width:140px;font-size:14px;line-height:20px;visibility:hidden;'
     const sample =
       '纸间藏书多行文本截断实测样本：用于验证单行、双行与三行截断在真实 Chromium 布局引擎下的高度裁切与溢出打点表现。'
-    const makeNode = (cls?: string) => {
+    const makeNode = (cls?: string, scopeAttr?: string | null, lines?: number) => {
       const el = document.createElement('p')
       if (cls) el.className = cls
+      if (scopeAttr) el.setAttribute(scopeAttr, '')
+      if (typeof lines === 'number') el.style.setProperty('--_clamp-lines', String(lines))
       el.style.margin = '0'
       el.textContent = sample
       return el
     }
-    const c1 = makeNode('line-clamp-1')
-    const c2 = makeNode('line-clamp-2')
-    const c3 = makeNode('line-clamp-3')
+
+    const windClamp2 = makeNode('line-clamp-2')
+    const c1 = makeNode('app-text-clamp', appClampRule?.scopeAttr, 1)
+    const c2 = makeNode('app-text-clamp', appClampRule?.scopeAttr, 2)
+    const c3 = makeNode('app-text-clamp', appClampRule?.scopeAttr, 3)
     const full = makeNode()
-    host.append(c1, c2, c3, full)
+    host.append(windClamp2, c1, c2, c3, full)
     document.body.appendChild(host)
     try {
       const read = (el: HTMLElement) => {
@@ -441,6 +498,8 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
         }
       }
       return {
+        appClampRuleFound: Boolean(appClampRule?.found),
+        windClamp2: read(windClamp2),
         c1: read(c1),
         c2: read(c2),
         c3: read(c3),
@@ -451,6 +510,16 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
     }
   })
 
+  expect(clampMetrics.appClampRuleFound).toBe(true)
+  expect(['-webkit-box', 'flow-root']).toContain(clampMetrics.windClamp2.display)
+  expect(clampMetrics.windClamp2.overflow).toBe('hidden')
+  expect(clampMetrics.windClamp2.webkitLineClamp).toBe('2')
+  expect(clampMetrics.windClamp2.clientHeight).toBe(40)
+  expect(clampMetrics.windClamp2.scrollHeight).toBeGreaterThan(
+    clampMetrics.windClamp2.clientHeight + 1,
+  )
+  expect(clampMetrics.windClamp2.clientHeight).toBeLessThan(clampMetrics.fullHeight)
+
   for (const [idx, metric] of [clampMetrics.c1, clampMetrics.c2, clampMetrics.c3].entries()) {
     const expectedLines = idx + 1
     expect(['-webkit-box', 'flow-root']).toContain(metric.display)
@@ -459,5 +528,7 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
     expect(metric.clientHeight).toBe(expectedLines * 20)
     expect(metric.scrollHeight).toBeGreaterThan(metric.clientHeight + 1)
   }
+  expect(clampMetrics.c1.clientHeight).toBeLessThan(clampMetrics.c2.clientHeight)
+  expect(clampMetrics.c2.clientHeight).toBeLessThan(clampMetrics.c3.clientHeight)
   expect(clampMetrics.c3.clientHeight).toBeLessThan(clampMetrics.fullHeight)
 })

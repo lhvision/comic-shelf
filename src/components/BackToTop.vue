@@ -62,7 +62,7 @@ function scrollToTop() {
   position: fixed;
   right: calc(var(--_edge) + env(safe-area-inset-right, 0px));
   bottom: calc(var(--_edge) + env(safe-area-inset-bottom, 0px));
-  z-index: 30;
+  z-index: var(--z-back-to-top);
 }
 
 .back-to-top-btn {

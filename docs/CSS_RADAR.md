@@ -90,7 +90,7 @@
 | **CSS Anchor Positioning API**                         |              125+               |               147+               |                  26+                  |                ✅ Baseline 2025/2026                 |                                  ✅ 已落地（`AppPopover` 隐式锚点 / `AppTooltip` 惰性锚点 / `SegmentedTabs` 胶囊滑块）                                   |
 | **`@container anchored(fallback)`**                    |              143+               |                ⏳                |                  ⏳                   |                   🧪 Experimental                    |                                               ✅ 渐进增强（`AppPopover` / `AppTooltip` 小三角自适应翻转）                                                |
 | **全局 View Transitions API**                          |     111+<br>_(125+ types)_      |      144+<br>_(147+ types)_      |        18+<br>_(18.2+ types)_         |                ✅ Baseline 2024/2025                 |                                                    ✅ 已落地（`src/router/index.ts` 跨页面路由推进）                                                     |
-| **`-webkit-line-clamp` / `line-clamp`**                | 6+ (前缀)<br>_(Preview 无前缀)_ | 68+ (前缀)<br>_(Preview 无前缀)_ | 5+ (前缀)<br>_(18.2-18.3 误开已回退)_ | ✅ W3C 兼容事实标准（前缀）<br>⏳ 规范草案（无前缀） |                                                   ✅ 已落地（`AppTextClamp.vue` / `main.css` 实用类）                                                    |
+| **`-webkit-line-clamp` / `line-clamp`**                | 6+ (前缀)<br>_(Preview 无前缀)_ | 68+ (前缀)<br>_(Preview 无前缀)_ | 5+ (前缀)<br>_(18.2-18.3 误开已回退)_ | ✅ W3C 兼容事实标准（前缀）<br>⏳ 规范草案（无前缀） |                                                 ✅ 已落地（`AppTextClamp.vue` / Wind4 `.line-clamp-*`）                                                  |
 | **`font-size-adjust`**                                 |              127+               |     3+<br>_(92+ two-values)_     |      16.4+<br>_(17+ two-values)_      |                   ✅ Baseline 2024                   |                                                  ✅ 渐进增强（微标 `--text-caption` 与多语言字形排版）                                                   |
 | **`CSS Counters` (`counter-reset`)**                   |              全通               |               全通               |                 全通                  |             ✅ Baseline Widely Available             |                                                       ✅ 已落地（页面网格与折叠指示双轨混合架构）                                                        |
 | **动静分相高分栅格化架构 (ADR 0038)**                  |              全通               |               全通               |                 全通                  |             ✅ Baseline Widely Available             |                                     ✅ 已落地（`usePageZoom.ts` / `ReaderViewport.vue` 1:1 原画清晰度与首帧超采样）                                      |
@@ -531,7 +531,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 
 - 前缀语法（`-webkit-line-clamp`）：✅ **全网事实标准（De-facto Standard）** · Chrome 6+ · Safari 5+ · Firefox 68+ (2019) · Edge 79+
 - 无前缀标准（`line-clamp`）：⏳ **规范草案与实验阶段**（Chrome/Firefox 需开实验旗预览；Safari 18.2 误开后已在 18.4 移除）  
-  **本项目落地状态**：✅ 已在 `src/components/AppTextClamp.vue` 与 `src/styles/main.css` 落地单源收敛
+  **本项目落地状态**：✅ 已在 `src/components/AppTextClamp.vue`（`--_clamp-lines`）落地单源收敛，静态多行截断交由 UnoCSS Wind4 按需生成 `.line-clamp-*`
 
 **为什么不盲目写标准属性 `line-clamp`**：
 
@@ -554,9 +554,9 @@ overflow: hidden;
 1. **Vue 视图层优先使用 `<AppTextClamp>`**：
    - 业务组件（如卡片标题、作者、简介）一律使用 `<AppTextClamp :lines="2" :text="item.title">`；
    - 优势：不仅自动处理跨浏览器 line-clamp，还采用 JIT 按需几何探测（仅在 `pointerenter` / `touchstart` / `focusin` 瞬间单次测量，零首屏 `ResizeObserver` 与 Forced Reflow），仅在**真实发生截断**时才激活原生 HTML Popover + CSS Anchor Positioning 浮层，鼠标悬浮或 Tab 聚焦即可阅读全文，短文本 0 DOM 冗余；
-2. **纯静态 HTML 片段使用全局实用类**：
-   - 在 `src/styles/main.css` 提供了 `.line-clamp-1`、`.line-clamp-2`、`.line-clamp-3` 实用类（包含在 `@layer utilities` 中，统一声明 `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: N; overflow: hidden;` 并在 `.line-clamp-1` 附带 `text-overflow: ellipsis`）；
-   - 如纯静态 HTML 骨架或片段直接复用该实用类，严禁在业务组件 `<style scoped>` 中重复手写样板代码；
+2. **无需悬停全文气泡的静态截断使用 Wind4 `.line-clamp-*`**：
+   - `.line-clamp-*` 不再由 `src/styles/main.css` 硬编码，而由 UnoCSS `presetWind4` 在 `<template>` 静态 `class` 中按需生成于 `@layer utilities`（如 `DialogueSearchPopover.vue` 的 `.line-clamp-2`），需要动态行数或溢出 Tooltip 时统一使用 `AppTextClamp.vue` 的 `--_clamp-lines`；
+   - 如纯静态 HTML 骨架或片段仅需截断，直接复用 Wind4 `.line-clamp-*`，严禁在业务组件 `<style scoped>` 中重复手写样板代码；
 3. **属性级联顺序与过时前缀清理**：
    - **级联顺序**：在 Chromium 139+ & Safari 27.3+ 基线下，`backdrop-filter`、`mask-image`、`scrollbar-width`/`scrollbar-color` 已全部使用无前缀标准属性（历史 `-webkit-backdrop-filter`、`-webkit-mask-image`、`::-webkit-scrollbar` 已全仓清理）；仅保留仍需前缀的 `-webkit-line-clamp` / `-webkit-text-size-adjust` 与 iOS 触控选择属性。若未来引入实验性前缀与标准属性并存，仍遵循“前缀在前、标准在后”；
    - **过时前缀清理**：彻底剔除 2011 年 iOS 5 遗留的 `-webkit-overflow-scrolling: touch`，自 iOS 13 起该属性已被官方移除并默认为原生惯性平滑滚动，全仓已作为死代码清理。
@@ -880,13 +880,14 @@ overflow: hidden;
   --target-size: if(media(pointer: coarse): 44px; else: 24px);
 }
 
-/* main.css — 双列栅格与单行防折行收缩（ReaderTopBar 使用） */
+/* main.css — 双列栅格 */
 .grid-2 {
   display: grid;
   grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(2, minmax(0, 1fr)));
   gap: var(--space-3);
 }
 
+/* src/components/reader/ReaderTopBar.vue（<style scoped>）— 单行防折行收缩 */
 .text-fit-shrink {
   white-space: nowrap;
   overflow: hidden;
@@ -1573,7 +1574,7 @@ CSS Overflow Level 5 彻底打破了“写轮播必须引入 JS 监听、状态�
 **规范阶段**：Stage 1-2（Experimental / Standard Track）  
 **可用**：Chrome 150+ (2026-06-30), Opera 134+ · Firefox ❌ · Safari ❌  
 **参考**：[张鑫旭 卧靠，这是好东西，CSS text-fit属性简介](https://www.zhangxinxu.com/wordpress/2026/08/css-text-fit/)  
-**本项目落地决策**：✅ **渐进增强已落地（`src/styles/main.css` `.text-fit-shrink` 用于 `ReaderTopBar.vue`，`MetadataPanel.vue` `.meta-id.truncate` 直接声明内联 `if(supports(text-fit: shrink): ...)`；严格界定使用边界，严禁侵入书架网格阵列）**
+**本项目落地决策**：✅ **渐进增强已落地（`.text-fit-shrink` 已下沉回 `src/components/reader/ReaderTopBar.vue` `<style scoped>`，`MetadataPanel.vue` `.meta-id.truncate` 直接声明内联 `if(supports(text-fit: shrink): ...)`；严格界定使用边界，严禁侵入书架网格阵列）**
 
 **语法与适配模型**：
 
@@ -1602,7 +1603,7 @@ text-fit: <fit-type> <fit-target>;
 **纸间生产落地范式**：
 
 ```css
-/* src/styles/main.css（@layer utilities，供 ReaderTopBar.vue 标题/车号/章节名复用） */
+/* src/components/reader/ReaderTopBar.vue（<style scoped>，用于标题/车号/章节名） */
 .text-fit-shrink {
   white-space: nowrap;
   overflow: hidden;

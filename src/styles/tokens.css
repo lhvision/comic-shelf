@@ -11,7 +11,6 @@
 
 :root {
   /* spacing scale (4pt) */
-  --space-0: 0;
   --space-0-5: 0.125rem;
   --space-1: 0.25rem;
   --space-1-5: 0.375rem;
@@ -94,7 +93,6 @@
   --reader-bg: oklch(0.162 0.004 129);
   --reader-page-bg: oklch(0.18 0.006 122);
   --reader-ink: oklch(0.93 0.019 83);
-  --reader-text: var(--reader-ink);
   --reader-muted: oklch(0.645 0.02 86);
   --reader-accent: oklch(0.71 0.15 38);
   --reader-warning: oklch(0.78 0.13 78);
@@ -123,7 +121,6 @@
   --z-back-to-top: 30;
   --z-dropdown: 35;
   --z-header: 40;
-  --z-tooltip: 50;
   --z-popover: 60;
   --z-toast: 60;
   --z-banner: 70;

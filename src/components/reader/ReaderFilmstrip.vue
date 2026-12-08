@@ -677,7 +677,7 @@ function handleThumbLoad(page: number, e: Event) {
 .filmstrip-chapter-title {
   min-width: 0;
   max-width: 12.5rem;
-  color: var(--reader-text);
+  color: var(--reader-ink);
 }
 
 .filmstrip-counter {

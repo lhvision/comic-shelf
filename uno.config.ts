@@ -14,7 +14,7 @@
  * - 通过 `preflights.theme.process` 过滤与 `tokens.css` 同名的自引用变量（如 `--font-mono: var(--font-mono)`），
  *   避免生成循环自定义属性导致全局令牌失效；
  * - 通过 `preprocess` 排除 `main.css` 单源管理的共享类名，杜绝重复生成；
- * - Spacing 采用 S1-fluid 策略：`0..4` 线性 4pt 等价 `--space-0..4`；`w-/h-/size-/min-* /max-*` 线性尺寸放行；
+ * - Spacing 采用 S1-fluid 策略：`0..4` 线性 4pt（`0.5..4` 等价 `--space-0-5..4`）；`w-/h-/size-/min-* /max-*` 线性尺寸放行；
  *   大号盒模型间距强制使用流体令牌 `fluid-5..16`（经 `blocklist` 拦截 `p/m/gap/space` ≥5 的正负整数、小数与逻辑/别名形式）；
  * - 通过 `outputToCssLayers` 对接 `main.css` 的 `@layer reset, base, components, utilities;` 四层级联。
  */
@@ -88,15 +88,7 @@ const vueTemplateClassExtractor: Extractor = {
  * 保留给 `src/styles/main.css` 单源管理的共享类名集合。
  * 在 `preprocess` 阶段跳过裸词元生成，杜绝与 `main.css` 重复产出。
  */
-const RESERVED_NON_UNO_TOKENS = new Set([
-  'container',
-  'truncate',
-  'line-clamp-1',
-  'line-clamp-2',
-  'line-clamp-3',
-  'scrollbar-none',
-  'scrollbar-thin',
-])
+const RESERVED_NON_UNO_TOKENS = new Set(['container', 'scrollbar-thin'])
 
 /** 纸间字阶动态规则键表（与 `src/styles/tokens.css` `--text-*` 单源对齐） */
 export const TEXT_SIZE_TOKENS = ['caption', 'xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'] as const
@@ -112,7 +104,6 @@ export const Z_INDEX_TOKENS = [
   'back-to-top',
   'dropdown',
   'header',
-  'tooltip',
   'popover',
   'toast',
   'banner',
@@ -136,8 +127,14 @@ const BLOCKED_BOX_SPACING_RE = new RegExp(
 const BLOCKED_ROUNDED_RE = new RegExp(
   `^${ROUNDED_PREFIX}-(?:xs|sm|md|lg|xl|2xl|3xl|4xl|(?:0*[5-9]|0*[1-9]\\d+)(?:\\.\\d+)?)$`,
 )
-const BLOCKED_ARBITRARY_MAGIC_RE = new RegExp(
-  `^-?(?:${BOX_SPACING_PREFIX}|text|${ROUNDED_PREFIX}|shadow|bg|${BORDER_COLOR_PREFIX}|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-\\[[^\\]]*(?:px|rem|#|rgba?\\(|hsla?\\(|oklch\\(|oklab\\(|lab\\(|lch\\(|hwb\\(|color\\()[^\\]]*\\]$`,
+/** 硬编码颜色任意值（`#` / `rgb()` / `hsl()` / `oklch()` / `oklab()` / `lab()` / `lch()` / `hwb()` / `color()`） */
+const BLOCKED_ARBITRARY_COLOR_RE = new RegExp(
+  `^(?:bg|text|${BORDER_COLOR_PREFIX}|shadow|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-\\[[^\\]]*(?:#|(?<![a-z-])(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color)\\()[^\\]]*\\](?:\\/(?:[\\w.-]+|\\[[^\\]]+\\]))?$`,
+  'i',
+)
+/** 纯字面 `px`/`rem` 间距、字号或圆角魔法值（放行 `var()`/`calc()`/`clamp()`/`min()`/`max()` 等公式及 `border`/`outline`/`ring` 宽度） */
+const BLOCKED_ARBITRARY_LENGTH_RE = new RegExp(
+  `^-?(?:${BOX_SPACING_PREFIX}|text|${ROUNDED_PREFIX})-\\[[^\\]()]*?(?<![a-z0-9.])(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:px|rem)(?![a-z])[^\\]()]*\\](?:\\/(?:[\\w.-]+|\\[[^\\]]+\\]))?$`,
   'i',
 )
 
@@ -375,8 +372,15 @@ export default defineConfig<PresetWind4Theme>({
       { message: '圆角仅允许 rounded-1..4 / rounded-pill / rounded-full / rounded-none' },
     ],
     [
-      BLOCKED_ARBITRARY_MAGIC_RE,
-      { message: '严禁绕过 tokens.css 编写任意 px/rem/颜色方括号魔法值' },
+      BLOCKED_ARBITRARY_COLOR_RE,
+      { message: '严禁绕过 tokens.css 编写硬编码颜色任意值，请使用令牌或 var(--*)' },
+    ],
+    [
+      BLOCKED_ARBITRARY_LENGTH_RE,
+      {
+        message:
+          '严禁绕过 tokens.css 编写纯字面 px/rem 间距、字号或圆角魔法值（允许 clamp()/calc()/var() 公式）',
+      },
     ],
   ],
 })

@@ -207,7 +207,7 @@ function handleClose() {
       <div class="comic-brief">
         <div class="brief-info">
           <span class="brief-title truncate" :title="title">《{{ title }}》</span>
-          <span class="brief-badge text-muted">全书共 {{ pageCount }} 页</span>
+          <span class="brief-badge text-xs text-ink-2">全书共 {{ pageCount }} 页</span>
         </div>
         <div class="sandbox-tag" title="单本物理沙箱已开启，受访者无法离开当前漫画">
           <AppIcon name="lock" size="xs" />
@@ -234,7 +234,7 @@ function handleClose() {
                   :class="{ 'is-invalid': !isPageValid }"
                   @keydown.enter="handleGenerate"
                 />
-                <span class="page-total text-muted">/ {{ pageCount }} 页</span>
+                <span class="page-total text-xs text-ink-2">/ {{ pageCount }} 页</span>
               </div>
               <div class="quick-page-buttons">
                 <AppButton
@@ -258,10 +258,10 @@ function handleClose() {
                 </AppButton>
               </div>
             </div>
-            <p v-if="!isPageValid" class="text-muted form-hint--error">
+            <p v-if="!isPageValid" class="text-xs form-hint--error">
               请输入 1 到 {{ pageCount }} 之间的有效画页序号
             </p>
-            <p v-else class="text-muted">受访者点开直达链接后将直接从该页开卷阅读。</p>
+            <p v-else class="text-xs text-ink-2">受访者点开直达链接后将直接从该页开卷阅读。</p>
           </div>
 
           <!-- 有效借阅时长设置（ARIA RadioGroup 键盘可导航） -->

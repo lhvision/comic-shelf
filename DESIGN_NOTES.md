@@ -41,7 +41,7 @@
 - **墨色层级（Ink）**：`--ink-0`（主标题浓墨）、`--ink-1`（正文墨色）、`--ink-2`（次要信息与元数据淡墨）。
 - **品牌点缀与角标（Accent & Stamp）**：`--accent`（朱砂 `oklch(0.59 0.17 38)`）、`--accent-soft`（印泥淡底）、`--accent-strong`（深朱砂激活态）、`--accent-contrast`（`#fff8f2`，实底按钮与角标反衬字色，暗色模式严禁用 `--paper-0` 替代）、`--stamp-accent-bg`（封面角标统一底色，亮色 92% / 暗色 68% 压暗朱砂）。
 - **状态与线条（Status & Line）**：`--success`（松石绿）、`--warning`（赭石黄）、`--amber`（琥珀）、`--danger` / `--danger-soft`（朱红警示）、`--line` / `--line-strong`（纸质装订压痕线）。
-- **阅览室暗室（Reader Dark Room，不随系统明暗漂移）**：`--reader-bg`、`--reader-page-bg`、`--reader-ink`（别名 `--reader-text`）、`--reader-muted`、`--reader-accent`、`--reader-warning`、`--reader-line` / `--reader-line-strong` / `--reader-line-soft`、`--reader-surface` / `--reader-surface-strong` / `--reader-surface-hover`、`--reader-scrim*`、`--reader-backdrop`。
+- **阅览室暗室（Reader Dark Room，不随系统明暗漂移）**：`--reader-bg`、`--reader-page-bg`、`--reader-ink`、`--reader-muted`、`--reader-accent`、`--reader-warning`、`--reader-line` / `--reader-line-strong` / `--reader-line-soft`、`--reader-surface` / `--reader-surface-strong` / `--reader-surface-hover`、`--reader-scrim*`、`--reader-backdrop`。
 
 ### 2.2 间距、控件尺寸与字阶体系
 
@@ -68,13 +68,13 @@
 
 全站 Z-Index 统一在 `src/styles/tokens.css` 声明，禁止组件内散落魔法值或未注册变量：
 
-| Token                                       |          层级 | 职责                                                     |
-| ------------------------------------------- | ------------: | -------------------------------------------------------- |
-| `--z-base` / `--z-card-stamp`               |         1 / 2 | 基础相对定位 / 卡片角标与印章                            |
-| `--z-nav` / `--z-back-to-top`               |       20 / 30 | 阅读器导航控件 / 回到顶部按钮                            |
-| `--z-dropdown` / `--z-header`               |       35 / 40 | 搜索指令选单与 `.shelf-head` 宿主 / 全站顶栏 `AppHeader` |
-| `--z-tooltip` / `--z-popover` / `--z-toast` |  50 / 60 / 60 | `AppTooltip` / `AppPopover` 与台词浮层 / `ToastStack`    |
-| `--z-banner` / `--z-modal` / `--z-gate`     | 70 / 90 / 100 | `UpdateBanner` / `Modal.vue` / `GateView.vue`            |
+| Token                                   |          层级 | 职责                                                     |
+| --------------------------------------- | ------------: | -------------------------------------------------------- |
+| `--z-base` / `--z-card-stamp`           |         1 / 2 | 基础相对定位 / 卡片角标与印章                            |
+| `--z-nav` / `--z-back-to-top`           |       20 / 30 | 阅读器导航控件 / 回到顶部按钮                            |
+| `--z-dropdown` / `--z-header`           |       35 / 40 | 搜索指令选单与 `.shelf-head` 宿主 / 全站顶栏 `AppHeader` |
+| `--z-popover` / `--z-toast`             |       60 / 60 | `AppPopover` 与台词浮层 / `ToastStack`                   |
+| `--z-banner` / `--z-modal` / `--z-gate` | 70 / 90 / 100 | `UpdateBanner` / `Modal.vue` / `GateView.vue`            |
 
 ### 2.6 现代 CSS 架构与浏览器基线
 

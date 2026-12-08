@@ -154,6 +154,42 @@ function handleClear() {
   gap: var(--space-2-5);
 }
 
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 9rem;
+  padding: var(--space-6) var(--space-4);
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--radius-3);
+  background: --mix(var(--paper-0), 65%);
+  cursor: pointer;
+  text-align: center;
+  transition:
+    border-color var(--duration-1) var(--ease-out),
+    background-color var(--duration-1) var(--ease-out),
+    transform var(--duration-1) var(--ease-out);
+}
+
+.drop-zone:hover {
+  border-color: var(--accent);
+  background: --mix(var(--paper-0), 90%);
+}
+
+.drop-zone.is-dragover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: scale(0.99);
+}
+
+.drop-zone.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .drop-prompt {
   font-size: var(--text-sm);
   color: var(--ink-0);
@@ -164,12 +200,6 @@ function handleClear() {
 .drop-hint {
   font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-.drop-zone.is-disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  pointer-events: none;
 }
 
 .file-summary {
@@ -197,5 +227,17 @@ function handleClear() {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-zone {
+    transition:
+      border-color var(--duration-1) var(--ease-out),
+      background-color var(--duration-1) var(--ease-out);
+  }
+
+  .drop-zone.is-dragover {
+    transform: none;
+  }
 }
 </style>
