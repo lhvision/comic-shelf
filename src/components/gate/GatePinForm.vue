@@ -29,12 +29,16 @@ function handleBackToSecret() {
 
 <template>
   <form class="gate-form" @submit.prevent="handlePinSubmit">
-    <div class="claim-info-card active">
-      <div class="claim-badge active">
+    <div class="claim-info-card active flex-between py-3 px-4 border border-line-strong rounded-2">
+      <div
+        class="claim-badge active inline-flex items-center gap-1 text-xs font-semibold py-badge-y px-badge-x bg-paper-0 text-accent-strong border rounded-1"
+      >
         <AppIcon name="book-open" size="xs" />
         <span>读者借书证</span>
       </div>
-      <div class="claim-meta">读者：<strong>{{ username || '已认领访客' }}</strong></div>
+      <div class="text-xs text-ink-1">
+        读者：<strong class="text-ink-0 font-semibold">{{ username || '已认领访客' }}</strong>
+      </div>
     </div>
 
     <div class="form-item">
@@ -59,8 +63,10 @@ function handleBackToSecret() {
       {{ errorMessage }}
     </p>
 
-    <p class="pin-forgot-hint">
-      <AppIcon name="info" size="xs" class="hint-icon" />
+    <p
+      class="flex items-start gap-2 text-xs text-ink-2 m-0 leading-snug py-2 px-3 bg-paper-0 rounded-1 border border-line"
+    >
+      <AppIcon name="info" size="xs" class="shrink-0 mt-0.5" />
       <span>提示：PIN 码为首次认领时自设；如遗忘可联系馆长在访客簿「清空 PIN」重新设置。</span>
     </p>
 
@@ -89,66 +95,12 @@ function handleBackToSecret() {
 </template>
 
 <style scoped>
-.claim-info-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-}
-
+/* --mix 表面与边框留在 scoped */
 .claim-info-card.active {
   background: --mix(var(--paper-1), 85%, var(--paper-2));
-  border-color: var(--line-strong);
-}
-
-.claim-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-  font-weight: 600;
-  padding: var(--space-badge-y) var(--space-badge-x);
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
 }
 
 .claim-badge.active {
-  background: var(--paper-0);
-  color: var(--accent-strong);
   border-color: --mix(var(--accent), 30%);
-}
-
-.claim-meta {
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.claim-meta strong {
-  color: var(--ink-0);
-  font-weight: 600;
-}
-
-.pin-forgot-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
-  line-height: 1.4;
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-0);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-}
-
-.pin-forgot-hint .hint-icon {
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 </style>

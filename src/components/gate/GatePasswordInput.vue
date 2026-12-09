@@ -70,7 +70,7 @@ defineExpose({
       v-model="modelValue"
       :type="showPassword ? 'text' : 'password'"
       class="gate-input"
-      :class="{ 'is-monospace': monospace || inputmode === 'numeric' }"
+      :class="(monospace || inputmode === 'numeric') && 'is-monospace font-mono tracking-[0.15em]'"
       :placeholder="placeholder"
       :autocomplete="autocomplete"
       :inputmode="inputmode"
@@ -80,7 +80,7 @@ defineExpose({
     />
     <button
       type="button"
-      class="btn-toggle-eye touch-target"
+      class="btn-toggle-eye touch-target relative grid place-items-center py-2 px-3 bg-transparent border-0 text-ink-2 cursor-pointer rounded-1 transition-colors hover:text-ink-0"
       :aria-label="showPassword ? '隐藏口令' : '显示口令'"
       :disabled="disabled"
       @click="showPassword = !showPassword"
@@ -91,6 +91,7 @@ defineExpose({
 </template>
 
 <style scoped>
+/* 错误态与 :has(:user-invalid) 原生校验伪类留在 scoped */
 .input-wrap.error,
 .input-wrap:has(.gate-input:user-invalid) {
   border-color: var(--accent-strong);
@@ -98,27 +99,5 @@ defineExpose({
 
 .gate-input:user-invalid {
   color: var(--accent-strong);
-}
-
-.gate-input.is-monospace {
-  font-family: var(--font-mono);
-  letter-spacing: 0.15em;
-}
-
-.btn-toggle-eye {
-  position: relative;
-  display: grid;
-  place-items: center;
-  padding: var(--space-2) var(--space-3);
-  background: transparent;
-  border: none;
-  color: var(--ink-2);
-  cursor: pointer;
-  border-radius: var(--radius-1);
-  transition: color var(--duration-1) var(--ease-out);
-}
-
-.btn-toggle-eye:hover {
-  color: var(--ink-0);
 }
 </style>

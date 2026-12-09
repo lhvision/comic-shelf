@@ -35,13 +35,15 @@ function handleBackToSecret() {
 
 <template>
   <form class="gate-form" novalidate @submit.prevent="handleClaimSubmit">
-    <div class="claim-info-card">
-      <div class="claim-badge">
+    <div class="paper-card flex items-center gap-3 py-3 px-4">
+      <div
+        class="inline-flex items-center gap-1 font-mono text-caption text-ink-2 py-badge-y px-badge-x bg-paper-1 rounded-1 border border-line shrink-0"
+      >
         <AppIcon name="lock" size="xs" />
         <span>待认领凭证</span>
       </div>
-      <div class="claim-meta truncate">
-        读者初始称呼：<strong>{{ username || '访客读者' }}</strong>
+      <div class="min-w-0 truncate">
+        读者初始称呼：<strong class="text-ink-0 font-semibold">{{ username || '访客读者' }}</strong>
       </div>
     </div>
 
@@ -109,38 +111,3 @@ function handleBackToSecret() {
     </div>
   </form>
 </template>
-
-<style scoped>
-.claim-info-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-}
-
-.claim-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  padding: var(--space-badge-y) var(--space-badge-x);
-  background: var(--paper-1);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-  flex-shrink: 0;
-}
-
-.claim-meta {
-  min-width: 0;
-}
-
-.claim-meta strong {
-  color: var(--ink-0);
-  font-weight: 600;
-}
-</style>

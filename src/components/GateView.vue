@@ -20,37 +20,71 @@ const { brandIcon } = useBrandIcon()
 </script>
 
 <template>
-  <div class="gate-viewport" role="main" aria-labelledby="gate-title">
+  <div
+    class="gate-viewport fixed inset-0 z-gate grid overflow-y-auto overscroll-contain p-4 bg-paper-0 min-h-dvh"
+    role="main"
+    aria-labelledby="gate-title"
+  >
     <AmbientWatermark variant="page" />
-    <div class="gate-card">
+    <div
+      class="gate-card relative isolate overflow-hidden w-[min(100%,27rem)] bg-paper-1 border border-line-strong rounded-3 p-fluid-6 shadow-3 flex flex-col gap-fluid-5"
+    >
       <AmbientWatermark variant="modal" />
 
       <!-- Header Section -->
-      <header class="gate-header">
-        <div class="gate-brand-badge">
-          <img class="brand-logo" :src="brandIcon" alt="" aria-hidden="true" />
+      <header class="relative z-base flex items-center gap-4">
+        <div
+          class="size-13 rounded-2 bg-paper-0 border border-line-strong grid place-items-center shrink-0 shadow-1 overflow-hidden"
+        >
+          <img
+            class="size-[2.4rem] object-contain rounded-1"
+            :src="brandIcon"
+            alt=""
+            aria-hidden="true"
+          />
         </div>
-        <div class="gate-title-group">
-          <div class="brand-eyebrow">
-            <strong>纸间</strong>
+        <div class="flex flex-col gap-0.5">
+          <div
+            class="flex items-center gap-2 font-mono text-caption text-ink-2 tracking-[0.08em] uppercase"
+          >
+            <strong class="font-display text-xs text-accent tracking-[0.04em]">纸间</strong>
             <span>Paper Room</span>
           </div>
 
           <template v-if="requiresClaim">
-            <h1 id="gate-title" class="gate-title">认领借阅通行证</h1>
-            <p class="gate-subtitle">首次使用借阅证，请自设 4~6 位数字 PIN 码确立所有权</p>
+            <h1
+              id="gate-title"
+              class="font-display text-lg font-bold text-ink-0 m-0 tracking-[0.02em]"
+            >
+              认领借阅通行证
+            </h1>
+            <p class="text-xs text-ink-2 m-0 leading-snug">
+              首次使用借阅证，请自设 4~6 位数字 PIN 码确立所有权
+            </p>
           </template>
 
           <template v-else-if="requiresPin">
-            <h1 id="gate-title" class="gate-title">读者借书证验证</h1>
-            <p class="gate-subtitle">
+            <h1
+              id="gate-title"
+              class="font-display text-lg font-bold text-ink-0 m-0 tracking-[0.02em]"
+            >
+              读者借书证验证
+            </h1>
+            <p class="text-xs text-ink-2 m-0 leading-snug">
               已认领通行证（{{ username || '读者' }}），请输入您的个人 PIN 码
             </p>
           </template>
 
           <template v-else>
-            <h1 id="gate-title" class="gate-title">阅览室通行门禁</h1>
-            <p class="gate-subtitle">私人收藏受口令保护，请输入通行口令以进入</p>
+            <h1
+              id="gate-title"
+              class="font-display text-lg font-bold text-ink-0 m-0 tracking-[0.02em]"
+            >
+              阅览室通行门禁
+            </h1>
+            <p class="text-xs text-ink-2 m-0 leading-snug">
+              私人收藏受口令保护，请输入通行口令以进入
+            </p>
           </template>
         </div>
       </header>
@@ -61,7 +95,9 @@ const { brandIcon } = useBrandIcon()
       <GateSecretForm v-else />
 
       <!-- Footer -->
-      <footer class="gate-footer">
+      <footer
+        class="relative z-base pt-3 border-t border-dashed border-line text-xs text-ink-2 text-center"
+      >
         <span>防盗链与私有数据安全保护已就绪</span>
       </footer>
     </div>
@@ -69,115 +105,15 @@ const { brandIcon } = useBrandIcon()
 </template>
 
 <style scoped>
+/* safe center 对齐与 if(prefers-reduced-motion) 入场动画留在 scoped */
 .gate-viewport {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-gate);
-  display: grid;
   place-items: safe center;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: var(--space-4);
-  background: var(--paper-0);
-  min-height: 100dvh;
 }
 
 .gate-card {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  width: min(100%, 27rem);
-  background: var(--paper-1);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-3);
-  padding: var(--space-6);
-  box-shadow: var(--shadow-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
   animation: if(
     media(prefers-reduced-motion: reduce): none; else: gateReveal var(--duration-2) var(--ease-out);
   );
-}
-
-.gate-header,
-.gate-footer {
-  position: relative;
-  z-index: 1;
-}
-
-.gate-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
-.gate-brand-badge {
-  width: 3.25rem;
-  height: 3.25rem;
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  box-shadow: var(--shadow-1);
-  overflow: hidden;
-}
-
-.brand-logo {
-  width: 2.4rem;
-  height: 2.4rem;
-  object-fit: contain;
-  border-radius: var(--radius-1);
-}
-
-.gate-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.brand-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.brand-eyebrow strong {
-  font-family: var(--font-display);
-  font-size: var(--text-xs);
-  color: var(--accent);
-  letter-spacing: 0.04em;
-}
-
-.gate-title {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  color: var(--ink-0);
-  margin: 0;
-  letter-spacing: 0.02em;
-}
-
-.gate-subtitle {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  margin: 0;
-  line-height: 1.4;
-}
-
-.gate-footer {
-  padding-top: var(--space-3);
-  border-top: 1px dashed var(--line);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  text-align: center;
 }
 
 @keyframes gateReveal {
