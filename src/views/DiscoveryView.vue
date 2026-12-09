@@ -94,7 +94,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="discovery-view container pt-fluid-6 pb-fluid-16 flex flex-col gap-fluid-6">
+  <div class="container pt-fluid-6 pb-fluid-16 flex flex-col gap-fluid-6">
     <header class="flex flex-col gap-fluid-5 pb-fluid-5 border-b border-line">
       <div class="flex flex-col gap-1">
         <h1 class="font-display text-2xl font-bold text-ink-0 m-0 tracking-[-0.02em]">

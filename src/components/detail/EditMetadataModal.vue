@@ -136,7 +136,7 @@ async function save() {
   >
     <form
       class="edit-meta-form grid grid-cols-1 gap-4 transition-opacity"
-      :class="saving && 'is-saving pointer-events-none opacity-70'"
+      :class="saving && 'pointer-events-none opacity-70'"
       @submit.prevent="save"
     >
       <div class="field-group">

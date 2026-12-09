@@ -73,7 +73,7 @@ function normalizeCover(index: number) {
 </script>
 
 <template>
-  <div class="cover-indices-picker grid gap-1.5">
+  <div class="grid gap-1.5">
     <div class="grid grid-cols-4 max-sm:grid-cols-2 gap-2">
       <div v-for="(label, index) in COVER_SLOT_LABELS" :key="label" class="grid gap-1">
         <span class="text-caption text-ink-2 whitespace-nowrap">{{ label }}</span>

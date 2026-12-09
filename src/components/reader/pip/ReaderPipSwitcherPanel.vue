@@ -138,9 +138,7 @@ watch(
         :key="ch.id"
         type="button"
         class="pip-chapter-item w-full min-w-0 flex-between gap-2.5 p-2 rounded-2 border bg-reader-surface text-reader-ink text-left cursor-pointer hover:bg-reader-surface-hover"
-        :class="
-          ch.id === currentChapterId ? 'is-current border-reader-accent' : 'border-reader-line-soft'
-        "
+        :class="ch.id === currentChapterId ? 'border-reader-accent' : 'border-reader-line-soft'"
         @click="$emit('selectChapter', ch.id)"
       >
         <span class="min-w-0 text-xs truncate">第 {{ ch.index }} 話 · {{ ch.title }}</span>

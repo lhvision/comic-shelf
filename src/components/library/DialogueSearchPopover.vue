@@ -231,7 +231,7 @@ function onMouseEnterItem(index: number) {
         >
           <!-- 漫画封面缩略图 -->
           <div
-            class="w-[40px] h-[54px] shrink-0 rounded-1 overflow-hidden border border-line bg-paper-2 flex items-center justify-center"
+            class="w-10 h-13.5 shrink-0 rounded-1 overflow-hidden border border-line bg-paper-2 flex items-center justify-center"
           >
             <img
               v-if="!failedCovers[`${item.source}-${item.source_id}`]"
@@ -377,10 +377,6 @@ function onMouseEnterItem(index: number) {
   bottom: 0;
   width: 40%;
   background: var(--accent);
-  animation: bar-pulse 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.loading-bar::after {
   animation: bar-pulse if(media(prefers-reduced-motion: reduce): 3.6s; else: 1.2s)
     cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }

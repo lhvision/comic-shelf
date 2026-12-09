@@ -130,7 +130,7 @@ async function handleSave() {
       <div
         class="flex items-start gap-2 p-3 rounded-2 bg-paper-1 border border-line text-xs text-ink-2 leading-normal"
       >
-        <AppIcon name="info" class="text-md text-ink-2 shrink-0 mt-0.5" />
+        <AppIcon name="info" class="text-ink-2 shrink-0 mt-0.5" />
         <div>
           默认仅收录正文连载，避免收录 100% 重复的单行本。如需收录衍生分组，可在此勾选追加。
         </div>
@@ -141,10 +141,7 @@ async function handleSave() {
           v-for="g in availableGroups"
           :key="g.key"
           class="group-item flex items-center gap-3 py-3 px-4 rounded-2 border border-line transition-colors select-none"
-          :class="{
-            'is-default': g.key === MAIN_CHAPTER_GROUP_KEY,
-            'is-checked': selected.includes(g.key),
-          }"
+          :class="{ 'is-default': g.key === MAIN_CHAPTER_GROUP_KEY }"
           @click="toggleGroup(g.key)"
         >
           <label class="flex items-center cursor-pointer" @click.stop>
@@ -167,7 +164,7 @@ async function handleSave() {
                 v-if="g.key === MAIN_CHAPTER_GROUP_KEY"
                 class="inline-flex items-center gap-1 py-0.5 px-1.5 rounded-1 bg-paper-1 text-ink-2 text-caption"
               >
-                <AppIcon name="lock" class="text-xs" />
+                <AppIcon name="lock" size="xs" />
                 正文连载（主分组）
               </span>
             </div>
@@ -183,7 +180,7 @@ async function handleSave() {
           class="danger-warning-box flex flex-col gap-2 p-3 rounded-2 bg-danger-soft mt-1"
         >
           <div class="flex items-center gap-2 text-danger font-semibold text-sm">
-            <AppIcon name="trash" class="text-md" />
+            <AppIcon name="trash" />
             <span>即将移除章节与清理磁盘</span>
           </div>
           <div class="text-xs text-ink-1 leading-normal">

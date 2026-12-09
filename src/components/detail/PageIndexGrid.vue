@@ -142,10 +142,7 @@ function handleCollapse() {
     </div>
 
     <!-- 画卷底部控制条：统一承载「展开全部」与「收起画卷」，避免在窄缩略图格内挤压多按钮 -->
-    <div
-      v-if="canCollapse || remainingPages > 0"
-      class="page-sentinel page-fold-bar shelf-sentinel surface"
-    >
+    <div v-if="canCollapse || remainingPages > 0" class="page-sentinel shelf-sentinel surface">
       <div class="sentinel-info">
         <AppIcon name="book-open" size="sm" class="sentinel-icon" />
         <span class="sentinel-note">

@@ -72,7 +72,7 @@ defineExpose({
       清理书库封面缓存 (释放 {{ mangaImageBytesFormatted }})
     </AppButton>
 
-    <div class="flex justify-center" :class="{ 'is-confirming': isConfirmingReset }">
+    <div class="flex justify-center">
       <template v-if="!isConfirmingReset">
         <AppButton
           variant="text"

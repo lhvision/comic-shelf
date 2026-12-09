@@ -242,9 +242,9 @@ async function submit() {
         </div>
       </div>
 
-      <div v-if="hasChapters" class="scope-group">
+      <div v-if="hasChapters">
         <label class="form-label">装订范围</label>
-        <div class="radio-cards grid-2">
+        <div class="grid-2">
           <label
             class="radio-card"
             :class="{ 'is-active': replaceScope === 'chapter', 'is-disabled': submitting }"

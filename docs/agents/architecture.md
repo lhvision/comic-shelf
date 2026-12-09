@@ -131,7 +131,7 @@ flowchart TD
   - 对 `/`（Starlette `StaticFiles.get_path()` 规范化为 `"."`，必须显式纳入匹配）、`/index.html`、`/sw.js`、`/registerSW.js`、`/manifest.webmanifest` 强制下发 `Cache-Control: no-cache, no-store, must-revalidate`，配合前端 `src/utils/chunkRecovery.ts`（`vite:preloadError` + `router.onError`）消除跨发版旧分片 404 白屏；
   - 显式注册 `application/manifest+json` 对应 `.webmanifest`；
   - **SPA 客户端路由 404 兜底与异常捕获**：联合捕获 `(HTTPException, StarletteHTTPException)`，对无扩展名的客户端路由（如 `/comic/:source/:id`、`/discovery`）在 404 时稳定回退返回 `index.html`，缺失的静态文件扩展名请求（如 `.js`、`.png`）严格保持 404；
-  - **512 KiB 静态分块与精确 GZip `Content-Length`**：覆写 `file_response` 将 SPA 静态响应 `chunk_size` 设为 `512 * 1024`，使 `64–512 KiB` 的 JS/CSS 核心分片在 `GZipMiddleware` 下单块压缩并保留精确压缩后 `Content-Length`（对齐端侧 `useOfflineStorage` 预缓存体积统计），同时 `> 512 KiB` 的 `.wasm`/`.onnx` 大文件仍按 512 KiB 流式发送；
+  - **512 KiB 静态分块与精确 GZip `Content-Length`（PITFALLS #202）**：覆写 `file_response` 将 SPA 静态响应 `chunk_size` 设为 `512 * 1024`，使 `64–512 KiB` 的 JS/CSS 核心分片在 `GZipMiddleware` 下单块压缩并保留精确压缩后传输 `Content-Length`（端侧 `useOfflineStorage` 对带 `Content-Encoding` 的响应读取解压后 `blob().size` 以对齐 CacheStorage 物理占用，并配 `estimateEpoch` 代际守卫防并发清理回写），同时 `> 512 KiB` 的 `.wasm`/`.onnx` 大文件仍按 512 KiB 流式发送；
   - **静态目录自愈解析**：通过 `resolve_dist_dir()` 依次探测环境变量、开发根目录 `../../dist`、容器目录 `/app/dist` 与 `./dist`；
   - **反代与边缘约定**：反向代理（NPM）严禁对静态资源勾选 `Cache Assets`，以防覆盖应用层 `no-cache`；Cloudflare WAF 针对 PWA 入口实施 Skip WAF 人机质询放行与 Cache Rules 边缘穿透。
 

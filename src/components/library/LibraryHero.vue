@@ -79,7 +79,7 @@ const heroLede = computed(() =>
           {{ line }}<br v-if="idx < heroTitleLines.length - 1" class="max-sm:hidden" />
         </template>
       </h1>
-      <p class="max-w-[38rem] mt-4 text-ink-1 max-sm:hidden">{{ heroLede }}</p>
+      <p class="max-w-152 mt-4 text-ink-1 max-sm:hidden">{{ heroLede }}</p>
 
       <dl
         class="flex flex-wrap gap-fluid-6 mt-fluid-6 pt-4 border-t border-line tabular-nums max-sm:items-baseline max-sm:gap-3 max-sm:mt-2 max-sm:pt-0 max-sm:border-t-0"

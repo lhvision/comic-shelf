@@ -1073,6 +1073,12 @@
 - **根因**：实证 `@vueuse/shared@15.1.0` 的 `debounceFilter` 仅用裸 `setTimeout` 且未注册 `tryOnScopeDispose`；`@vueuse/core@15.1.0` 的 `useTimeoutPoll.pause()` 仅置 `isActive = false` 未停止挂起定时器，且 `await fn()` 结束后无条件 `start()`。
 - **红线**：作用域销毁需取消的防抖/延时优先用自动清理的 `useTimeoutFn`，使用 `useDebounceFn` 时必须显式 `tryOnScopeDispose(() => fn.cancel())`；异步轮询严禁借 `useTimeoutPoll` 移除重入互斥锁与 `AbortController`（保持 `useIntervalFn` + 单源在途互斥锁 + `AbortController`，见 #31；见 `docs/agents/frontend.md` §10）。
 
+### 202. 单块 GZip `Content-Length` 与 CacheStorage 解压落盘体积错位及异步估算并发回写陷阱
+
+- **症状**：开启 `SPAStaticFiles` `512 KiB` 单块 GZip 后，离线存储面板中「纸间核心资产」偏小（~320 KiB），而少算的 ~640 KiB 预缓存差额连同 `brand-icons-cache` 全部膨胀进「书库封面缓存」；此外打开存储浮层瞬间立刻点击「清理书库封面缓存」，偶发清理完成后封面数与占用又跳回清理前旧值。
+- **根因**：① 浏览器 `CacheStorage` 对带 `Content-Encoding: gzip` 的响应在 headers 中保留压缩后线长 `Content-Length`，但物理落盘与 `navigator.storage.estimate().usageDetails.caches` 按解压后字节（~960 KiB）计账，无条件优先读 `Content-Length` 会低估 `coreAssetBytes` 并在 `cachesTotal - nonCoverBytes` 反求时污染 `mangaImageBytes`；② 改读 `res.clone().blob().size` 引入异步 I/O 窗口后，原布尔锁 `if (estimating) return` 会使并发触发的 `clearImageCache()` / `resetAllStorage()` 跳过清理后重算，且迟到的旧估算快照反向覆盖已清零状态。
+- **红线**：`measureCacheBucketsBytes()` 仅在无 `Content-Encoding`（或 `identity`）时走 `Content-Length` 快路径，传输编码响应统一走 `res.clone().blob().size`；新增非封面运行时桶（如 `brand-icons-cache`、`comic-shelf:sr-models:*`、`img-auto-parallax*`）必须同步纳入 `nonCoverAuxCacheNames`；`refreshEstimate()` 与清理动作必须经 `estimateEpoch` 代际守卫互斥，清理时推进代际并丢弃在途陈旧快照。
+
 ---
 
 ## 🚦 交付门禁

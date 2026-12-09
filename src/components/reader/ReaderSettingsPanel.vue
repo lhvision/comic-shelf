@@ -185,7 +185,7 @@ function onCustomBlur() {
                 ? 'is-strip'
                 : hasActiveOverride
                   ? 'is-override'
-                  : 'is-inherited bg-reader-surface text-reader-muted border-reader-line-soft'
+                  : 'bg-reader-surface text-reader-muted border-reader-line-soft'
             "
           >
             {{ activeComicIsStrip ? '条漫' : hasActiveOverride ? '已自定义' : '跟随全局' }}
@@ -236,7 +236,7 @@ function onCustomBlur() {
           variant="soft"
           size="xs"
           theme="reader"
-          class="scope-jump-link whitespace-nowrap shrink-0"
+          class="whitespace-nowrap shrink-0"
           @click="activeScopeTab = 'global'"
         >
           <span>去改全站默认</span>
@@ -721,7 +721,7 @@ function onCustomBlur() {
 }
 
 @media (hover: hover) {
-  .segmented button:not([aria-pressed='true']):not(:disabled):hover {
+  .segmented button:not([aria-pressed='true']):not(:disabled):not(.custom-chip-btn):hover {
     border-color: var(--reader-line-strong);
     background: var(--reader-surface-hover);
   }
@@ -743,7 +743,7 @@ function onCustomBlur() {
   background: var(--reader-surface-hover);
 }
 
-.custom-chip-btn {
+.segmented button.custom-chip-btn {
   border: 1px dashed var(--reader-line-strong);
   color: var(--reader-muted);
   transition:
@@ -753,7 +753,7 @@ function onCustomBlur() {
 }
 
 @media (hover: hover) {
-  .custom-chip-btn:hover {
+  .segmented button.custom-chip-btn:hover {
     border-color: var(--accent);
     color: var(--reader-ink);
     background-color: --mix(var(--accent), 12%, var(--reader-surface-strong));

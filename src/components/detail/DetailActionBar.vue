@@ -258,7 +258,7 @@ function prefetchReader() {
 
       <AppDropdown
         v-if="canWrite"
-        class="relative ml-auto"
+        class="ml-auto"
         :options="moreOptions"
         align="end"
         @select="onMoreSelect"

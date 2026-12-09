@@ -152,7 +152,7 @@ async function submit() {
     <div class="grid grid-cols-1 gap-4">
       <div class="grid gap-2">
         <label class="form-label">追加目标位置</label>
-        <div class="radio-cards grid-2">
+        <div class="grid-2">
           <label class="radio-card" :class="{ 'is-active': appendType === 'current' }">
             <input v-model="appendType" type="radio" value="current" />
             <div>

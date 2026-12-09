@@ -536,6 +536,90 @@ describe('useOfflineStorage composable', () => {
     }
   })
 
+  it('measures decompressed blob().size for gzip-encoded precache entries and excludes brand-icons-cache from mangaImageBytes', async () => {
+    const storage = useOfflineStorage()
+    const KB = 1024
+    const blobSpy = vi.fn<() => Promise<{ size: number }>>(async () => ({ size: 960 * KB }))
+
+    // Single-chunk GZip SPA response keeps compressed wire Content-Length (340 KB) + Content-Encoding: gzip,
+    // while CacheStorage stores the decompressed 960 KB body on disk
+    const mockGzippedPrecache = {
+      keys: async () => [new Request('http://localhost/assets/vue-core.js')],
+      match: async () => ({
+        headers: new Headers({
+          'content-encoding': 'gzip',
+          'content-length': String(340 * KB),
+        }),
+        clone: () => ({
+          blob: blobSpy,
+        }),
+      }),
+    }
+    const mockBrandIcons = {
+      keys: async () => [new Request('http://localhost/brand-icons/icon-1.webp')],
+      match: async () => ({
+        headers: new Headers({ 'content-length': String(12 * KB) }),
+      }),
+    }
+    const mockCovers = {
+      keys: async () => [
+        new Request('http://localhost/api/library/jm/1/covers/0'),
+        new Request('http://localhost/api/library/jm/2/covers/0'),
+      ],
+      match: async () => null,
+    }
+
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    const originalCaches = globalThis.caches
+
+    try {
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () =>
+            Promise.resolve({
+              quota: 1024 * 1024 * KB,
+              usage: (960 + 12 + 90) * KB,
+              usageDetails: { caches: (960 + 12 + 90) * KB },
+            }),
+        },
+        configurable: true,
+      })
+
+      const cachesMap = new Map<string, unknown>([
+        ['workbox-precache-v2-http://localhost/', mockGzippedPrecache],
+        ['brand-icons-cache', mockBrandIcons],
+        ['manga-images-covers-cache', mockCovers],
+      ])
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.resolve(Array.from(cachesMap.keys())),
+          open: (name: string) => Promise.resolve(cachesMap.get(name)),
+          delete: (name: string) => Promise.resolve(cachesMap.delete(name)),
+        },
+        configurable: true,
+      })
+
+      await storage.refreshEstimate()
+
+      expect(blobSpy).toHaveBeenCalledTimes(1)
+      expect(storage.coreAssetBytes.value).toBe(960 * KB)
+      expect(storage.mangaCoverCount.value).toBe(2)
+      expect(storage.mangaImageBytes.value).toBe(90 * KB)
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+    }
+  })
+
   it('normalizes empty cover cache sum from native Math.sumPrecise([]) (-0) to +0', async () => {
     const storage = useOfflineStorage()
     const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
@@ -637,6 +721,111 @@ describe('useOfflineStorage composable', () => {
       expect(closeSpy).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+      if (originalIndexedDB !== undefined) {
+        Object.defineProperty(globalThis, 'indexedDB', {
+          value: originalIndexedDB,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { indexedDB?: unknown }).indexedDB
+      }
+    }
+  })
+
+  it('discards stale in-flight refreshEstimate results when clearImageCache runs concurrently', async () => {
+    const storage = useOfflineStorage()
+    const KB = 1024
+    const blobGate = Promise.withResolvers<Blob>()
+    let coversDeleted = false
+
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    const originalCaches = globalThis.caches
+    const originalIndexedDB = globalThis.indexedDB
+
+    try {
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () =>
+            Promise.resolve({
+              quota: 1000 * KB,
+              usage: coversDeleted ? 100 * KB : 300 * KB,
+              usageDetails: { caches: coversDeleted ? 100 * KB : 300 * KB },
+            }),
+        },
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: async () =>
+            coversDeleted
+              ? ['workbox-precache-v2']
+              : ['workbox-precache-v2', 'manga-images-covers-cache'],
+          delete: async (name: string) => {
+            if (name === 'manga-images-covers-cache') coversDeleted = true
+            return true
+          },
+          open: async (name: string) => {
+            if (name === 'workbox-precache-v2') {
+              return {
+                keys: async () => [new Request('http://localhost/assets/app.js')],
+                match: async () => ({
+                  headers: new Headers({
+                    'content-encoding': 'gzip',
+                    'content-length': String(30 * KB),
+                  }),
+                  clone: () => ({
+                    blob: () =>
+                      coversDeleted
+                        ? Promise.resolve(new Blob([new Uint8Array(100 * KB)]))
+                        : blobGate.promise,
+                  }),
+                }),
+              }
+            }
+            return {
+              keys: async () =>
+                coversDeleted
+                  ? []
+                  : Array.from({ length: 4 }, (_, i) => new Request(`http://localhost/c/${i}`)),
+              match: async () => null,
+            }
+          },
+        },
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: { databases: async () => [] },
+        configurable: true,
+      })
+
+      // 1. Start slow refreshEstimate (simulating StoragePopover onOpen reading gzipped blobs)
+      const staleRefresh = storage.refreshEstimate()
+      await Promise.resolve()
+
+      // 2. User immediately clicks clearImageCache before staleRefresh's blob() resolves
+      await storage.clearImageCache()
+      expect(storage.mangaCoverCount.value).toBe(0)
+      expect(storage.mangaImageBytes.value).toBe(0)
+
+      // 3. Stale refresh finishes late; must NOT overwrite cleared 0 values
+      blobGate.resolve(new Blob([new Uint8Array(100 * KB)]))
+      await staleRefresh
+
+      expect(storage.mangaCoverCount.value).toBe(0)
+      expect(storage.mangaImageBytes.value).toBe(0)
+      expect(storage.usage.value).toBe(100 * KB)
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
       if (originalCaches !== undefined) {
         Object.defineProperty(globalThis, 'caches', {
           value: originalCaches,

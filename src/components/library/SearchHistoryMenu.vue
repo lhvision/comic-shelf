@@ -59,11 +59,7 @@ function onClickItem(item: SearchHistoryItem) {
 
 <template>
   <Transition name="fade-slide">
-    <div
-      v-if="props.open"
-      class="history-menu-popover search-popover select-none"
-      aria-label="搜索历史选单"
-    >
+    <div v-if="props.open" class="search-popover select-none" aria-label="搜索历史选单">
       <div class="search-popover-head">
         <div class="flex items-center gap-1 text-ink-1">
           <AppIcon name="search" size="xs" class="text-accent" />

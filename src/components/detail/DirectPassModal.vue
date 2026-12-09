@@ -242,7 +242,7 @@ function handleClose() {
                   min="1"
                   :max="pageCount"
                   class="w-16 p-0 border-0 bg-transparent text-sm font-mono font-semibold text-center outline-none"
-                  :class="isPageValid ? 'text-ink-0' : 'is-invalid text-danger'"
+                  :class="isPageValid ? 'text-ink-0' : 'text-danger'"
                   @keydown.enter="handleGenerate"
                 />
                 <span class="select-none text-xs text-ink-2">/ {{ pageCount }} 页</span>
@@ -292,10 +292,7 @@ function handleClose() {
                 type="button"
                 role="radio"
                 class="duration-card relative flex flex-col items-center justify-center min-h-17 py-2 px-1 rounded-2 border border-line bg-paper-0 cursor-pointer outline-none"
-                :class="{
-                  'is-active': selectedTtl === opt.seconds,
-                  'is-recommended': opt.recommended,
-                }"
+                :class="{ 'is-active': selectedTtl === opt.seconds }"
                 :aria-checked="selectedTtl === opt.seconds"
                 :tabindex="selectedTtl === opt.seconds ? 0 : -1"
                 @click="selectedTtl = opt.seconds"

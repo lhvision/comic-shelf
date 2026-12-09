@@ -162,7 +162,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="chapter-view container relative isolate overflow-x-clip pt-fluid-6 pb-fluid-10">
+  <div class="container relative isolate overflow-x-clip pt-fluid-6 pb-fluid-10">
     <div v-if="loading || (isPlaceholder && !loadError)" class="relative z-base grid gap-fluid-5">
       <div class="skeleton h-44" />
       <div class="skeleton h-120" />
@@ -189,13 +189,10 @@ onMounted(() => {
     </section>
 
     <template v-else-if="detail && activeChapter">
-      <section
-        class="chapter-head surface relative z-base grid gap-3.5 p-fluid-5 max-sm:p-3.5 max-sm:gap-3"
-      >
+      <section class="surface relative z-base grid gap-3.5 p-fluid-5 max-sm:p-3.5 max-sm:gap-3">
         <div class="flex-between gap-3 min-w-0">
           <div class="flex items-center gap-2.5 min-w-0">
             <AppButton
-              class="chapter-back"
               shape="circle"
               variant="ghost"
               size="md"
@@ -294,7 +291,7 @@ onMounted(() => {
           class="flex items-center gap-3 max-sm:gap-2 border-t border-line mt-1 pt-3 min-w-0"
         >
           <AppButton
-            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:justify-center"
+            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:gap-0 max-sm:justify-center"
             variant="ghost"
             size="sm"
             type="button"
@@ -308,7 +305,6 @@ onMounted(() => {
           </AppButton>
 
           <ChapterSwitcher
-            class="flex flex-auto min-w-0"
             :chapters="chapters"
             :active-id="activeChapter.id"
             in-pager
@@ -316,7 +312,7 @@ onMounted(() => {
           />
 
           <AppButton
-            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:justify-center"
+            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:gap-0 max-sm:justify-center"
             variant="ghost"
             size="sm"
             type="button"

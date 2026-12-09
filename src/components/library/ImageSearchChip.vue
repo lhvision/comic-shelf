@@ -17,7 +17,7 @@ const isModalOpen = ref(false)
 
 <template>
   <div
-    class="search-chip inline-flex items-center gap-1 bg-paper-1 border border-line rounded-2 p-1 h-[2.4rem]"
+    class="inline-flex items-center gap-1 bg-paper-1 border border-line rounded-2 p-1 h-[2.4rem]"
   >
     <button
       class="relative h-full aspect-square p-0 border-0 bg-transparent rounded-1 overflow-hidden cursor-pointer"

@@ -16,7 +16,8 @@ export const useOfflineStorage = createGlobalState(() => {
   const mangaCoverCount = ref(0)
   const mangaImageBytes = ref(0)
   const clearing = ref(false)
-  let estimating = false
+  let activeEstimate: Promise<void> | null = null
+  let estimateEpoch = 0
 
   const isSupported = computed(() => {
     return (
@@ -69,11 +70,16 @@ export const useOfflineStorage = createGlobalState(() => {
                 .match(req)
                 .then(async (res) => {
                   if (!res) return 0
+                  const encoding = res.headers.get('content-encoding')?.trim().toLowerCase()
+                  const isEncoded = Boolean(encoding && encoding !== 'identity')
                   const len = res.headers.get('content-length')
-                  if (len) {
-                    const parsed = parseInt(len, 10)
-                    if (Number.isFinite(parsed) && parsed > 0) return parsed
-                  }
+                  const parsed = len ? parseInt(len, 10) : 0
+                  const headerBytes = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+
+                  // 未经传输压缩时 Content-Length 即落盘字节；带 Content-Encoding（如单块 GZip 的 JS/CSS）时
+                  // Content-Length 为压缩后线长，须优先走下方 cloned.blob().size 对齐 CacheStorage 解压后磁盘占用
+                  if (!isEncoded && headerBytes > 0) return headerBytes
+
                   if (typeof res.clone === 'function') {
                     const cloned = res.clone()
                     // 优先读取 Blob.size（由浏览器按磁盘/句柄计长），避免未带 content-length 的 28 MB .wasm 响应拷贝进 JS 堆
@@ -86,7 +92,7 @@ export const useOfflineStorage = createGlobalState(() => {
                       return buf.byteLength
                     }
                   }
-                  return 0
+                  return headerBytes
                 })
                 .catch(() => 0),
             ),
@@ -102,90 +108,104 @@ export const useOfflineStorage = createGlobalState(() => {
 
   async function refreshEstimate(): Promise<void> {
     if (typeof window === 'undefined') return
-    if (estimating) return
-    estimating = true
-    try {
-      if (!isSupported.value) return
-      const estimate = await navigator.storage.estimate()
-      usage.value = estimate.usage ?? 0
-      quota.value = estimate.quota ?? 0
+    if (activeEstimate) return activeEstimate
+    const epoch = ++estimateEpoch
+    const task = (async () => {
+      try {
+        if (!isSupported.value) return
+        const estimate = await navigator.storage.estimate()
+        if (epoch !== estimateEpoch) return
+        usage.value = estimate.usage ?? 0
+        quota.value = estimate.quota ?? 0
 
-      // 细分探测 CacheStorage 中的核心资产预缓存、超分模型桶与书库封面缓存
-      if (typeof caches === 'undefined') return
-      const cacheKeys = await caches.keys()
+        // 细分探测 CacheStorage 中的核心资产预缓存、超分模型桶与书库封面缓存
+        if (typeof caches === 'undefined') return
+        const cacheKeys = await caches.keys()
+        if (epoch !== estimateEpoch) return
 
-      // 并行度量预缓存体积、超分模型体积、自愈清理旧正文画页缓存并统计封面缓存数量
-      const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
-      const srModelCacheNames = cacheKeys.filter((k) => k.startsWith('comic-shelf:sr-models:'))
-      const coverCacheNames = cacheKeys.filter(
-        (k) => k.includes('cover') && !k.includes('precache'),
-      )
-
-      const precacheTask = measureCacheBucketsBytes(precacheKeys)
-      const srModelTask = measureCacheBucketsBytes(srModelCacheNames)
-
-      const legacyCleanupTask = cacheKeys.includes('manga-images-cache')
-        ? caches.delete('manga-images-cache').catch(() => false)
-        : Promise.resolve(false)
-
-      const coverCountTask = Promise.all(
-        coverCacheNames.map(async (name) => {
-          try {
-            const cache = await caches.open(name)
-            const requests = await cache.keys()
-            return requests.length
-          } catch {
-            return 0
-          }
-        }),
-      )
-
-      const [measuredPrecacheBytes, srModelBytes, , coverCounts] = await Promise.all([
-        precacheTask,
-        srModelTask,
-        legacyCleanupTask,
-        coverCountTask,
-      ])
-
-      let precacheBytes = measuredPrecacheBytes
-      // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
-      if (precacheKeys.length > 0 && precacheBytes === 0) {
-        precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
-      }
-      coreAssetBytes.value = precacheBytes
-
-      const coverCount = sumPrecise(coverCounts)
-      mangaCoverCount.value = coverCount
-
-      // 4. 计算封面物理真实占用（扣除核心预缓存与超分模型/WASM 权重桶，避免把几十 MB 模型误算成封面缓存）
-      if (coverCount === 0) {
-        mangaImageBytes.value = 0
-        return
-      }
-
-      const usageDetails = (estimate as unknown as { usageDetails?: { caches?: number } })
-        ?.usageDetails
-      const cachesTotal = usageDetails?.caches
-      const nonCoverBytes = coreAssetBytes.value + srModelBytes
-
-      if (typeof cachesTotal === 'number' && cachesTotal > 0) {
-        mangaImageBytes.value = Math.max(
-          coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-          cachesTotal - nonCoverBytes,
+        // 并行度量预缓存体积、非封面运行时桶（超分模型与看板头像）、自愈清理旧正文画页缓存并统计封面缓存数量
+        const precacheKeys = cacheKeys.filter((k) => k.includes('precache'))
+        const nonCoverAuxCacheNames = cacheKeys.filter(
+          (k) =>
+            k.startsWith('comic-shelf:sr-models:') ||
+            k === 'brand-icons-cache' ||
+            k.startsWith('img-auto-parallax'),
         )
-      } else if (usage.value > nonCoverBytes) {
-        mangaImageBytes.value = Math.max(
-          coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
-          usage.value - nonCoverBytes,
+        const coverCacheNames = cacheKeys.filter(
+          (k) => k.includes('cover') && !k.includes('precache'),
         )
-      } else {
-        mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
+
+        const precacheTask = measureCacheBucketsBytes(precacheKeys)
+        const nonCoverAuxTask = measureCacheBucketsBytes(nonCoverAuxCacheNames)
+
+        const legacyCleanupTask = cacheKeys.includes('manga-images-cache')
+          ? caches.delete('manga-images-cache').catch(() => false)
+          : Promise.resolve(false)
+
+        const coverCountTask = Promise.all(
+          coverCacheNames.map(async (name) => {
+            try {
+              const cache = await caches.open(name)
+              const requests = await cache.keys()
+              return requests.length
+            } catch {
+              return 0
+            }
+          }),
+        )
+
+        const [measuredPrecacheBytes, nonCoverAuxBytes, , coverCounts] = await Promise.all([
+          precacheTask,
+          nonCoverAuxTask,
+          legacyCleanupTask,
+          coverCountTask,
+        ])
+        if (epoch !== estimateEpoch) return
+
+        let precacheBytes = measuredPrecacheBytes
+        // 兜底：若存在 Precache 桶但 headers 无 content-length（如 chunked/开发代理），使用构建期典型基线 ~950 KiB
+        if (precacheKeys.length > 0 && precacheBytes === 0) {
+          precacheBytes = FALLBACK_PRECACHE_SIZE_BYTES
+        }
+        coreAssetBytes.value = precacheBytes
+
+        const coverCount = sumPrecise(coverCounts)
+        mangaCoverCount.value = coverCount
+
+        // 4. 计算封面物理真实占用（扣除核心预缓存与超分模型/WASM 权重桶，避免把几十 MB 模型误算成封面缓存）
+        if (coverCount === 0) {
+          mangaImageBytes.value = 0
+          return
+        }
+
+        const usageDetails = (estimate as unknown as { usageDetails?: { caches?: number } })
+          ?.usageDetails
+        const cachesTotal = usageDetails?.caches
+        const nonCoverBytes = coreAssetBytes.value + nonCoverAuxBytes
+
+        if (typeof cachesTotal === 'number' && cachesTotal > 0) {
+          mangaImageBytes.value = Math.max(
+            coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
+            cachesTotal - nonCoverBytes,
+          )
+        } else if (usage.value > nonCoverBytes) {
+          mangaImageBytes.value = Math.max(
+            coverCount * MIN_ESTIMATED_COVER_SIZE_BYTES,
+            usage.value - nonCoverBytes,
+          )
+        } else {
+          mangaImageBytes.value = coverCount * FALLBACK_COVER_SIZE_BYTES
+        }
+      } catch {
+        // 降级守卫
+      } finally {
+        if (epoch === estimateEpoch) {
+          activeEstimate = null
+        }
       }
-    } catch {
-      // 降级守卫
-    } finally {
-      estimating = false
-    }
+    })()
+    activeEstimate = task
+    return task
   }
 
   /**
@@ -288,6 +308,8 @@ export const useOfflineStorage = createGlobalState(() => {
   async function clearImageCache(): Promise<{ freedBytes: number; freedCount: number }> {
     if (typeof caches === 'undefined' || clearing.value) return { freedBytes: 0, freedCount: 0 }
     clearing.value = true
+    estimateEpoch++
+    activeEstimate = null
     const prevBytes = mangaImageBytes.value
     const prevCount = mangaCoverCount.value
 
@@ -315,6 +337,8 @@ export const useOfflineStorage = createGlobalState(() => {
   async function resetAllStorage(): Promise<number> {
     if (typeof window === 'undefined' || clearing.value) return 0
     clearing.value = true
+    estimateEpoch++
+    activeEstimate = null
     const prevUsage = usage.value
 
     try {
