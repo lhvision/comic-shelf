@@ -82,17 +82,21 @@ watch(
 
 <template>
   <section
-    class="pip-switcher-panel"
+    class="pip-switcher-panel w-full h-full min-w-0 min-h-0 grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-2 p-2 box-border"
     :aria-label="mode === 'chapters' ? '本话章节目录' : '快捷切换藏书'"
   >
-    <div class="pip-switcher-tabs">
-      <div class="pip-switcher-tab-group" role="tablist" aria-label="切换目录与藏书">
+    <div class="min-w-0 flex-between gap-2">
+      <div class="pip-switcher-tab-group flex gap-1" role="tablist" aria-label="切换目录与藏书">
         <button
           v-if="hasChapters"
           type="button"
           role="tab"
-          class="pip-tab-btn"
-          :class="{ 'is-active': mode === 'chapters' }"
+          class="pip-tab-btn py-1 px-2.5 rounded-pill border text-xs cursor-pointer"
+          :class="
+            mode === 'chapters'
+              ? 'is-active bg-reader-surface-strong text-reader-ink border-reader-accent'
+              : 'bg-transparent text-reader-muted border-reader-line'
+          "
           :aria-selected="mode === 'chapters'"
           @click="$emit('switchMode', 'chapters')"
         >
@@ -102,8 +106,12 @@ watch(
           v-if="canSwitchBooks"
           type="button"
           role="tab"
-          class="pip-tab-btn"
-          :class="{ 'is-active': mode === 'books' }"
+          class="pip-tab-btn py-1 px-2.5 rounded-pill border text-xs cursor-pointer"
+          :class="
+            mode === 'books'
+              ? 'is-active bg-reader-surface-strong text-reader-ink border-reader-accent'
+              : 'bg-transparent text-reader-muted border-reader-line'
+          "
           :aria-selected="mode === 'books'"
           @click="$emit('switchMode', 'books')"
         >
@@ -121,170 +129,58 @@ watch(
       />
     </div>
 
-    <div v-if="mode === 'chapters'" class="pip-switcher-list scrollbar-thin">
+    <div
+      v-if="mode === 'chapters'"
+      class="scrollbar-thin min-w-0 min-h-0 overflow-x-hidden overflow-y-auto grid grid-cols-1 content-start gap-1.5"
+    >
       <button
         v-for="ch in chapters"
         :key="ch.id"
         type="button"
-        class="pip-chapter-item"
-        :class="{ 'is-current': ch.id === currentChapterId }"
+        class="pip-chapter-item w-full min-w-0 flex-between gap-2.5 p-2 rounded-2 border bg-reader-surface text-reader-ink text-left cursor-pointer hover:bg-reader-surface-hover"
+        :class="
+          ch.id === currentChapterId ? 'is-current border-reader-accent' : 'border-reader-line-soft'
+        "
         @click="$emit('selectChapter', ch.id)"
       >
-        <span class="pip-chapter-name">第 {{ ch.index }} 話 · {{ ch.title }}</span>
-        <span class="pip-chapter-meta">
+        <span class="min-w-0 text-xs truncate">第 {{ ch.index }} 話 · {{ ch.title }}</span>
+        <span class="shrink-0 font-mono text-caption text-reader-muted">
           {{ ch.id === currentChapterId ? '在看 · ' : '' }}{{ ch.page_count }}P
         </span>
       </button>
     </div>
 
-    <div v-else class="pip-books-body">
-      <label class="pip-search-box">
+    <div v-else class="min-w-0 min-h-0 grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-2">
+      <label
+        class="min-w-0 flex items-center gap-2 py-1.5 px-2.5 rounded-2 bg-reader-surface border border-reader-line text-reader-muted"
+      >
         <AppIcon name="search" size="xs" />
         <input
           ref="searchInputEl"
           v-model="searchQuery"
           type="search"
-          class="pip-search-input"
+          class="w-full min-w-0 border-0 outline-none bg-transparent text-reader-ink text-xs"
           placeholder="搜标题 / 车号 / 作者…"
           aria-label="搜索书库藏书"
         />
       </label>
 
-      <div class="pip-switcher-list scrollbar-thin">
+      <div
+        class="scrollbar-thin min-w-0 min-h-0 overflow-x-hidden overflow-y-auto grid grid-cols-1 content-start gap-1.5"
+      >
         <ReaderPipBookItem
           v-for="item in quickSwitchBooks"
           :key="`${item.source}/${item.source_id}`"
           :item="item"
           @select="(src, sid) => $emit('selectComic', src, sid)"
         />
-        <p v-if="quickSwitchBooks.length === 0" class="pip-empty-hint">未找到匹配的藏书</p>
+        <p
+          v-if="quickSwitchBooks.length === 0"
+          class="my-4 font-mono text-caption text-reader-muted text-center truncate"
+        >
+          未找到匹配的藏书
+        </p>
       </div>
     </div>
   </section>
 </template>
-
-<style scoped>
-.pip-switcher-panel {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-2);
-  box-sizing: border-box;
-}
-
-.pip-switcher-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.pip-switcher-tab-group {
-  display: flex;
-  gap: var(--space-1);
-}
-
-.pip-tab-btn {
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--reader-line);
-  background: transparent;
-  color: var(--reader-muted);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
-.pip-tab-btn.is-active {
-  background: var(--reader-surface-strong);
-  color: var(--reader-ink);
-  border-color: var(--reader-accent);
-}
-
-.pip-books-body {
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-2);
-}
-
-.pip-search-box {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-2);
-  background: var(--reader-surface);
-  border: 1px solid var(--reader-line);
-  color: var(--reader-muted);
-}
-
-.pip-search-input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--reader-ink);
-  font-size: var(--text-xs);
-}
-
-.pip-switcher-list {
-  min-height: 0;
-  overflow-y: auto;
-  display: grid;
-  align-content: start;
-  gap: var(--space-1-5);
-}
-
-.pip-chapter-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2-5);
-  padding: var(--space-2);
-  border-radius: var(--radius-2);
-  border: 1px solid var(--reader-line-soft);
-  background: var(--reader-surface);
-  color: var(--reader-ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.pip-chapter-item:hover {
-  background: var(--reader-surface-hover);
-}
-
-.pip-chapter-item.is-current {
-  border-color: var(--reader-accent);
-}
-
-.pip-chapter-name {
-  min-width: 0;
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pip-chapter-meta {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--reader-muted);
-}
-
-.pip-empty-hint {
-  margin: var(--space-4) 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--reader-muted);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>

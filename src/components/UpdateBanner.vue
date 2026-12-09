@@ -17,22 +17,27 @@ const isVisible = computed(() => showPrompt.value && !isReaderView.value)
   <Transition name="update-banner">
     <aside
       v-if="isVisible"
-      class="update-banner"
+      class="update-banner fixed left-1/2 bottom-[max(var(--space-5),env(safe-area-inset-bottom))] -translate-x-1/2 z-banner pointer-events-none w-[min(calc(100vw-2*var(--space-4)),32rem)]"
       role="alert"
       aria-live="polite"
       aria-label="纸间新卷本装订更新提示"
     >
-      <div class="banner-inner">
-        <span class="banner-stamp" aria-hidden="true">
+      <div
+        class="pointer-events-auto flex items-center gap-3 py-2.5 px-3.5 bg-paper-0 border border-line-strong rounded-3 shadow-2 text-ink-0"
+      >
+        <span
+          class="grid place-items-center size-8 flex-none rounded-full border border-line bg-paper-1 text-accent-strong"
+          aria-hidden="true"
+        >
           <AppIcon name="archive" size="xs" :stroke-width="1.8" />
         </span>
 
-        <div class="banner-body">
-          <p class="banner-title">纸间已有新卷本装订就绪</p>
-          <span class="banner-sub font-mono">NEW ARCHIVE READY</span>
+        <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+          <p class="m-0 text-sm font-medium leading-tight text-ink-0">纸间已有新卷本装订就绪</p>
+          <span class="font-mono text-caption tracking-[0.06em] text-ink-2">NEW ARCHIVE READY</span>
         </div>
 
-        <div class="banner-actions">
+        <div class="flex items-center gap-2 flex-none">
           <AppButton
             variant="soft"
             size="xs"
@@ -62,80 +67,16 @@ const isVisible = computed(() => showPrompt.value && !isReaderView.value)
 </template>
 
 <style scoped>
-.update-banner {
-  position: fixed;
-  left: 50%;
-  bottom: max(var(--space-5), env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  z-index: var(--z-banner);
-  pointer-events: none;
-  width: min(calc(100vw - 2 * var(--space-4)), 32rem);
-}
-
-.banner-inner {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3-5);
-  background: var(--paper-0);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-3);
-  box-shadow: var(--shadow-2);
-  color: var(--ink-0);
-}
-
-.banner-stamp {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: var(--paper-1);
-  color: var(--accent-strong);
-}
-
-.banner-body {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.banner-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: var(--leading-tight);
-  color: var(--ink-0);
-}
-
-.banner-sub {
-  font-size: var(--text-caption);
-  letter-spacing: 0.06em;
-  color: var(--ink-2);
-}
-
-.banner-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 0 0 auto;
-}
-
 .update-banner-enter-active,
 .update-banner-leave-active {
   transition:
     opacity var(--duration-2) var(--ease-out),
-    transform var(--duration-2) var(--ease-out);
+    translate var(--duration-2) var(--ease-out);
 }
 
 .update-banner-enter-from,
 .update-banner-leave-to {
   opacity: 0;
-  transform: translate(-50%, 1rem);
+  translate: -50% 1rem;
 }
 </style>

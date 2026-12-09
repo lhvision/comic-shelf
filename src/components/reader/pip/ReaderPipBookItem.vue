@@ -43,7 +43,7 @@ function bookCoverSrcset(cover?: string): string | undefined {
 <template>
   <button
     type="button"
-    class="pip-book-item"
+    class="pip-book-item w-full min-w-0 flex items-center justify-start gap-2.5 p-2 rounded-2 border border-reader-line-soft bg-reader-surface text-reader-ink text-left cursor-pointer hover:bg-reader-surface-hover"
     @click="$emit('select', props.item.source, props.item.source_id)"
   >
     <img
@@ -52,75 +52,21 @@ function bookCoverSrcset(cover?: string): string | undefined {
       :srcset="bookCoverSrcset(props.item.cover_paths[0])"
       sizes="120px"
       :alt="props.item.title"
-      class="pip-book-cover"
+      class="w-9 h-12 object-cover rounded-1 shrink-0 bg-reader-bg"
       loading="lazy"
       decoding="async"
     />
-    <div v-else class="pip-book-cover is-empty">{{ props.item.display_id }}</div>
-    <div class="pip-book-info">
-      <strong class="pip-book-title">{{ props.item.title }}</strong>
-      <span class="pip-book-meta">{{ formatBookMeta(props.item, props.showAuthor) }}</span>
+    <div
+      v-else
+      class="w-9 h-12 rounded-1 shrink-0 bg-reader-bg grid place-items-center font-mono text-caption text-reader-muted"
+    >
+      {{ props.item.display_id }}
+    </div>
+    <div class="min-w-0 grid grid-cols-1 gap-0.5">
+      <strong class="pip-book-title text-xs font-semibold truncate">{{ props.item.title }}</strong>
+      <span class="font-mono text-caption text-reader-muted truncate">
+        {{ formatBookMeta(props.item, props.showAuthor) }}
+      </span>
     </div>
   </button>
 </template>
-
-<style scoped>
-.pip-book-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2-5);
-  padding: var(--space-2);
-  border-radius: var(--radius-2);
-  border: 1px solid var(--reader-line-soft);
-  background: var(--reader-surface);
-  color: var(--reader-ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.pip-book-item:hover {
-  background: var(--reader-surface-hover);
-}
-
-.pip-book-cover {
-  width: 2.25rem;
-  height: 3rem;
-  object-fit: cover;
-  border-radius: var(--radius-1);
-  flex-shrink: 0;
-  background: var(--reader-bg);
-}
-
-.pip-book-cover.is-empty {
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--reader-muted);
-}
-
-.pip-book-info {
-  min-width: 0;
-  display: grid;
-  gap: var(--space-0-5);
-}
-
-.pip-book-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pip-book-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--reader-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>

@@ -842,4 +842,105 @@ describe('ReaderPipWindow', () => {
     expect(readerViewSource).toMatch(/<ReaderViewport[\s\S]*?:inert="pipOpen"/)
     expect(readerViewSource).not.toContain('<section v-else-if="pipOpen"')
   })
+
+  it('constrains switcher panel lists and items against horizontal overflow on long titles', async () => {
+    const targetDoc = document.implementation.createHTMLDocument('pip-host-overflow')
+    const mountTarget = targetDoc.createElement('div')
+    targetDoc.body.appendChild(mountTarget)
+
+    const longTitle =
+      '[禁漫漢化組](C104)[紺色果実(紺菓)]制服をよごさないで(ブルーアーカイブ) [中国翻訳] 超长标题溢出回归测试'
+    const libraryItems: LibrarySummary[] = [
+      {
+        source: 'jm',
+        source_id: 'other-1',
+        display_id: 'JM999',
+        title: longTitle,
+        page_count: 32,
+        authors: ['超长作者名测试'],
+        works: [],
+        actors: [],
+        tags: [],
+        favorite: false,
+        views: '',
+        likes: '',
+        uploaded_at: '',
+        published_at: '',
+        updated_at: '',
+        imported_at: '2026-11-05T00:00:00Z',
+        cover_paths: [],
+        cached_pages: 32,
+        cover_count: 1,
+        last_page: 23,
+      },
+    ]
+
+    const wrapper = mount(ReaderPipWindow, {
+      props: {
+        open: true,
+        mountTarget,
+        title: longTitle,
+        chapterLabel: `第 1 話 · ${longTitle}`,
+        chapters: [
+          { id: 'c1', index: 1, title: longTitle, start: 1, page_count: 32 },
+          { id: 'c2', index: 2, title: '软澜汉化组', start: 33, page_count: 32 },
+        ],
+        currentChapterId: 'c1',
+        currentSource: 'jm',
+        currentSourceId: 'current-1',
+        pageSrc: '/api/library/jm/current-1/pages/1/file',
+        currentLocalPage: 1,
+        total: 32,
+        canPrev: false,
+        canNext: true,
+        rtlHorizontal: false,
+        libraryItems,
+      },
+    })
+
+    // Chapters tab: explicit single-column minmax(0,1fr) tracks, min-w-0, and overflow-x-hidden
+    ;(mountTarget.querySelector('button[title="选择本话章节"]') as HTMLButtonElement).click()
+    await wrapper.vm.$nextTick()
+
+    const panel = mountTarget.querySelector('.pip-switcher-panel') as HTMLElement
+    expect(panel.classList.contains('grid-cols-1')).toBe(true)
+    expect(panel.classList.contains('min-w-0')).toBe(true)
+
+    const chapterItem = mountTarget.querySelector('.pip-chapter-item') as HTMLButtonElement
+    const chapterList = chapterItem.parentElement as HTMLElement
+    expect(chapterList.classList.contains('grid-cols-1')).toBe(true)
+    expect(chapterList.classList.contains('min-w-0')).toBe(true)
+    expect(chapterList.classList.contains('overflow-x-hidden')).toBe(true)
+    expect(chapterList.classList.contains('overflow-y-auto')).toBe(true)
+    expect(chapterItem.classList.contains('w-full')).toBe(true)
+    expect(chapterItem.classList.contains('min-w-0')).toBe(true)
+    const chapterName = chapterItem.querySelector('span') as HTMLElement
+    expect(chapterName.classList.contains('min-w-0')).toBe(true)
+    expect(chapterName.classList.contains('truncate')).toBe(true)
+
+    // Books tab: matching horizontal overflow containment on list and book cards
+    const booksTab = Array.from(mountTarget.querySelectorAll('.pip-tab-btn')).find((b) =>
+      b.textContent?.includes('快捷换书'),
+    ) as HTMLButtonElement
+    booksTab.click()
+    await wrapper.vm.$nextTick()
+
+    const bookItem = mountTarget.querySelector('.pip-book-item') as HTMLButtonElement
+    const bookList = bookItem.parentElement as HTMLElement
+    const booksBody = bookList.parentElement as HTMLElement
+    expect(booksBody.classList.contains('grid-cols-1')).toBe(true)
+    expect(booksBody.classList.contains('min-w-0')).toBe(true)
+    expect(bookList.classList.contains('grid-cols-1')).toBe(true)
+    expect(bookList.classList.contains('min-w-0')).toBe(true)
+    expect(bookList.classList.contains('overflow-x-hidden')).toBe(true)
+    expect(bookList.classList.contains('overflow-y-auto')).toBe(true)
+    expect(bookItem.classList.contains('w-full')).toBe(true)
+    expect(bookItem.classList.contains('min-w-0')).toBe(true)
+    const bookTitle = bookItem.querySelector('.pip-book-title') as HTMLElement
+    expect(bookTitle.classList.contains('truncate')).toBe(true)
+    expect(bookTitle.parentElement?.classList.contains('min-w-0')).toBe(true)
+    expect(bookTitle.parentElement?.classList.contains('grid-cols-1')).toBe(true)
+
+    wrapper.unmount()
+  })
 })

@@ -48,9 +48,9 @@ function handleInc() {
 </script>
 
 <template>
-  <div class="concurrency-wrapper">
+  <div class="flex flex-col">
     <div class="download-settings__row">
-      <span class="download-settings__title">下载并发</span>
+      <span class="download-settings__title text-xs leading-none text-ink-1">下载并发</span>
       <AppTooltip
         id="concurrency-tip"
         tip="同时拉取的页数：调大存档更快，太高容易被 CDN 限流拖慢服务。"
@@ -72,12 +72,12 @@ function handleInc() {
       <div
         v-if="!envControlled"
         ref="stepperRef"
-        class="stepper"
+        class="stepper inline-flex items-center border border-line rounded-1 bg-paper-0 overflow-hidden h-7"
         role="group"
         aria-label="同时下载页数"
       >
         <button
-          class="stepper__btn"
+          class="stepper__btn inline-flex items-center justify-center w-[1.6rem] h-full border-0 bg-transparent text-ink-1 text-sm cursor-pointer select-none transition-colors"
           type="button"
           :disabled="concurrency <= min || loading"
           aria-label="减少下载并发"
@@ -85,9 +85,11 @@ function handleInc() {
         >
           <AppIcon name="minus" size="xs" />
         </button>
-        <span class="stepper__value">{{ concurrency }}</span>
+        <span class="min-w-[1.8rem] px-1 text-center font-mono text-xs font-semibold text-ink-0">
+          {{ concurrency }}
+        </span>
         <button
-          class="stepper__btn"
+          class="stepper__btn inline-flex items-center justify-center w-[1.6rem] h-full border-0 bg-transparent text-ink-1 text-sm cursor-pointer select-none transition-colors"
           type="button"
           :disabled="concurrency >= max || loading"
           aria-label="增加下载并发"
@@ -97,102 +99,37 @@ function handleInc() {
         </button>
       </div>
 
-      <span v-else class="stepper__value stepper__value--locked">{{ concurrency }}</span>
-      <span class="download-settings__unit">路 / 次</span>
+      <span
+        v-else
+        class="inline-block min-w-[1.8rem] py-badge-y px-badge-x text-center font-mono text-xs font-semibold text-ink-0 bg-paper-1 border border-line rounded-1"
+      >
+        {{ concurrency }}
+      </span>
+      <span class="download-settings__unit text-caption leading-none text-ink-2">路 / 次</span>
     </div>
-    <p v-if="envControlled" class="download-settings__locked">
-      已由环境变量 <code>COMIC_SHELF_MAX_CONCURRENT_DOWNLOADS</code> 锁定，界面不可改。
+    <p v-if="envControlled" class="mt-1 text-caption text-ink-2">
+      已由环境变量
+      <code class="font-mono text-caption text-ink-1 bg-paper-1 py-px px-1 rounded-1">
+        COMIC_SHELF_MAX_CONCURRENT_DOWNLOADS
+      </code>
+      锁定，界面不可改。
     </p>
   </div>
 </template>
 
 <style scoped>
-.concurrency-wrapper {
-  display: flex;
-  flex-direction: column;
-}
-
-.download-settings__title {
-  font-size: var(--text-xs);
-  line-height: 1;
-  text-box: trim-both cap alphabetic;
-  color: var(--ink-1);
-}
-
+.download-settings__title,
 .download-settings__unit {
-  font-size: var(--text-caption);
-  line-height: 1;
   text-box: trim-both cap alphabetic;
-  color: var(--ink-2);
-}
-
-.stepper {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  background: var(--paper-0);
-  overflow: hidden;
-  height: 1.75rem;
-}
-
-.stepper__btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.6rem;
-  height: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--ink-1);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  user-select: none;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
 }
 
 .stepper__btn:hover:not(:disabled) {
-  background: var(--paper-1);
+  background-color: var(--paper-1);
   color: var(--accent);
 }
 
 .stepper__btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
-}
-
-.stepper__value {
-  min-width: 1.8rem;
-  padding: 0 var(--space-1);
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-0);
-}
-
-.stepper__value--locked {
-  display: inline-block;
-  padding: var(--space-badge-y) var(--space-badge-x);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-}
-
-.download-settings__locked {
-  margin-top: var(--space-1);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.download-settings__locked code {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  background: var(--paper-1);
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-1);
 }
 </style>

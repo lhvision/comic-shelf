@@ -61,7 +61,7 @@ function handleSubmit() {
 </script>
 
 <template>
-  <div class="remote-tab-controls">
+  <div class="flex flex-col gap-3">
     <form class="import-form" @submit.prevent="handleSubmit">
       <label class="field import-field">
         <span class="field-prefix">{{ prefix }}</span>
@@ -107,11 +107,3 @@ function handleSubmit() {
     </div>
   </div>
 </template>
-
-<style scoped>
-.remote-tab-controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-</style>

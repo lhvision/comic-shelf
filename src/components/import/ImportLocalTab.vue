@@ -32,7 +32,7 @@ const localBtnText = computed(() => (props.localImporting ? '扫描中…' : '�
 </script>
 
 <template>
-  <div class="local-tab-controls">
+  <div class="flex flex-col gap-3">
     <form class="import-form" @submit.prevent="emit('submit')">
       <label class="field import-field">
         <span class="field-prefix">PATH</span>
@@ -56,14 +56,16 @@ const localBtnText = computed(() => (props.localImporting ? '扫描中…' : '�
       </button>
     </form>
 
-    <div class="workshop-card">
-      <span class="workshop-hint">需要上传多图或编排多章节？</span>
+    <div
+      class="flex-between flex-wrap gap-3 py-3 px-4 bg-paper-0 border border-dashed border-line rounded-2"
+    >
+      <span class="text-xs text-ink-2">需要上传多图或编排多章节？</span>
       <AppButton
         variant="ghost"
         size="xs"
         icon="arrow-right"
         icon-position="right"
-        class="workshop-btn"
+        class="workshop-btn text-accent font-semibold hover:text-accent-strong"
         @click="emit('workshop')"
       >
         进入自建图集工坊
@@ -71,37 +73,3 @@ const localBtnText = computed(() => (props.localImporting ? '扫描中…' : '�
     </div>
   </div>
 </template>
-
-<style scoped>
-.local-tab-controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.workshop-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--paper-0);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-2);
-}
-
-.workshop-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.workshop-btn {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.workshop-btn:hover {
-  color: var(--accent-strong);
-}
-</style>
