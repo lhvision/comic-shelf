@@ -162,16 +162,20 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="chapter-view container">
-    <div v-if="loading || (isPlaceholder && !loadError)" class="chapter-loading">
-      <div class="skeleton chapter-head-skeleton" />
-      <div class="skeleton chapter-grid-skeleton" />
+  <div class="chapter-view container relative isolate overflow-x-clip pt-fluid-6 pb-fluid-10">
+    <div v-if="loading || (isPlaceholder && !loadError)" class="relative z-base grid gap-fluid-5">
+      <div class="skeleton h-44" />
+      <div class="skeleton h-120" />
     </div>
 
-    <section v-else-if="isPlaceholder && loadError" class="chapter-error surface" role="alert">
-      <div class="chapter-error-copy">
-        <strong>章节详情加载失败</strong>
-        <p>{{ loadError }}</p>
+    <section
+      v-else-if="isPlaceholder && loadError"
+      class="surface relative z-base flex-between flex-wrap gap-4 p-fluid-5"
+      role="alert"
+    >
+      <div>
+        <strong class="block text-md text-ink-0">章节详情加载失败</strong>
+        <p class="mt-1 text-sm text-ink-2">{{ loadError }}</p>
       </div>
       <AppButton
         variant="primary"
@@ -185,9 +189,11 @@ onMounted(() => {
     </section>
 
     <template v-else-if="detail && activeChapter">
-      <section class="chapter-head surface">
-        <div class="chapter-head-top">
-          <div class="chapter-head-title-row">
+      <section
+        class="chapter-head surface relative z-base grid gap-3.5 p-fluid-5 max-sm:p-3.5 max-sm:gap-3"
+      >
+        <div class="flex-between gap-3 min-w-0">
+          <div class="flex items-center gap-2.5 min-w-0">
             <AppButton
               class="chapter-back"
               shape="circle"
@@ -198,10 +204,14 @@ onMounted(() => {
               title="返回本子详情"
               @click="goToAlbum"
             />
-            <p class="chapter-eyebrow">第 {{ activeChapter.index }} 話</p>
+            <p
+              class="font-mono text-sm text-accent font-semibold tracking-[0.05em] whitespace-nowrap"
+            >
+              第 {{ activeChapter.index }} 話
+            </p>
           </div>
 
-          <div class="chapter-head-status">
+          <div class="shrink-0">
             <CacheProgress
               :cached="activeChapterCached"
               :total="activeChapterTotal"
@@ -210,19 +220,24 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="chapter-head-main">
-          <h1 :title="activeChapter.title || `第 ${activeChapter.index} 話`">
+        <div class="grid gap-1">
+          <h1
+            class="font-display text-xl max-sm:text-lg leading-tight text-ink-0 wrap-anywhere"
+            :title="activeChapter.title || `第 ${activeChapter.index} 話`"
+          >
             {{ activeChapter.title || `第 ${activeChapter.index} 話` }}
           </h1>
-          <p class="chapter-head-meta">
+          <p class="font-mono text-xs max-sm:text-caption text-ink-2 leading-snug wrap-anywhere">
             {{ activeChapter.index }} / {{ chapters.length }} 话 · {{ activeChapter.page_count }} 页
             · {{ chapterRange }} · 本子「{{ detail.meta.title }}」
           </p>
         </div>
 
-        <div class="chapter-head-actions">
+        <div
+          class="flex items-center gap-2.5 flex-wrap max-sm:items-stretch max-sm:gap-2 max-sm:w-full"
+        >
           <AppButton
-            class="action-btn action-btn-read"
+            class="max-sm:flex-1 max-sm:min-w-0 max-sm:min-h-control-md max-sm:text-sm max-sm:justify-center"
             variant="primary"
             size="sm"
             type="button"
@@ -234,7 +249,7 @@ onMounted(() => {
 
           <AppButton
             v-if="canWrite && activeChapterCached < activeChapterTotal"
-            class="action-btn action-btn-cache"
+            class="max-sm:flex-1 max-sm:min-w-0 max-sm:min-h-control-md max-sm:text-sm max-sm:justify-center"
             variant="secondary"
             size="sm"
             type="button"
@@ -251,7 +266,10 @@ onMounted(() => {
             {{ isCurrentChapterCaching ? '存档中…' : caching ? '排队中…' : '存档本话' }}
           </AppButton>
 
-          <div v-if="canWrite && isOnline && !store.isOffline" class="chapter-mgmt-group">
+          <div
+            v-if="canWrite && isOnline && !store.isOffline"
+            class="flex items-center gap-2 ml-auto max-sm:ml-0 max-sm:shrink-0"
+          >
             <AppDropdown :options="chapterMoreOptions" align="end" @select="onChapterMoreSelect">
               <template #trigger="{ open, triggerAttrs }">
                 <AppButton
@@ -271,9 +289,12 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-if="chapters.length > 1" class="chapter-pager">
+        <div
+          v-if="chapters.length > 1"
+          class="flex items-center gap-3 max-sm:gap-2 border-t border-line mt-1 pt-3 min-w-0"
+        >
           <AppButton
-            class="pager-nav-btn pager-prev-btn"
+            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:justify-center"
             variant="ghost"
             size="sm"
             type="button"
@@ -283,11 +304,11 @@ onMounted(() => {
             title="上一话 (快捷键 [ )"
             @click="goPrev"
           >
-            <span class="pager-btn-text">上一话</span>
+            <span class="max-sm:hidden">上一话</span>
           </AppButton>
 
           <ChapterSwitcher
-            class="pager-tabs"
+            class="flex flex-auto min-w-0"
             :chapters="chapters"
             :active-id="activeChapter.id"
             in-pager
@@ -295,7 +316,7 @@ onMounted(() => {
           />
 
           <AppButton
-            class="pager-nav-btn pager-next-btn"
+            class="max-sm:flex-[0_0_var(--control-md)] max-sm:min-w-control-md max-sm:min-h-control-md max-sm:p-0 max-sm:justify-center"
             variant="ghost"
             size="sm"
             type="button"
@@ -306,7 +327,7 @@ onMounted(() => {
             title="下一话 (快捷键 ] )"
             @click="goNext"
           >
-            <span class="pager-btn-text">下一话</span>
+            <span class="max-sm:hidden">下一话</span>
           </AppButton>
         </div>
       </section>
@@ -336,7 +357,7 @@ onMounted(() => {
         :prevent-close="savingTitle"
         @cancel="!savingTitle && (editOpen = false)"
       >
-        <form id="edit-chap-form" class="edit-chap-form" @submit.prevent="saveChapterTitle">
+        <form id="edit-chap-form" class="flex flex-col gap-2" @submit.prevent="saveChapterTitle">
           <label class="form-label" for="chap-title-input">章节名称</label>
           <input
             id="chap-title-input"
@@ -379,13 +400,13 @@ onMounted(() => {
         :prevent-close="removing"
         @cancel="!removing && (removeOpen = false)"
       >
-        <p class="remove-copy">
+        <p class="text-ink-1 text-sm leading-relaxed">
           该操作将永久删除本章节所有本地页面（共
           {{ activeChapter.page_count }} 页）以及该话专属缩略图。
           删除后后续章节的序号与全书页码将自动单调重排，此操作不可撤销。
         </p>
 
-        <label class="remove-ack">
+        <label class="paper-card flex items-start gap-2 mt-4 p-3 text-xs text-ink-1 cursor-pointer">
           <input v-model="ackRemove" type="checkbox" :disabled="removing" />
           <span>我已了解此操作不可撤销，确认永久删除该话所有页面</span>
         </label>
@@ -448,220 +469,16 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.chapter-view {
-  position: relative;
-  isolation: isolate;
-  overflow-x: clip;
-  padding-block: var(--space-6) var(--space-10);
-}
-
-.chapter-head,
-.chapter-loading,
-.chapter-error,
+/* 抬升子组件 PageIndexGrid 叠放层序，与本页主区保持同一 z-index */
 :deep(.page-section) {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
 }
 
-.chapter-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  padding: var(--space-5);
-}
-
-.chapter-error-copy strong {
-  display: block;
-  font-size: var(--text-md);
-  color: var(--ink-0);
-}
-
-.chapter-error-copy p {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-sm);
-  color: var(--ink-2);
-}
-
-.chapter-loading {
-  display: grid;
-  gap: var(--space-5);
-}
-
-.chapter-head-skeleton {
-  height: 11rem;
-}
-
-.chapter-grid-skeleton {
-  height: 30rem;
-}
-
-.chapter-head {
-  display: grid;
-  gap: var(--space-3-5);
-  padding: var(--space-5);
-}
-
-.chapter-head-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.chapter-head-title-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  min-width: 0;
-}
-
-.chapter-eyebrow {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--accent);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-}
-
-.chapter-head-status {
-  flex-shrink: 0;
-}
-
-.chapter-head-main {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.chapter-head-main h1 {
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  line-height: var(--leading-tight);
-  color: var(--ink-0);
-  overflow-wrap: anywhere;
-}
-
-.chapter-head-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.chapter-head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  flex-wrap: wrap;
-}
-
-.chapter-mgmt-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
-.edit-chap-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.remove-copy {
-  color: var(--ink-1);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-}
-
-.remove-ack {
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
-  margin-top: var(--space-4);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-  cursor: pointer;
-}
-
-.chapter-pager {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  border-top: 1px solid var(--line);
-  margin-top: var(--space-1);
-  padding-top: var(--space-3);
-  min-width: 0;
-}
-
-.pager-tabs {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
+/* 覆写 AppButton 无层 .btn-shape-square.btn-sm 尺寸，保证移动端 44px 触控热区 */
 @media (width <= 680px) {
-  .chapter-head {
-    padding: var(--space-3-5);
-    gap: var(--space-3);
-  }
-
-  .chapter-head-actions {
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-2);
-    width: 100%;
-  }
-
-  .action-btn {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 2.75rem; /* 44px 移动端触控底线 */
-    font-size: var(--text-sm);
-    justify-content: center;
-  }
-
-  .chapter-mgmt-group {
-    margin-left: 0;
-    flex-shrink: 0;
-  }
-
   .more-trigger {
-    width: var(--control-md);
-    height: var(--control-md);
-    min-height: var(--control-md);
-  }
-
-  .chapter-head-main h1 {
-    font-size: var(--text-lg);
-  }
-
-  .chapter-head-meta {
-    font-size: var(--text-caption);
-  }
-
-  .chapter-pager {
-    gap: var(--space-2);
-  }
-
-  .pager-btn-text {
-    display: none; /* 移动端隐藏翻页字样，保留图标与 44px 正方形触控热区 */
-  }
-
-  .pager-nav-btn {
-    flex: 0 0 2.75rem;
-    min-width: 2.75rem;
-    min-height: 2.75rem; /* 44px 移动端触控底线 */
-    padding: 0;
-    justify-content: center;
+    --btn-size: var(--control-md);
   }
 }
 </style>

@@ -94,17 +94,19 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="discovery-view container">
-    <header class="discovery-header">
-      <div class="discovery-title-area">
-        <h1 class="page-title">发现 · 官方精选</h1>
-        <p class="page-subtitle">
+  <div class="discovery-view container pt-fluid-6 pb-fluid-16 flex flex-col gap-fluid-6">
+    <header class="flex flex-col gap-fluid-5 pb-fluid-5 border-b border-line">
+      <div class="flex flex-col gap-1">
+        <h1 class="font-display text-2xl font-bold text-ink-0 m-0 tracking-[-0.02em]">
+          发现 · 官方精选
+        </h1>
+        <p class="text-sm text-ink-2 m-0">
           {{ pageSubtitle }}
         </p>
       </div>
 
-      <div class="discovery-controls">
-        <div class="tabs-group">
+      <div class="flex-between gap-4 flex-wrap">
+        <div class="flex items-center gap-3 flex-wrap">
           <SegmentedTabs
             v-model="source"
             :items="sourceTabs"
@@ -123,10 +125,10 @@ onMounted(() => {
           />
         </div>
 
-        <div class="meta-action-bar">
+        <div class="flex items-center gap-3 flex-wrap">
           <span
             v-if="feed?.updated_at"
-            class="update-time"
+            class="text-xs text-ink-2 tabular-nums"
             :title="`榜单缓存时间：${formatDateTime(feed.updated_at)}`"
           >
             更新于 {{ formatRelativeTime(feed.updated_at) }}
@@ -143,7 +145,6 @@ onMounted(() => {
             icon="refresh"
             :loading="refreshing"
             :disabled="loading"
-            class="refresh-btn"
             @click="refreshCurrent"
           >
             {{ refreshing ? '刷新中…' : '刷新榜单' }}
@@ -153,25 +154,37 @@ onMounted(() => {
     </header>
 
     <!-- Inline Error Banner when switching timeframe fails with stale list -->
-    <div v-if="error && items.length" class="inline-error-banner" role="alert">
+    <div
+      v-if="error && items.length"
+      class="inline-error-banner flex-between gap-3 py-2.5 px-4 rounded-2 bg-danger-soft text-danger text-xs"
+      role="alert"
+    >
       <span>更新发现榜单失败：{{ error }}</span>
       <AppButton variant="ghost" size="xs" @click="refreshCurrent">重试</AppButton>
     </div>
 
     <!-- Error State -->
-    <section v-if="error && !items.length" class="state-card error-card" role="alert">
-      <p class="state-msg">获取发现榜单失败：{{ error }}</p>
+    <section
+      v-if="error && !items.length"
+      class="p-fluid-12 flex flex-col items-center justify-center gap-4 border border-dashed border-line rounded-3 bg-paper-0 text-center"
+      role="alert"
+    >
+      <p class="text-sm text-ink-1 m-0">获取发现榜单失败：{{ error }}</p>
       <AppButton variant="primary" size="md" @click="refreshCurrent"> 重新尝试 </AppButton>
     </section>
 
     <!-- Loading Skeletons -->
     <section v-else-if="loading && !items.length" class="discovery-grid">
-      <div v-for="i in 10" :key="i" class="skeleton-card">
-        <div class="skeleton-cover skeleton-shimmer"></div>
-        <div class="skeleton-body">
-          <div class="skeleton-line line-title skeleton-shimmer"></div>
-          <div class="skeleton-line line-meta skeleton-shimmer"></div>
-          <div class="skeleton-btn skeleton-shimmer"></div>
+      <div
+        v-for="i in 10"
+        :key="i"
+        class="rounded-2 border border-line bg-paper-0 overflow-hidden flex flex-col"
+      >
+        <div class="aspect-[3/4.15] skeleton-shimmer"></div>
+        <div class="p-3 flex flex-col gap-2">
+          <div class="h-3.5 rounded-1 w-4/5 skeleton-shimmer"></div>
+          <div class="h-3.5 rounded-1 w-1/2 skeleton-shimmer"></div>
+          <div class="h-control-xs rounded-2 mt-2 skeleton-shimmer"></div>
         </div>
       </div>
     </section>
@@ -179,8 +192,8 @@ onMounted(() => {
     <!-- Content Grid -->
     <section
       v-else-if="items.length"
-      class="discovery-grid"
-      :class="{ 'is-updating': loading || refreshing }"
+      class="discovery-grid transition-opacity"
+      :class="(loading || refreshing) && 'is-updating opacity-62 pointer-events-none'"
       :aria-busy="loading || refreshing"
     >
       <DiscoveryCard
@@ -194,92 +207,23 @@ onMounted(() => {
     </section>
 
     <!-- Empty State -->
-    <section v-else class="state-card empty-card">
-      <p class="state-msg">暂无该榜单推荐条目</p>
+    <section
+      v-else
+      class="p-fluid-12 flex flex-col items-center justify-center gap-4 border border-dashed border-line rounded-3 bg-paper-0 text-center"
+    >
+      <p class="text-sm text-ink-1 m-0">暂无该榜单推荐条目</p>
       <AppButton variant="primary" size="md" @click="refreshCurrent"> 立即刷新 </AppButton>
     </section>
   </div>
 </template>
 
 <style scoped>
-.discovery-view {
-  padding-top: var(--space-6);
-  padding-bottom: var(--space-16);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-}
-
-.discovery-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--line);
-}
-
-.discovery-title-area {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.page-title {
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  font-weight: 700;
-  color: var(--ink-0);
-  margin: 0;
-  letter-spacing: -0.02em;
-}
-
-.page-subtitle {
-  font-size: var(--text-sm);
-  color: var(--ink-2);
-  margin: 0;
-}
-
-.discovery-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.tabs-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.meta-action-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.update-time {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-
+/* 双色 --mix 危险提示描边留在 scoped */
 .inline-error-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-4);
   border: 1px solid --mix(var(--danger), 35%, var(--line));
-  border-radius: var(--radius-2);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: var(--text-xs);
 }
 
+/* 三分支 if(media) 响应式榜单网格留在 scoped */
 .discovery-grid {
   display: grid;
   grid-template-columns: if(
@@ -287,70 +231,6 @@ onMounted(() => {
       else: repeat(auto-fill, minmax(200px, 1fr));
   );
   gap: if(media(width <= 680px): var(--space-3); else: var(--space-5));
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-.discovery-grid.is-updating {
-  opacity: 0.62;
-  pointer-events: none;
-}
-
-.state-card {
-  padding: var(--space-12);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-3);
-  background: var(--paper-0);
-  text-align: center;
-}
-
-.state-msg {
-  font-size: var(--text-sm);
-  color: var(--ink-1);
-  margin: 0;
-}
-
-.skeleton-card {
-  border-radius: var(--radius-2);
-  border: 1px solid var(--line);
-  background: var(--paper-0);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.skeleton-cover {
-  aspect-ratio: 3 / 4.15;
-}
-
-.skeleton-body {
-  padding: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.skeleton-line {
-  height: 0.875rem;
-  border-radius: var(--radius-1);
-}
-
-.line-title {
-  width: 80%;
-}
-
-.line-meta {
-  width: 50%;
-}
-
-.skeleton-btn {
-  height: var(--control-xs);
-  border-radius: var(--radius-2);
-  margin-top: var(--space-2);
 }
 
 /* 纯 CSS 骨架屏平滑微光 (由 @property --shimmer-pos 驱动) */
