@@ -36,12 +36,12 @@ defineProps<{
 <template>
   <div>
     <!-- 存储容量平直标尺（基于书库封面离线预算） -->
-    <section class="storage-gauge" aria-label="书库封面离线预算">
-      <div class="gauge-meta">
-        <span class="gauge-name">书库封面离线预算</span>
-        <span class="gauge-value font-mono">
-          <strong>{{ mangaCoverCount.toLocaleString() }}</strong>
-          <small>
+    <section class="storage-gauge flex flex-col gap-1.5" aria-label="书库封面离线预算">
+      <div class="flex items-baseline justify-between text-xs">
+        <span class="text-ink-1">书库封面离线预算</span>
+        <span class="font-mono">
+          <strong class="text-ink-0 font-semibold">{{ mangaCoverCount.toLocaleString() }}</strong>
+          <small class="text-ink-2">
             / {{ MANGA_COVER_MAX_BUDGET.toLocaleString() }} 张上限 ({{
               mangaImageBytesFormatted
             }})</small
@@ -60,144 +60,67 @@ defineProps<{
     </section>
 
     <!-- 分项账单细分清单 -->
-    <ul class="storage-breakdown" role="list">
-      <li class="breakdown-item">
-        <div class="item-text">
-          <span class="item-title">纸间核心资产</span>
-          <small class="item-desc">App 外壳 · 脚本 · 字体（离线秒开）</small>
+    <ul
+      class="storage-breakdown list-none flex flex-col gap-2 border-y border-line py-2.5 my-3.5"
+      role="list"
+    >
+      <li class="breakdown-item flex items-start justify-between gap-2">
+        <div>
+          <span class="block text-xs font-medium text-ink-0 leading-[1.2]">纸间核心资产</span>
+          <small class="block text-caption text-ink-2 leading-[1.3]">
+            App 外壳 · 脚本 · 字体（离线秒开）
+          </small>
         </div>
-        <span class="item-metric font-mono">{{ coreAssetBytesFormatted }}</span>
+        <span class="text-xs text-ink-1 whitespace-nowrap font-mono">{{
+          coreAssetBytesFormatted
+        }}</span>
       </li>
 
-      <li class="breakdown-item">
-        <div class="item-text">
-          <span class="item-title">书库封面缓存</span>
-          <small class="item-desc">
+      <li class="breakdown-item flex items-start justify-between gap-2">
+        <div>
+          <span class="block text-xs font-medium text-ink-0 leading-[1.2]">书库封面缓存</span>
+          <small class="block text-caption text-ink-2 leading-[1.3]">
             作品封面与章节封面 · 滚动保留最新
             {{ MANGA_COVER_MAX_BUDGET.toLocaleString() }} 张
           </small>
         </div>
-        <span class="item-metric font-mono">{{ mangaImageBytesFormatted }}</span>
+        <span class="text-xs text-ink-1 whitespace-nowrap font-mono">{{
+          mangaImageBytesFormatted
+        }}</span>
       </li>
 
-      <li v-if="quota > 0" class="breakdown-item">
-        <div class="item-text">
-          <span class="item-title">设备物理总配额</span>
-          <small class="item-desc">浏览器物理磁盘分配空间（总容量充裕）</small>
+      <li v-if="quota > 0" class="breakdown-item flex items-start justify-between gap-2">
+        <div>
+          <span class="block text-xs font-medium text-ink-0 leading-[1.2]">设备物理总配额</span>
+          <small class="block text-caption text-ink-2 leading-[1.3]">
+            浏览器物理磁盘分配空间（总容量充裕）
+          </small>
         </div>
-        <span class="item-metric font-mono font-muted">{{ quotaFormatted }}</span>
+        <span class="text-xs text-ink-2 whitespace-nowrap font-mono">{{ quotaFormatted }}</span>
       </li>
     </ul>
 
     <!-- 局域网 HTTP 模式提示 -->
-    <div v-if="environmentStatus === 'insecure_http'" class="storage-notice font-mono">
+    <div
+      v-if="environmentStatus === 'insecure_http'"
+      class="storage-notice flex items-center gap-1.5 py-1.5 px-2 mb-2.5 border rounded-1 text-ink-1 text-caption leading-snug font-mono"
+    >
       <AppIcon name="info" size="xs" :stroke-width="1.8" />
       <span>当前为局域网 HTTP 模式，离线持久化需在 HTTPS 域名下生效</span>
     </div>
 
     <!-- 安全边界提示 -->
-    <div class="storage-boundary">
+    <div class="storage-boundary flex items-center gap-1.5 text-ink-2 text-caption leading-[1.35]">
       <AppIcon name="info" size="xs" :stroke-width="1.8" />
-      <p>仅释放本设备浏览器缓存，绝不影响服务器书库。</p>
+      <p class="m-0">仅释放本设备浏览器缓存，绝不影响服务器书库。</p>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 存储刻度槽：3px 平直装订质感 */
-.storage-gauge {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.gauge-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-}
-
-.gauge-name {
-  color: var(--ink-1);
-}
-
-.gauge-value strong {
-  color: var(--ink-0);
-  font-weight: 600;
-}
-
-.gauge-value small {
-  color: var(--ink-2);
-}
-
-/* 分项清单 */
-.storage-breakdown {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  padding: var(--space-2-5) 0;
-  margin: var(--space-3-5) 0;
-}
-
-.breakdown-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.item-title {
-  display: block;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--ink-0);
-  line-height: 1.2;
-}
-
-.item-desc {
-  display: block;
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1.3;
-}
-
-.item-metric {
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-  white-space: nowrap;
-}
-
+/* 双色 --mix 提示底色与边框留在 scoped */
 .storage-notice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-2);
-  margin-bottom: var(--space-2-5);
   background: --mix(var(--accent), 8%, var(--paper-1));
-  border: 1px solid --mix(var(--accent), 25%, var(--line));
-  border-radius: var(--radius-1);
-  color: var(--ink-1);
-  font-size: var(--text-caption);
-  line-height: 1.4;
-}
-
-/* 安全边界提示 */
-.storage-boundary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--ink-2);
-  font-size: var(--text-caption);
-  line-height: 1.35;
-}
-
-.storage-boundary p {
-  margin: 0;
+  border-color: --mix(var(--accent), 25%, var(--line));
 }
 </style>

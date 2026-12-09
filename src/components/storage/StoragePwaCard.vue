@@ -20,19 +20,29 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section v-if="needRefresh" class="storage-update-card" aria-label="应用更新">
-    <div class="update-card-left">
-      <span class="update-pill font-mono">UPD</span>
-      <div class="update-card-text">
-        <strong class="update-card-title">新卷本装订就绪</strong>
-        <small class="update-card-sub">应用最新功能与静态补丁</small>
+  <section
+    v-if="needRefresh"
+    class="storage-update-card flex-between gap-2 py-2 px-2.5 border rounded-2"
+    aria-label="应用更新"
+  >
+    <div class="flex items-center gap-2 min-w-0">
+      <span
+        class="inline-grid place-items-center py-badge-y px-badge-x rounded-1 bg-accent text-accent-contrast text-caption font-semibold leading-none flex-none font-mono"
+      >
+        UPD
+      </span>
+      <div class="flex flex-col min-w-0">
+        <strong class="update-card-title text-xs font-semibold text-ink-0 leading-tight">
+          新卷本装订就绪
+        </strong>
+        <small class="text-caption text-ink-2 leading-[1.2]">应用最新功能与静态补丁</small>
       </div>
     </div>
     <AppButton
       variant="primary"
       size="xs"
       icon="refresh"
-      class="update-card-btn"
+      class="flex-none"
       :loading="isUpdating"
       @click="emit('update')"
     >
@@ -42,57 +52,9 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+/* 双色 --mix 边框与底色留在 scoped */
 .storage-update-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid --mix(var(--accent), 45%, var(--line));
-  border-radius: var(--radius-2);
+  border-color: --mix(var(--accent), 45%, var(--line));
   background: --mix(var(--accent-soft), 40%, var(--paper-0));
-}
-
-.update-card-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.update-pill {
-  display: inline-grid;
-  place-items: center;
-  padding: var(--space-badge-y) var(--space-badge-x);
-  border-radius: var(--radius-1);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: var(--text-caption);
-  font-weight: 600;
-  line-height: 1;
-  flex: 0 0 auto;
-}
-
-.update-card-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.update-card-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-0);
-  line-height: var(--leading-tight);
-}
-
-.update-card-sub {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1.2;
-}
-
-.update-card-btn {
-  flex: 0 0 auto;
 }
 </style>

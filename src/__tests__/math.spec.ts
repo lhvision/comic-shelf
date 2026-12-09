@@ -21,6 +21,16 @@ describe('math utility module', () => {
       expect(nativeSum).toHaveBeenCalledWith(values)
     })
 
+    it('normalizes negative zero from native Math.sumPrecise([]) to +0', () => {
+      // TC39 Math.sumPrecise([]) returns -0 per IEEE 754; (-0).toLocaleString() renders "-0"
+      const nativeSum = vi.fn<(values: Iterable<number>) => number>(() => -0)
+      vi.stubGlobal('Math', Object.create(Math, { sumPrecise: { value: nativeSum } }))
+
+      const result = sumPrecise([])
+      expect(Object.is(result, 0)).toBe(true)
+      expect(result.toLocaleString()).toBe('0')
+    })
+
     it('falls back to ordinary addition when native sumPrecise is unavailable', () => {
       vi.stubGlobal('Math', Object.create(Math, { sumPrecise: { value: undefined } }))
 

@@ -23,13 +23,17 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <header class="storage-panel__header">
-    <div class="header-titles">
-      <h3 class="panel-title">阅览室设备与离线</h3>
-      <span class="panel-subtitle font-mono">LOCAL STORAGE &amp; PWA</span>
+  <header class="flex items-start justify-between gap-2">
+    <div>
+      <h3 class="panel-title m-0 font-display text-sm font-semibold text-ink-0 leading-[1.2]">
+        阅览室设备与离线
+      </h3>
+      <span class="panel-subtitle block text-caption text-ink-2 tracking-[0.04em] mt-px font-mono">
+        LOCAL STORAGE &amp; PWA
+      </span>
     </div>
 
-    <div class="header-action">
+    <div>
       <AppButton
         v-if="canInstall"
         variant="soft"
@@ -43,7 +47,7 @@ const emit = defineEmits<{
       </AppButton>
       <span
         v-else-if="showIosGuide"
-        class="pwa-ios-guide-pill"
+        class="pwa-ios-guide-pill inline-flex items-center gap-1 py-badge-y px-badge-x border border-dashed rounded-1 bg-paper-1 text-ink-1 font-mono text-caption select-none"
         title="在 iOS Safari 点击底栏分享按钮，选择「添加到主屏幕」即可作为独立应用全屏运行"
       >
         <AppIcon name="upload" size="xs" :stroke-width="1.8" />
@@ -51,36 +55,15 @@ const emit = defineEmits<{
         <AppIcon name="arrow-right" size="xs" />
         <span>加到主屏幕</span>
       </span>
-      <span v-else-if="isStandalone" class="pwa-standalone-pill"> 〔 独立应用 〕 </span>
+      <span v-else-if="isStandalone" class="font-mono text-caption text-ink-2">
+        〔 独立应用 〕
+      </span>
     </div>
   </header>
 </template>
 
 <style scoped>
-.storage-panel__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.panel-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-0);
-  line-height: 1.2;
-}
-
-.panel-subtitle {
-  display: block;
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  letter-spacing: 0.04em;
-  margin-top: 1px;
-}
-
+/* AppButton 专属 --mix + if(prefers-reduced-motion) 覆写与 iOS 引导虚线描边留在 scoped */
 .pwa-install-btn {
   display: inline-flex;
   align-items: center;
@@ -105,23 +88,7 @@ const emit = defineEmits<{
   border-color: var(--accent);
 }
 
-.pwa-standalone-pill {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
 .pwa-ios-guide-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-badge-y) var(--space-badge-x);
-  border: 1px dashed --mix(var(--line), 75%, var(--accent));
-  border-radius: var(--radius-1);
-  background: var(--paper-1);
-  color: var(--ink-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  user-select: none;
+  border-color: --mix(var(--line), 75%, var(--accent));
 }
 </style>

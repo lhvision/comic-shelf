@@ -536,6 +536,62 @@ describe('useOfflineStorage composable', () => {
     }
   })
 
+  it('normalizes empty cover cache sum from native Math.sumPrecise([]) (-0) to +0', async () => {
+    const storage = useOfflineStorage()
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage')
+    const originalCaches = globalThis.caches
+
+    // 模拟 Chrome 147+ / Safari 26.2+ 原生 Math.sumPrecise([]) 返回 IEEE 754 -0
+    vi.stubGlobal(
+      'Math',
+      Object.create(Math, {
+        sumPrecise: {
+          value: (it: Iterable<number>) => {
+            const arr = Array.from(it)
+            return arr.length === 0 ? -0 : arr.reduce((a, b) => a + b, 0)
+          },
+        },
+      }),
+    )
+
+    try {
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          estimate: () => Promise.resolve({ quota: 1024 * 1024, usage: 0 }),
+        },
+        configurable: true,
+      })
+      Object.defineProperty(globalThis, 'caches', {
+        value: {
+          keys: () => Promise.resolve([]),
+          open: () => Promise.resolve(undefined),
+          delete: () => Promise.resolve(false),
+        },
+        configurable: true,
+      })
+
+      await storage.refreshEstimate()
+
+      expect(Object.is(storage.mangaCoverCount.value, 0)).toBe(true)
+      expect(storage.mangaCoverCount.value.toLocaleString()).toBe('0')
+      expect(Object.is(storage.coreAssetBytes.value, 0)).toBe(true)
+      expect(Object.is(storage.mangaImageBytes.value, 0)).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, 'storage', originalStorageDescriptor)
+      }
+      if (originalCaches !== undefined) {
+        Object.defineProperty(globalThis, 'caches', {
+          value: originalCaches,
+          configurable: true,
+        })
+      } else {
+        delete (globalThis as { caches?: unknown }).caches
+      }
+    }
+  })
+
   it('closes a late IndexedDB handle that resolves after clearIndexedDbRecords times out', async () => {
     vi.useFakeTimers()
     const storage = useOfflineStorage()

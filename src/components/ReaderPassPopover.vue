@@ -93,35 +93,61 @@ async function handleConfirmReturn() {
         aria-haspopup="dialog"
       >
         <AppIcon name="book-open" size="xs" :stroke-width="1.8" />
-        <span class="header-badge-btn__label reader-label truncate">{{ badgeLabel }}</span>
+        <span class="header-badge-btn__label reader-label truncate tracking-[0.02em] max-w-35">{{
+          badgeLabel
+        }}</span>
       </button>
     </template>
 
     <template #content>
-      <div class="reader-card">
+      <div class="flex flex-col gap-3 p-3 text-ink-0 bg-paper-0">
         <!-- 头部印章与标题 -->
-        <header class="reader-card__header">
-          <div class="card-titles">
-            <div class="title-row">
-              <AppIcon name="book-open" size="sm" class="card-icon" />
-              <h3 class="card-title">借阅凭证</h3>
+        <header
+          class="flex items-start justify-between gap-2 pb-2 border-b border-dashed border-line"
+        >
+          <div class="flex flex-col gap-0.5">
+            <div class="flex items-center gap-1.5">
+              <AppIcon name="book-open" size="sm" class="text-accent" />
+              <h3
+                class="card-title m-0 font-display text-sm font-semibold text-ink-0 tracking-[0.04em]"
+              >
+                借阅凭证
+              </h3>
             </div>
-            <span class="card-subtitle font-mono">READER PASS</span>
+            <span class="card-subtitle text-caption tracking-[0.12em] text-ink-2 font-mono">
+              READER PASS
+            </span>
           </div>
 
-          <span class="status-seal">{{ isDirectPass ? '〔 单本沙箱 〕' : '〔 持证阅览 〕' }}</span>
+          <span
+            class="status-seal font-mono text-caption py-px px-1.5 rounded-1 bg-paper-1 text-ink-1 border border-line whitespace-nowrap"
+          >
+            {{ isDirectPass ? '〔 单本沙箱 〕' : '〔 持证阅览 〕' }}
+          </span>
         </header>
 
         <!-- 读者信息卡 -->
-        <div class="reader-card__body">
-          <div class="reader-plate">
-            <span class="plate-label">{{ isDirectPass ? '沙箱阅览' : '持证读者' }}</span>
-            <strong class="plate-name">{{ displayName }}</strong>
+        <div class="flex flex-col gap-2">
+          <div class="flex flex-col gap-0.5 py-2 px-2.5 bg-paper-1 border border-line rounded-1">
+            <span class="text-caption text-ink-2 font-mono">{{
+              isDirectPass ? '沙箱阅览' : '持证读者'
+            }}</span>
+            <strong
+              class="plate-name text-sm font-display text-ink-0 tracking-[0.02em] wrap-anywhere"
+            >
+              {{ displayName }}
+            </strong>
           </div>
 
-          <div class="privilege-note">
-            <AppIcon :name="isDirectPass ? 'book-open' : 'heart'" size="xs" class="note-icon" />
-            <span class="note-text">
+          <div
+            class="privilege-note flex items-start gap-1.5 py-1.5 px-2 text-caption text-ink-2 leading-snug bg-paper-1 border border-dashed border-line rounded-1"
+          >
+            <AppIcon
+              :name="isDirectPass ? 'book-open' : 'heart'"
+              size="xs"
+              class="shrink-0 mt-0.5 text-accent"
+            />
+            <span class="flex-1">
               {{
                 isDirectPass
                   ? '单本专属阅览 · 阅读进度独立保存在本作'
@@ -135,7 +161,7 @@ async function handleConfirmReturn() {
             variant="ghost"
             size="sm"
             block
-            class="btn-copy-roam"
+            class="btn-copy-roam inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 font-body text-caption text-ink-1 bg-paper-1 border border-line-strong rounded-1 cursor-pointer transition-colors hover:bg-paper-2 hover:text-ink-0 hover:border-accent"
             :class="{ copied }"
             title="复制专属直达链接，发给自己在新设备打开输入 PIN 码入座"
             @click="handleCopyRoamLink"
@@ -148,18 +174,18 @@ async function handleConfirmReturn() {
         </div>
 
         <!-- 底部交还操作 -->
-        <footer class="reader-card__footer">
+        <footer class="pt-2 border-t border-dashed border-line">
           <div
             v-if="isConfirming"
-            class="confirm-box"
+            class="confirm-box flex flex-col gap-2.5 p-2.5 bg-paper-1 border border-dashed border-line rounded-1"
             role="group"
             :aria-label="isDirectPass ? '确认退出单本阅读' : '确认交还借阅凭证'"
           >
-            <div class="confirm-header">
-              <span class="confirm-title">{{
+            <div class="flex flex-col gap-0.5">
+              <span class="confirm-title text-sm font-display font-semibold text-ink-0">{{
                 isDirectPass ? '确定退出当前阅读？' : '确定交还借阅凭证？'
               }}</span>
-              <p class="confirm-desc">
+              <p class="m-0 text-caption text-ink-2 leading-snug">
                 {{
                   isDirectPass
                     ? '退出后将清空本次临时会话，回到门禁页面。'
@@ -167,12 +193,12 @@ async function handleConfirmReturn() {
                 }}
               </p>
             </div>
-            <div class="confirm-actions">
+            <div class="confirm-actions grid grid-cols-2 gap-2">
               <AppButton
                 ref="cancelBtnRef"
                 variant="secondary"
                 size="sm"
-                class="confirm-btn"
+                class="justify-center min-h-control-sm"
                 :disabled="loggingOut"
                 @click="cancelReturn"
               >
@@ -181,7 +207,7 @@ async function handleConfirmReturn() {
               <AppButton
                 variant="danger"
                 size="sm"
-                class="confirm-btn"
+                class="justify-center min-h-control-sm"
                 :loading="loggingOut"
                 @click="handleConfirmReturn"
               >
@@ -196,7 +222,7 @@ async function handleConfirmReturn() {
             variant="secondary"
             size="sm"
             icon="logout"
-            class="btn-return-pass"
+            class="btn-return-pass w-full justify-center"
             @click="handlePromptReturn"
           >
             <span>{{ isDirectPass ? '退出单本阅读' : '交还借阅凭证' }}</span>
@@ -208,213 +234,15 @@ async function handleConfirmReturn() {
 </template>
 
 <style scoped>
-/* 顶栏徽章按钮（复用 main.css .header-badge-btn） */
+/* 顶栏徽章 --mix 底色与焦点偏移、已复制成功态 --mix 留在 scoped */
 .reader-badge-btn {
   --_focus-offset: 2px;
   background-color: --mix(var(--paper-0), 60%, var(--paper-1));
-}
-
-.reader-label {
-  letter-spacing: 0.02em;
-  max-width: 140px;
-}
-
-/* 凭证卡面板 */
-.reader-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  color: var(--ink-0);
-  background: var(--paper-0);
-}
-
-.reader-card__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px dashed var(--line);
-}
-
-.card-titles {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-.card-icon {
-  color: var(--accent);
-}
-
-.card-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-0);
-  letter-spacing: 0.04em;
-}
-
-.card-subtitle {
-  font-size: var(--text-caption);
-  letter-spacing: 0.12em;
-  color: var(--ink-2);
-}
-
-.status-seal {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-1);
-  background: var(--paper-1);
-  color: var(--ink-1);
-  border: 1px solid var(--line);
-  white-space: nowrap;
-}
-
-/* 卡片信息体 */
-.reader-card__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.reader-plate {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  padding: var(--space-2) var(--space-2-5);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-}
-
-.plate-label {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-}
-
-.plate-name {
-  font-size: var(--text-sm);
-  font-family: var(--font-display);
-  color: var(--ink-0);
-  letter-spacing: 0.02em;
-  overflow-wrap: anywhere;
-}
-
-.privilege-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-2);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1.4;
-  background: var(--paper-1);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-1);
-}
-
-.note-icon {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--accent);
-}
-
-.note-text {
-  flex: 1;
-}
-
-.btn-copy-roam {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  font-family: var(--font-body);
-  font-size: var(--text-caption);
-  color: var(--ink-1);
-  background: var(--paper-1);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-1);
-  cursor: pointer;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.btn-copy-roam:hover {
-  background: var(--paper-2);
-  color: var(--ink-0);
-  border-color: var(--accent);
 }
 
 .btn-copy-roam.copied {
   color: var(--success);
   border-color: --mix(var(--success), 45%);
   background: --mix(var(--success), 8%, var(--paper-1));
-}
-
-/* 底部操作 */
-.reader-card__footer {
-  padding-top: var(--space-2);
-  border-top: 1px dashed var(--line);
-}
-
-.btn-return-pass {
-  width: 100%;
-  justify-content: center;
-}
-
-.confirm-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5);
-  background: var(--paper-1);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-1);
-}
-
-.confirm-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.confirm-title {
-  font-size: var(--text-sm);
-  font-family: var(--font-display);
-  font-weight: 600;
-  color: var(--ink-0);
-}
-
-.confirm-desc {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.confirm-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-}
-
-.confirm-btn {
-  justify-content: center;
-  min-height: 36px;
 }
 </style>

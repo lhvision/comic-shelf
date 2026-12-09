@@ -2,10 +2,11 @@
 
 /**
  * 对可迭代的数值序列求和。
- * 优先调用原生 Math.sumPrecise，若未实现则回退至简单累加。
+ * 优先调用原生 Math.sumPrecise，若未实现则回退至简单累加；
+ * 统一将 IEEE 754 负零（如原生 `Math.sumPrecise([]) === -0`）规约为 `+0`，避免 `.toLocaleString()` 渲染 `"-0"`。
  *
  * @param iterable 可迭代的数值集合
- * @returns 累加求和结果
+ * @returns 累加求和结果（不会返回 `-0`）
  */
 export function sumPrecise(iterable: Iterable<number>): number {
   if (iterable == null) {
@@ -13,7 +14,7 @@ export function sumPrecise(iterable: Iterable<number>): number {
   }
   const mathObj = Math as unknown as { sumPrecise?: (it: Iterable<number>) => number }
   if (typeof mathObj.sumPrecise === 'function') {
-    return mathObj.sumPrecise(iterable)
+    return mathObj.sumPrecise(iterable) + 0
   }
   let sum = 0
   for (const value of iterable) {
@@ -21,7 +22,7 @@ export function sumPrecise(iterable: Iterable<number>): number {
     if (Number.isNaN(num)) return Number.NaN
     sum += num
   }
-  return sum
+  return sum + 0
 }
 
 /**

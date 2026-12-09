@@ -732,7 +732,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 1. **无法逆转 IEEE 754 底层物理表示限制**：
    `Math.sumPrecise([0.1, 0.2])` 的结果**依然是** `0.30000000000000004`。这是由于 `0.1` 与 `0.2` 转换为二进制浮点数时本身就是近似值，`Math.sumPrecise` 解决的是**求和累加顺序与中间精度丢失**，而不是十进制 Arbitrary Precision 运算。对于 UI 展示，必须配合 `round(val, decimals)` 或 `truncateProgressFloat`。
 2. **零原型污染与平滑降级（`src/utils/math.ts`）**：
-   纸间通过 `sumPrecise` 运行时检测并优先调用原生 `Math.sumPrecise`，不修改全局 `Math`。未支持的宿主使用普通累加降级，不保证与原生实现相同的浮点精度或负零语义。该入口保留为 Web 前沿特性的渐进增强实践。
+   纸间通过 `sumPrecise` 运行时检测并优先调用原生 `Math.sumPrecise`，不修改全局 `Math`。未支持的宿主使用普通累加降级，不保证与原生实现相同的浮点精度；另因原生 `Math.sumPrecise([])` 按 IEEE 754 规范返回 `-0`（经 `.toLocaleString()` 会渲染为 `"-0"`），门面统一通过 `+ 0` 将结果中的 `-0` 规约为 `+0`，保证双路径展示一致。该入口保留为 Web 前沿特性的渐进增强实践。
 3. **`sumBy` 零分配流式聚合**：
    `sumBy(list, item => item.page_count)` 直接遍历集合累加，用于页数等整数统计，不创建中间数组，也不调用 `sumPrecise`。
 

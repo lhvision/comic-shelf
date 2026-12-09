@@ -130,7 +130,7 @@ async function handleResetAll() {
     <template #default="{ open, targetId }">
       <button
         type="button"
-        class="header-badge-btn touch-target storage-badge-btn"
+        class="header-badge-btn touch-target storage-badge-btn gap-1.5"
         :class="{ 'has-update': needRefresh }"
         :title="
           needRefresh
@@ -146,12 +146,16 @@ async function handleResetAll() {
       >
         <AppIcon name="archive" size="xs" :stroke-width="1.8" />
         <span class="header-badge-btn__label storage-label">{{ badgeText }}</span>
-        <span v-if="needRefresh" class="update-indicator-dot" aria-hidden="true"></span>
+        <span
+          v-if="needRefresh"
+          class="update-indicator-dot size-[0.45rem] rounded-full bg-accent shadow-[0_0_0_1.5px_var(--paper-1)]"
+          aria-hidden="true"
+        ></span>
       </button>
     </template>
 
     <template #content>
-      <div class="storage-panel">
+      <div class="flex flex-col gap-3.5 p-3.5 text-ink-0">
         <!-- 顶栏标题与 PWA 安装态 -->
         <StorageHeader
           :can-install="canInstall"
@@ -180,8 +184,14 @@ async function handleResetAll() {
         />
 
         <!-- 会话接续偏好选项 -->
-        <label class="storage-resume-toggle">
-          <input type="checkbox" v-model="resumeOnLaunch" class="storage-resume-checkbox" />
+        <label
+          class="storage-resume-toggle flex items-center gap-2 text-caption leading-none text-ink-1 cursor-pointer select-none py-0.5"
+        >
+          <input
+            type="checkbox"
+            v-model="resumeOnLaunch"
+            class="m-0 accent-accent cursor-pointer shrink-0"
+          />
           <span>启动自动恢复上次在读（PWA 独立模式）</span>
         </label>
 
@@ -201,50 +211,12 @@ async function handleResetAll() {
 </template>
 
 <style scoped>
-.storage-badge-btn {
-  gap: var(--space-1-5);
-}
-
+/* --mix 更新描边与 text-box 视觉居中留在 scoped */
 .storage-badge-btn.has-update {
   border-color: --mix(var(--accent), 60%, var(--line));
 }
 
-.update-indicator-dot {
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--paper-1);
-}
-
-.storage-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3-5);
-  padding: var(--space-3-5);
-  color: var(--ink-0);
-}
-
-.storage-resume-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-caption);
-  line-height: 1;
-  color: var(--ink-1);
-  cursor: pointer;
-  user-select: none;
-  padding: var(--space-0-5) 0;
-}
-
 .storage-resume-toggle > span {
   text-box: trim-both cap alphabetic;
-}
-
-.storage-resume-checkbox {
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-  flex-shrink: 0;
 }
 </style>

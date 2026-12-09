@@ -59,7 +59,7 @@ defineExpose({
 </script>
 
 <template>
-  <footer class="storage-panel__footer">
+  <footer class="storage-panel__footer flex flex-col gap-2">
     <AppButton
       variant="secondary"
       size="sm"
@@ -72,7 +72,7 @@ defineExpose({
       清理书库封面缓存 (释放 {{ mangaImageBytesFormatted }})
     </AppButton>
 
-    <div class="reset-wrapper" :class="{ 'is-confirming': isConfirmingReset }">
+    <div class="flex justify-center" :class="{ 'is-confirming': isConfirmingReset }">
       <template v-if="!isConfirmingReset">
         <AppButton
           variant="text"
@@ -85,19 +85,28 @@ defineExpose({
         </AppButton>
       </template>
       <template v-else>
-        <div class="confirm-box">
-          <span class="confirm-warning">清空所有离线资源并注销 Service Worker</span>
-          <div class="confirm-actions">
+        <div
+          class="confirm-box flex flex-col items-center gap-1.5 p-2 bg-accent-soft border border-dashed rounded-1 w-full"
+        >
+          <span class="confirm-warning text-caption text-accent-strong text-center">
+            清空所有离线资源并注销 Service Worker
+          </span>
+          <div class="confirm-actions flex items-center gap-2">
             <AppButton
               variant="danger"
               size="xs"
-              class="confirm-btn danger"
+              class="confirm-btn danger py-1 px-2.5 rounded-1 font-mono text-caption min-h-control-xs"
               :loading="clearing"
               @click="handleResetClick"
             >
               确认彻底重置
             </AppButton>
-            <AppButton variant="ghost" size="xs" class="confirm-btn cancel" @click="cancelReset">
+            <AppButton
+              variant="ghost"
+              size="xs"
+              class="confirm-btn cancel py-1 px-2.5 rounded-1 font-mono text-caption min-h-control-xs"
+              @click="cancelReset"
+            >
               取消
             </AppButton>
           </div>
@@ -108,17 +117,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.storage-panel__footer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.reset-wrapper {
-  display: flex;
-  justify-content: center;
-}
-
+/* AppButton hover/active 覆写与 --mix 虚线描边留在 scoped，避免与 .btn-* 变体级联冲突 */
 .reset-btn {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -138,39 +137,7 @@ defineExpose({
 }
 
 .confirm-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-2);
-  background: var(--accent-soft);
-  border: 1px dashed --mix(var(--accent), 40%, var(--line));
-  border-radius: var(--radius-1);
-  width: 100%;
-}
-
-.confirm-warning {
-  font-size: var(--text-caption);
-  color: var(--accent-strong);
-  text-align: center;
-}
-
-.confirm-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.confirm-btn {
-  padding: var(--space-1) var(--space-2-5);
-  border-radius: var(--radius-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  cursor: pointer;
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  border-color: --mix(var(--accent), 40%, var(--line));
 }
 
 .confirm-btn.danger {
