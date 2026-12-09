@@ -181,11 +181,11 @@ function prefetchReader() {
 </script>
 
 <template>
-  <div class="detail-actions">
-    <div class="action-bar surface">
+  <div class="detail-actions mt-fluid-5">
+    <div class="surface flex flex-wrap items-center gap-3 py-3 px-4 max-sm:gap-2 max-sm:p-3">
       <AppButton
         variant="primary"
-        class="btn-read"
+        class="btn-read min-w-36 tracking-[0.04em] shadow-1 max-sm:flex-[1_1_100%]"
         type="button"
         :title="
           lastReadLabel && lastRead
@@ -258,7 +258,7 @@ function prefetchReader() {
 
       <AppDropdown
         v-if="canWrite"
-        class="more-menu"
+        class="relative ml-auto"
         :options="moreOptions"
         align="end"
         @select="onMoreSelect"
@@ -281,10 +281,12 @@ function prefetchReader() {
     </div>
 
     <Modal :open="removeOpen" :title="`将《${title}》移出书库？`" @cancel="cancelRemove">
-      <p class="remove-copy">{{ removeBody }}</p>
+      <p class="text-ink-1 leading-relaxed">{{ removeBody }}</p>
 
-      <label class="remove-ack">
-        <input v-model="ackRemove" type="checkbox" />
+      <label
+        class="remove-ack flex items-start gap-2 mt-4 p-3 border border-line rounded-2 text-sm leading-[1.55]"
+      >
+        <input v-model="ackRemove" type="checkbox" class="mt-1 accent-accent" />
         <span>我已了解：该作品的已存档画页与记录会被永久删除，且无法撤销。</span>
       </label>
 
@@ -303,7 +305,7 @@ function prefetchReader() {
     </Modal>
 
     <Modal :open="restartOpen" size="sm" title="从第 1 页重新开始？" @cancel="restartOpen = false">
-      <p class="restart-copy">
+      <p class="restart-copy text-ink-1 leading-relaxed">
         《{{ title }}》当前已读至<template v-if="restartChapterLocation"
           ><strong>{{ restartChapterLocation }}</strong>（全书第 <strong>{{ lastRead }}</strong> 页
           / 共 <strong>{{ pageCount }}</strong> 页）</template
@@ -322,9 +324,9 @@ function prefetchReader() {
       </template>
     </Modal>
 
-    <div class="cache-summary-row">
+    <div class="flex items-center gap-3 mt-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-1">
       <AppProgressBar
-        class="cache-summary-bar"
+        class="flex-1 min-w-0 max-sm:flex-none"
         :value="cachedPages"
         :max="pageCount"
         variant="track"
@@ -333,7 +335,7 @@ function prefetchReader() {
         :label="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
         :value-text="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
       />
-      <p class="cache-summary-text">
+      <p class="shrink-0 text-xs tabular-nums text-ink-2 whitespace-nowrap max-sm:text-right">
         已存档 {{ cachedPages }} / {{ pageCount }} 页 · {{ cachePercent }}%
       </p>
     </div>
@@ -341,35 +343,6 @@ function prefetchReader() {
 </template>
 
 <style scoped>
-.detail-actions {
-  margin-top: var(--space-5);
-}
-
-.action-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-}
-
-.btn-read {
-  min-width: 9rem;
-  letter-spacing: 0.04em;
-  box-shadow: var(--shadow-1);
-}
-
-.more-menu {
-  position: relative;
-  margin-left: auto;
-}
-
-.remove-copy,
-.restart-copy {
-  color: var(--ink-1);
-  line-height: var(--leading-relaxed);
-}
-
 .restart-copy strong {
   font-weight: 600;
   color: var(--accent-strong);
@@ -377,69 +350,6 @@ function prefetchReader() {
 }
 
 .remove-ack {
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
-  margin-top: var(--space-4);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
   background: --mix(var(--paper-1), 55%);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-}
-
-.remove-ack input {
-  margin-top: 0.25rem;
-  accent-color: var(--accent);
-}
-
-.cache-summary-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
-
-.cache-summary-bar {
-  flex: 1;
-  min-width: 0;
-}
-
-.cache-summary-text {
-  flex-shrink: 0;
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-@media (width <= 680px) {
-  .action-bar {
-    gap: var(--space-2);
-    padding: var(--space-3);
-  }
-
-  .btn-read {
-    flex: 1 1 100%;
-  }
-
-  .more-menu {
-    margin-left: auto;
-  }
-
-  .cache-summary-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-1);
-  }
-
-  .cache-summary-bar {
-    flex: none;
-  }
-
-  .cache-summary-text {
-    text-align: right;
-  }
 }
 </style>

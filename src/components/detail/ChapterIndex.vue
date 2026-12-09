@@ -97,13 +97,15 @@ watch(
 </script>
 
 <template>
-  <section ref="indexWrapEl" class="chapter-index" aria-labelledby="chapter-index-title">
-    <div class="chapter-index-head">
+  <section ref="indexWrapEl" class="chapter-index mt-fluid-8" aria-labelledby="chapter-index-title">
+    <div
+      class="flex justify-between items-end gap-4 pb-4 border-b border-line max-sm:items-start max-sm:flex-col max-sm:gap-2"
+    >
       <div>
-        <h2 id="chapter-index-title">章节目录</h2>
+        <h2 id="chapter-index-title" class="mt-1 text-2xl">章节目录</h2>
       </div>
-      <div class="chapter-index-head-actions">
-        <p>共 {{ chapters.length }} 话 · 点击进入对应话的页面索引</p>
+      <div class="flex items-center gap-4 flex-wrap">
+        <p class="text-ink-2 text-sm m-0">共 {{ chapters.length }} 话 · 点击进入对应话的页面索引</p>
         <AppButton
           v-if="canWrite"
           variant="ghost"
@@ -118,7 +120,10 @@ watch(
       </div>
     </div>
 
-    <div class="chapter-grid" :data-skip-entry="skipEntryAnimation ? 'true' : undefined">
+    <div
+      class="chapter-grid grid gap-4 mt-fluid-5"
+      :data-skip-entry="skipEntryAnimation ? 'true' : undefined"
+    >
       <ChapterCard
         v-for="chapter in visibleChapters"
         :key="chapter.id"
@@ -134,19 +139,23 @@ watch(
     </div>
 
     <!-- 底部章节展开/收整控制条 -->
-    <div v-if="remainingCount > 0 || canCollapse" class="chapter-load-more-section surface">
-      <div class="chapter-sentinel-info">
-        <AppIcon name="archive" size="sm" class="chapter-sentinel-icon" />
-        <span class="chapter-sentinel-note">
+    <div
+      v-if="remainingCount > 0 || canCollapse"
+      class="chapter-load-more-section surface flex-between flex-wrap gap-3 mt-fluid-6 py-3 px-fluid-5 rounded-2 border border-dashed border-line max-sm:flex-col max-sm:items-stretch max-sm:text-center"
+    >
+      <div class="flex items-center gap-2 text-ink-2 text-sm max-sm:justify-center">
+        <AppIcon name="archive" size="sm" class="text-accent shrink-0" />
+        <span class="tracking-[0.01em]">
           已展现 {{ visibleChapters.length }} / {{ chapters.length }} 话
           <template v-if="remainingCount > 0">（余 {{ remainingCount }} 话已折叠）</template>
           <template v-else>（全目录已展开）</template>
         </span>
       </div>
 
-      <div class="chapter-more-actions">
+      <div class="flex items-center gap-2 flex-wrap max-sm:flex-col max-sm:w-full">
         <AppButton
           v-if="remainingCount > 0"
+          class="max-sm:w-full max-sm:min-h-control-md max-sm:justify-center"
           variant="primary"
           size="sm"
           icon="chevron-down"
@@ -157,6 +166,7 @@ watch(
         </AppButton>
         <AppButton
           v-if="remainingCount > 0"
+          class="max-sm:w-full max-sm:min-h-control-md max-sm:justify-center"
           variant="ghost"
           size="sm"
           icon="book-open"
@@ -167,6 +177,7 @@ watch(
         </AppButton>
         <AppButton
           v-if="canCollapse"
+          class="max-sm:w-full max-sm:min-h-control-md max-sm:justify-center"
           variant="ghost"
           size="sm"
           icon="chevron-up"
@@ -181,115 +192,21 @@ watch(
 </template>
 
 <style scoped>
-.chapter-index {
-  margin-top: var(--space-8);
-}
-
-.chapter-index-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: var(--space-4);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-
-.chapter-index-head h2 {
-  margin-top: var(--space-1);
-  font-size: var(--text-2xl);
-}
-
-.chapter-index-head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.chapter-index-head-actions > p {
-  color: var(--ink-2);
-  font-size: var(--text-sm);
-  margin: 0;
-}
-
 .chapter-grid {
-  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
-  gap: var(--space-4);
-  margin-top: var(--space-5);
 }
 
 .chapter-load-more-section {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-  padding: var(--space-3) var(--space-5);
-  border-radius: var(--radius-2);
-  border: 1px dashed var(--line);
   background: --mix(var(--paper-0), 88%, var(--paper-1));
-}
-
-.chapter-sentinel-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-2);
-  font-size: var(--text-sm);
-}
-
-.chapter-sentinel-icon {
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.chapter-sentinel-note {
-  letter-spacing: 0.01em;
-}
-
-.chapter-more-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
 }
 
 @media (width <= 680px) {
   .chapter-grid {
     grid-template-columns: 1fr;
   }
-
-  .chapter-index-head {
-    align-items: start;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .chapter-load-more-section {
-    flex-direction: column;
-    align-items: stretch;
-    text-align: center;
-  }
-
-  .chapter-sentinel-info {
-    justify-content: center;
-  }
-
-  .chapter-more-actions {
-    flex-direction: column;
-    width: 100%;
-  }
-
-  .chapter-more-actions .btn {
-    width: 100%;
-    min-height: 44px;
-    justify-content: center;
-  }
 }
 
-/* 
+/*
  * 性能优化（PITFALLS #76 深度根治）：
  * 废除 <TransitionGroup name="chapter-card"> 包装，改用原生标准 <div class="chapter-grid">。
  * 章节卡片入场完全由 ChapterCard.vue 内部现代 CSS @starting-style 原生合成器补间接管，

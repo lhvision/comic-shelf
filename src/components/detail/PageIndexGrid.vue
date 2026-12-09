@@ -77,24 +77,27 @@ function handleCollapse() {
 </script>
 
 <template>
-  <section ref="sectionEl" class="page-section" aria-labelledby="pages-title">
-    <div class="page-section-head">
+  <section ref="sectionEl" class="page-section mt-fluid-8" aria-labelledby="pages-title">
+    <div class="flex justify-between items-end gap-4 pb-4 border-b border-line">
       <div>
-        <h2 id="pages-title">页面索引</h2>
+        <h2 id="pages-title" class="text-2xl">页面索引</h2>
       </div>
-      <p>点击任意页面直接进入阅读</p>
+      <p class="text-ink-2 text-sm">点击任意页面直接进入阅读</p>
     </div>
 
-    <div class="page-meta-row">
-      <span class="page-count-note">
+    <div class="flex-between gap-3 mt-3">
+      <span class="font-mono text-xs text-ink-2">
         {{ chapterLabel ? `${chapterLabel} · ` : '' }}{{ showingRange }}
       </span>
-      <AppChip v-if="remainingPages > 0" size="sm" tone="accent" class="page-remaining-chip">
+      <AppChip v-if="remainingPages > 0" size="sm" tone="accent" class="font-mono">
         余 {{ remainingPages }} 页已收纳
       </AppChip>
     </div>
 
-    <div class="page-grid" :data-skip-entry="skipEntryAnimation ? 'true' : undefined">
+    <div
+      class="page-grid grid gap-4 mt-fluid-5"
+      :data-skip-entry="skipEntryAnimation ? 'true' : undefined"
+    >
       <PageTile
         v-for="page in pages"
         :key="page.index"
@@ -124,6 +127,7 @@ function handleCollapse() {
           <h4 class="fold-card-title">画卷余页已收纳</h4>
           <div class="fold-card-actions">
             <AppButton
+              class="w-full py-badge-y px-1 text-caption gap-1 justify-center rounded-1 whitespace-nowrap"
               variant="primary"
               size="xs"
               icon="chevron-down"
@@ -180,62 +184,12 @@ function handleCollapse() {
 </template>
 
 <style scoped>
-.page-section {
-  margin-top: var(--space-8);
-}
-
-.page-section-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: var(--space-4);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-
-.page-section-head h2 {
-  font-size: var(--text-2xl);
-}
-
-.page-section-head p {
-  color: var(--ink-2);
-  font-size: var(--text-sm);
-}
-
-.page-meta-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
-
-.page-count-note {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.page-remaining-chip {
-  font-family: var(--font-mono);
-}
-
 .page-grid {
-  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(7.5rem, 30vw), 1fr));
-  gap: var(--space-4);
-  margin-top: var(--space-5);
 }
 
 .page-fold-card .fold-card-actions .btn {
-  width: 100%;
   min-height: if(media(width <= 680px): var(--control-md); else: 1.65rem);
-  padding: var(--space-badge-y) var(--space-1);
-  font-size: var(--text-caption);
-  gap: var(--space-1);
-  justify-content: center;
-  border-radius: var(--radius-1);
-  white-space: nowrap;
 }
 
 /*

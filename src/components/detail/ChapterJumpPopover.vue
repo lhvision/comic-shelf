@@ -185,7 +185,7 @@ defineExpose({ openAt })
         variant="ghost"
         size="md"
         icon="search"
-        class="chapter-jump-trigger"
+        class="chapter-jump-trigger flex-none gap-1.5 px-2.5 font-mono text-xs"
         v-bind="commandProps"
         :aria-expanded="open"
         aria-label="快速跳转到任意话"
@@ -199,12 +199,12 @@ defineExpose({ openAt })
     </template>
 
     <template #content>
-      <div class="chapter-jump-panel">
+      <div class="grid gap-2.5 p-3">
         <input
           ref="jumpInputEl"
           v-model="jumpQuery"
           type="search"
-          class="field-input chapter-jump-input"
+          class="field-input chapter-jump-input min-h-control-sm text-xs"
           placeholder="输入话号（如 680）或标题，回车直达"
           aria-label="输入话号或标题关键词"
           @keydown.enter="onJumpEnter"
@@ -212,7 +212,7 @@ defineExpose({ openAt })
 
         <div
           v-if="!trimmedJumpQuery && jumpSegments.length > 1"
-          class="chapter-jump-segments scrollbar-thin"
+          class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1"
           role="tablist"
           aria-label="百话分段"
         >
@@ -221,7 +221,7 @@ defineExpose({ openAt })
             :key="seg.segIdx"
             type="button"
             role="tab"
-            class="chapter-segment-btn"
+            class="chapter-segment-btn flex-none py-1 px-2 border border-line rounded-1 bg-paper-1 text-ink-1 font-mono text-caption whitespace-nowrap"
             :aria-selected="selectedSegment === seg.segIdx"
             :data-selected="selectedSegment === seg.segIdx"
             @click="selectSegment(seg.segIdx)"
@@ -232,7 +232,7 @@ defineExpose({ openAt })
 
         <div
           v-if="filteredJump.items.length > 0"
-          class="chapter-jump-list scrollbar-thin"
+          class="scrollbar-thin grid gap-1 max-h-64 overflow-y-auto"
           role="listbox"
           aria-label="章节列表"
         >
@@ -241,38 +241,45 @@ defineExpose({ openAt })
             :key="chap.id"
             type="button"
             role="option"
-            class="chapter-jump-item"
+            class="chapter-jump-item flex items-center gap-2 w-full min-h-control-sm py-1.5 px-2.5 border border-transparent rounded-1 bg-transparent text-ink-0 text-xs text-left hover:bg-paper-1 hover:border-line"
             :aria-selected="chap.id === activeId"
             :data-active="chap.id === activeId"
             @click="selectJumpChapter(chap.id)"
           >
-            <span class="chapter-jump-idx">{{ chap.index }}</span>
-            <span class="chapter-jump-name truncate">{{
+            <span class="chapter-jump-idx flex-none min-w-9 font-mono text-ink-2">{{
+              chap.index
+            }}</span>
+            <span class="flex-auto min-w-0 truncate">{{
               chap.title || `第 ${chap.index} 話`
             }}</span>
-            <span class="chapter-jump-pages">{{ chap.page_count }} P</span>
+            <span class="flex-none font-mono text-caption text-ink-2">{{ chap.page_count }} P</span>
           </button>
         </div>
-        <p v-else class="chapter-jump-empty">未找到匹配章节</p>
+        <p v-else class="chapter-jump-empty m-0 py-4 px-2 text-center text-xs text-ink-2">
+          未找到匹配章节
+        </p>
 
         <div
           v-if="
             filteredJump.isSegmentTruncated ||
             (trimmedJumpQuery && filteredJump.total > JUMP_RENDER_LIMIT)
           "
-          class="chapter-jump-footer"
+          class="flex-between gap-2 pt-2 border-t border-line"
         >
-          <span v-if="filteredJump.isSegmentTruncated" class="chapter-jump-note">
+          <span
+            v-if="filteredJump.isSegmentTruncated"
+            class="chapter-jump-note text-caption text-ink-2"
+          >
             本段共 {{ filteredJump.total }} 话（展示 {{ filteredJump.items.length }} 话）
           </span>
-          <span v-else class="chapter-jump-note">
+          <span v-else class="chapter-jump-note text-caption text-ink-2">
             匹配 {{ filteredJump.total }} 话，仅显示前 {{ JUMP_RENDER_LIMIT }} 条
           </span>
           <AppButton
             v-if="filteredJump.isSegmentTruncated"
             variant="text"
             size="xs"
-            class="chapter-jump-expand"
+            class="chapter-jump-expand shrink-0 text-accent-strong font-semibold hover-only:hover:bg-accent-soft"
             @click="segmentExpanded = true"
           >
             显示本段全部
@@ -284,146 +291,21 @@ defineExpose({ openAt })
 </template>
 
 <style scoped>
-.chapter-jump-trigger {
-  flex: 0 0 auto;
-  gap: var(--space-1-5);
-  padding-inline: var(--space-2-5);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.chapter-jump-trigger[aria-expanded='true'] {
-  border-color: var(--accent);
-  color: var(--accent-strong);
-  background-color: var(--accent-soft);
-}
-
-.chapter-jump-panel {
-  display: grid;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-}
-
-.chapter-jump-input {
-  min-height: var(--control-sm);
-  font-size: var(--text-xs);
-}
-
-.chapter-jump-segments {
-  display: flex;
-  gap: var(--space-1-5);
-  overflow-x: auto;
-  padding-bottom: var(--space-1);
-}
-
-.chapter-segment-btn {
-  flex: 0 0 auto;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  background: var(--paper-1);
-  color: var(--ink-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-
-.chapter-segment-btn[data-selected='true'] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
-.chapter-jump-list {
-  display: grid;
-  gap: var(--space-1);
-  max-height: 16rem;
-  overflow-y: auto;
-}
-
-.chapter-jump-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 2.25rem;
-  padding: var(--space-1-5) var(--space-2-5);
-  border: 1px solid transparent;
-  border-radius: var(--radius-1);
-  background: transparent;
-  color: var(--ink-0);
-  font-size: var(--text-xs);
-  text-align: left;
-}
-
-.chapter-jump-item:hover {
-  background: var(--paper-1);
-  border-color: var(--line);
-}
-
+.chapter-jump-trigger[aria-expanded='true'],
+.chapter-segment-btn[data-selected='true'],
 .chapter-jump-item[data-active='true'] {
-  background: var(--accent-soft);
   border-color: var(--accent);
+  background-color: var(--accent-soft);
   color: var(--accent-strong);
-  font-weight: 600;
 }
 
-.chapter-jump-idx {
-  flex: 0 0 auto;
-  min-width: 2.25rem;
-  font-family: var(--font-mono);
-  color: var(--ink-2);
+.chapter-segment-btn[data-selected='true'],
+.chapter-jump-item[data-active='true'] {
+  font-weight: 600;
 }
 
 .chapter-jump-item[data-active='true'] .chapter-jump-idx {
   color: var(--accent-strong);
-}
-
-.chapter-jump-name {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.chapter-jump-pages {
-  flex: 0 0 auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.chapter-jump-empty {
-  margin: 0;
-  padding: var(--space-4) var(--space-2);
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.chapter-jump-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--line);
-}
-
-.chapter-jump-note {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.chapter-jump-expand {
-  flex-shrink: 0;
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
-@media (hover: hover) {
-  .chapter-jump-expand:hover:not(:disabled):not(:active) {
-    background-color: var(--accent-soft);
-  }
 }
 
 .chapter-jump-expand:active:not(:disabled) {
