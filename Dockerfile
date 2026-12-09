@@ -18,7 +18,7 @@ RUN --mount=type=cache,id=paper-room-pnpm-store,target=/home/vp/.local/share/pnp
 COPY --chown=vp:vp src ./src
 COPY --chown=vp:vp public ./public
 COPY --chown=vp:vp plugins ./plugins
-COPY --chown=vp:vp index.html vite.config.ts tsconfig*.json env.d.ts ./
+COPY --chown=vp:vp index.html vite.config.ts uno.config.ts tsconfig*.json env.d.ts ./
 RUN vp build
 
 # ---- Stage 2: Python Backend Runtime with Static SPA ----

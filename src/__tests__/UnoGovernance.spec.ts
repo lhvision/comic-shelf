@@ -488,4 +488,15 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(allowedGenerated.css).toContain('padding-top:calc(var(--header-h) + 1rem);')
     expect(allowedGenerated.css).toContain('gap:clamp(1rem,3vw,2rem);')
   })
+
+  it('Dockerfile 前端构建阶段须复制 uno.config.ts 且不被 .dockerignore 忽略', () => {
+    const cwd = process.cwd()
+    const dockerfile = readFileSync(resolve(cwd, 'Dockerfile'), 'utf8')
+    const dockerignore = readFileSync(resolve(cwd, '.dockerignore'), 'utf8')
+
+    expect(dockerfile).toMatch(/^RUN\s+vp\s+build\b/m)
+    const buildStage = dockerfile.split(/^RUN\s+vp\s+build\b/m)[0] ?? ''
+    expect(buildStage).toMatch(/^COPY\b.*\buno\.config\.ts\b/m)
+    expect(dockerignore).not.toMatch(/^\/?uno\.config\.ts\s*$/m)
+  })
 })
