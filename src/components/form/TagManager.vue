@@ -74,8 +74,8 @@ function onTagKeyDown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="tag-manager">
-    <div class="tag-chips">
+  <div class="tag-manager grid gap-2.5 p-3 border border-line rounded-2">
+    <div class="flex flex-wrap items-center gap-2 min-h-8">
       <AppChip
         v-for="(tag, idx) in currentTags"
         :key="tag"
@@ -85,13 +85,13 @@ function onTagKeyDown(e: KeyboardEvent) {
       >
         {{ tag }}
       </AppChip>
-      <span v-if="currentTags.length === 0" class="muted-hint">暂无标签</span>
+      <span v-if="currentTags.length === 0" class="text-xs text-ink-2">暂无标签</span>
     </div>
 
-    <div class="tag-input-row">
+    <div class="flex gap-2">
       <input
         v-model="newTagInput"
-        class="field-input tag-input-box"
+        class="field-input tag-input-box flex-1"
         type="text"
         placeholder="+ 输入新标签，按 Enter 或空格添加…"
         @keydown="onTagKeyDown"
@@ -107,12 +107,15 @@ function onTagKeyDown(e: KeyboardEvent) {
       </AppButton>
     </div>
 
-    <div v-if="popularTags.length > 0" class="popular-tags-bar">
-      <span class="popular-title">
+    <div
+      v-if="popularTags.length > 0"
+      class="flex flex-col gap-2 pt-2.5 mt-1 border-t border-dashed border-line"
+    >
+      <span class="inline-flex items-center gap-1 text-xs font-medium text-ink-2">
         <AppIcon name="search" size="xs" />
         <span>热门快选：</span>
       </span>
-      <div class="popular-chips">
+      <div class="popular-chips flex flex-wrap gap-2">
         <AppChip v-for="popTag in popularTags" :key="popTag" @click="addTag(popTag)">
           + {{ popTag }}
         </AppChip>
@@ -122,59 +125,8 @@ function onTagKeyDown(e: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* --mix 纸面轻底色留在 scoped */
 .tag-manager {
-  display: grid;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
   background: --mix(var(--paper-1), 40%);
-}
-
-.tag-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-height: 2rem;
-  align-items: center;
-}
-
-.tag-input-row {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.tag-input-box {
-  flex: 1;
-}
-
-.popular-tags-bar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-2-5);
-  margin-top: var(--space-1);
-  border-top: 1px dashed var(--line);
-}
-
-.popular-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  font-weight: 500;
-}
-
-.popular-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  row-gap: var(--space-2);
-}
-
-.muted-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
 }
 </style>

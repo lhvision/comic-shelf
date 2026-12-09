@@ -77,15 +77,15 @@ function handleClear() {
 </script>
 
 <template>
-  <div class="file-staging-drop-zone">
-    <div v-if="showTabs" class="mode-tabs-wrapper">
+  <div class="file-staging-drop-zone flex flex-col gap-3">
+    <div v-if="showTabs" class="mode-tabs-wrapper mb-1">
       <SegmentedTabs v-model="modeModel" :items="modeTabs" size="sm" />
     </div>
 
     <!-- 模式一：网页多图上传 -->
-    <div v-if="modeModel === 'upload'" class="upload-zone-flow">
+    <div v-if="modeModel === 'upload'" class="flex flex-col gap-2.5">
       <div
-        class="drop-zone"
+        class="drop-zone flex flex-col items-center justify-center gap-2 min-h-36 py-fluid-6 px-4 border-2 border-dashed border-line-strong rounded-3 cursor-pointer text-center"
         role="button"
         tabindex="0"
         aria-label="点击选择画页，或将图片批量拖拽到此处"
@@ -96,15 +96,20 @@ function handleClear() {
         @keydown.space.prevent="onDropZoneClick"
       >
         <AppIcon name="upload" size="2xl" />
-        <p class="drop-prompt">{{ prompt }}</p>
-        <span class="drop-hint">{{ hint }}</span>
+        <p class="drop-prompt m-0 text-sm font-medium text-ink-0">{{ prompt }}</p>
+        <span class="drop-hint text-xs text-ink-2">{{ hint }}</span>
       </div>
 
       <slot name="summary" :files="filesModel" :clear="handleClear">
-        <div v-if="filesModel.length > 0" class="file-summary">
-          <span class="staged-names truncate" :title="stagedSummary">
-            已就绪 <strong>{{ filesModel.length }}</strong> 张画页（首尾：{{ filesModel[0]?.name }}
-            ~ {{ filesModel[filesModel.length - 1]?.name }}）
+        <div
+          v-if="filesModel.length > 0"
+          class="file-summary paper-card flex-between gap-3 py-2 px-3"
+        >
+          <span class="text-xs text-ink-1 truncate" :title="stagedSummary">
+            已就绪
+            <strong class="font-semibold text-accent-strong">{{ filesModel.length }}</strong>
+            张画页（首尾：{{ filesModel[0]?.name }} ~
+            {{ filesModel[filesModel.length - 1]?.name }}）
           </span>
           <AppButton
             variant="ghost"
@@ -120,7 +125,7 @@ function handleClear() {
     </div>
 
     <!-- 模式二：服务器本地路径扫描 -->
-    <div v-else class="path-zone-flow">
+    <div v-else class="flex flex-col gap-3">
       <div class="field-group">
         <label class="form-label" for="staging-server-path">{{ pathLabel }}</label>
         <input
@@ -138,35 +143,9 @@ function handleClear() {
 </template>
 
 <style scoped>
-.file-staging-drop-zone {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.mode-tabs-wrapper {
-  margin-bottom: var(--space-1);
-}
-
-.upload-zone-flow {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-}
-
+/* 拖拽区 --mix 底色、交互态与减弱动效降级留在 scoped */
 .drop-zone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 9rem;
-  padding: var(--space-6) var(--space-4);
-  border: 2px dashed var(--line-strong);
-  border-radius: var(--radius-3);
   background: --mix(var(--paper-0), 65%);
-  cursor: pointer;
-  text-align: center;
   transition:
     border-color var(--duration-1) var(--ease-out),
     background-color var(--duration-1) var(--ease-out),
@@ -188,45 +167,6 @@ function handleClear() {
   opacity: 0.6;
   cursor: not-allowed;
   pointer-events: none;
-}
-
-.drop-prompt {
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-  font-weight: 500;
-  margin: 0;
-}
-
-.drop-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.file-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-}
-
-.staged-names {
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.staged-names strong {
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
-.path-zone-flow {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -73,13 +73,13 @@ function normalizeCover(index: number) {
 </script>
 
 <template>
-  <div class="cover-indices-picker">
-    <div class="covers-grid">
-      <div v-for="(label, index) in COVER_SLOT_LABELS" :key="label" class="cover-slot">
-        <span class="cover-slot__label">{{ label }}</span>
+  <div class="cover-indices-picker grid gap-1.5">
+    <div class="grid grid-cols-4 max-sm:grid-cols-2 gap-2">
+      <div v-for="(label, index) in COVER_SLOT_LABELS" :key="label" class="grid gap-1">
+        <span class="text-caption text-ink-2 whitespace-nowrap">{{ label }}</span>
         <input
           v-model.number="modelValue[index]"
-          class="field-input cover-input"
+          class="field-input text-center font-mono"
           type="number"
           min="1"
           :max="inputMax"
@@ -88,56 +88,6 @@ function normalizeCover(index: number) {
         />
       </div>
     </div>
-    <span class="covers-hint">{{ coverHint }}</span>
+    <span class="text-caption text-ink-2 leading-snug">{{ coverHint }}</span>
   </div>
 </template>
-
-<style scoped>
-.cover-indices-picker {
-  display: grid;
-  gap: var(--space-1-5);
-}
-
-.covers-grid {
-  display: grid;
-  grid-template-columns: if(
-    media(width <= 680px): repeat(2, minmax(0, 1fr)); else: repeat(4, minmax(0, 1fr))
-  );
-  gap: var(--space-2);
-}
-
-.cover-slot {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.cover-slot__label {
-  font-size: 0.72rem;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-
-.cover-input {
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-  color: var(--ink-0);
-  transition: border-color var(--duration-1) var(--ease-out);
-}
-
-.cover-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.covers-hint {
-  font-size: 0.72rem;
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-</style>
