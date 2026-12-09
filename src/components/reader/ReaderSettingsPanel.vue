@@ -161,28 +161,41 @@ function onCustomBlur() {
 
 <template>
   <Modal :open="props.open" title="阅读设置" variant="reader" size="lg" @cancel="emit('close')">
-    <div class="settings-content">
+    <div class="flex flex-col">
       <!-- 作用域分段切换胶囊 -->
-      <div class="scope-tabs-bar" role="tablist" aria-label="排版生效范围">
+      <div
+        class="grid grid-cols-2 gap-2 mb-3 p-1 bg-reader-surface-strong rounded-2 border border-reader-line"
+        role="tablist"
+        aria-label="排版生效范围"
+      >
         <button
           type="button"
           role="tab"
-          class="scope-tab-btn"
+          class="scope-tab-btn flex items-center justify-center gap-2 min-h-control-sm py-1.5 px-3 rounded-1 border border-transparent bg-transparent text-reader-muted font-body text-sm font-medium cursor-pointer"
           :class="{ 'is-active': activeScopeTab === 'comic' }"
           :aria-selected="activeScopeTab === 'comic'"
           @click="activeScopeTab = 'comic'"
         >
           <AppIcon name="book-open" size="xs" />
           <span>本作偏好</span>
-          <span v-if="activeComicIsStrip" class="scope-status-tag is-strip">条漫</span>
-          <span v-else-if="hasActiveOverride" class="scope-status-tag is-override">已自定义</span>
-          <span v-else class="scope-status-tag is-inherited">跟随全局</span>
+          <span
+            class="scope-status-tag font-mono text-caption py-badge-y px-badge-x rounded-1 leading-[1.2] border"
+            :class="
+              activeComicIsStrip
+                ? 'is-strip'
+                : hasActiveOverride
+                  ? 'is-override'
+                  : 'is-inherited bg-reader-surface text-reader-muted border-reader-line-soft'
+            "
+          >
+            {{ activeComicIsStrip ? '条漫' : hasActiveOverride ? '已自定义' : '跟随全局' }}
+          </span>
         </button>
 
         <button
           type="button"
           role="tab"
-          class="scope-tab-btn"
+          class="scope-tab-btn flex items-center justify-center gap-2 min-h-control-sm py-1.5 px-3 rounded-1 border border-transparent bg-transparent text-reader-muted font-body text-sm font-medium cursor-pointer"
           :class="{ 'is-active': activeScopeTab === 'global' }"
           :aria-selected="activeScopeTab === 'global'"
           @click="activeScopeTab = 'global'"
@@ -195,14 +208,20 @@ function onCustomBlur() {
       <!-- 作用域上下文提示横幅 -->
       <div
         v-if="activeScopeTab === 'comic'"
-        class="scope-hint-banner"
+        class="scope-hint-banner flex max-xs:flex-col items-center max-xs:items-start justify-between gap-3 py-2.5 px-3.5 rounded-2 bg-reader-surface border border-reader-line-soft text-xs text-reader-muted mb-3"
         :class="{ 'is-override': hasActiveOverride }"
       >
-        <div class="scope-hint-content">
-          <strong v-if="activeComicIsStrip">〔 条漫专属长卷 〕</strong>
-          <strong v-else-if="hasActiveOverride">〔 本作专属偏好 〕</strong>
-          <strong v-else>〔 继承全局默认 〕</strong>
-          <span class="scope-hint-desc">
+        <div class="flex items-center flex-wrap gap-2">
+          <strong class="text-reader-ink font-semibold whitespace-nowrap">
+            {{
+              activeComicIsStrip
+                ? '〔 条漫专属长卷 〕'
+                : hasActiveOverride
+                  ? '〔 本作专属偏好 〕'
+                  : '〔 继承全局默认 〕'
+            }}
+          </strong>
+          <span class="text-reader-muted leading-snug">
             {{
               activeComicIsStrip
                 ? '已智能应用条漫无缝拼接与宽度适配，不改变全局默认。'
@@ -217,7 +236,7 @@ function onCustomBlur() {
           variant="soft"
           size="xs"
           theme="reader"
-          class="scope-jump-link"
+          class="scope-jump-link whitespace-nowrap shrink-0"
           @click="activeScopeTab = 'global'"
         >
           <span>去改全站默认</span>
@@ -227,37 +246,45 @@ function onCustomBlur() {
         </AppButton>
       </div>
 
-      <div v-else class="scope-hint-banner is-global">
-        <div class="scope-hint-content">
-          <strong>〔 全局默认基线 〕</strong>
-          <span class="scope-hint-desc">
+      <div
+        v-else
+        class="scope-hint-banner is-global flex max-xs:flex-col items-center max-xs:items-start justify-between gap-3 py-2.5 px-3.5 rounded-2 bg-reader-surface border border-reader-line-soft text-xs text-reader-muted mb-3"
+      >
+        <div class="flex items-center flex-wrap gap-2">
+          <strong class="text-reader-ink font-semibold whitespace-nowrap"
+            >〔 全局默认基线 〕</strong
+          >
+          <span class="text-reader-muted leading-snug">
             此处设置将作为所有未单独自定义漫画的默认排版（新收录漫画自动继承）。
           </span>
         </div>
       </div>
 
-      <div class="setting-group setting-group--first">
-        <h3>阅读模式</h3>
-        <div class="mode-cards">
+      <div class="pt-3 pb-4 border-t border-reader-line-soft">
+        <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted mb-3">阅读模式</h3>
+        <div class="grid grid-cols-3 max-sm:grid-cols-1 gap-3">
           <button
             v-for="option in MODE_OPTIONS"
             :key="option.value"
-            class="mode-card"
+            class="mode-card grid gap-1 p-3 border border-reader-line rounded-2 bg-reader-surface text-reader-ink text-left cursor-pointer transition-colors hover-only:hover:border-reader-line-strong hover-only:hover:bg-reader-surface-hover"
             type="button"
             :aria-pressed="currentTargetSettings.mode === option.value"
             @click="currentTargetSettings.mode = option.value"
           >
-            <strong>{{ option.label }}</strong>
-            <small>{{ option.hint }}</small>
+            <strong class="text-sm">{{ option.label }}</strong>
+            <small class="text-reader-muted leading-[1.45]">{{ option.hint }}</small>
           </button>
         </div>
       </div>
 
-      <div v-if="currentTargetSettings.mode === 'vertical-continuous'" class="setting-group">
-        <div class="setting-row">
-          <div class="setting-copy">
-            <h3>无缝长卷拼接</h3>
-            <p>
+      <div
+        v-if="currentTargetSettings.mode === 'vertical-continuous'"
+        class="py-4 border-t border-reader-line-soft"
+      >
+        <div class="flex max-sm:flex-wrap items-center justify-between gap-4">
+          <div class="flex-1 min-w-0">
+            <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted mb-1">无缝长卷拼接</h3>
+            <p class="max-w-[36ch] text-reader-muted text-xs leading-normal">
               {{
                 currentTargetSettings.seamless
                   ? '已消除页间黑缝与阴影，自动将切片画卷咬合为连续条漫'
@@ -276,12 +303,20 @@ function onCustomBlur() {
         </div>
       </div>
 
-      <div class="setting-group" :class="{ 'is-disabled-group': isCurrentSeamlessStrip }">
-        <div class="setting-header-with-badge">
-          <h3>每屏页数</h3>
-          <span v-if="isCurrentSeamlessStrip" class="constraint-badge">条漫已锁定单页</span>
+      <div
+        class="py-4 border-t border-reader-line-soft"
+        :class="{ 'is-disabled-group': isCurrentSeamlessStrip }"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">每屏页数</h3>
+          <span
+            v-if="isCurrentSeamlessStrip"
+            class="font-mono text-caption text-reader-accent bg-accent-soft py-badge-y px-badge-x rounded-1 tracking-[0.04em]"
+          >
+            条漫已锁定单页
+          </span>
         </div>
-        <div class="segmented">
+        <div class="segmented flex flex-wrap gap-2">
           <button
             v-for="count in pagesPerViewOptions"
             :key="count"
@@ -295,11 +330,11 @@ function onCustomBlur() {
         </div>
       </div>
 
-      <div v-if="isPagedMode" class="setting-group">
-        <div class="setting-row">
-          <div class="setting-copy">
-            <h3>自动切换</h3>
-            <p>
+      <div v-if="isPagedMode" class="py-4 border-t border-reader-line-soft">
+        <div class="flex max-sm:flex-wrap items-center justify-between gap-4">
+          <div class="flex-1 min-w-0">
+            <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted mb-1">自动切换</h3>
+            <p class="max-w-[36ch] text-reader-muted text-xs leading-normal">
               {{
                 currentTargetSettings.autoTurn
                   ? `每 ${currentTargetSettings.autoTurnInterval} 秒切到下一屏`
@@ -317,7 +352,10 @@ function onCustomBlur() {
           />
         </div>
 
-        <div v-if="currentTargetSettings.autoTurn" class="segmented auto-turn-options">
+        <div
+          v-if="currentTargetSettings.autoTurn"
+          class="segmented auto-turn-options flex flex-wrap gap-2 mt-3"
+        >
           <button
             v-for="option in AUTO_TURN_OPTIONS"
             :key="option.value"
@@ -340,7 +378,11 @@ function onCustomBlur() {
             自定义…
           </button>
 
-          <div v-else class="custom-interval-pill" :class="{ 'is-active': isCustomInterval }">
+          <div
+            v-else
+            class="custom-interval-pill inline-flex items-center gap-1 min-h-control-md px-2 border border-accent rounded-2 text-reader-ink text-sm"
+            :class="{ 'is-active': isCustomInterval }"
+          >
             <input
               ref="customInputRef"
               v-model.number="customValue"
@@ -348,13 +390,13 @@ function onCustomBlur() {
               :min="MIN_AUTO_TURN_INTERVAL_SECONDS"
               :max="MAX_AUTO_TURN_INTERVAL_SECONDS"
               step="1"
-              class="custom-interval-input"
+              class="custom-interval-input w-[2.8rem] h-[calc(var(--control-md)-0.5rem)] py-0 px-1 border rounded-1 bg-reader-bg text-reader-ink font-mono text-sm text-center outline-none"
               aria-label="自定义翻页间隔秒数"
               @input="onCustomInput"
               @blur="onCustomBlur"
               @keydown.enter="onCustomBlur"
             />
-            <span class="custom-unit">秒</span>
+            <span class="text-sm text-reader-ink">秒</span>
           </div>
         </div>
       </div>
@@ -365,9 +407,9 @@ function onCustomBlur() {
           (currentTargetSettings.mode === 'vertical-paged' &&
             currentTargetSettings.pagesPerView >= 2)
         "
-        class="setting-group"
+        class="py-4 border-t border-reader-line-soft"
       >
-        <h3>
+        <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted mb-3">
           {{
             currentTargetSettings.mode === 'horizontal'
               ? '横向阅读方向'
@@ -376,7 +418,7 @@ function onCustomBlur() {
                 : '双页排版流向'
           }}
         </h3>
-        <div class="segmented">
+        <div class="segmented flex flex-wrap gap-2">
           <button
             type="button"
             :aria-pressed="currentTargetSettings.direction === 'ltr'"
@@ -410,21 +452,27 @@ function onCustomBlur() {
         </div>
       </div>
 
-      <div class="setting-group" :class="{ 'is-disabled-group': isFitDisabled }">
-        <div class="setting-header-with-badge">
-          <h3>图片适配</h3>
-          <span v-if="isPagedMode" class="constraint-badge">翻页已锁定整页入目</span>
-          <span v-else-if="isCurrentSeamlessStrip" class="constraint-badge"
-            >条漫已锁定适应宽度</span
+      <div
+        class="py-4 border-t border-reader-line-soft"
+        :class="{ 'is-disabled-group': isFitDisabled }"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">图片适配</h3>
+          <span
+            v-if="isFitDisabled"
+            class="font-mono text-caption text-reader-accent bg-accent-soft py-badge-y px-badge-x rounded-1 tracking-[0.04em]"
           >
+            {{ isPagedMode ? '翻页已锁定整页入目' : '条漫已锁定适应宽度' }}
+          </span>
         </div>
-        <p v-if="isPagedMode" class="setting-desc">
-          翻页模式自动保持整页完整入目，避免产生单屏内垂直滚动。
+        <p v-if="isFitDisabled" class="text-reader-muted text-xs leading-normal mb-2">
+          {{
+            isPagedMode
+              ? '翻页模式自动保持整页完整入目，避免产生单屏内垂直滚动。'
+              : '条漫长卷已锁定适应宽度，消除横向黑边。'
+          }}
         </p>
-        <p v-else-if="isCurrentSeamlessStrip" class="setting-desc">
-          条漫长卷已锁定适应宽度，消除横向黑边。
-        </p>
-        <div class="segmented">
+        <div class="segmented flex flex-wrap gap-2">
           <button
             v-for="option in FIT_OPTIONS"
             :key="option.value"
@@ -444,12 +492,19 @@ function onCustomBlur() {
         </div>
       </div>
 
-      <div v-if="activeScopeTab === 'comic'" class="setting-group clarity-setting-group">
-        <div class="setting-header-with-badge">
-          <h3>画页清晰度增强</h3>
-          <span class="clarity-scope-badge">仅本作独立 · 不脱离全局排版</span>
+      <div
+        v-if="activeScopeTab === 'comic'"
+        class="clarity-setting-group py-4 border-t border-reader-line-soft"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">画页清晰度增强</h3>
+          <span
+            class="clarity-scope-badge font-body text-caption text-reader-muted bg-reader-surface-strong border border-reader-line-strong py-badge-y px-badge-x rounded-1 tracking-[0.03em]"
+          >
+            仅本作独立 · 不脱离全局排版
+          </span>
         </div>
-        <div class="segmented" role="group" aria-label="画页清晰度增强">
+        <div class="segmented flex flex-wrap gap-2" role="group" aria-label="画页清晰度增强">
           <button
             v-for="option in availableClarityOptions"
             :key="option.value"
@@ -463,13 +518,18 @@ function onCustomBlur() {
             <span>{{ option.label }}</span>
           </button>
         </div>
-        <p class="setting-desc clarity-setting-desc" aria-live="polite">{{ clarityDescription }}</p>
+        <p
+          class="clarity-setting-desc text-reader-muted text-xs leading-normal mt-2 font-body"
+          aria-live="polite"
+        >
+          {{ clarityDescription }}
+        </p>
       </div>
     </div>
 
     <template #footer>
-      <div class="settings-foot-inner">
-        <p class="settings-save-note">
+      <div class="flex w-full flex-wrap justify-between items-center gap-3">
+        <p class="text-reader-muted font-mono text-xs tracking-[0.04em]">
           {{
             activeScopeTab === 'comic'
               ? isInheritingGlobal
@@ -478,7 +538,7 @@ function onCustomBlur() {
               : '修改将实时更新全站默认'
           }}
         </p>
-        <div class="settings-actions">
+        <div class="flex items-center gap-3">
           <AppButton
             v-if="activeScopeTab === 'comic'"
             variant="ghost"
@@ -516,38 +576,8 @@ function onCustomBlur() {
 </template>
 
 <style scoped>
-.settings-content {
-  display: flex;
-  flex-direction: column;
-}
-
-/* ---------------- 作用域分段切换胶囊 ---------------- */
-.scope-tabs-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-  padding: var(--space-1);
-  background: var(--reader-surface-strong);
-  border-radius: var(--radius-2);
-  border: 1px solid var(--reader-line);
-}
-
+/* 作用域切换按钮：含 --mix() 悬停底色、阴影激活态与精确过渡属性 */
 .scope-tab-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: var(--control-sm);
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: var(--radius-1);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--reader-muted);
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
   transition:
     color var(--duration-1) var(--ease-out),
     background-color var(--duration-1) var(--ease-out),
@@ -558,23 +588,15 @@ function onCustomBlur() {
 @media (hover: hover) {
   .scope-tab-btn:hover {
     color: var(--reader-ink);
-    background: --mix(var(--reader-ink), 6%);
+    background-color: --mix(var(--reader-ink), 6%);
   }
 }
 
 .scope-tab-btn.is-active {
   color: var(--reader-ink);
-  background: var(--reader-bg);
+  background-color: var(--reader-bg);
   box-shadow: 0 1px 4px var(--reader-scrim);
   border-color: var(--reader-line-strong);
-}
-
-.scope-status-tag {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  padding: var(--space-badge-y) var(--space-badge-x);
-  border-radius: var(--radius-1);
-  line-height: 1.2;
 }
 
 .scope-status-tag.is-strip {
@@ -587,31 +609,9 @@ function onCustomBlur() {
 
 .scope-status-tag.is-strip,
 .scope-status-tag.is-override {
-  background: --mix(var(--_tag-tone), 18%);
+  background-color: --mix(var(--_tag-tone), 18%);
   color: var(--_tag-tone);
-  border: 1px solid --mix(var(--_tag-tone), 35%);
-}
-
-.scope-status-tag.is-inherited {
-  background: var(--reader-surface);
-  color: var(--reader-muted);
-  border: 1px solid var(--reader-line-soft);
-}
-
-/* ---------------- 作用域上下文提示横幅 ---------------- */
-.scope-hint-banner {
-  display: flex;
-  flex-direction: if(media(width <= 480px): column; else: row);
-  align-items: if(media(width <= 480px): flex-start; else: center);
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3-5);
-  border-radius: var(--radius-2);
-  background: var(--reader-surface);
-  border: 1px solid var(--reader-line-soft);
-  font-size: var(--text-xs);
-  color: var(--reader-muted);
-  margin-bottom: var(--space-3);
+  border-color: --mix(var(--_tag-tone), 35%);
 }
 
 .scope-hint-banner.is-override {
@@ -622,124 +622,11 @@ function onCustomBlur() {
   border-color: --mix(var(--accent), 30%);
 }
 
-.scope-hint-content {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.scope-hint-content strong {
-  color: var(--reader-ink);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.scope-hint-desc {
-  color: var(--reader-muted);
-  line-height: 1.4;
-}
-
-.scope-jump-link {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.setting-group {
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--reader-line-soft);
-}
-
-.setting-group.setting-group--first {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--reader-line-soft);
-}
-
-.setting-group h3 {
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  color: var(--reader-muted);
-  margin-bottom: var(--space-3);
-}
-
-.setting-header-with-badge {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-
-.setting-header-with-badge h3 {
-  margin-bottom: 0;
-}
-
-.constraint-badge {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--reader-accent);
-  background: var(--accent-soft);
-  padding: var(--space-badge-y) var(--space-badge-x);
-  border-radius: var(--radius-1);
-  letter-spacing: 0.04em;
-}
-
 .clarity-scope-badge {
-  font-family: var(--font-body);
-  font-size: var(--text-caption);
   font-size-adjust: ch-width 0.48;
-  color: var(--reader-muted);
-  background: var(--reader-surface-strong);
-  border: 1px solid var(--reader-line-strong);
-  padding: var(--space-badge-y) var(--space-badge-x);
-  border-radius: var(--radius-1);
-  letter-spacing: 0.03em;
 }
 
-.setting-desc {
-  color: var(--reader-muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  margin-bottom: var(--space-2);
-}
-
-.clarity-setting-desc {
-  margin-top: var(--space-2);
-  margin-bottom: 0;
-  font-family: var(--font-body);
-}
-
-.is-disabled-group .segmented button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.setting-row {
-  display: flex;
-  flex-wrap: if(media(width <= 680px): wrap; else: nowrap);
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.setting-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.setting-copy h3 {
-  margin-bottom: var(--space-1);
-}
-
-.setting-copy p {
-  max-width: 36ch;
-  color: var(--reader-muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-
+/* 暗室开关控件（含 ::before / ::after 轨道滑块与减弱动效回退） */
 .switch {
   position: relative;
   flex: none;
@@ -803,58 +690,12 @@ function onCustomBlur() {
   }
 }
 
-.auto-turn-options {
-  margin-top: var(--space-3);
-}
-
-.mode-cards {
-  display: grid;
-  grid-template-columns: if(media(width <= 680px): 1fr; else: repeat(3, 1fr));
-  gap: var(--space-3);
-}
-
-.mode-card {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--reader-line);
-  border-radius: var(--radius-2);
-  background: var(--reader-surface);
-  color: var(--reader-ink);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .mode-card:hover {
-    border-color: var(--reader-line-strong);
-    background: var(--reader-surface-hover);
-  }
-}
-
 .mode-card[aria-pressed='true'] {
   border-color: var(--accent);
-  background: --mix(var(--accent), 20%);
+  background-color: --mix(var(--accent), 20%);
 }
 
-.mode-card strong {
-  font-size: var(--text-sm);
-}
-
-.mode-card small {
-  color: var(--reader-muted);
-  line-height: 1.45;
-}
-
-.segmented {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
+/* 分段按钮状态矩阵（5 组共用，统一暗室高对比选中/悬停/焦环） */
 .segmented button {
   display: inline-flex;
   align-items: center;
@@ -892,20 +733,19 @@ function onCustomBlur() {
   font-weight: 600;
 }
 
+.is-disabled-group .segmented button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .clarity-setting-group .segmented button[data-level='off'][aria-pressed='true'] {
   border-color: --mix(var(--reader-ink), 42%);
   background: var(--reader-surface-hover);
 }
 
 .custom-chip-btn {
-  min-height: var(--control-md);
-  padding: var(--space-1) var(--space-3);
   border: 1px dashed var(--reader-line-strong);
-  border-radius: var(--radius-2);
-  background: var(--reader-surface-strong);
   color: var(--reader-muted);
-  font-size: var(--text-sm);
-  cursor: pointer;
   transition:
     border-color var(--duration-1) var(--ease-out),
     color var(--duration-1) var(--ease-out),
@@ -916,66 +756,20 @@ function onCustomBlur() {
   .custom-chip-btn:hover {
     border-color: var(--accent);
     color: var(--reader-ink);
-    background: --mix(var(--accent), 12%, var(--reader-surface-strong));
+    background-color: --mix(var(--accent), 12%, var(--reader-surface-strong));
   }
 }
 
 .custom-interval-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: var(--control-md);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-2);
-  background: --mix(var(--accent), 20%);
-  color: var(--reader-ink);
-  font-size: var(--text-sm);
+  background-color: --mix(var(--accent), 20%);
 }
 
 .custom-interval-input {
-  width: 2.8rem;
-  height: calc(var(--control-md) - 0.5rem);
-  padding: 0 0.25rem;
-  border: 1px solid --mix(var(--accent), 60%, var(--reader-line));
-  border-radius: var(--radius-1);
-  background: var(--reader-bg);
-  color: var(--reader-ink);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  text-align: center;
-  outline: none;
+  border-color: --mix(var(--accent), 60%, var(--reader-line));
 }
 
 .custom-interval-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px --mix(var(--accent), 30%);
-}
-
-.custom-unit {
-  font-size: var(--text-sm);
-  color: var(--reader-ink);
-}
-
-.settings-foot-inner {
-  display: flex;
-  width: 100%;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.settings-save-note {
-  color: var(--reader-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.04em;
-}
-
-.settings-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
 }
 </style>
