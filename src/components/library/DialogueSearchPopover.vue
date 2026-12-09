@@ -158,13 +158,18 @@ function onMouseEnterItem(index: number) {
 
 <template>
   <Transition name="fade-slide">
-    <div v-if="open" class="dialogue-popover search-popover">
+    <div v-if="open" class="dialogue-popover search-popover flex flex-col">
       <!-- 头部：命中状态与快捷提示 -->
-      <div class="popover-head search-popover-head">
-        <div class="head-title">
-          <AppIcon name="search" size="xs" class="head-icon" />
-          <span class="head-text">分镜台词检索</span>
-          <span v-if="results.length > 0" class="head-badge">命中 {{ total }} 页</span>
+      <div class="search-popover-head">
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-ink-1">
+          <AppIcon name="search" size="xs" class="text-accent" />
+          <span>分镜台词检索</span>
+          <span
+            v-if="results.length > 0"
+            class="head-badge text-caption font-mono px-1.5 text-accent rounded-1"
+          >
+            命中 {{ total }} 页
+          </span>
         </div>
         <AppButton
           variant="text"
@@ -181,17 +186,23 @@ function onMouseEnterItem(index: number) {
       </div>
 
       <!-- 顶层轻量进度指示条：已有结果时在后台静默刷新，不销毁列表防闪烁 -->
-      <div v-if="isSearching && results.length > 0" class="head-loading-bar" />
+      <div
+        v-if="isSearching && results.length > 0"
+        class="head-loading-bar relative w-full h-0.5 overflow-hidden shrink-0"
+      />
 
       <!-- 加载中微状态：仅在尚无结果时占位呈现 -->
-      <div v-if="isSearching && results.length === 0" class="popover-loading">
-        <div class="loading-bar" />
+      <div
+        v-if="isSearching && results.length === 0"
+        class="popover-loading py-fluid-5 px-3 text-center text-ink-2 text-xs flex flex-col items-center gap-2"
+      >
+        <div class="loading-bar relative w-1/2 h-0.5 overflow-hidden rounded-full" />
         <span class="loading-text">正在翻寻分镜对白与台词…</span>
       </div>
 
       <!-- 检索异常提示 -->
-      <div v-else-if="error" class="popover-error">
-        <AppIcon name="info" size="xs" class="error-icon" />
+      <div v-else-if="error" class="flex items-center gap-2 py-4 px-3 text-danger text-xs">
+        <AppIcon name="info" size="xs" class="shrink-0" />
         <span>{{ error }}</span>
       </div>
 
@@ -200,7 +211,7 @@ function onMouseEnterItem(index: number) {
         v-else-if="results.length > 0"
         id="dialogue-search-listbox"
         ref="listContainerRef"
-        class="results-list scrollbar-thin"
+        class="results-list scrollbar-thin overflow-y-auto overscroll-contain p-1 flex flex-col gap-1 outline-none"
         :class="{ 'is-refreshing': isSearching }"
         role="listbox"
         aria-label="分镜台词搜索结果"
@@ -210,7 +221,7 @@ function onMouseEnterItem(index: number) {
           v-for="(item, idx) in results"
           :id="`dialogue-opt-${idx}`"
           :key="`${item.source}-${item.source_id}-${item.page_index}`"
-          class="result-item"
+          class="result-item flex items-center gap-2.5 py-2 px-2.5 rounded-1 border border-transparent bg-transparent cursor-pointer"
           :class="{ 'is-focused': focusedIndex === idx }"
           role="option"
           :aria-selected="focusedIndex === idx"
@@ -219,35 +230,57 @@ function onMouseEnterItem(index: number) {
           @mouseenter="onMouseEnterItem(idx)"
         >
           <!-- 漫画封面缩略图 -->
-          <div class="item-cover-wrapper">
+          <div
+            class="w-[40px] h-[54px] shrink-0 rounded-1 overflow-hidden border border-line bg-paper-2 flex items-center justify-center"
+          >
             <img
               v-if="!failedCovers[`${item.source}-${item.source_id}`]"
               :src="getItemCoverUrl(item)"
               :alt="item.title"
-              class="item-cover"
+              class="w-full h-full object-cover block"
               loading="lazy"
               @error="onCoverError(`${item.source}-${item.source_id}`)"
             />
-            <div v-else class="item-cover-fallback">
+            <div v-else class="text-ink-2">
               <AppIcon name="book-open" size="xs" />
             </div>
           </div>
 
           <!-- 对白详情区 -->
-          <div class="item-body">
-            <div class="item-top">
-              <span class="source-badge">{{ getSourceLabel(item.source) }}</span>
-              <span class="comic-title truncate" :title="item.title">{{ item.title }}</span>
-              <span class="page-tag">P.{{ item.page_index }}</span>
+          <div class="flex-1 min-w-0 flex flex-col gap-1">
+            <div class="flex items-center gap-1.5 text-xs">
+              <span
+                class="source-badge text-caption font-semibold py-px px-1 rounded-1 bg-paper-2 text-ink-1 shrink-0"
+              >
+                {{ getSourceLabel(item.source) }}
+              </span>
+              <span
+                class="comic-title font-semibold text-ink-0 flex-1 min-w-0 truncate"
+                :title="item.title"
+              >
+                {{ item.title }}
+              </span>
+              <span
+                class="page-tag font-mono text-caption text-accent py-px px-1 rounded-1 font-semibold shrink-0"
+              >
+                P.{{ item.page_index }}
+              </span>
             </div>
 
             <!-- 台词气泡文本片段（朱砂高亮，两行截断） -->
-            <div class="dialogue-bubble line-clamp-2">
+            <div
+              class="bg-paper-0 border border-line rounded-1 py-1 px-2 text-xs leading-body text-ink-0 wrap-anywhere line-clamp-2"
+            >
               <template
                 v-for="(token, tIdx) in parseSnippetTokens(item.snippet || item.text)"
                 :key="tIdx"
               >
-                <mark v-if="token.isMark" class="dialogue-mark">{{ token.text }}</mark>
+                <mark
+                  v-if="token.isMark"
+                  class="dialogue-mark text-accent-strong font-semibold px-0.5"
+                >
+                  {{ token.text }}
+                </mark>
                 <span v-else>{{ token.text }}</span>
               </template>
             </div>
@@ -255,11 +288,12 @@ function onMouseEnterItem(index: number) {
             <!-- 分镜微信息：单命中不重复宣告，只有同页多处命中才占这一行 -->
             <div
               v-if="(item.bubble_count ?? 1) > 1 || (item.authors && item.authors.length > 0)"
-              class="item-meta"
+              class="item-meta flex items-center gap-2 text-caption text-ink-2 font-mono"
             >
+              <!-- 命中数是本行唯一的新增信号，提到朱砂色；不加底色，避免与 .page-tag 抢层级 -->
               <span
                 v-if="(item.bubble_count ?? 1) > 1"
-                class="meta-item meta-hit"
+                class="meta-item text-accent-strong font-semibold"
                 :title="hitCountTitle(item)"
               >
                 {{ item.bubble_count }} 处命中
@@ -271,27 +305,36 @@ function onMouseEnterItem(index: number) {
           </div>
 
           <!-- 直达动作图标 -->
-          <div class="item-action" aria-hidden="true">
-            <AppIcon name="arrow-right" size="xs" class="action-icon" />
+          <div class="item-action shrink-0 text-ink-2 opacity-60" aria-hidden="true">
+            <AppIcon name="arrow-right" size="xs" />
           </div>
         </div>
       </div>
 
       <!-- 短词提示状态（少于 2 字） -->
-      <div v-else-if="query.trim().length < MIN_DIALOGUE_QUERY_LENGTH" class="popover-empty">
-        <AppIcon name="info" size="sm" class="empty-icon" />
-        <div class="empty-content">
-          <p class="empty-title">请输入至少 {{ MIN_DIALOGUE_QUERY_LENGTH }} 个字以检索台词</p>
-          <p class="empty-hint">分镜台词倒排索引加速检索，支持简繁中文互通</p>
+      <div
+        v-else-if="query.trim().length < MIN_DIALOGUE_QUERY_LENGTH"
+        class="popover-empty flex items-center gap-3 py-4 px-3 text-ink-2"
+      >
+        <AppIcon name="info" size="sm" class="text-ink-2 shrink-0" />
+        <div class="flex flex-col gap-1">
+          <p class="empty-title text-xs font-medium text-ink-1 m-0">
+            请输入至少 {{ MIN_DIALOGUE_QUERY_LENGTH }} 个字以检索台词
+          </p>
+          <p class="text-caption text-ink-2 m-0">分镜台词倒排索引加速检索，支持简繁中文互通</p>
         </div>
       </div>
 
       <!-- 搜索空状态 -->
-      <div v-else class="popover-empty">
-        <AppIcon name="info" size="sm" class="empty-icon" />
-        <div class="empty-content">
-          <p class="empty-title">未在已索引分镜中找到包含「{{ query }}」的台词</p>
-          <p class="empty-hint">支持简繁中文双向互通；仅索引已提取分镜气泡的典藏藏书</p>
+      <div v-else class="popover-empty flex items-center gap-3 py-4 px-3 text-ink-2">
+        <AppIcon name="info" size="sm" class="text-ink-2 shrink-0" />
+        <div class="flex flex-col gap-1">
+          <p class="empty-title text-xs font-medium text-ink-1 m-0">
+            未在已索引分镜中找到包含「{{ query }}」的台词
+          </p>
+          <p class="text-caption text-ink-2 m-0">
+            支持简繁中文双向互通；仅索引已提取分镜气泡的典藏藏书
+          </p>
         </div>
       </div>
 
@@ -301,8 +344,8 @@ function onMouseEnterItem(index: number) {
         处命中」表示这一页有多句台词命中；进入阅读器后，相关度最高的那一句呼吸高亮，
         其余命中气泡最多再描出 {{ MAX_HIGHLIGHT_BOXES - 1 }} 处。
       </p>
-      <div class="popover-footer">
-        <span class="footer-tip">上下键选择 · 回车直达画页 · 阅读器描出该页命中气泡</span>
+      <div class="py-1.5 px-3 bg-paper-1 border-t border-line text-caption text-ink-2">
+        <span>上下键选择 · 回车直达画页 · 阅读器描出该页命中气泡</span>
       </div>
     </div>
   </Transition>
@@ -313,43 +356,20 @@ function onMouseEnterItem(index: number) {
   --_popover-max-w: if(media(width <= 680px): 100%; else: 36rem);
   --_popover-z: var(--z-popover);
   --_fade-duration: var(--duration-2);
-  display: flex;
-  flex-direction: column;
-}
-
-.head-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
-.head-icon {
-  color: var(--accent);
 }
 
 .head-badge {
-  font-size: var(--text-caption);
-  font-family: var(--font-mono);
-  padding: 0 var(--space-1-5);
   background: --mix(var(--accent), 14%);
-  color: var(--accent);
-  border-radius: var(--radius-1);
 }
 
-/* 顶部轻量进度指示条 */
-.head-loading-bar {
-  width: 100%;
-  height: 2px;
+/* 顶部与空列表加载进度指示条 */
+.head-loading-bar,
+.loading-bar {
   background: --mix(var(--accent), 25%);
-  position: relative;
-  overflow: hidden;
-  flex-shrink: 0;
 }
 
-.head-loading-bar::after {
+.head-loading-bar::after,
+.loading-bar::after {
   content: '';
   position: absolute;
   left: 0;
@@ -360,41 +380,7 @@ function onMouseEnterItem(index: number) {
   animation: bar-pulse 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-/* 列表在后台刷新时平滑透明过渡，避免闪烁 */
-.results-list.is-refreshing {
-  opacity: 0.72;
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-/* 加载状态 */
-.popover-loading {
-  padding: var(--space-5) var(--space-3);
-  text-align: center;
-  color: var(--ink-2);
-  font-size: var(--text-xs);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.loading-bar {
-  width: 50%;
-  height: 2px;
-  background: --mix(var(--accent), 25%);
-  position: relative;
-  overflow: hidden;
-  border-radius: 1px;
-}
-
 .loading-bar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 40%;
-  background: var(--accent);
   animation: bar-pulse if(media(prefers-reduced-motion: reduce): 3.6s; else: 1.2s)
     cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
@@ -408,43 +394,18 @@ function onMouseEnterItem(index: number) {
   }
 }
 
-/* 错误状态 */
-.popover-error {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-4) var(--space-3);
-  color: var(--danger);
-  font-size: var(--text-xs);
-}
-
-.error-icon {
-  flex-shrink: 0;
-}
-
-/* 结果列表 */
+/* 结果列表与后台刷新态 */
 .results-list {
   max-height: if(media(width <= 680px): min(16rem, 38dvh); else: min(24rem, 55dvh));
-  overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: var(--space-1);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  outline: none;
 }
 
-/* 结果条目 */
+.results-list.is-refreshing {
+  opacity: 0.72;
+  transition: opacity var(--duration-1) var(--ease-out);
+}
+
 .result-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-1);
-  border: 1px solid transparent;
-  background-color: transparent;
-  cursor: pointer;
   transition:
     background-color var(--duration-1) var(--ease-out),
     border-color var(--duration-1) var(--ease-out),
@@ -458,114 +419,16 @@ function onMouseEnterItem(index: number) {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* 封面 */
-.item-cover-wrapper {
-  width: 40px;
-  height: 54px;
-  flex-shrink: 0;
-  border-radius: var(--radius-1);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  background: var(--paper-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.item-cover {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.item-cover-fallback {
-  color: var(--ink-2);
-}
-
-/* 内容主体 */
-.item-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.item-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-}
-
-.source-badge {
-  font-size: var(--text-caption);
-  font-weight: 600;
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-1);
-  background: var(--paper-2);
-  color: var(--ink-1);
-  flex-shrink: 0;
-}
-
-.comic-title {
-  font-weight: 600;
-  color: var(--ink-0);
-  flex: 1;
-  min-width: 0;
-}
-
 .page-tag {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--accent);
   background: --mix(var(--accent), 10%);
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-1);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-/* 对白气泡框（2行优雅截断） */
-.dialogue-bubble {
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  color: var(--ink-0);
-  overflow-wrap: anywhere;
 }
 
 .dialogue-mark {
   background: --mix(var(--accent), 22%);
-  color: var(--accent-strong);
-  font-weight: 600;
-  padding: 0 2px;
   border-radius: 2px;
 }
 
-.item-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-}
-
-/* 命中数是本行唯一的新增信号，提到朱砂色；不加底色，避免与 .page-tag 抢层级 */
-.meta-hit {
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
 .item-action {
-  flex-shrink: 0;
-  color: var(--ink-2);
-  opacity: 0.6;
   transition:
     transform var(--duration-2) var(--ease-out),
     opacity var(--duration-2) var(--ease-out),
@@ -577,47 +440,5 @@ function onMouseEnterItem(index: number) {
   opacity: 1;
   color: var(--accent);
   transform: translateX(2px);
-}
-
-/* 空状态 */
-.popover-empty {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-3);
-  color: var(--ink-2);
-}
-
-.empty-icon {
-  color: var(--ink-2);
-  flex-shrink: 0;
-}
-
-.empty-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.empty-title {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--ink-1);
-  margin: 0;
-}
-
-.empty-hint {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  margin: 0;
-}
-
-/* 底部 */
-.popover-footer {
-  padding: var(--space-1-5) var(--space-3);
-  background: var(--paper-1);
-  border-top: 1px solid var(--line);
-  font-size: var(--text-caption);
-  color: var(--ink-2);
 }
 </style>

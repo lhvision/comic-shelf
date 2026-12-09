@@ -59,13 +59,19 @@ function onClickItem(item: SearchHistoryItem) {
 
 <template>
   <Transition name="fade-slide">
-    <div v-if="props.open" class="history-menu-popover search-popover" aria-label="搜索历史选单">
-      <div class="menu-header search-popover-head">
-        <div class="header-left">
-          <AppIcon name="search" size="xs" class="header-icon" />
-          <span class="header-title">最近搜索</span>
+    <div
+      v-if="props.open"
+      class="history-menu-popover search-popover select-none"
+      aria-label="搜索历史选单"
+    >
+      <div class="search-popover-head">
+        <div class="flex items-center gap-1 text-ink-1">
+          <AppIcon name="search" size="xs" class="text-accent" />
+          <span class="header-title text-xs font-semibold tracking-[0.04em] text-ink-0">
+            最近搜索
+          </span>
         </div>
-        <div class="header-right">
+        <div class="flex items-center">
           <AppButton
             v-if="props.history.length > 0"
             variant="text"
@@ -85,7 +91,7 @@ function onClickItem(item: SearchHistoryItem) {
       <div
         id="search-history-menu"
         ref="menuListRef"
-        class="menu-list"
+        class="menu-list max-h-[min(18rem,45dvh)] overflow-y-auto overscroll-contain py-1"
         role="listbox"
         aria-label="搜索历史列表"
       >
@@ -93,21 +99,24 @@ function onClickItem(item: SearchHistoryItem) {
           v-for="(item, idx) in props.history"
           :id="`history-opt-${idx}`"
           :key="item.id"
-          class="menu-item"
-          :class="{ 'is-focused': focusedIndex === idx }"
+          class="menu-item flex-between gap-2 py-2 px-3 cursor-pointer transition-colors hover:bg-paper-1"
+          :class="{ 'is-focused': focusedIndex === idx, 'bg-paper-1': focusedIndex === idx }"
           role="option"
           :aria-selected="focusedIndex === idx"
           @mouseenter="onMouseEnter(idx)"
           @click="onClickItem(item)"
         >
-          <div class="item-content">
-            <span v-if="item.command" class="command-seal">
+          <div class="flex items-center gap-2 flex-1 min-w-0">
+            <span
+              v-if="item.command"
+              class="command-seal inline-flex items-center py-badge-y px-badge-x text-caption font-semibold rounded-1 text-accent-strong whitespace-nowrap shrink-0"
+            >
               {{ getCommandLabel(item.command) }}
             </span>
-            <span class="item-query truncate">{{ item.query }}</span>
+            <span class="text-sm text-ink-0 truncate">{{ item.query }}</span>
           </div>
 
-          <div class="item-actions">
+          <div class="flex items-center shrink-0">
             <AppButton
               variant="text"
               shape="square"
@@ -128,87 +137,13 @@ function onClickItem(item: SearchHistoryItem) {
 </template>
 
 <style scoped>
-.history-menu-popover {
-  user-select: none;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--ink-1);
-}
-
-.header-icon {
-  color: var(--accent);
-}
-
-.header-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--ink-0);
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-}
-
 .menu-list {
-  max-height: min(18rem, 45dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: var(--space-1) 0;
-}
-
-.menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-  transition: background-color var(--duration-1) var(--ease-out);
-  gap: var(--space-2);
-}
-
-.menu-item:hover,
-.menu-item.is-focused {
-  background: var(--paper-1);
-}
-
-.item-content {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1;
-  min-width: 0;
 }
 
 .command-seal {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-badge-y) var(--space-badge-x);
-  font-size: var(--text-caption);
-  font-weight: 600;
-  border-radius: var(--radius-1);
   background: --mix(var(--accent), 12%);
-  color: var(--accent-strong);
   border: 1px solid --mix(var(--accent), 25%);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.item-query {
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-}
-
-.item-actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
 }
 
 @media (hover: hover) {

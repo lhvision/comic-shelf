@@ -53,15 +53,17 @@ function onClickItem(cmd: SearchCommandDef) {
   <Transition name="fade-slide">
     <div
       v-if="props.open"
-      class="command-menu-popover search-popover"
+      class="command-menu-popover search-popover select-none"
       aria-label="搜索框快捷指令选单"
     >
-      <div class="menu-header search-popover-head">
-        <div class="header-left">
-          <AppIcon name="search" size="xs" class="header-icon" />
-          <span class="header-title">快捷指令选单</span>
+      <div class="search-popover-head">
+        <div class="flex items-center gap-1 text-ink-1">
+          <AppIcon name="search" size="xs" class="text-accent" />
+          <span class="header-title text-xs font-semibold tracking-[0.04em] text-ink-0">
+            快捷指令选单
+          </span>
         </div>
-        <div class="header-right">
+        <div class="flex items-center gap-1">
           <kbd class="kbd-hint">↑↓ 导航</kbd>
           <kbd class="kbd-hint">Tab / ↵ 补全</kbd>
         </div>
@@ -70,7 +72,7 @@ function onClickItem(cmd: SearchCommandDef) {
       <div
         id="search-command-menu"
         ref="menuListRef"
-        class="menu-list"
+        class="p-1 max-h-96 overflow-y-auto"
         role="listbox"
         aria-label="快捷指令列表"
       >
@@ -78,30 +80,42 @@ function onClickItem(cmd: SearchCommandDef) {
           v-for="(cmd, idx) in props.commands"
           :id="`cmd-opt-${idx}`"
           :key="cmd.id"
-          class="menu-item"
-          :class="{ 'is-focused': focusedIndex === idx }"
+          class="menu-item group flex items-center gap-3 py-2 px-3 rounded-1 cursor-pointer transition-colors hover:bg-paper-2"
+          :class="{ 'is-focused': focusedIndex === idx, 'bg-paper-2': focusedIndex === idx }"
           role="option"
           :aria-selected="focusedIndex === idx"
           @mouseenter="onMouseEnter(idx)"
           @click="onClickItem(cmd)"
         >
-          <div class="item-tag-wrapper">
-            <span class="command-tag">{{ cmd.name }}</span>
+          <div class="shrink-0">
+            <span
+              class="command-tag inline-block py-badge-y px-badge-x rounded-1 text-accent font-mono text-xs font-bold"
+            >
+              {{ cmd.name }}
+            </span>
           </div>
 
-          <div class="item-info">
-            <span class="command-desc">{{ cmd.description }}</span>
-            <span class="command-alias">
+          <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+            <span class="text-xs font-medium text-ink-0 leading-[1.3]">{{ cmd.description }}</span>
+            <span class="text-caption text-ink-2">
               别名: {{ cmd.aliases.map((a) => `/${a}`).join(', ') }}
             </span>
           </div>
 
-          <div class="item-action" aria-hidden="true">
-            <span class="action-shortcut">↵ 确认</span>
+          <div class="shrink-0" aria-hidden="true">
+            <span
+              class="text-caption transition-opacity group-hover:opacity-100 group-hover:text-accent"
+              :class="focusedIndex === idx ? 'opacity-100 text-accent' : 'opacity-0 text-ink-2'"
+            >
+              ↵ 确认
+            </span>
           </div>
         </div>
 
-        <div v-if="props.commands.length === 0" class="menu-empty">
+        <div
+          v-if="props.commands.length === 0"
+          class="menu-empty p-4 text-center text-xs text-ink-2"
+        >
           <span>未找到匹配的快捷指令</span>
         </div>
       </div>
@@ -110,114 +124,8 @@ function onClickItem(cmd: SearchCommandDef) {
 </template>
 
 <style scoped>
-.command-menu-popover {
-  user-select: none;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--ink-1);
-}
-
-.header-icon {
-  color: var(--accent);
-}
-
-.header-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--ink-0);
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.menu-list {
-  padding: var(--space-1);
-  max-height: 24rem;
-  overflow-y: auto;
-}
-
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-1);
-  cursor: pointer;
-  transition:
-    background-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out);
-}
-
-.menu-item:hover,
-.menu-item.is-focused {
-  background-color: var(--paper-2);
-}
-
-.item-tag-wrapper {
-  flex-shrink: 0;
-}
-
 .command-tag {
-  display: inline-block;
-  padding: var(--space-badge-y) var(--space-badge-x);
   background: --mix(var(--accent), 12%, var(--paper-1));
   border: 1px solid --mix(var(--accent), 30%);
-  border-radius: var(--radius-1);
-  color: var(--accent);
-  font-family: monospace;
-  font-size: var(--text-xs);
-  font-weight: 700;
-}
-
-.item-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.command-desc {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--ink-0);
-  line-height: 1.3;
-}
-
-.command-alias {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-}
-
-.item-action {
-  flex-shrink: 0;
-}
-
-.action-shortcut {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  opacity: 0;
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-.menu-item:hover .action-shortcut,
-.menu-item.is-focused .action-shortcut {
-  opacity: 1;
-  color: var(--accent);
-}
-
-.menu-empty {
-  padding: var(--space-4);
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
 }
 </style>

@@ -16,11 +16,17 @@ const isModalOpen = ref(false)
 </script>
 
 <template>
-  <div class="search-chip">
-    <button class="chip-preview-btn" @click="isModalOpen = true" aria-label="查看搜索原图">
-      <img :src="previewUrl" alt="搜索原图预览" class="chip-img" />
-      <div v-if="isSearching" class="chip-overlay">
-        <span class="chip-spinner"></span>
+  <div
+    class="search-chip inline-flex items-center gap-1 bg-paper-1 border border-line rounded-2 p-1 h-[2.4rem]"
+  >
+    <button
+      class="relative h-full aspect-square p-0 border-0 bg-transparent rounded-1 overflow-hidden cursor-pointer"
+      @click="isModalOpen = true"
+      aria-label="查看搜索原图"
+    >
+      <img :src="previewUrl" alt="搜索原图预览" class="w-full h-full object-cover block" />
+      <div v-if="isSearching" class="chip-overlay absolute inset-0 grid place-items-center">
+        <span class="chip-spinner size-4 border-2 border-line border-t-accent rounded-full"></span>
       </div>
     </button>
     <AppButton
@@ -34,78 +40,27 @@ const isModalOpen = ref(false)
     />
 
     <Modal :open="isModalOpen" title="搜索图片" @cancel="isModalOpen = false">
-      <div class="modal-img-container">
-        <img :src="previewUrl" alt="搜索原图" class="modal-img" />
+      <div class="flex justify-center items-center bg-paper-1 rounded-2 p-2">
+        <img
+          :src="previewUrl"
+          alt="搜索原图"
+          class="max-w-full max-h-[60dvh] object-contain rounded-1"
+        />
       </div>
     </Modal>
   </div>
 </template>
 
 <style scoped>
-.search-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  padding: var(--space-1);
-  height: 2.4rem;
-}
-
-.chip-preview-btn {
-  position: relative;
-  height: 100%;
-  aspect-ratio: 1;
-  padding: 0;
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-1);
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.chip-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
 .chip-overlay {
-  position: absolute;
-  inset: 0;
   background: --mix(var(--paper-0), 60%);
-  display: grid;
-  place-items: center;
 }
 
 .chip-spinner {
-  width: 1rem;
-  height: 1rem;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
   animation: spin var(--duration-3) linear infinite;
 }
 
 .chip-clear-btn {
   --btn-size: 1.5rem;
-}
-
-.modal-img-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background: var(--paper-1);
-  border-radius: var(--radius-2);
-  padding: var(--space-2);
-}
-
-.modal-img {
-  max-width: 100%;
-  max-height: 60dvh;
-  object-fit: contain;
-  border-radius: var(--radius-1);
 }
 </style>
