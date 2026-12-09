@@ -124,12 +124,14 @@ flowchart TD
   - `manga-images-covers-cache`：书架与章节封面 Cache-First（LRU 限制 1000 张 / 30 天，保留 `?w=` 规格与 `?v=` 版本查询串分桶，并通过 `cacheWillUpdate` 拒绝缓存 `X-Paper-Room-Hidden: 1`、`X-Paper-Room-Direct: 1` 与 `no-store` 响应，同时允许鉴权下的非隐藏 `private` 封面离线缓存，并在 `notifySessionReset()` / 登出 / 切入单本直达 / 隐藏藏书时立即清桶杜绝跨身份残留）；
   - 正文画页不入持久 CacheStorage（阅后即走）：非隐藏作品由浏览器原生网络栈按服务端 HTTP `Cache-Control` (30天 immutable) 自动管理内存与磁盘缓存；对访客隐藏作品（`hidden_from_guest=true`）所有媒体与封面统一返回 `Cache-Control: private, no-store` + `X-Paper-Room-Hidden: 1`，杜绝共享浏览器在非 HTTPS 局域网环境下残留隐藏图片；登出接口（`POST /api/auth/logout`）附带 `Clear-Site-Data: "cache"`（HTTPS/localhost 生效）；
   - `illustration-pool-cache`：全站看板角色与加载插画运行时懒加载缓存（30 张上限）；
+  - `brand-icons-cache`：随机看板品牌头像（`/brand-icons/*.{webp,png,avif}`）运行时 Cache-First 缓存（16 张 / 30 天上限），离线未命中时经 `handlerDidError`（`ignoreSearch` + `ignoreVary`）回退至预缓存的 `/brand-icon.webp`；
   - **API 离线缓存红线（PITFALLS #14）**：严禁在 Service Worker 中缓存任何 `/api/` 动态端点（防鉴权劫持与脏状态）；动态元数据统一走前端内存 SWR（`useMemoize`）直连后端；
   - **安全红线**：所有针对缓存的查看与清理（`useOfflineStorage`）**100% 局限于端侧浏览器**，零破坏性服务端 API，绝不触碰服务端持久化目录 `backend/data/`。
 - **服务端 SPAStaticFiles 部署中间件（PITFALLS #54, #107, #200）**：
   - 对 `/`（Starlette `StaticFiles.get_path()` 规范化为 `"."`，必须显式纳入匹配）、`/index.html`、`/sw.js`、`/registerSW.js`、`/manifest.webmanifest` 强制下发 `Cache-Control: no-cache, no-store, must-revalidate`，配合前端 `src/utils/chunkRecovery.ts`（`vite:preloadError` + `router.onError`）消除跨发版旧分片 404 白屏；
   - 显式注册 `application/manifest+json` 对应 `.webmanifest`；
   - **SPA 客户端路由 404 兜底与异常捕获**：联合捕获 `(HTTPException, StarletteHTTPException)`，对无扩展名的客户端路由（如 `/comic/:source/:id`、`/discovery`）在 404 时稳定回退返回 `index.html`，缺失的静态文件扩展名请求（如 `.js`、`.png`）严格保持 404；
+  - **512 KiB 静态分块与精确 GZip `Content-Length`**：覆写 `file_response` 将 SPA 静态响应 `chunk_size` 设为 `512 * 1024`，使 `64–512 KiB` 的 JS/CSS 核心分片在 `GZipMiddleware` 下单块压缩并保留精确压缩后 `Content-Length`（对齐端侧 `useOfflineStorage` 预缓存体积统计），同时 `> 512 KiB` 的 `.wasm`/`.onnx` 大文件仍按 512 KiB 流式发送；
   - **静态目录自愈解析**：通过 `resolve_dist_dir()` 依次探测环境变量、开发根目录 `../../dist`、容器目录 `/app/dist` 与 `./dist`；
   - **反代与边缘约定**：反向代理（NPM）严禁对静态资源勾选 `Cache Assets`，以防覆盖应用层 `no-cache`；Cloudflare WAF 针对 PWA 入口实施 Skip WAF 人机质询放行与 Cache Rules 边缘穿透。
 

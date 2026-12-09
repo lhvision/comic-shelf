@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
+from starlette.responses import FileResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .abuse import check_guest_rate_limit
@@ -449,8 +450,25 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/octet-stream", ".onnx")
 
 
+_SPA_STATIC_CHUNK_SIZE = 512 * 1024
+
+
 class SPAStaticFiles(StaticFiles):
     """SPA-aware static file handler: falls back to index.html for client routes on 404."""
+
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        # 512 KiB 分块使 >64 KiB 且 <512 KiB 的 SPA JS/CSS 资源在 GZipMiddleware 下单块压缩并保留
+        # 精确的压缩后 Content-Length（>512 KiB 的 .wasm/.onnx 大文件仍按 512 KiB 流式分块，不整包驻留内存）
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        if isinstance(response, FileResponse):
+            response.chunk_size = _SPA_STATIC_CHUNK_SIZE
+        return response
 
     async def get_response(self, path: str, scope):
         try:

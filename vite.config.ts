@@ -2,7 +2,6 @@ import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import vue from '@vitejs/plugin-vue'
-import vueJsx from '@vitejs/plugin-vue-jsx'
 import UnoCSS from 'unocss/vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import basicSsl from '@vitejs/plugin-basic-ssl'
@@ -121,13 +120,13 @@ export default defineConfig({
         },
       },
     }),
-    vueJsx(),
     UnoCSS(),
     vueDevTools(),
-    basicSsl(),
+    { ...basicSsl(), apply: 'serve' as const },
     illustrationsPlugin(),
     VitePWA({
       registerType: 'prompt',
+      includeManifestIcons: false,
       manifest: {
         name: '纸间 · Paper Room',
         short_name: '纸间',
@@ -178,7 +177,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
         globIgnores: [
           '**/loading-*',
@@ -187,7 +186,11 @@ export default defineConfig({
           '**/parallax-runtime*',
           '**/tileSr*',
           '**/ort-webgpu-worker*',
-          '**/*WebMCP*',
+          // 仅排除 4 个按需异步加载的 WebMCP 工具 Schema，保留离线路由静态引用的 useLazyWebMCP 壳子
+          '**/useShelfWebMCP*',
+          '**/useReaderWebMCP*',
+          '**/useComicDetailWebMCP*',
+          '**/useDiscoveryWebMCP*',
           '**/CreateComicView*',
           '**/DiscoveryView*',
           '**/GuestModal*',
@@ -197,6 +200,14 @@ export default defineConfig({
           '**/ChapterGroupsModal*',
           '**/DirectPassModal*',
           '**/CoverParallaxModal*',
+          '**/useFileStaging*',
+          '**/CoverIndicesPicker*',
+          '**/useUploadQueue*',
+          '**/ImportPanel*',
+          '**/DialogueSearchPopover*',
+          '**/pwa-512x512.png',
+          '**/apple-touch-icon.png',
+          '**/brand-icons/*',
         ],
         navigateFallbackDenylist: [/^\/api/],
         clientsClaim: true,
@@ -244,6 +255,28 @@ export default defineConfig({
               cacheableResponse: {
                 statuses: [0, 200],
               },
+            },
+          },
+          {
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/brand-icons/') && /\.(webp|png|avif)$/i.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'brand-icons-cache',
+              expiration: {
+                maxEntries: 16,
+                maxAgeSeconds: 30 * 24 * 60 * 60,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+              plugins: [
+                {
+                  // 离线首访随机命中未缓存的看板头像时，回退至已预缓存的 /brand-icon.webp
+                  handlerDidError: async () =>
+                    caches.match('/brand-icon.webp', { ignoreSearch: true, ignoreVary: true }),
+                },
+              ],
             },
           },
         ],
