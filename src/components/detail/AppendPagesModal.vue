@@ -149,8 +149,8 @@ async function submit() {
     :prevent-close="submitting || isUploading"
     @cancel="!(submitting || isUploading) && emit('cancel')"
   >
-    <div class="append-modal-body">
-      <div class="append-type-group">
+    <div class="grid grid-cols-1 gap-4">
+      <div class="grid gap-2">
         <label class="form-label">追加目标位置</label>
         <div class="radio-cards grid-2">
           <label class="radio-card" :class="{ 'is-active': appendType === 'current' }">
@@ -267,16 +267,3 @@ async function submit() {
     </template>
   </Modal>
 </template>
-
-<style scoped>
-.append-modal-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
-
-.append-type-group {
-  display: grid;
-  gap: var(--space-2);
-}
-</style>

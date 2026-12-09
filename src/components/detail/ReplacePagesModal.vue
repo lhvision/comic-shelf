@@ -219,16 +219,24 @@ async function submit() {
 
 <template>
   <Modal :open="open" title="重新装订画页" :prevent-close="submitting" @cancel="cancelModal">
-    <div class="replace-modal-body" :class="{ 'is-submitting': submitting }">
-      <div class="replace-alert" role="alert">
-        <AppIcon name="archive" size="18" class="replace-alert-icon" />
-        <div class="replace-alert-text">
-          <strong>重订操作提示</strong>
-          <p>
+    <div
+      class="grid grid-cols-1 gap-4 transition-opacity"
+      :class="submitting && 'pointer-events-none opacity-70'"
+    >
+      <div
+        class="replace-alert flex gap-3 py-3 px-4 bg-paper-2 border border-line rounded-2 text-sm leading-normal"
+        role="alert"
+      >
+        <AppIcon name="archive" size="18" class="shrink-0 text-accent mt-0.5" />
+        <div>
+          <strong class="block mb-0.5 text-ink-0">重订操作提示</strong>
+          <p class="m-0 text-ink-1">
             上传或扫描成功后将用新画页彻底替换
-            <span>{{ targetDescription }}</span> 的现有内容，旧画页将被完全清除且不可撤销。
+            <span class="text-ink-0 font-medium">{{ targetDescription }}</span>
+            的现有内容，旧画页将被完全清除且不可撤销。
             <template v-if="meta.source !== 'local'">
-              重新装订后将自动启用<strong>重订保护</strong>标记，防止远端同步冲掉手动装订的画页。
+              重新装订后将自动启用<strong class="text-ink-0">重订保护</strong
+              >标记，防止远端同步冲掉手动装订的画页。
             </template>
           </p>
         </div>
@@ -262,7 +270,10 @@ async function submit() {
           </label>
         </div>
 
-        <div v-if="replaceScope === 'full'" class="scope-danger-warn">
+        <div
+          v-if="replaceScope === 'full'"
+          class="scope-danger-warn flex items-center gap-2 mt-2 py-2 px-3 rounded-1 text-danger text-xs"
+        >
           <AppIcon name="info" size="14" />
           <span v-if="detectedCompositeChapters.length > 1">
             已检测到复合章节文件名（识别出
@@ -289,13 +300,16 @@ async function submit() {
       </div>
 
       <div ref="dropZoneEl">
-        <div v-if="mode === 'upload'" class="field-header">
+        <div v-if="mode === 'upload'" class="flex-between flex-wrap gap-2 mb-1.5">
           <label class="form-label">装入新画页图片（纯图片，按文件名排序）</label>
-          <div v-if="selectedFiles.length" class="page-diff-badge">
+          <div
+            v-if="selectedFiles.length"
+            class="inline-flex items-center gap-1 font-mono text-xs text-ink-1"
+          >
             <span>现有 {{ existingPageCount }} 页</span>
             <AppIcon name="arrow-right" size="xs" />
             <span>新装订 {{ selectedFiles.length }} 页</span>
-            <span class="page-delta">({{ deltaLabel }})</span>
+            <span class="font-semibold text-accent ml-1">({{ deltaLabel }})</span>
           </div>
         </div>
 
@@ -320,8 +334,11 @@ async function submit() {
         </FileStagingDropZone>
       </div>
 
-      <label class="replace-ack" :class="{ 'is-disabled': submitting }">
-        <input v-model="ackReplace" type="checkbox" :disabled="submitting" />
+      <label
+        class="flex items-center gap-2 min-h-control-md py-1 px-2 rounded-1 text-sm text-ink-0 select-none"
+        :class="submitting ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
+      >
+        <input v-model="ackReplace" type="checkbox" class="accent-accent" :disabled="submitting" />
         <span>我已了解：将完全清除原有画页并重新装订，不可撤销。</span>
       </label>
     </div>
@@ -365,107 +382,9 @@ async function submit() {
 </template>
 
 <style scoped>
-.replace-modal-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-.replace-modal-body.is-submitting {
-  pointer-events: none;
-  opacity: 0.7;
-}
-
-.replace-alert {
-  display: flex;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--paper-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.replace-alert-icon {
-  flex-shrink: 0;
-  color: var(--accent);
-  margin-top: 2px;
-}
-
-.replace-alert-text strong {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--ink-0);
-}
-
-.replace-alert-text p {
-  margin: 0;
-  color: var(--ink-1);
-}
-
-.replace-alert-text p span {
-  color: var(--ink-0);
-  font-weight: 500;
-}
-
-.field-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-1-5);
-}
-
-.page-diff-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--ink-1);
-}
-
-.page-delta {
-  font-weight: 600;
-  color: var(--accent);
-  margin-left: var(--space-1);
-}
-
+/* 双色 --mix 危险提示底色与描边留在 scoped */
 .scope-danger-warn {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
   background: --mix(var(--danger), 10%, var(--paper-1));
   border: 1px solid --mix(var(--danger), 25%);
-  border-radius: var(--radius-1);
-  color: var(--danger);
-  font-size: var(--text-xs);
-}
-
-.replace-ack {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-1);
-  font-size: var(--text-sm);
-  color: var(--ink-0);
-  cursor: pointer;
-  user-select: none;
-}
-
-.replace-ack input {
-  accent-color: var(--accent);
-}
-
-.replace-ack.is-disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
 }
 </style>

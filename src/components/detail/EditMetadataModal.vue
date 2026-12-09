@@ -134,7 +134,11 @@ async function save() {
     :prevent-close="saving"
     @cancel="!saving && emit('cancel')"
   >
-    <form class="edit-meta-form" :class="{ 'is-saving': saving }" @submit.prevent="save">
+    <form
+      class="edit-meta-form grid grid-cols-1 gap-4 transition-opacity"
+      :class="saving && 'is-saving pointer-events-none opacity-70'"
+      @submit.prevent="save"
+    >
       <div class="field-group">
         <label class="form-label" for="edit-title">作品标题 *</label>
         <input
@@ -216,17 +220,17 @@ async function save() {
         />
       </div>
 
-      <div class="field-group privacy-box">
+      <div class="field-group p-3 border border-dashed border-line rounded-2 bg-paper-1">
         <label class="form-label">访客可见性 (Privacy)</label>
-        <label class="privacy-toggle-label" for="edit-hidden-guest">
+        <label class="flex items-start gap-3 cursor-pointer" for="edit-hidden-guest">
           <input
             id="edit-hidden-guest"
             v-model="hiddenFromGuest"
             type="checkbox"
-            class="privacy-checkbox"
+            class="mt-0.5 w-4.5 h-4.5 accent-accent cursor-pointer"
           />
-          <div class="privacy-info">
-            <span class="privacy-title">
+          <div class="flex flex-col gap-1">
+            <span class="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-0">
               <AppIcon :name="hiddenFromGuest ? 'eye-off' : 'eye'" size="xs" />
               <span>
                 {{
@@ -234,7 +238,7 @@ async function save() {
                 }}
               </span>
             </span>
-            <span class="privacy-desc">
+            <span class="text-xs text-ink-2 leading-snug">
               {{
                 hiddenFromGuest
                   ? '开启后，未输入馆长口令的访客在书架、搜索和直链访问时均无法感知此漫画。'
@@ -247,7 +251,7 @@ async function save() {
 
       <div
         v-if="(meta?.chapters?.length ?? 0) > 1 && meta?.source !== 'local'"
-        class="field-group auto-update-box"
+        class="field-group p-3 border border-dashed border-line rounded-2 bg-paper-1"
       >
         <span id="meta-auto-update-label" class="form-label">
           多章节自动追更巡检 (Auto-Update)
@@ -259,7 +263,7 @@ async function save() {
           size="md"
           aria-labelledby="meta-auto-update-label"
         />
-        <p class="field-tip">
+        <p class="m-0 text-xs text-ink-2 leading-snug">
           仅对非本地多章节作品生效。巡检只追加新章节，不会改动已编辑的标题、标签等资料。
         </p>
       </div>
@@ -281,74 +285,3 @@ async function save() {
     </template>
   </Modal>
 </template>
-
-<style scoped>
-.edit-meta-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  transition: opacity var(--duration-1) var(--ease-out);
-}
-
-.edit-meta-form.is-saving {
-  pointer-events: none;
-  opacity: 0.7;
-}
-
-.privacy-box {
-  padding: var(--space-3);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-}
-
-.privacy-toggle-label {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  cursor: pointer;
-}
-
-.privacy-checkbox {
-  margin-top: 0.125rem;
-  width: 1.125rem;
-  height: 1.125rem;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.privacy-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.privacy-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-0);
-}
-
-.privacy-desc {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.auto-update-box {
-  padding: var(--space-3);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-}
-
-.field-tip {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-</style>

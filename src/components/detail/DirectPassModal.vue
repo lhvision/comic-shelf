@@ -202,14 +202,21 @@ function handleClose() {
     size="md"
     :prevent-close="generating"
   >
-    <div class="direct-pass-modal-body">
+    <div class="flex flex-col gap-4">
       <!-- 头部作品题眉与页码提示 -->
-      <div class="comic-brief">
-        <div class="brief-info">
-          <span class="brief-title truncate" :title="title">《{{ title }}》</span>
-          <span class="brief-badge text-xs text-ink-2">全书共 {{ pageCount }} 页</span>
+      <div class="flex-between gap-2 pb-2.5 border-b border-line">
+        <div class="flex items-baseline gap-2 overflow-hidden">
+          <span class="font-display font-semibold text-ink-0 text-md truncate" :title="title">
+            《{{ title }}》
+          </span>
+          <span class="whitespace-nowrap shrink-0 text-xs text-ink-2">
+            全书共 {{ pageCount }} 页
+          </span>
         </div>
-        <div class="sandbox-tag" title="单本物理沙箱已开启，受访者无法离开当前漫画">
+        <div
+          class="inline-flex items-center gap-1 py-0.5 px-2 rounded-pill bg-paper-1 border border-line text-ink-1 text-caption font-medium shrink-0"
+          title="单本物理沙箱已开启，受访者无法离开当前漫画"
+        >
           <AppIcon name="lock" size="xs" />
           <span>单本隔离</span>
         </div>
@@ -218,25 +225,29 @@ function handleClose() {
       <!-- 主视图过渡区（配置表单 ⇄ 借阅票笺） -->
       <Transition name="fade-slide" mode="out-in">
         <!-- 未生成：配置表单 -->
-        <div v-if="!generatedPass" key="config" class="config-form">
+        <div v-if="!generatedPass" key="config" class="config-form flex flex-col gap-4">
           <!-- 起始页码设置 -->
           <div class="field-group">
-            <label class="pass-label" for="direct-pass-page">起始阅读页码</label>
-            <div class="page-input-row">
-              <div class="input-with-suffix">
+            <label class="text-sm font-semibold text-ink-1" for="direct-pass-page">
+              起始阅读页码
+            </label>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div
+                class="inline-flex items-center gap-1.5 bg-paper-0 border border-line rounded-1 py-1 px-2 transition-colors focus-within:border-accent"
+              >
                 <input
                   id="direct-pass-page"
                   v-model.number="startPage"
                   type="number"
                   min="1"
                   :max="pageCount"
-                  class="page-number-input"
-                  :class="{ 'is-invalid': !isPageValid }"
+                  class="w-16 p-0 border-0 bg-transparent text-sm font-mono font-semibold text-center outline-none"
+                  :class="isPageValid ? 'text-ink-0' : 'is-invalid text-danger'"
                   @keydown.enter="handleGenerate"
                 />
-                <span class="page-total text-xs text-ink-2">/ {{ pageCount }} 页</span>
+                <span class="select-none text-xs text-ink-2">/ {{ pageCount }} 页</span>
               </div>
-              <div class="quick-page-buttons">
+              <div class="quick-page-buttons flex gap-1.5 ml-auto">
                 <AppButton
                   size="sm"
                   variant="ghost"
@@ -258,7 +269,7 @@ function handleClose() {
                 </AppButton>
               </div>
             </div>
-            <p v-if="!isPageValid" class="text-xs form-hint--error">
+            <p v-if="!isPageValid" class="text-xs text-danger font-medium">
               请输入 1 到 {{ pageCount }} 之间的有效画页序号
             </p>
             <p v-else class="text-xs text-ink-2">受访者点开直达链接后将直接从该页开卷阅读。</p>
@@ -266,10 +277,12 @@ function handleClose() {
 
           <!-- 有效借阅时长设置（ARIA RadioGroup 键盘可导航） -->
           <div class="field-group">
-            <label class="pass-label" id="ttl-group-label">有效借阅时长 (到期自动作废)</label>
+            <label class="text-sm font-semibold text-ink-1" id="ttl-group-label">
+              有效借阅时长 (到期自动作废)
+            </label>
             <div
               ref="durationGroupEl"
-              class="duration-grid"
+              class="duration-grid grid gap-2"
               role="radiogroup"
               aria-labelledby="ttl-group-label"
             >
@@ -278,7 +291,7 @@ function handleClose() {
                 :key="opt.seconds"
                 type="button"
                 role="radio"
-                class="duration-card"
+                class="duration-card relative flex flex-col items-center justify-center min-h-17 py-2 px-1 rounded-2 border border-line bg-paper-0 cursor-pointer outline-none"
                 :class="{
                   'is-active': selectedTtl === opt.seconds,
                   'is-recommended': opt.recommended,
@@ -288,10 +301,23 @@ function handleClose() {
                 @click="selectedTtl = opt.seconds"
                 @keydown="handleDurationKeydown($event, idx)"
               >
-                <span v-if="opt.recommended" class="recommended-stamp">推荐</span>
-                <span class="duration-label">{{ opt.label }}</span>
-                <span class="duration-desc">{{ opt.desc }}</span>
-                <span v-if="selectedTtl === opt.seconds" class="active-mark" aria-hidden="true">
+                <span
+                  v-if="opt.recommended"
+                  class="absolute -top-1.5 -right-1 py-px px-1 text-caption font-semibold leading-none text-accent-contrast bg-accent rounded-pill shadow-1"
+                >
+                  推荐
+                </span>
+                <span class="duration-label text-sm font-semibold text-ink-0 transition-colors">
+                  {{ opt.label }}
+                </span>
+                <span class="duration-desc text-caption text-ink-2 mt-0.5 transition-colors">
+                  {{ opt.desc }}
+                </span>
+                <span
+                  v-if="selectedTtl === opt.seconds"
+                  class="absolute bottom-1 right-1 text-accent flex"
+                  aria-hidden="true"
+                >
                   <AppIcon name="check" size="xs" />
                 </span>
               </button>
@@ -299,11 +325,11 @@ function handleClose() {
           </div>
 
           <!-- 物理沙箱安全边界告示 -->
-          <div class="sandbox-banner">
-            <AppIcon name="lock" size="sm" class="banner-icon" />
-            <div class="banner-text">
-              <strong>单本专属沙箱保护</strong>
-              <p>
+          <div class="flex gap-2.5 p-3 rounded-2 bg-paper-1 border border-line">
+            <AppIcon name="lock" size="sm" class="text-accent shrink-0 mt-0.5" />
+            <div class="text-xs leading-body text-ink-1">
+              <strong class="block text-ink-0 mb-0.5">单本专属沙箱保护</strong>
+              <p class="m-0">
                 受访者仅能阅读当前这本画集，地址栏参数将在开卷后自动脱敏，且绝无法漫游书架或修改任何馆藏数据。
               </p>
             </div>
@@ -311,50 +337,54 @@ function handleClose() {
         </div>
 
         <!-- 已生成：典雅借阅票笺与一键复制 -->
-        <div v-else key="result" class="result-panel">
-          <div class="bookplate-card">
-            <div class="bookplate-header">
-              <div class="bookplate-stamp">
-                <AppIcon name="check" size="sm" class="stamp-icon" />
+        <div v-else key="result" class="result-panel flex flex-col gap-3">
+          <div
+            class="relative flex flex-col gap-3 py-3.5 px-4 rounded-2 bg-paper-0 border border-dashed border-line-strong shadow-1"
+          >
+            <div class="flex-between border-b border-line pb-2">
+              <div class="inline-flex items-center gap-1.5 font-semibold text-sm text-accent">
+                <AppIcon name="check" size="sm" />
                 <span>纸间 · 借阅笺已立</span>
               </div>
-              <span class="bookplate-mono">SINGLE-BOOK SANDBOX</span>
+              <span class="font-mono text-caption tracking-[0.05em] text-ink-2">
+                SINGLE-BOOK SANDBOX
+              </span>
             </div>
 
-            <div class="bookplate-body">
-              <div class="bookplate-meta-row">
-                <span class="meta-name">典藏作品</span>
-                <span class="meta-content truncate" :title="title">《{{ title }}》</span>
+            <div class="flex flex-col gap-1.5">
+              <div class="flex text-xs items-baseline">
+                <span class="w-22 text-ink-2 shrink-0">典藏作品</span>
+                <span class="text-ink-0 font-medium truncate" :title="title">《{{ title }}》</span>
               </div>
-              <div class="bookplate-meta-row">
-                <span class="meta-name">启阅画页</span>
-                <span class="meta-content truncate"
-                  >第 {{ generatedPass.page_index }} 页 / 共 {{ pageCount }} 页</span
-                >
+              <div class="flex text-xs items-baseline">
+                <span class="w-22 text-ink-2 shrink-0">启阅画页</span>
+                <span class="text-ink-0 font-medium truncate">
+                  第 {{ generatedPass.page_index }} 页 / 共 {{ pageCount }} 页
+                </span>
               </div>
-              <div class="bookplate-meta-row">
-                <span class="meta-name">借阅时效</span>
-                <span class="meta-content truncate">
+              <div class="flex text-xs items-baseline">
+                <span class="w-22 text-ink-2 shrink-0">借阅时效</span>
+                <span class="text-ink-0 font-medium truncate">
                   约 {{ Math.round((generatedPass.expires_in / 3600) * 10) / 10 }} 小时（至
                   {{ formattedExpiry }}）
                 </span>
               </div>
             </div>
 
-            <div class="bookplate-link-box">
+            <div class="flex gap-2 mt-1">
               <input
                 type="text"
                 readonly
                 aria-label="生成的单本阅读直达链接"
                 :value="fullDirectUrl"
-                class="link-input"
+                class="link-input flex-1 py-2 px-3 rounded-1 border border-line bg-paper-1 text-ink-0 text-xs font-mono outline-none focus:border-accent"
                 @focus="($event.target as HTMLInputElement).select()"
               />
               <AppButton
                 ref="copyButtonEl"
                 variant="primary"
                 size="md"
-                class="btn-copy"
+                class="btn-copy shrink-0"
                 :icon="copied ? 'check' : 'copy'"
                 type="button"
                 @click="handleCopy"
@@ -364,11 +394,13 @@ function handleClose() {
             </div>
           </div>
 
-          <div class="sandbox-banner">
-            <AppIcon name="info" size="sm" class="banner-icon" />
-            <div class="banner-text">
-              <strong>即点即读 · 零门槛借阅</strong>
-              <p>好友点开链接无需注册或输入口令，阅读过程中地址栏凭据自动隐匿，到期自动失效。</p>
+          <div class="flex gap-2.5 p-3 rounded-2 bg-paper-1 border border-line">
+            <AppIcon name="info" size="sm" class="text-accent shrink-0 mt-0.5" />
+            <div class="text-xs leading-body text-ink-1">
+              <strong class="block text-ink-0 mb-0.5">即点即读 · 零门槛借阅</strong>
+              <p class="m-0">
+                好友点开链接无需注册或输入口令，阅读过程中地址栏凭据自动隐匿，到期自动失效。
+              </p>
             </div>
           </div>
         </div>
@@ -376,7 +408,7 @@ function handleClose() {
     </div>
 
     <template #footer>
-      <div class="modal-footer-actions">
+      <div class="modal-footer-actions flex justify-end gap-2 w-full">
         <AppButton v-if="generatedPass" variant="ghost" type="button" @click="handleRegenerate">
           重新配置
         </AppButton>
@@ -399,132 +431,19 @@ function handleClose() {
 </template>
 
 <style scoped>
-.direct-pass-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-/* 头部作品信息 */
-.comic-brief {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding-bottom: var(--space-2-5);
-  border-bottom: 1px solid var(--line);
-}
-
-.brief-info {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  overflow: hidden;
-}
-
-.brief-title {
-  font-family: var(--font-display);
-  font-weight: 600;
-  color: var(--ink-0);
-  font-size: var(--text-md);
-}
-
-.brief-badge {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.sandbox-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  color: var(--ink-1);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-
-/* 配置表单 */
-.config-form {
+/* fade-slide 偏移变量与容器查询上下文留在 scoped */
+.config-form,
+.result-panel {
   --_slide-y: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.pass-label {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
-.page-input-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.input-with-suffix {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  background: var(--paper-0);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-1);
-  padding: var(--space-1) var(--space-2);
-  transition: border-color var(--duration-1) var(--ease-out);
-}
-
-.input-with-suffix:focus-within {
-  border-color: var(--accent);
-}
-
-.page-number-input {
-  width: 4rem;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--ink-0);
-  font-size: var(--text-sm);
-  font-family: var(--font-mono);
-  font-weight: 600;
-  text-align: center;
-  outline: none;
-}
-
-.page-number-input.is-invalid {
-  color: var(--danger);
-}
-
-.page-total {
-  user-select: none;
-}
-
-.quick-page-buttons {
-  display: flex;
-  gap: var(--space-1-5);
-  margin-left: auto;
-}
-
-.form-hint--error {
-  color: var(--danger);
-  font-weight: 500;
 }
 
 .config-form {
   container-type: inline-size;
 }
 
-/* 4 档黄金时效卡片栅格 (ARIA RadioGroup) */
+/* 4 档黄金时效卡片栅格（按弹窗容器宽度自适应折行） */
 .duration-grid {
-  display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-2);
 }
 
 @container (width <= 440px) {
@@ -533,19 +452,8 @@ function handleClose() {
   }
 }
 
+/* 单选卡片多状态交互与后代激活态留在 scoped */
 .duration-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 4.25rem;
-  padding: var(--space-2) var(--space-1);
-  border-radius: var(--radius-2);
-  border: 1px solid var(--line);
-  background: var(--paper-0);
-  cursor: pointer;
-  outline: none;
   transition:
     border-color var(--duration-1) var(--ease-out),
     background-color var(--duration-1) var(--ease-out),
@@ -554,7 +462,7 @@ function handleClose() {
 
 .duration-card:hover {
   border-color: var(--line-strong);
-  background: var(--paper-1);
+  background-color: var(--paper-1);
 }
 
 .duration-card:active {
@@ -568,185 +476,15 @@ function handleClose() {
 
 .duration-card.is-active {
   border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.duration-label {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-0);
-  transition: color var(--duration-1) var(--ease-out);
+  background-color: var(--accent-soft);
 }
 
 .duration-card.is-active .duration-label {
   color: var(--accent-strong);
 }
 
-.duration-desc {
-  font-size: var(--text-caption);
-  color: var(--ink-2);
-  margin-top: 2px;
-  transition: color var(--duration-1) var(--ease-out);
-}
-
 .duration-card.is-active .duration-desc {
   color: var(--accent-strong);
   opacity: 0.88;
-}
-
-/* 推荐印章 */
-.recommended-stamp {
-  position: absolute;
-  top: -6px;
-  right: -4px;
-  padding: 1px 4px;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  line-height: 1;
-  color: var(--accent-contrast);
-  background: var(--accent);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-1);
-}
-
-/* 激活勾选标记 */
-.active-mark {
-  position: absolute;
-  bottom: 4px;
-  right: 4px;
-  color: var(--accent);
-  display: flex;
-}
-
-/* 沙箱安全告示 */
-.sandbox-banner {
-  display: flex;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border-radius: var(--radius-2);
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-}
-
-.banner-icon {
-  color: var(--accent);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.banner-text {
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  color: var(--ink-1);
-}
-
-.banner-text strong {
-  color: var(--ink-0);
-  display: block;
-  margin-bottom: 2px;
-}
-
-.banner-text p {
-  margin: 0;
-}
-
-/* 结果面板：纸间图书借阅笺 (Bookplate Card) */
-.result-panel {
-  --_slide-y: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.bookplate-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3-5) var(--space-4);
-  border-radius: var(--radius-2);
-  background: var(--paper-0);
-  border: 1px dashed var(--line-strong);
-  box-shadow: var(--shadow-1);
-}
-
-.bookplate-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: var(--space-2);
-}
-
-.bookplate-stamp {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-weight: 600;
-  font-size: var(--text-sm);
-  color: var(--accent);
-}
-
-.bookplate-mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  letter-spacing: 0.05em;
-  color: var(--ink-2);
-}
-
-.bookplate-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.bookplate-meta-row {
-  display: flex;
-  font-size: var(--text-xs);
-  align-items: baseline;
-}
-
-.meta-name {
-  width: 5.5rem;
-  color: var(--ink-2);
-  flex-shrink: 0;
-}
-
-.meta-content {
-  color: var(--ink-0);
-  font-weight: 500;
-}
-
-.bookplate-link-box {
-  display: flex;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-
-.link-input {
-  flex: 1;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-1);
-  border: 1px solid var(--line);
-  background: var(--paper-1);
-  color: var(--ink-0);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-  outline: none;
-}
-
-.link-input:focus {
-  border-color: var(--accent);
-}
-
-.btn-copy {
-  flex-shrink: 0;
-}
-
-.modal-footer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  width: 100%;
 }
 </style>

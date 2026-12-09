@@ -217,12 +217,15 @@ function onParallaxError(event: Event) {
 
 <template>
   <Modal v-model:open="open" title="封面立体鉴赏" size="md" :watermark="false">
-    <div class="parallax-dialog">
-      <div class="parallax-frame" :aria-busy="status === 'loading'">
+    <div class="flex flex-col items-center gap-4">
+      <div
+        class="parallax-frame relative aspect-[3/4.15] rounded-2 overflow-hidden bg-paper-1 border border-line shadow-3"
+        :aria-busy="status === 'loading'"
+      >
         <img-auto-parallax
           v-if="canUseParallax && currentCover"
           :key="`${currentIndex}-${currentCover}-${retrySeed}`"
-          class="parallax-media"
+          class="parallax-media block w-full h-full object-cover"
           :src="currentCover"
           :alt="`${title} 第 ${currentIndex + 1} 张封面`"
           :model="selectedModel"
@@ -238,20 +241,24 @@ function onParallaxError(event: Event) {
         />
         <img
           v-else-if="currentCover"
-          class="parallax-media"
+          class="parallax-media block w-full h-full object-cover"
           :src="currentCover"
           :alt="`${title} 第 ${currentIndex + 1} 张封面`"
           decoding="async"
         />
 
-        <div v-if="status === 'loading'" class="parallax-loading-pill" aria-hidden="true">
+        <div
+          v-if="status === 'loading'"
+          class="parallax-loading-pill absolute left-1/2 bottom-3 -translate-x-1/2 inline-flex items-center gap-1.5 py-1.5 px-3 rounded-pill bg-reader-scrim-strong border border-reader-line-strong text-reader-ink text-xs whitespace-nowrap pointer-events-none"
+          aria-hidden="true"
+        >
           <AppIcon name="refresh" size="xs" class="parallax-spinner" />
           <span>正在生成立体层次…</span>
         </div>
       </div>
 
-      <div class="parallax-controls">
-        <div v-if="covers.length > 1" class="parallax-pager">
+      <div class="flex flex-wrap items-center justify-center gap-y-3 gap-x-fluid-5 w-full">
+        <div v-if="covers.length > 1" class="inline-flex items-center gap-2">
           <AppButton
             shape="circle"
             variant="ghost"
@@ -262,7 +269,7 @@ function onParallaxError(event: Event) {
             title="上一张封面 (←)"
             @click="stepCover(-1)"
           />
-          <span class="parallax-counter">
+          <span class="parallax-counter min-w-16 text-center text-xs tabular-nums text-ink-1">
             {{ String(currentIndex + 1).padStart(2, '0') }} /
             {{ String(covers.length).padStart(2, '0') }}
           </span>
@@ -298,7 +305,11 @@ function onParallaxError(event: Event) {
         </AppButton>
       </div>
 
-      <p v-if="statusText" class="parallax-status" role="status">
+      <p
+        v-if="statusText"
+        class="parallax-status m-0 text-xs text-ink-2 text-center leading-relaxed"
+        role="status"
+      >
         {{ statusText }}
       </p>
     </div>
@@ -306,81 +317,12 @@ function onParallaxError(event: Event) {
 </template>
 
 <style scoped>
-.parallax-dialog {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-4);
-}
-
+/* 随视口高度与 3 / 4.15 纵横比联动的复合画框宽度留在 scoped */
 .parallax-frame {
-  position: relative;
   width: min(100%, 22rem, calc(min(62dvh, 33rem) * 3 / 4.15));
-  aspect-ratio: 3 / 4.15;
-  border-radius: var(--radius-2);
-  overflow: hidden;
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-3);
-}
-
-.parallax-media {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.parallax-loading-pill {
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-3);
-  translate: -50% 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--reader-scrim-strong);
-  border: 1px solid var(--reader-line-strong);
-  color: var(--reader-ink);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  pointer-events: none;
 }
 
 .parallax-spinner {
   animation: if(media(prefers-reduced-motion: reduce): none; else: spin 1s linear infinite);
-}
-
-.parallax-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3) var(--space-5);
-  width: 100%;
-}
-
-.parallax-pager {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.parallax-counter {
-  min-width: 4rem;
-  text-align: center;
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-1);
-}
-
-.parallax-status {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-  text-align: center;
-  line-height: var(--leading-relaxed);
 }
 </style>
