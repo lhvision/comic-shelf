@@ -18,7 +18,7 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
 from app.db import init_db
-from app.routers.mcp import process_jsonrpc_request
+from app.routers.mcp import _MAX_MCP_BODY_BYTES, process_jsonrpc_request
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,7 +36,7 @@ async def run_stdio_server() -> None:
     logger.info("Paper Room MCP stdio server started, listening on stdin...")
 
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
+    reader = asyncio.StreamReader(limit=_MAX_MCP_BODY_BYTES)
     protocol = asyncio.StreamReaderProtocol(reader)
     await loop.connect_read_pipe(lambda: protocol, sys.stdin)
 

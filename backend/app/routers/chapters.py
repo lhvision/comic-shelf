@@ -6,9 +6,10 @@ import shutil
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
+from ..auth import require_curator
 from ..config import COVER_THUMB_WIDTH
 from ..db import sync_comic_dialogues
 from ..events import broadcast_event
@@ -53,6 +54,7 @@ def _chapter_pages_slice(meta: ComicMeta, chapter: Chapter) -> list[PageRecord]:
     "/api/library/{source}/{source_id}/chapters/{chapter_id}",
     response_model=CompactComicDetail,
     response_model_exclude_none=True,
+    dependencies=[Depends(require_curator)],
 )
 def update_chapter_title(
     source: str,
@@ -62,6 +64,7 @@ def update_chapter_title(
     request: Request,
 ) -> CompactComicDetail:
     """Updates the title of a specific chapter within a comic."""
+    require_curator(request)
     _require_known_source(source)
     meta = store.update_chapter_title(source, source_id, chapter_id, req.title)
     broadcast_event(
@@ -82,9 +85,11 @@ def update_chapter_title(
     "/api/library/{source}/{source_id}/chapters/{chapter_id}",
     response_model=CompactComicDetail,
     response_model_exclude_none=True,
+    dependencies=[Depends(require_curator)],
 )
 def delete_chapter(source: str, source_id: str, chapter_id: str, request: Request) -> CompactComicDetail:
     """Deletes a specific chapter from a comic, purging its page files and re-indexing remaining pages."""
+    require_curator(request)
     _require_known_source(source)
     meta = store.delete_chapter(source, source_id, chapter_id)
     sync_comic_dialogues(source, source_id)
@@ -117,9 +122,14 @@ def chapter_cache_progress(source: str, source_id: str, chapter_id: str, request
     )
 
 
-@router.post("/api/library/{source}/{source_id}/chapters/{chapter_id}/cache", response_model=CacheProgress)
+@router.post(
+    "/api/library/{source}/{source_id}/chapters/{chapter_id}/cache",
+    response_model=CacheProgress,
+    dependencies=[Depends(require_curator)],
+)
 def cache_chapter(source: str, source_id: str, chapter_id: str, request: Request) -> CacheProgress:
     """Triggers background prefetch for a specific chapter."""
+    require_curator(request)
     _require_meta(source, source_id, request)
     fetched = store.load_fetched(source, source_id)
     if fetched is None:
@@ -246,6 +256,7 @@ def chapter_cover(
         error_subject=f"章节封面 {chapter_id}",
         hidden_from_guest=meta.hidden_from_guest,
         request=request,
+        throttle_guest_cache_miss=True,
     )
 
 
@@ -253,6 +264,7 @@ def chapter_cover(
     "/api/library/{source}/{source_id}/groups",
     response_model=CompactComicDetail,
     response_model_exclude_none=True,
+    dependencies=[Depends(require_curator)],
 )
 def update_comic_groups(
     source: str,
@@ -261,6 +273,7 @@ def update_comic_groups(
     request: Request,
 ) -> CompactComicDetail:
     """Updates the selected chapter groups for a comic (e.g. including or excluding tankobon)."""
+    require_curator(request)
     _require_known_source(source)
     provider = get_provider(source)
     if provider is None:

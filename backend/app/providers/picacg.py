@@ -29,7 +29,14 @@ from ..config import (
 from ..formatting import format_count
 from ..gate import download_gate
 from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, PageRecord, RemotePage
-from .base import ComicProvider, is_valid_image, safe_get_with_redirects
+from .base import (
+    MAX_REMOTE_COVER_BYTES,
+    MAX_REMOTE_PAGE_BYTES,
+    ComicProvider,
+    is_valid_image,
+    safe_get_with_redirects,
+    sanitize_proxy_url,
+)
 
 if TYPE_CHECKING:
     from curl_cffi.requests import ProxySpec
@@ -105,14 +112,6 @@ def _apply_pacing(base_ms: float) -> None:
         return
     jitter = random.uniform(0.8, 1.2)
     time.sleep((base_ms / 1000.0) * jitter)
-
-
-_PROXY_CRED_RE = re.compile(r"://([^:@\s]+):([^@\s]+)@")
-
-
-def sanitize_proxy_url(text: str) -> str:
-    """Mask credentials (username:password) in proxy URLs or error messages."""
-    return _PROXY_CRED_RE.sub(r"://\1:***@", text)
 
 
 def _validate_download_host(host: str) -> None:
@@ -281,6 +280,7 @@ class PicacgProvider(ComicProvider):
                 headers=headers,
                 proxies=proxies,
                 timeout=15,
+                allow_redirects=False,
             )
         except Exception as exc:
             safe_err = sanitize_proxy_url(str(exc))
@@ -342,9 +342,11 @@ class PicacgProvider(ComicProvider):
 
         try:
             if method.upper() == "GET":
-                resp = session.get(url, headers=headers, proxies=proxies, timeout=20)
+                resp = session.get(url, headers=headers, proxies=proxies, timeout=20, allow_redirects=False)
             else:
-                resp = session.post(url, json=json_data, headers=headers, proxies=proxies, timeout=20)
+                resp = session.post(
+                    url, json=json_data, headers=headers, proxies=proxies, timeout=20, allow_redirects=False
+                )
         except Exception as exc:
             safe_err = sanitize_proxy_url(str(exc))
             raise RuntimeError(f"请求哔咔 API 失败 ({clean_endpoint}): {safe_err}") from exc
@@ -623,7 +625,15 @@ class PicacgProvider(ComicProvider):
             logger.warning("哔咔官方封面下载失败，封面将改用第 1 页: %s", comic.meta.source_id)
         return cover
 
-    def _get_image(self, url: str, *, headers: dict[str, str], proxies: ProxySpec | None, timeout: int) -> Any:
+    def _get_image(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        proxies: ProxySpec | None,
+        timeout: int,
+        max_bytes: int = MAX_REMOTE_PAGE_BYTES,
+    ) -> Any:
         """GET 一张图，经公共受控重定向工具逐跳校验协议、端口、凭据与哔咔 CDN 主机白名单。"""
         return safe_get_with_redirects(
             self._session(),
@@ -633,6 +643,7 @@ class PicacgProvider(ComicProvider):
             proxies=proxies,
             timeout=timeout,
             max_hops=3,
+            max_bytes=max_bytes,
         )
 
     def download_cover_by_url(self, cover_url: str) -> bytes | None:
@@ -663,15 +674,23 @@ class PicacgProvider(ComicProvider):
 
         for url in candidate_urls:
             try:
-                resp = self._get_image(url, headers=_PICA_IMAGE_HEADERS, proxies=proxies, timeout=15)
+                resp = self._get_image(
+                    url,
+                    headers=_PICA_IMAGE_HEADERS,
+                    proxies=proxies,
+                    timeout=15,
+                    max_bytes=MAX_REMOTE_COVER_BYTES,
+                )
                 if (
                     resp.status_code == 200
-                    and 100 <= len(resp.content) <= 10 * 1024 * 1024
+                    and 100 <= len(resp.content) <= MAX_REMOTE_COVER_BYTES
                     and is_valid_image(resp.content)
                 ):
                     return bytes(resp.content)
             except Exception as exc:
-                logger.debug(f"下载哔咔发现封面分流节点异常 ({sanitize_proxy_url(url)}): {exc}")
+                logger.debug(
+                    f"下载哔咔发现封面分流节点异常 ({sanitize_proxy_url(url)}): {sanitize_proxy_url(str(exc))}"
+                )
 
         return None
 

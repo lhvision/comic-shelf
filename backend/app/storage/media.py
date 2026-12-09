@@ -26,7 +26,14 @@ from ..config import (
     PAGE_THUMB_WIDTH,
 )
 from ..models import Chapter, ComicMeta, FetchedComic, RemotePage
-from .utils import CURRENT_DECODE_VERSION, _find_page, _write_bytes_atomic, _write_json_atomic
+from .utils import (
+    _PILLOW_SEMAPHORE,
+    CURRENT_DECODE_VERSION,
+    _find_page,
+    _write_bytes_atomic,
+    _write_json_atomic,
+    check_data_dir_free_space,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -537,7 +544,8 @@ class ComicStoreMediaMixin:
                     if page is None:
                         raise KeyError(f"页 {index} 不存在（共 {meta.page_count} 页）")
                     if latest.custom_pages or not page.url:
-                        raise FileNotFoundError(f"本地页面文件不存在：{target}")
+                        raise FileNotFoundError(f"本地页面文件不存在：第 {index} 页 ({target.name})")
+                    check_data_dir_free_space()
                     # Metadata owns the local path; legacy remote descriptors can still
                     # name the flat layout after a local chapter migration.
                     page_identity = (current.file, current.chapter)
@@ -575,6 +583,7 @@ class ComicStoreMediaMixin:
             with self._lock_for_page(meta.source, meta.source_id, index):
                 if _file_nonempty(target):
                     return target
+                check_data_dir_free_space()
                 from ..providers.registry import get_provider
 
                 data = get_provider(meta.source).download_page(fetched, page)
@@ -874,6 +883,7 @@ class ComicStoreMediaMixin:
         Uses conditional EXIF transpose, LANCZOS resampling, high-quality WebP/progressive JPEG encoding,
         and optional single-decode dual-size emission (e.g. 720px + 360px) to eliminate redundant decodes.
         """
+        check_data_dir_free_space()
         is_webp = fmt.upper() in ("WEBP", "IMAGE/WEBP") or target.suffix.lower() == ".webp"
         pid = os.getpid()
         tid = threading.get_ident()
@@ -890,7 +900,7 @@ class ComicStoreMediaMixin:
             tmp_suffix = f".tmp.{pid}.{tid}.jpg"
 
         fp = io.BytesIO(source) if isinstance(source, bytes) else source
-        with Image.open(fp) as raw_img:
+        with _PILLOW_SEMAPHORE, Image.open(fp) as raw_img:
             img = _prepare_image_for_resize(raw_img)
             resized = _resize_to_width(img, target_width)
             _atomic_save_pil(resized, target, tmp_suffix, save_kwargs)
@@ -1100,50 +1110,35 @@ class ComicStoreMediaMixin:
             if _file_nonempty(target):
                 return target
 
-            with self._thumb_semaphore:
-                if _file_nonempty(target):
-                    return target
-
-                if clean_ext == "webp":
-                    legacy_jpg = self.page_thumb_path(meta, index, ext="jpg")
-                    if _file_nonempty(legacy_jpg):
+            if clean_ext == "webp":
+                legacy_jpg = self.page_thumb_path(meta, index, ext="jpg")
+                if _file_nonempty(legacy_jpg):
+                    try:
+                        res = self._convert_image_to_webp(legacy_jpg, target)
                         try:
-                            res = self._convert_image_to_webp(legacy_jpg, target)
-                            try:
-                                legacy_jpg.unlink(missing_ok=True)
-                            except OSError:
-                                pass
-                            return res
-                        except Exception:
+                            legacy_jpg.unlink(missing_ok=True)
+                        except OSError:
                             pass
+                        return res
+                    except Exception:
+                        pass
 
         page_path = self.ensure_page(fetched, index)
-        with self._lock_for_page(meta.source, meta.source_id, index), self._thumb_semaphore:
+        with self._lock_for_page(meta.source, meta.source_id, index):
             if _file_nonempty(target):
                 return target
-            with Image.open(page_path) as raw_img:
-                img = _prepare_image_for_resize(raw_img)
-                img = _resize_to_width(img, PAGE_THUMB_WIDTH)
-                pid = os.getpid()
-                tid = threading.get_ident()
-                if clean_ext == "webp":
-                    _atomic_save_pil(
-                        img,
-                        target,
-                        f".tmp.{pid}.{tid}.webp",
-                        {"format": "WEBP", "quality": COVER_WEBP_QUALITY, "method": 4},
-                    )
-                    try:
-                        legacy_jpg = self.page_thumb_path(meta, index, ext="jpg")
-                        legacy_jpg.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                else:
-                    _atomic_save_pil(
-                        img,
-                        target,
-                        f".tmp.{pid}.{tid}.jpg",
-                        {"format": "JPEG", "quality": PAGE_THUMB_QUALITY, "optimize": True, "progressive": True},
-                    )
+            is_webp = clean_ext == "webp"
+            self._save_cover(
+                page_path,
+                target,
+                target_width=PAGE_THUMB_WIDTH,
+                fmt="WEBP" if is_webp else "JPEG",
+                quality=COVER_WEBP_QUALITY if is_webp else PAGE_THUMB_QUALITY,
+            )
+            sibling_ext = "jpg" if is_webp else "webp"
+            try:
+                self.page_thumb_path(meta, index, ext=sibling_ext).unlink(missing_ok=True)
+            except OSError:
+                pass
 
             return target

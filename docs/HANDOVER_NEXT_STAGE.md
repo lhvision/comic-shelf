@@ -22,8 +22,8 @@
 - ✅ **MCP 工具独立频控已落地**（2026-10-01）：在 `execute_tool` 入口调 `abuse.check_guest_rate_limit("mcp")`，直接复用令牌桶（180次/分 + 100突发容量），超限时优雅返回 `isError: True`，防范外部 Agent 并发风暴打满 SQLite 连接池与卡死服务。
 - ✅ **is_request_secure 协议头信任收敛**（2026-11-06）：`is_request_secure` 增加 `TRUST_FORWARDED_HEADERS` 校验，未开启代理信任的单机/开发环境不再采信伪造的 `X-Forwarded-Proto`，杜绝 HTTP 下意外下发 `Secure` Cookie 导致写失败。
 - ✅ **机器密钥 (MACHINE_TOKEN) 白名单精确收拢**（2026-11-06）：将中间件中的宽泛前缀 `path.startswith("/api/library/local/")` 精确限制为 `/local/create`、`/upload-pages`、`/replace-pages` （OCR HTTP 同步入口已于 2026-11-22 按 ADR 0041 移除），彻底禁止机器密钥调用宿主机目录导入（`/import-path`、`/inspect-pdf`）。
-- ✅ **代理 IP / Host 解析与 CORS / CSRF 边界收紧**（2026-12-07）：`get_client_ip` 仅在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）时采信 `CF-Connecting-IP`，在 `COMIC_SHELF_TRUST_FORWARDED_HEADERS=true` 时改为取 `X-Forwarded-For` / `X-Forwarded-Host` 最右端非空值（适配单层反代追加顺序）；生产态默认关闭宽泛 LAN CORS 正则（按需设 `COMIC_SHELF_CORS_ORIGINS` / `COMIC_SHELF_CORS_ALLOW_LAN=true`），并对仅凭 Cookie 鉴权的写请求强制执行 `Sec-Fetch-Site` + `Origin` CSRF 防护；公网部署仍需配 `docs/HOMELAB_NETWORKING_GUIDE.md` §6.8 回源印章防源站直连伪造。
-- ⏳ **前端把馆长口令存在 localStorage**：`src/api/core/http.ts` 把口令存进 `localStorage`，每个请求都带 `Authorization: Bearer`（后端 `backend/app/auth.py` 的 `extract_token` 第 1 档）。这是一直以来的做法；改口令后前端会反复重放旧值，同一个错误凭据在计数窗口内只计一次，所以不会锁 IP。
+- ✅ **受信任反代右向左剥离、非回环免密启动门禁与 CORS / CSRF 边界收紧**（2026-12-09，[ADR 0045](./adr/0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）：`server.py` 设 `proxy_headers=False` 并对非回环空口令实例默认拦截启动（纯内网须显式设 `COMIC_SHELF_ALLOW_NO_AUTH=true`）；`get_client_ip` / `is_request_secure` / `_extract_trusted_forwarded_host` 仅在直连对端命中 `COMIC_SHELF_TRUSTED_PROXIES` 时从右向左逐跳剥离 `X-Forwarded-For`（回退 `X-Real-IP`），并在开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true` 且外层入口跳命中 `CLOUDFLARE_NETWORKS` 官方网段时才采信 `CF-Connecting-IP`；公网 IPv6 统一归并 `/64` 限流前缀，已建立会话优先于 IP 失败锁放行；生产态默认关闭宽泛 LAN CORS 正则并剔除 `*` 通配符，对仅凭 Cookie 鉴权的写请求强制执行 `Sec-Fetch-Site` + `Origin` CSRF 防护。
+- ✅ **纯 `HttpOnly` Cookie 馆长/直达会话与 MCP 凭据物理隔离**（2026-12-09，[ADR 0044](./adr/0044-cookie-only-curator-session-and-mcp-isolation.md)）：馆长与单本直达登录响应体返回 `token: ""`，仅通过 `HttpOnly; SameSite=Lax` Cookie 建立会话，前端 `localStorage` 零高权凭据落盘（启动与登出自动清扫历史残留，显式登出同步清除目标用户 IndexedDB 离线元数据并断开活跃 SSE 连接）；`/api/mcp/*` 硬拒绝 `cs_curator_*` 浏览器会话令牌与 Cookie，仅认显式请求头中的 `COMIC_SHELF_MCP_TOKEN` 或根 `COMIC_SHELF_SECRET`。
 - ⏳ **有意延后的小项**（都不构成绕过，按需再做）：
   - 关键词检索里，对访客隐藏的书仍会占 200 行候选池的名额，高频句下访客拿到的结果可能少于可见命中总数（只透露"变少了"，错题本 #139）。语义检索已经先过滤再取前 K，没有这个问题；
   - ✅ 事件流与任务查询隐藏本隔离已落地（2026-12-07）：对访客隐藏作品经 `broadcast_event(..., curator_only=True)` 仅投递馆长连接（后台存档完成广播前实时重查 `load_cover_meta`），事件流拒绝单本直达身份订阅且 401 清除失效 Cookie，`GET /api/cache/jobs` 对非馆长同步过滤隐藏作品与已删作品任务；
@@ -32,7 +32,7 @@
   - ✅ `ocr_lines.py` 的 dump 输出已加固（2026-11-22）：随机私有目录、输出路径权限校验、保留图源与章节路径、缓存身份校验及不覆盖的原子发布；
   - ✅ OCR HTTP 通知与 `--token` 已按 ADR 0041 移除，本机提取 / 同步不需要机器令牌；
   - 中间件用前缀 `startswith("/api/mcp")` 放行，将来以此开头的新路由会免中间件鉴权；
-  - `/docs`、`/openapi.json` 对公网公开（`COMIC_SHELF_ENABLE_DOCS` 控制）；
+  - ✅ `/docs`、`/redoc`、`/openapi.json` 在开启 `COMIC_SHELF_ENABLE_DOCS=true` 且启用门禁时已收紧为仅馆长可访问（2026-12-09）；
   - `mcp.py` 里原有的两处类型警告。
 
 ## 其他

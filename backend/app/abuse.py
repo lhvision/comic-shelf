@@ -7,6 +7,17 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from collections import OrderedDict
+from typing import Any
+
+
+class RequestBodyTooLargeError(Exception):
+    """Raised when an incoming HTTP request stream exceeds the route's byte ceiling."""
+
+
+class RequestBodyTimeoutError(Exception):
+    """Raised when reading an incoming HTTP request body exceeds the route's wall-clock deadline."""
+
 
 # ----------------------------------------------------------------------
 # 1. 设备置换频次熔断冷却锁 (Eviction Cooling Lock)
@@ -65,6 +76,13 @@ def clear_cooling_lock(pass_id: int) -> None:
 # ----------------------------------------------------------------------
 _RATE_CAPACITY = 100.0
 _RATE_REFILL_PER_SEC = 3.0  # 180 pages / 60 seconds
+_GUEST_RATE_MAX_BUCKETS = 8192
+_GUEST_RATE_IDLE_SECONDS = 600.0
+
+_USER_MUTATION_CAPACITY = 60.0
+_USER_MUTATION_REFILL_PER_SEC = 2.0  # 120 mutations / 60 seconds, burst 60
+_USER_MUTATION_MAX_BUCKETS = 4096
+_USER_MUTATION_IDLE_SECONDS = 300.0
 
 
 class _TokenBucket:
@@ -87,32 +105,61 @@ class _TokenBucket:
         return False
 
 
-_guest_rate_buckets: dict[int | str, _TokenBucket] = {}
-_guest_rate_limited_until: dict[int | str, float] = {}  # pass_key -> timestamp
+_guest_rate_buckets: OrderedDict[int | str, _TokenBucket] = OrderedDict()
+_guest_rate_limited_until: OrderedDict[int | str, float] = OrderedDict()  # pass_key -> timestamp
 _rate_mutex = threading.RLock()
+
+_user_mutation_buckets: OrderedDict[str, _TokenBucket] = OrderedDict()
+_user_mutation_mutex = threading.Lock()
+
+
+def _prune_ordered_buckets(
+    buckets: OrderedDict[Any, _TokenBucket],
+    now_mono: float,
+    idle_seconds: float,
+) -> None:
+    while buckets and (now_mono - next(iter(buckets.values())).last_time) > idle_seconds:
+        buckets.popitem(last=False)
+
+
+def _prune_rate_limited_until(now_wall: float) -> None:
+    while _guest_rate_limited_until and next(iter(_guest_rate_limited_until.values())) <= now_wall:
+        _guest_rate_limited_until.popitem(last=False)
+    while len(_guest_rate_limited_until) > _GUEST_RATE_MAX_BUCKETS:
+        _guest_rate_limited_until.popitem(last=False)
 
 
 def check_guest_rate_limit(pass_id: int | str) -> bool:
     """Returns True if allowed, False if rate limited."""
     with _rate_mutex:
+        now_mono = time.monotonic()
+        _prune_ordered_buckets(_guest_rate_buckets, now_mono, _GUEST_RATE_IDLE_SECONDS)
         bucket = _guest_rate_buckets.get(pass_id)
         if bucket is None:
+            if len(_guest_rate_buckets) >= _GUEST_RATE_MAX_BUCKETS:
+                _guest_rate_buckets.popitem(last=False)
             bucket = _TokenBucket()
             _guest_rate_buckets[pass_id] = bucket
+        else:
+            _guest_rate_buckets.move_to_end(pass_id)
 
         allowed = bucket.consume(1.0)
         if not allowed:
-            _guest_rate_limited_until[pass_id] = time.time() + 30.0  # flag as limited for 30s
+            now_wall = time.time()
+            _prune_rate_limited_until(now_wall)
+            _guest_rate_limited_until.pop(pass_id, None)
+            _guest_rate_limited_until[pass_id] = now_wall + 30.0  # flag as limited for 30s
         return allowed
 
 
 def is_pass_rate_limited(pass_id: int | str) -> bool:
     now = time.time()
     with _rate_mutex:
+        _prune_rate_limited_until(now)
         limited_until = _guest_rate_limited_until.get(pass_id, 0.0)
         if limited_until > now:
             return True
-        elif limited_until > 0.0:
+        if limited_until > 0.0:
             del _guest_rate_limited_until[pass_id]
         return False
 
@@ -123,6 +170,29 @@ def clear_rate_limit(pass_id: int | str) -> None:
         _guest_rate_limited_until.pop(pass_id, None)
 
 
+def check_user_mutation_rate_limit(key: str) -> bool:
+    """Rate-limit user state mutations (favorites / reading progress) with bounded LRU+TTL buckets."""
+    if not key:
+        return True
+    with _user_mutation_mutex:
+        now_mono = time.monotonic()
+        _prune_ordered_buckets(_user_mutation_buckets, now_mono, _USER_MUTATION_IDLE_SECONDS)
+        bucket = _user_mutation_buckets.get(key)
+        if bucket is None:
+            if len(_user_mutation_buckets) >= _USER_MUTATION_MAX_BUCKETS:
+                _user_mutation_buckets.popitem(last=False)
+            bucket = _TokenBucket(_USER_MUTATION_CAPACITY, _USER_MUTATION_REFILL_PER_SEC)
+            _user_mutation_buckets[key] = bucket
+        else:
+            _user_mutation_buckets.move_to_end(key)
+        return bucket.consume(1.0)
+
+
+def clear_user_mutation_rate_limits() -> None:
+    with _user_mutation_mutex:
+        _user_mutation_buckets.clear()
+
+
 # ----------------------------------------------------------------------
 # 3. 双重限流键 PIN 码防暴力破解限制器 (Dual-Key PIN Rate Limiter)
 # - 单 IP + Pass: 1 分钟内输错 5 次 -> 仅该 IP 锁定 5 分钟 (杜绝恶意群友 DoS 号主)
@@ -131,16 +201,38 @@ def clear_rate_limit(pass_id: int | str) -> None:
 _PIN_ATTEMPT_WINDOW_SECONDS = 60.0  # 1 minute per IP
 _PIN_MAX_FAILED_ATTEMPTS = 5  # max 5 failed attempts per IP
 _PIN_LOCK_SECONDS = 300.0  # 5 minutes lock
+_PIN_IP_MAX_TRACKED = 4096
 
 _PIN_GLOBAL_WINDOW_SECONDS = 3600.0  # 1 hour global
 _PIN_GLOBAL_MAX_ATTEMPTS = 20  # max 20 attempts global
 _PIN_GLOBAL_LOCK_SECONDS = 1800.0  # 30 minutes lock
 
-_pin_ip_failed_history: dict[str, list[float]] = {}  # "ip:pass_id" -> timestamps
-_pin_ip_locks: dict[str, float] = {}  # "ip:pass_id" -> locked_until
+_pin_ip_failed_history: OrderedDict[str, list[float]] = OrderedDict()  # "ip:pass_id" -> timestamps
+_pin_ip_locks: OrderedDict[str, float] = OrderedDict()  # "ip:pass_id" -> locked_until
 _pin_global_failed_history: dict[int, list[float]] = {}  # pass_id -> timestamps
 _pin_global_locks: dict[int, float] = {}  # pass_id -> locked_until
 _pin_mutex = threading.RLock()
+_last_pin_prune_time: float = 0.0
+
+
+def _prune_stale_pin_tracking(now: float) -> None:
+    stale_ip_locks = [k for k, until in _pin_ip_locks.items() if until <= now]
+    for k in stale_ip_locks:
+        _pin_ip_locks.pop(k, None)
+
+    cutoff_ip = now - _PIN_ATTEMPT_WINDOW_SECONDS
+    stale_ip_hist = [k for k, h in _pin_ip_failed_history.items() if not h or h[-1] <= cutoff_ip]
+    for k in stale_ip_hist:
+        _pin_ip_failed_history.pop(k, None)
+
+    stale_global_locks = [k for k, until in _pin_global_locks.items() if until <= now]
+    for k in stale_global_locks:
+        _pin_global_locks.pop(k, None)
+
+    cutoff_global = now - _PIN_GLOBAL_WINDOW_SECONDS
+    stale_global_hist = [k for k, h in _pin_global_failed_history.items() if not h or h[-1] <= cutoff_global]
+    for k in stale_global_hist:
+        _pin_global_failed_history.pop(k, None)
 
 
 def is_pin_locked(pass_id: int, ip: str = "") -> tuple[bool, str]:
@@ -166,8 +258,13 @@ def is_pin_locked(pass_id: int, ip: str = "") -> tuple[bool, str]:
 
 def record_pin_failure_and_check_lock(pass_id: int, ip: str = "") -> tuple[bool, str]:
     """Records a wrong PIN attempt. Returns (is_now_locked, message)."""
+    global _last_pin_prune_time
     now = time.time()
     with _pin_mutex:
+        if len(_pin_ip_failed_history) > 128 or len(_pin_ip_locks) > 128 or (now - _last_pin_prune_time > 30.0):
+            _last_pin_prune_time = now
+            _prune_stale_pin_tracking(now)
+
         # Check existing lock first
         locked, reason = is_pin_locked(pass_id, ip)
         if locked:
@@ -175,10 +272,12 @@ def record_pin_failure_and_check_lock(pass_id: int, ip: str = "") -> tuple[bool,
 
         # 1. Record for IP key
         key = f"{ip}:{pass_id}" if ip else f":{pass_id}"
-        ip_history = _pin_ip_failed_history.setdefault(key, [])
+        ip_history = _pin_ip_failed_history.pop(key, [])
         cutoff_ip = now - _PIN_ATTEMPT_WINDOW_SECONDS
         ip_history = [t for t in ip_history if t > cutoff_ip]
         ip_history.append(now)
+        while len(_pin_ip_failed_history) >= _PIN_IP_MAX_TRACKED:
+            _pin_ip_failed_history.popitem(last=False)
         _pin_ip_failed_history[key] = ip_history
 
         # 2. Record for global pass key
@@ -189,6 +288,9 @@ def record_pin_failure_and_check_lock(pass_id: int, ip: str = "") -> tuple[bool,
         _pin_global_failed_history[pass_id] = global_history
 
         if len(ip_history) >= _PIN_MAX_FAILED_ATTEMPTS:
+            _pin_ip_locks.pop(key, None)
+            while len(_pin_ip_locks) >= _PIN_IP_MAX_TRACKED:
+                _pin_ip_locks.popitem(last=False)
             _pin_ip_locks[key] = now + _PIN_LOCK_SECONDS
             return True, "PIN 码连续输错达到上限，该设备已临时锁定 5 分钟"
 
@@ -223,10 +325,11 @@ def clear_pin_failures(pass_id: int, ip: str = "") -> None:
 _LOGIN_ATTEMPT_WINDOW_SECONDS = 60.0  # 1 minute
 _LOGIN_MAX_FAILED_ATTEMPTS = 10  # max 10 failed attempts per IP
 _LOGIN_LOCK_SECONDS = 300.0  # 5 minutes lock
+_LOGIN_MAX_TRACKED_IPS = 8192
 
-_login_failed_history: dict[str, list[float]] = {}  # ip -> timestamps
-_login_failed_creds: dict[str, dict[str, float]] = {}  # ip -> {凭据指纹: 计数时刻}
-_login_ip_locks: dict[str, float] = {}  # ip -> locked_until
+_login_failed_history: OrderedDict[str, list[float]] = OrderedDict()  # ip -> timestamps
+_login_failed_creds: OrderedDict[str, dict[str, float]] = OrderedDict()  # ip -> {凭据指纹: 计数时刻}
+_login_ip_locks: OrderedDict[str, float] = OrderedDict()  # ip -> locked_until
 _login_mutex = threading.RLock()
 _last_login_prune_time: float = 0.0
 
@@ -276,7 +379,7 @@ def record_ip_login_failure_and_check_lock(ip: str, credential: str = "") -> boo
         return False
     now = time.time()
     with _login_mutex:
-        if (len(_login_failed_history) > 100 or len(_login_failed_creds) > 100) and (
+        if (len(_login_failed_history) > 100 or len(_login_failed_creds) > 100 or len(_login_ip_locks) > 100) and (
             now - _last_login_prune_time > 10.0
         ):
             _last_login_prune_time = now
@@ -285,23 +388,34 @@ def record_ip_login_failure_and_check_lock(ip: str, credential: str = "") -> boo
         locked_until = _login_ip_locks.get(ip, 0.0)
         if locked_until > now:
             return True
+        if locked_until > 0.0:
+            _login_ip_locks.pop(ip, None)
 
         cutoff = now - _LOGIN_ATTEMPT_WINDOW_SECONDS
         if credential:
             fp = hashlib.sha256(credential.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
-            seen = {k: t for k, t in _login_failed_creds.get(ip, {}).items() if t > cutoff}
-            if fp in seen:
-                _login_failed_creds[ip] = seen
-                return False
-            seen[fp] = now
+            prev_creds = _login_failed_creds.pop(ip, {})
+            seen = {k: t for k, t in prev_creds.items() if t > cutoff}
+            is_duplicate = fp in seen
+            if not is_duplicate:
+                seen[fp] = now
+            while len(_login_failed_creds) >= _LOGIN_MAX_TRACKED_IPS:
+                _login_failed_creds.popitem(last=False)
             _login_failed_creds[ip] = seen
+            if is_duplicate:
+                return False
 
-        history = _login_failed_history.setdefault(ip, [])
+        history = _login_failed_history.pop(ip, [])
         history = [t for t in history if t > cutoff]
         history.append(now)
+        while len(_login_failed_history) >= _LOGIN_MAX_TRACKED_IPS:
+            _login_failed_history.popitem(last=False)
         _login_failed_history[ip] = history
 
         if len(history) >= _LOGIN_MAX_FAILED_ATTEMPTS:
+            _login_ip_locks.pop(ip, None)
+            while len(_login_ip_locks) >= _LOGIN_MAX_TRACKED_IPS:
+                _login_ip_locks.popitem(last=False)
             _login_ip_locks[ip] = now + _LOGIN_LOCK_SECONDS
             return True
         return False

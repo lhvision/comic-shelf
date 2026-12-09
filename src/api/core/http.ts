@@ -3,7 +3,8 @@
  * @description 底层 HTTP 传输与拦截器基础设施（HTTP Transport & Signal Composition）。
  *
  * 核心设计：
- * 1. 【令牌与鉴权拦截】：集中管理 LocalStorage Token 与全局 401 / 登录成功事件广播；
+ * 1. 【Cookie 会话与访客漫游口令拦截】：馆长与单本直达会话完全依托同源 HttpOnly Cookie，
+ *    LocalStorage 仅保存持证访客漫游口令（自动拒写/忽略 `cs_curator_*` 会话令牌），并集中广播全局 401 / 登录成功事件；
  * 2. 【受控超时与原生复合信号 (combineSignals)】：
  *    利用 Baseline 2024 `AbortSignal.any()` 实现超时与外部取消信号的底层无样板合成，
  *    并在请求兑现后立即 `clearTimeout` 释放定时器，杜绝内存泄漏；
@@ -18,6 +19,7 @@ import type { ComicDetail, ProviderInfo } from '@/types'
 export const BASE = '/api'
 export const COVER_RUNTIME_CACHE_NAME = 'manga-images-covers-cache'
 const TOKEN_STORAGE_KEY = 'comic-shelf:auth-token'
+const CURATOR_SESSION_TOKEN_PREFIX = 'cs_curator_'
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
 /**
@@ -32,11 +34,11 @@ export function getStoredToken(): string {
 }
 
 /**
- * 设置或清理本地存储的鉴权 Token
+ * 设置或清理本地存储的访客漫游口令（禁止持久化 `cs_curator_*` 馆长会话令牌）
  */
 export function setStoredToken(token: string): void {
   try {
-    if (token) {
+    if (token && !token.startsWith(CURATOR_SESSION_TOKEN_PREFIX)) {
       localStorage.setItem(TOKEN_STORAGE_KEY, token)
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY)
@@ -232,7 +234,7 @@ export async function request<T>(
   }
 
   const token = getStoredToken()
-  if (token && !headers.has('Authorization')) {
+  if (token && !token.startsWith(CURATOR_SESSION_TOKEN_PREFIX) && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)
   }
 
@@ -253,7 +255,7 @@ export async function request<T>(
       ...init,
       headers,
       signal,
-      credentials: 'same-origin',
+      credentials: init?.credentials ?? 'same-origin',
     }
     if (options?.priority) {
       fetchInit.priority = options.priority

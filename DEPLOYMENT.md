@@ -18,11 +18,11 @@
 ├─────────────────────────────────────────────────────────────────────────────────┤
 │ 2. 环境变量填写决策（我到底需要填什么？）：                                      │
 │    🔴 公网 / VPS / 反代部署【唯一强制必填】：                                    │
-│       COMIC_SHELF_SECRET="你的管理密码" （防公网未授权，不填将导致任意人可删书/下载） │
-│    🟡 纯内网 / 私人家庭环境【零配置全免填】：                                    │
-│       所有环境变量直接留空！开箱即用，享受局域网免密极速阅览。                  │
+│       COMIC_SHELF_SECRET="你的管理密码" （未填时非回环容器默认拒绝启动防公网裸奔） │
+│    🟡 纯内网 / 私人家庭 NAS 免密模式【单行显式放行】：                            │
+│       COMIC_SHELF_ALLOW_NO_AUTH=true （显式确认处于可信私网，享受局域网免密阅览） │
 │    🔵 从 NAS 外部目录直扫收录【条件必填】：                                      │
-│       COMIC_SHELF_ALLOWED_DIRS="/external_manga" （放行安全沙箱白名单）         │
+│       COMIC_SHELF_ALLOWED_DIRS="/external_manga" （默认留空禁用服务器路径直扫）   │
 ├─────────────────────────────────────────────────────────────────────────────────┤
 │ 3. 其余 20 个环境变量：                                                         │
 │    ✅ 全部已内置生产级开箱默认值（8000端口、3路防封并发、4路缩略图限流等），无需修改！  │
@@ -49,7 +49,7 @@ Paper Room (Web & API 核心容器)
 ```
 
 - **完整体验**：开箱支持根据漫画局部截图、表情包、分镜秒级反查作品与具体页码；
-- **开源合规隔离**：`imsearch`（GPL-3.0）作为独立容器运行并通过 HTTP API 隔离，保障纸间（MIT）源码合规。
+- **开源合规隔离**：`imsearch`（GPL-3.0）作为独立容器运行并通过 HTTP API 隔离，保障纸间（AGPL-3.0-or-later）源码合规。
 
 ### 形态 B：All-in-One 单容器（免以图搜图，极速轻量）
 
@@ -66,10 +66,11 @@ Paper Room (Web & API 核心容器)
 适合主流 x86 电脑、工作站或配备支持 AVX2 指令集处理器的服务器：
 
 ```bash
-# 1. （可选）若公网部署需设置密码或自定义参数，推荐复制配置模版：
+# 1. 复制配置模版并设置口令（非回环容器监听 0.0.0.0:8000 时，必须设置 COMIC_SHELF_SECRET
+#    或显式开启 COMIC_SHELF_ALLOW_NO_AUTH=true，否则启动器默认拒绝裸奔启动）：
 #    方式一（推荐，与 Git 彻底物理隔离）：cp .env.example backend/data/.env
 #    方式二（Compose 宿主机根目录注入，由 Compose 运行时读取环境变量，不打入镜像）：cp .env.example .env
-#    然后按需编辑 .env（如设置 COMIC_SHELF_SECRET）；纯内网家庭环境无需任何修改！
+#    然后编辑 .env 填入 COMIC_SHELF_SECRET="你的管理密码"（纯私人内网免密填 COMIC_SHELF_ALLOW_NO_AUTH=true）
 
 # 2. 一键构建并启动双容器（包含主服务与识图 Sidecar）
 docker compose up -d --build
@@ -162,31 +163,35 @@ docker run -d \
 
 ### 3.1 核心权限与安全配置（必看）
 
-| 环境变量                                | 必填等级                     | 默认值                                        | 说明                                                                                                                                                                                                                                                                                                                                                              |
-| :-------------------------------------- | :--------------------------- | :-------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `COMIC_SHELF_SECRET`                    | 🔴 **公网必设** / 内网免密   | _(留空)_                                      | **馆长访问口令**。留空则为局域网免密模式；公网或多用户部署强烈建议设置。输入此口令后获得全站收录、编辑元数据、删除、全量缓存等全部读写管理权限。                                                                                                                                                                                                                  |
-| `COMIC_SHELF_MACHINE_TOKEN`             | ⚪ **局域网应用/Bot可选**    | _(留空)_                                      | **内网机器与自动化专用密钥 (Machine API Token)**。供局域网内其他应用（飞书 Bot、Paper Studio、微服务等）通过 `X-Machine-Token` 或 Bearer Token 调用 REST API 建本及上传画页，与网页端馆长密码完全解耦互不干扰。这把密钥**不能开 MCP**（MCP 只认馆长口令与 `COMIC_SHELF_MCP_TOKEN`）。                                                                             |
-| `COMIC_SHELF_MCP_TOKEN`                 | ⚪ **接外部智能体时建议设**  | _(留空)_                                      | **MCP 子凭据**：只解锁 `/api/mcp` 与 MCP 工具，交给 Claude/Cursor/Bot 后可随时换掉，不牵连站长登录与机器密钥的 REST API 调用。不设时 MCP 只认馆长口令。MCP 工具仍是馆长级可见（含对访客隐藏的本），但 `create_direct_pass` 拒绝为隐藏本签发公开链接。                                                                                                             |
-| `COMIC_SHELF_PUBLIC_URL`                | ⚪ **MCP生成分享外链可选**   | _(留空)_                                      | **公网访问基准地址 (Public Base URL)**。供 MCP 外部智能体签发单本直达链接（Direct Pass）时拼接完整绝对 URL（如 `https://comic.example.com`，末尾斜杠自动清洗）。未配置时默认输出相对路径 `/comic/...`。                                                                                                                                                           |
-| `COMIC_SHELF_ALLOWED_DIRS`              | 🔵 **直扫NAS外部目录时必设** | _(留空)_                                      | **允许从服务器本地路径扫描导入的额外根目录白名单**（安全沙箱放行）。用于将 NAS 现有图库目录或挂载盘快速录入纸间。多个路径在 Linux/macOS 使用冒号 `:` 分隔，Windows 使用分号 `;` 分隔（例：`/mnt/tank/comics:/mnt/media/downloads`）。                                                                                                                             |
-| `COMIC_SHELF_ENABLE_HOTLINK_PROTECTION` | ⚪ **默认已开启**            | `true`                                        | **图片防盗链保护**。基于现代浏览器 `Sec-Fetch-Site: cross-site` 与 `Referer` 拦截，彻底杜绝外站把纸间当图床跨站盗图。                                                                                                                                                                                                                                             |
-| `COMIC_SHELF_TRUST_FORWARDED_HEADERS`   | ⚪ **默认已开启**            | `true`                                        | **反向代理转发头信任**。控制是否解析 `X-Forwarded-For`（取最右端非空值，适配单层 Nginx/Caddy/Traefik 追加链）、`X-Forwarded-Host`（最右端）与 `X-Forwarded-Proto`。仅开启此项**不会**信任 `CF-Connecting-IP`；公网部署必须配好 [HOMELAB 6.8 回源印章](docs/HOMELAB_NETWORKING_GUIDE.md)，若直接将 Uvicorn 裸端口暴露于公网且无前端代理，设为 `false` 防范头伪造。 |
-| `COMIC_SHELF_TRUST_CLOUDFLARE`          | ⚪ **Cloudflare 显式开启**   | `false`                                       | **Cloudflare 边缘 IP 头信任**。显式设为 `true` 时才采信 `CF-Connecting-IP` 识别真实客户端 IP；**仅当全部源站流量严格经 Cloudflare（配合 Tunnel / 回源印章）到达时启用**，普通 Nginx/Caddy/Traefik 或直连局域网务必保持 `false` 防伪造绕过限流。                                                                                                                   |
-| `COMIC_SHELF_CORS_ORIGINS`              | ⚪ **跨域前端时按需设**      | _(留空)_                                      | **显式允许的跨源前端列表**（英文逗号分隔，如 `https://reader.example.com`）。生产态托管内置 `dist/` 时默认关闭宽泛的局域网/本地多端口正则 CORS（同源 SPA 无需配置）；仅在确需跨源访问时填写精确 Origin。                                                                                                                                                          |
-| `COMIC_SHELF_CORS_ALLOW_LAN`            | ⚪ **生产跨端口局域网按需**  | `false`                                       | **生产态局域网/本地多端口 CORS 正则开关**。生产态托管内置 `dist/` 时默认 `false`（仅放行显式 `COMIC_SHELF_CORS_ORIGINS`）；仅当生产态确需允许局域网私网 IP / `localhost` 任意端口跨域访问 API 时设为 `true`（开发 `--reload` 模式自动启用）。                                                                                                                     |
-| `COMIC_SHELF_EMBED_DIR`                 | ⚪ **装语义检索时可选**      | `<COMIC_SHELF_DATA>/models/bge-small-zh-v1.5` | **台词语义检索的模型目录**（放 `model.onnx` 与 `tokenizer.json`，文件名不变）。目录里没有模型时语义出口返回 `encoder_unavailable`，关键词检索不受影响。安装见 §5.1.2。                                                                                                                                                                                            |
-| `COMIC_SHELF_COOKIE_NAME`               | ⚪ **可选自定义**            | `comic_shelf_token`                           | **通行证 Cookie 键名**。支持自定义 Cookie 名称（如 `my_vault_token`），彻底隐匿开源默认键名，配合 Cloudflare WAF 与单本沙箱 `temp_token` 实现高强度私有免检与零裂图秒开（详见 `docs/HOMELAB_NETWORKING_GUIDE.md` §6.6 与 §6.7）。                                                                                                                                 |
-| `COMIC_SHELF_DEVICE_COOKIE_NAME`        | ⚪ **可选自定义**            | `comic_shelf_device`                          | **设备认证 Cookie 键名**。支持自定义设备 Cookie 名称（如 `my_vault_device`），配合 Cloudflare WAF 规则实现免检通行。                                                                                                                                                                                                                                              |
+| 环境变量                                | 必填等级                     | 默认值                                        | 说明                                                                                                                                                                                                                                                                                 |
+| :-------------------------------------- | :--------------------------- | :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMIC_SHELF_SECRET`                    | 🔴 **非回环必设** / 内网可选 | _(留空)_                                      | **馆长访问口令**。设置后开启门禁，浏览器登录签发纯 `HttpOnly` Cookie 馆长会话（`cs_curator_*`，零 `localStorage` 暴露）。监听非回环地址（如 Docker `0.0.0.0:8000`）且未设此项时，必须显式开启 `COMIC_SHELF_ALLOW_NO_AUTH=true` 方可免密启动。                                        |
+| `COMIC_SHELF_ALLOW_NO_AUTH`             | 🟡 **纯内网免密显式开启**    | `false`                                       | **非回环免密启动显式放行开关**。默认 `false`（拦截公网 VPS 漏配 `.env` 裸奔）；仅在纯私人可信局域网 NAS 且确需免密模式时设为 `true`（本机 `127.0.0.1` 回环调测无需开启）。                                                                                                           |
+| `COMIC_SHELF_MACHINE_TOKEN`             | ⚪ **局域网应用/Bot可选**    | _(留空)_                                      | **内网机器与自动化专用密钥 (Machine API Token)**。供局域网内其他应用（飞书 Bot、Paper Studio、微服务等）通过 `X-Machine-Token` 或 Bearer Token 调用 REST API 在 `local` 源建本及上传/替换画页，与网页端馆长密码解耦。这把密钥**不能开 MCP**。                                        |
+| `COMIC_SHELF_MCP_TOKEN`                 | ⚪ **接外部智能体时建议设**  | _(留空)_                                      | **MCP 子凭据**：只解锁 `/api/mcp` 与 MCP 工具，交给 Claude/Cursor/Bot 后可随时轮换撤销。不设时 MCP 只认请求头里的根馆长口令；**浏览器 `cs_curator_*` 会话、Cookie 与机器密钥一律无法开启 MCP**。`create_direct_pass` 硬拒绝为全局隐藏本签发直达链接。                                |
+| `COMIC_SHELF_PUBLIC_URL`                | ⚪ **MCP生成分享外链可选**   | _(留空)_                                      | **公网访问基准地址 (Public Base URL)**。供 MCP 外部智能体签发单本直达链接（Direct Pass）时强制优先拼接绝对 URL（如 `https://comic.example.com`，不受智能体入参覆盖）。未配置时输出相对路径 `/comic/...`。                                                                            |
+| `COMIC_SHELF_ALLOWED_DIRS`              | 🔵 **直扫NAS外部目录时必设** | _(留空)_                                      | **允许从服务器本地路径直扫导入（`import-path`）的根目录白名单**。**留空则彻底禁用服务器本地路径直扫**（仅允许网页上传与远端收录）。多个路径在 Linux/macOS 用 `:` 分隔，Windows 用 `;` 分隔（例：`/mnt/tank/comics:/mnt/media/downloads`）。                                          |
+| `COMIC_SHELF_MIN_FREE_MB`               | ⚪ **默认已开启**            | `512`                                         | **数据卷最低剩余空间熔断水位（MiB）**。当 `COMIC_SHELF_DATA` 所在磁盘可用空间低于阈值时，暂停懒下载与缩略图/封面写入并返回 HTTP `507`，防止小容量 VPS 磁盘写满导致同卷 `comic_shelf.db` 锁死使馆长无法登录（设为 `0` 可关闭）。                                                      |
+| `COMIC_SHELF_ENABLE_HOTLINK_PROTECTION` | ⚪ **默认已开启**            | `true`                                        | **图片防盗链保护**。基于 `Sec-Fetch-Site` 与含端口精确匹配的 `Referer` 拦截，阻断外站盗链及生产态同机异端口跨应用引用。                                                                                                                                                              |
+| `COMIC_SHELF_TRUST_FORWARDED_HEADERS`   | ⚪ **默认已开启**            | `true`                                        | **反向代理转发头总开关**。开启后**仅当直连对端命中 `COMIC_SHELF_TRUSTED_PROXIES`** 时，才从右向左剥离 `X-Forwarded-For`（无该头时回退 `X-Real-IP`）并解析对应的 `X-Forwarded-Proto` / `X-Forwarded-Host`；直连源站未经过受信反代时一律忽略所有转发头防伪造。                         |
+| `COMIC_SHELF_TRUSTED_PROXIES`           | ⚪ **跨机/多级反代按需追加** | `127.0.0.1,::1,172.16.0.0/12`                 | **受信任反代 IP / CIDR 白名单**（英文逗号分隔）。默认覆盖同机 Nginx/Caddy 回环与 Docker 网桥。在多级反代（如 `FRP / Tailscale / 国内 CDN -> 本地反代 -> 纸间`）或跨宿主机反代（如独立软路由 `192.168.1.2`）下，将全部受信反代跳点网段加入此项即可从右向左精准剥离出真实访客 IP。     |
+| `COMIC_SHELF_TRUST_CLOUDFLARE`          | ⚪ **Cloudflare 显式开启**   | `false`                                       | **Cloudflare 边缘头信任**。设为 `true` 时，仅当请求来自 `COMIC_SHELF_TRUSTED_PROXIES` **且剥离出的外层入口跳属于 Cloudflare 官方网段**（或显式受信的本机 Tunnel 入口）时才采信 `CF-Connecting-IP` 与 `CF-Visitor`；非 Cloudflare 部署（VPS 直连 / FRP / 国内 CDN）务必保持 `false`。 |
+| `COMIC_SHELF_CORS_ORIGINS`              | ⚪ **跨域前端时按需设**      | _(留空)_                                      | **显式允许的跨源前端列表**（英文逗号分隔，如 `https://reader.example.com`，严禁且自动剔除 `*` 通配符）。生产态默认仅同源，仅在确需跨源访问时填写精确 Origin。                                                                                                                        |
+| `COMIC_SHELF_CORS_ALLOW_LAN`            | ⚪ **生产跨端口局域网按需**  | `false`                                       | **生产态局域网/本地多端口 CORS 正则开关**。生产态托管内置 `dist/` 时默认 `false`（仅放行显式 `COMIC_SHELF_CORS_ORIGINS`）；仅当生产态确需允许局域网私网 IP / `localhost` 任意端口跨域访问 API 时设为 `true`（开发 `--reload` 模式自动启用）。                                        |
+| `COMIC_SHELF_EMBED_DIR`                 | ⚪ **装语义检索时可选**      | `<COMIC_SHELF_DATA>/models/bge-small-zh-v1.5` | **台词语义检索的模型目录**（放 `model.onnx` 与 `tokenizer.json`，文件名不变）。目录里没有模型时语义出口返回 `encoder_unavailable`，关键词检索不受影响。安装见 §5.1.2。                                                                                                               |
+| `COMIC_SHELF_COOKIE_NAME`               | ⚪ **可选自定义**            | `comic_shelf_token`                           | **通行证 Cookie 键名**。支持自定义 Cookie 名称（如 `my_vault_token`），彻底隐匿开源默认键名，配合 Cloudflare WAF 与单本沙箱 `temp_token` 实现高强度私有免检与零裂图秒开（详见 `docs/HOMELAB_NETWORKING_GUIDE.md` §6.6 与 §6.7）。                                                    |
+| `COMIC_SHELF_DEVICE_COOKIE_NAME`        | ⚪ **可选自定义**            | `comic_shelf_device`                          | **设备认证 Cookie 键名**。支持自定义设备 Cookie 名称（如 `my_vault_device`），配合 Cloudflare WAF 规则实现免检通行。                                                                                                                                                                 |
 
 ### 3.2 基础服务与持久化配置（Docker 部署请通过 Compose `volumes` 与 `ports` 管理）
 
-| 环境变量                   | 默认值                  | 说明                                                                                                                                 |
-| :------------------------- | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------------- |
-| `COMIC_SHELF_DATA`         | `backend/data`          | 数据根目录。Docker 容器内固定为 `/app/data`；Docker 部署时直接在 Compose 的 `volumes` 节映射宿主机路径，无需且切勿在 `.env` 中设置。 |
-| `COMIC_SHELF_HOST`         | `127.0.0.1`             | 服务绑定地址。Docker 容器内已固定为 `0.0.0.0`，无需在 `.env` 中设置。                                                                |
-| `COMIC_SHELF_PORT`         | `8000`                  | 服务监听端口。Docker 部署时直接在 Compose 的 `ports` 节映射宿主机端口（如 `8080:8000`），无需在 `.env` 中设置。                      |
-| `COMIC_SHELF_IMSEARCH_URL` | `http://localhost:8765` | 局部特征识图 Sidecar 服务地址。Docker Compose 内部网络已预配置为 `http://imsearch:8765`。                                            |
-| `COMIC_SHELF_ENABLE_DOCS`  | `false`                 | 是否开放 FastAPI 交互式 API 文档页面（`/docs` 与 `/redoc`）。公网环境建议保持 `false`。                                              |
+| 环境变量                   | 默认值                  | 说明                                                                                                                                                     |
+| :------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMIC_SHELF_DATA`         | `backend/data`          | 数据根目录。Docker 容器内固定为 `/app/data`；Docker 部署时直接在 Compose 的 `volumes` 节映射宿主机路径，无需且切勿在 `.env` 中设置。                     |
+| `COMIC_SHELF_HOST`         | `127.0.0.1`             | 服务绑定地址。Docker 容器内已固定为 `0.0.0.0`，无需在 `.env` 中设置。                                                                                    |
+| `COMIC_SHELF_PORT`         | `8000`                  | 服务监听端口。Docker 部署时直接在 Compose 的 `ports` 节映射宿主机端口（如 `8080:8000`），无需在 `.env` 中设置。                                          |
+| `COMIC_SHELF_IMSEARCH_URL` | `http://localhost:8765` | 局部特征识图 Sidecar 服务地址。Docker Compose 内部网络已预配置为 `http://imsearch:8765`。                                                                |
+| `COMIC_SHELF_ENABLE_DOCS`  | `false`                 | 是否开放 FastAPI 交互式 API 文档页面（`/docs`、`/redoc` 与 `/openapi.json`）。开启门禁后即便设为 `true` 亦仅限已登录馆长访问；公网环境建议保持 `false`。 |
+| `COMIC_SHELF_DEV`          | `false`                 | 显式开启本地开发调试态（`vpr dev:all` / `COMIC_SHELF_RELOAD=1` 时自动生效；不再因缺少 `dist/index.html` 静默回退开发态，生产环境切勿开启）。             |
 
 ### 3.3 性能调优与并发控制（低配 NAS / 进阶调优）
 
@@ -331,15 +336,15 @@ sudo mount -t drvfs '\\<NAS-IP>\<SHARE-NAME>' /mnt/nas_manga
 
 项目内置了专用运维脚本 `scripts/imsearch.sh`（支持 `vpr imsearch` 触发，自动智能探测 `/mnt/nas_manga` 挂载点）：
 
-| 操作目标         | 推荐执行命令           | 说明                                                      |
-| :--------------- | :--------------------- | :-------------------------------------------------------- |
-| **启动后台服务** | `vpr imsearch start`   | 监听 `0.0.0.0:8765` 端口，后台常驻运行并自动健康探测      |
-| **停止服务**     | `vpr imsearch stop`    | 优雅终止运行中的 imsearch 进程                            |
-| **重启服务**     | `vpr imsearch restart` | 平滑重启以加载最新索引                                    |
-| **查看运行状态** | `vpr imsearch status`  | 查看运行状态、PID、端口、内存占用与健康度                 |
-| **日常增量更新** | `vpr imsearch reindex` | 扫描 NAS 新图提取特征、追加倒排索引并自动重启服务（秒级） |
-| **全量重置重训** | `vpr imsearch train`   | 重新训练 512 聚类中心并彻底重建索引库                     |
-| **查看实时日志** | `vpr imsearch logs`    | 跟踪查看实时搜索日志（`Ctrl+C` 退出）                     |
+| 操作目标         | 推荐执行命令           | 说明                                                                                                       |
+| :--------------- | :--------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **启动后台服务** | `vpr imsearch start`   | 默认安全监听 `127.0.0.1:8765`（跨主机 NAS 联动可通过 `IMSEARCH_ADDR=0.0.0.0:8765` 或内网网卡 IP 显式放开） |
+| **停止服务**     | `vpr imsearch stop`    | 优雅终止运行中的 imsearch 进程                                                                             |
+| **重启服务**     | `vpr imsearch restart` | 平滑重启以加载最新索引                                                                                     |
+| **查看运行状态** | `vpr imsearch status`  | 查看运行状态、PID、端口、内存占用与健康度                                                                  |
+| **日常增量更新** | `vpr imsearch reindex` | 扫描 NAS 新图提取特征、追加倒排索引并自动重启服务（秒级）                                                  |
+| **全量重置重训** | `vpr imsearch train`   | 重新训练 512 聚类中心并彻底重建索引库                                                                      |
+| **查看实时日志** | `vpr imsearch logs`    | 跟踪查看实时搜索日志（`Ctrl+C` 退出）                                                                      |
 
 _(也可以直接运行 `bash scripts/imsearch.sh <action>`)_
 
@@ -832,11 +837,12 @@ Dockerfile 的 `uv sync --locked --no-dev --inexact` 不安装测试依赖或 `o
 # 1. 本地构建生产镜像（默认打上 paper-room:latest 标签）
 docker build -t paper-room:latest .
 
-# 2. （可选）在本地快速测试运行
+# 2. （可选）在本地快速测试运行（容器监听 0.0.0.0:8000，需传入 COMIC_SHELF_SECRET 或本机测试放行开关）
 docker run -d \
   --name paper-room-test \
-  -p 8000:8000 \
+  -p 127.0.0.1:8000:8000 \
   -v ./backend/data:/app/data \
+  -e COMIC_SHELF_SECRET="local_test_password" \
   paper-room:latest
 ```
 
@@ -971,6 +977,48 @@ docker push yourname/paper-room:v1.0.0
 
 - 若在外网使用标准 HTTPS（443 端口），局域网内 TrueNAS 前置的反代（Nginx / Caddy）也建议监听 443 端口并配置相同的域名证书（可通过 ACME DNS-01 验证自动申请通配符证书）；
 - 这样内网直连时浏览器不会产生任何证书警告，同时直接激活 HTTP/2 多路复用。
+
+### 7.4 非 Cloudflare 开源部署安全基线（公网 VPS / FRP·Tailscale / 多级反代 / 局域网 NAS）
+
+当实例**不经过** Cloudflare 边缘防护（如公网 VPS 自建 Nginx/Caddy、FRP / Tailscale Funnel 内网穿透、国内 CDN 回源或家庭 DDNS 直连）时，请按以下 5 项基线核对：
+
+1. **封锁源站直连端口（避开 Docker `ufw` 绕过陷阱）**：
+   - Linux 下 Docker `ports: ["8000:8000"]` 会直接写入 `DOCKER` iptables DNAT 链，**绕过宿主机 `ufw` / `firewalld` 默认规则**；
+   - 若同机已前置 Nginx / Caddy / Traefik 反代，请将 `docker-compose.yml` 中的主容器端口收口为本机回环 **`127.0.0.1:8000:8000`**（`imsearch` 保持默认的 `127.0.0.1:8765:8765`），彻底切断公网对 `:8000` 的直接扫描。
+2. **正确配置 `COMIC_SHELF_TRUSTED_PROXIES`（支持多级反代与 `X-Real-IP`）**：
+   - 保持 `COMIC_SHELF_TRUST_CLOUDFLARE=false`；
+   - 纸间默认信任 `127.0.0.1,::1,172.16.0.0/12`（同机回环与 Docker 网桥），并按 `X-Forwarded-For` **从右向左逐跳剥离**受信网关（对不发 `X-Forwarded-For`、仅传 `X-Real-IP` 的极简反代自动兜底；注意 Nginx 默认会原样透传客户端伪造头，故前置 Nginx 务必按下方第 3 项保留 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`，防止客户端伪造的 `X-Forwarded-For` 抢先于 `X-Real-IP` 生效）；
+   - **单层同机反代**（`公网 -> 同机 Nginx/Caddy -> 127.0.0.1:8000`）：默认配置开箱即用，无需改动；
+   - **跨机或多级反代**（如 `FRP 服务端 / 国内 CDN / 独立软路由 192.168.1.2 -> 本地 Nginx -> :8000`）：将每一跳受信反代的 IP 或网段一并加入 `COMIC_SHELF_TRUSTED_PROXIES`（例如 `127.0.0.1,::1,172.16.0.0/12,192.168.1.2`），避免所有外部访客被折叠为上游网关的单一 IP 而触发共享限流。
+3. **前置 Nginx / Caddy 推荐配置（HTTPS、请求体上限与 SSE 透传）**：
+   - 纸间已在 ASGI 入口内置路由分级流式限体（普通鉴权/JSON `1 MiB`、以图搜图 `16 MiB`、MCP `21 MiB`、馆长本地 PDF/画页上传 `1.1 GiB`）与安全响应头；前置 Nginx 建议同步声明 `client_max_body_size` 与标准转发头：
+     ```nginx
+     server {
+         listen 443 ssl http2;
+         server_name comic.example.com;
+
+         # 日常阅读与以图搜图 20m 足够；若需通过网页远程上传百兆级本地 PDF 建本，可按需调大（如 1024m）
+         client_max_body_size 20m;
+
+         location / {
+             proxy_pass http://127.0.0.1:8000;
+             proxy_http_version 1.1;
+             proxy_set_header Host $host;
+             proxy_set_header X-Real-IP $remote_addr;
+             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+             proxy_set_header X-Forwarded-Proto $scheme;
+             proxy_set_header X-Forwarded-Host $host;
+             # 保障 /api/events/stream 与 /api/mcp/sse 实时流式推送不被反代缓冲
+             proxy_buffering off;
+             proxy_read_timeout 3600s;
+         }
+     }
+     ```
+4. **小容量 VPS 存储水位与路径沙箱**：
+   - 保持 `COMIC_SHELF_MIN_FREE_MB=512`（默认开启），防止访客连续翻阅未缓存远端画卷撑满磁盘导致同卷 `comic_shelf.db` 无法写入；
+   - 不使用服务器本地目录直扫时保持 `COMIC_SHELF_ALLOWED_DIRS` 留空（完全关闭宿主机路径直扫面）。
+5. **远程使用 Chrome 浏览器扩展（`extension/`）务必启用 HTTPS**：
+   - 扩展直接携带 `Authorization: Bearer <COMIC_SHELF_SECRET>` 调用入库接口；远程 VPS / FRP / DDNS 部署请务必配置 HTTPS 域名（扩展对无协议头的公网域名默认补全 `https://`，并对非回环明文 `http://` 弹出泄漏告警），切勿在公网明文 HTTP 上传输馆长口令。
 
 ---
 
@@ -1122,12 +1170,12 @@ curl -X POST "http://<NAS_IP>:8000/api/mcp/rpc" \
 
 #### 2. MCP 那道门的准入名单
 
-| `COMIC_SHELF_MCP_TOKEN` | 站长口令 | 机器密钥  | 子凭据 |
-| :---------------------- | :------- | :-------- | :----- |
-| 留空（默认）            | ✅       | ❌（401） | —      |
-| 已设置                  | ✅       | ❌（401） | ✅     |
+| `COMIC_SHELF_MCP_TOKEN` | 站长根口令（Header） | 浏览器 `cs_curator_*` 会话 | 机器密钥  | 子凭据（Header） |
+| :---------------------- | :------------------- | :------------------------- | :-------- | :--------------- |
+| 留空（默认）            | ✅                   | ❌（401）                  | ❌（401） | —                |
+| 已设置                  | ✅                   | ❌（401）                  | ❌（401） | ✅               |
 
-一句话规则：**机器密钥永远进不了 MCP**（被拒同样记一次 `mcp:<ip>` 失败）；建本、画页上传 / 替换与 `/api/search/dialogue-context` 的机器令牌权限保留；取料这条和访客一样看不到对访客隐藏的书。
+一句话规则：**浏览器会话（`cs_curator_*` / Cookie）与机器密钥永远进不了 MCP**（请求头显式误传 `cs_curator_*` 或机器密钥被拒时同样记一次统一 `normalize_rate_limit_ip` 失败计数）；建本、画页上传 / 替换与 `/api/search/dialogue-context` 的机器令牌权限保留；取料这条和访客一样看不到对访客隐藏的书。
 
 三条运维红线：
 
@@ -1147,8 +1195,8 @@ curl -X POST "http://<NAS_IP>:8000/api/mcp/rpc" \
 - **连接池过载防护**：SSE 活跃会话设上限 `_MAX_MCP_SESSIONS = 50`，超限自动返回 429，防止客户端异常断连泄漏连接池。`/api/mcp/rpc` 是无状态的单次调用，不占会话，也不受这条上限约束。
 - **已收口的几条**：
   - **MCP 仅认显式请求头凭据**：SSE 握手与 `/api/mcp/rpc` 严格仅从 `Authorization: Bearer` / `X-Auth-Token` 取凭据，**拒绝浏览器会话 Cookie 与 URL `?token=` 查询串**；SSE 握手不再把调用方凭据抄进 `/api/mcp/messages` 的 URL，活会话凭 `session_id` 续话。认不出的 `session_id` 直接 404，不验凭据也不计失败：服务一重启旧会话号全部作废，客户端重连即可。
-  - **MCP 独立锁桶与工具/资源频控**：MCP 鉴权失败与 `/api/auth/login` 同一套规则（60 秒窗口内 10 次失败锁 5 分钟，触达阈值当次立即返回 HTTP 429 + `Retry-After: 300`），单独记在 `mcp:<ip>` 键下，配错凭据的智能体不会连带锁死同 IP 的馆长网页登录；任何登录成功（包括 MCP 鉴权成功）都不再清零计数。`tools/call` 与 `resources/read` 共享 `mcp` 频控令牌桶，批量请求受单批 20 条 / 4 并发与约 20 MiB 请求体上限约束。
-  - **全站 `/api/*` 防爆破、Cookie CSRF 与缓存隔离**：普通 `/api/*`、`GET /api/auth/status`（带凭据时）、`POST /api/auth/logout?all=1` 与 `/api/events/stream` 均接入统一 IP 失败锁（同一错误凭据 60 秒内只计一次，防改密后旧 Cookie 重放误锁；已锁 IP 带任何凭据均回 429）；401 响应（含事件流）与未认证状态探测自动清除失效 Cookie，所有未显式声明缓存头的 `/api/*` 与 `/mcp*` 响应统一兜底 `Cache-Control: no-store`。仅凭 Cookie 鉴权的写请求（含 `/api/auth/logout`）强制执行 `Sec-Fetch-Site` + `Origin` CSRF 防护；隐藏作品媒体响应强制 `Cache-Control: private, no-store`，登出附带 `Clear-Site-Data: "cache"`。
+  - **MCP 统一防爆破锁与工具/资源频控**：MCP 鉴权失败与 `/api/auth/login` 共用同一套 `normalize_rate_limit_ip` 锁（IPv4 单地址 / IPv6 `/64` 前缀，60 秒窗口内 10 次不同错误凭据锁 5 分钟，触达阈值当次立即返回 HTTP 429 + `Retry-After: 300`；同一错误凭据窗口内只计一次，任何鉴权成功都不清零计数）；由于常规 Web 请求优先经 `_try_resolve_established_session` 放行已建立的浏览器 `cs_curator_*` Cookie 会话与访客设备会话，同出口配错凭据的智能体不会把已登录馆长或访客踢出网页会话。`tools/call` 与 `resources/read` 共享 `mcp` 频控令牌桶，批量请求受单批 20 条 / 4 并发与约 20 MiB 请求体上限约束。
+  - **全站 `/api/*` 防爆破、已建立会话豁免、Cookie CSRF 与缓存隔离**：普通 `/api/*`、`GET /api/auth/status`（带凭据时）、`POST /api/auth/logout?all=1` 与 `/api/events/stream` 均接入统一 `normalize_rate_limit_ip` 失败锁（同一错误凭据 60 秒内只计一次，防改密后旧 Cookie 重放误锁；锁期内仅拦截口令尝试与未知凭据探测，已建立的有效 `cs_curator_*` Cookie 会话与访客设备会话正常通行）；401 响应（含事件流）与未认证状态探测自动清除失效 Cookie，所有未显式声明缓存头的 `/api/*` 与 `/mcp*` 响应统一兜底 `Cache-Control: no-store`。仅凭 Cookie 鉴权的写请求（含 `/api/auth/logout`）强制执行 `Sec-Fetch-Site` + `Origin` CSRF 防护；隐藏作品媒体响应强制 `Cache-Control: private, no-store` + `X-Paper-Room-Hidden: 1`，登出附带 `Clear-Site-Data: "cache"` 并同步清理端侧 IndexedDB 元数据。
   - uvicorn 访问日志里 `token` / `temp_token` / `session_id` 的值一律打码。
   - 工具与资源的处理器丢进线程池执行：一次慢调用（识图 10 秒超时、SQLite、向量运算）不会卡住事件循环和所有 SSE。
 - **仍然存在的敞口**：
@@ -1187,7 +1235,7 @@ curl -X POST "http://<NAS_IP>:8000/api/mcp/rpc" \
 纸间对浏览器端 WebMCP 工具同样进行了安全分层：
 
 - **馆长与普通访客可用**：阅读器视口控制（跳页、步进翻页、排版/分屏/日漫方向切换、画面自适应、自动翻页、对白气泡呼吸高亮、跨话切章）与只读检索（书架多维筛选、台词全文检索、以图搜图、随机淘书、榜单浏览）。单本直达会话关闭全部 WebMCP 工具注册，仅通过受限阅读界面操作。
-- **馆长专属（Curator Only）**：远端/本地漫画收录（`shelf_import_comic` / `discovery_ingest_comic`）、全本/单话离线预缓存下载（`detail_cache_all_pages` / `detail_cache_chapter`）。对于访客会话，前端在注册层直接掐断（`undefined` 不注册进 `document.modelContext`，浏览器 AI Agent 零感知零污染）；若直接向后端 API 发起未授权写入，后端安全中间件将严格执行 403 权限阻断。
+- **馆长专属（Curator Only）**：远端漫画收录（`shelf_import_comic` / `shelf_batch_import_comics` / `discovery_ingest_comic`，出于防间接提示词注入隔离，WebMCP 仅开放远端图源编号收录，服务器本地路径 `import-path` 仅限人工界面或本机调用）、全本/单话离线预缓存下载（`detail_cache_all_pages` / `detail_cache_chapter`）与非全局隐藏作品的单本直达链接签发（`detail_create_direct_pass`）。对于访客会话，前端在注册层直接掐断（`undefined` 不注册进 `document.modelContext`，浏览器 AI Agent 零感知零污染）；若直接向后端 API 发起未授权写入，后端安全中间件与路由级守卫将双重执行 403 权限阻断。
 
 ---
 

@@ -118,7 +118,7 @@
   - 支持多模态复合检索（图搜结果与文本关键词、标签 AND 组合筛选）；
   - 优雅降级：未启动识图服务时前端自动呈现提示引导，常规文本与标签检索 100% 正常运行。
 - **访问安全、自设 PIN 码认领与全屏 Zero-DOM 门禁（ADR 0011）**：
-  - **馆长与专属访客通行证（ADR 0037）**：环境变量 `COMIC_SHELF_SECRET` 控制馆长全权门禁，Web 登录通过高熵随机会话令牌（`cs_curator_<hex>`）承载，主口令零落地，支持改密即刻吊销与全设备一键注销；馆长在 Web 端「访客簿」中可动态派发个人专属通行证（支持设置 7/30/90/180天/永久有效、免密直达链接、一键续期与密钥换新）；未授权者 100% 拦截（HTTP 401），彻底杜绝公网扫描滥用；
+  - **馆长与专属访客通行证（ADR 0044）**：环境变量 `COMIC_SHELF_SECRET` 控制馆长全权门禁，Web 登录通过纯 `HttpOnly` Cookie 承载高熵随机会话令牌（`cs_curator_<hex>`，前端 `0 localStorage` 凭据落地，登出同步清除端侧 IndexedDB 隐私元数据），支持改密即刻吊销与全设备一键注销；馆长在 Web 端「访客簿」中可动态派发个人专属通行证（支持设置 7/30/90/180天/永久有效、免密直达链接、一键续期与密钥换新）；未授权者 100% 拦截（HTTP 401），彻底杜绝公网扫描滥用；
   - **读者自设 PIN 码认领制（Reader PIN Claiming）**：读者首次点开通行证时自行设定 4~6 位纯数字 PIN 码确立号主归属（经 PBKDF2-HMAC-SHA256 100,000 轮安全哈希）；未授权者无法通过 PIN 校验被坚决拦截，彻底阻断群聊转发偷用与恶性互挤；支持合法号主 PIN 码防护下的多端 LRU 漫游自愈；
   - **全屏零残留门禁（Zero-DOM Gate View）**：前端根级采用两态解耦，未鉴权前绝对不挂载应用外壳与任何业务组件，屏幕仅渲染独立门禁纸室，DOM 树物理级 0 残留，彻底杜绝控制台修改 CSS 或删除节点窥探；
   - **个性化数据隔离与全局隐藏**：每位访客的红心收藏与跨端阅读进度基于轻量 SQLite WAL 严格隔离，互不干扰；馆长标记隐藏的漫画对所有访客统一 404 不可见；
@@ -168,7 +168,7 @@
 - **智能体协同中枢与模型上下文协议（Model Context Protocol / MCP & WebMCP）**：
   - **三模服务端 MCP 协议架构**：FastAPI 提供标准 JSON-RPC 2.0 协议支持，包括 SSE 流式传输（`/api/mcp/sse` 与 `/mcp/sse`）、长连接消息端点（`/api/mcp/messages`）、直连 HTTP RPC（`POST /mcp` 与 `/api/mcp/rpc`）以及原生 Stdio 命令行模式（`python3 backend/app/mcp_server.py`），无缝直连 Claude Desktop、Antigravity、Cursor、飞书 Bot 与局域网微服务；MCP 鉴权严格仅认显式请求头凭据（拒绝浏览器 Cookie 与 URL 查询串），SSE 握手只回发一次性 `session_id`（凭据不进 URL、不留反代日志），鉴权失败按登录同一套 IP 锁规则独立记账并在触达阈值时返回 429 锁定；
   - **9 大原子数据工具**：`search_by_image`（局部特征识图）、`search_by_dialogue`（台词倒排全文检索）、`search_by_meaning`（按意思找台词，字面不通也能召回）、`query_shelf`（多维藏书筛选）、`get_comic_detail`（完整元数据与章节）、`recommend_unread`（智能未读书籍淘选）、`create_direct_pass`（单本沙箱免密直达凭据签发）、`get_shelf_stats`（书架聚合统计）、`get_story_context`（按页码区间取原始台词流，供分镜/脚本/对话生成管线）；
-  - **单本沙箱临时直达凭据（Single-Book Sandbox Pass）**：外部智能体定位名场面后，可一键签发带 TTL（默认 2 小时，最长 7 天）的高熵临时阅读 Token 与直达链接（`/comic/{source}/{id}/read/{page}?temp_token={token}`）；访客点开链接自动静默免密登入并锁定在单本沙箱中，**严格禁止窥探书架全景与其他作品（HTTP 403 阻断）**，写操作一律拦截；配备画页 `Token + IP` 复合滑动窗口频控（180 页/分钟），杜绝外链滥用抓取；
+  - **单本沙箱临时直达凭据（Single-Book Sandbox Pass）**：外部智能体定位名场面后，可一键签发带 TTL（默认 2 小时，最长 7 天）的高熵临时阅读 Token 与直达链接（`/comic/{source}/{id}/read/{page}?temp_token={token}`）；访客点开链接通过 `HttpOnly` Cookie 自动静默免密登入并锁定在严格只读的单本沙箱中，**严格禁止窥探书架全景与其他作品，所有写操作（含进度回写与红心收藏）一律 HTTP 403 阻断**（端侧翻页进度仅保留于浏览器本地存储，不上报服务端；已设对访客全局隐藏的作品一律拒绝签发与访问）；按票据维度（`direct_pass:<id>`）配备 180 页/分钟画页令牌桶频控，杜绝多出口轮换抓取；
   - **前端原生 WebMCP 视口控制**：基于 VueUse 15 `useWebMCP` 规范，在书架、详情、发现与阅读器四大核心页面向 Chrome 原生 `document.modelContext` 声明式注册交互控制工具（支持翻页/跳页/章节跳转/排版切换/缓存触发），非兼容浏览器自动优雅空跑；
   - **内网机器专属密钥（Machine API Token）与 MCP 子凭据分轨鉴权**：支持配置 `COMIC_SHELF_MACHINE_TOKEN` 供局域网应用与自动化流水线调用 REST API 执行本地源（`local`）建本与画页上传/替换（不可读写对访客隐藏作品）；另有 `COMIC_SHELF_MCP_TOKEN` 专供外部智能体解锁 MCP 工具（需同时配置 `COMIC_SHELF_SECRET` 才生效），可随时更换撤销；机器密钥进不了 MCP，与网页端馆长密码完全解耦互不干扰；
   - **客户端配置指南**：关于局域网 NAS（TrueNAS/群晖）SSE 模式直连、Claude Desktop / Cursor 配置模板与本机 Stdio 管道集成，请参阅 **[DEPLOYMENT.md §9 MCP 智能体配置与连接指南](DEPLOYMENT.md#9-mcpmodel-context-protocol智能体配置与连接指南)**。
@@ -236,9 +236,9 @@ docker compose up -d --no-deps --build paper-room
 # 访问阅览室：浏览器打开 http://<服务器IP>:8000
 ```
 
-> **⚡ 容器环境变量与部署核对（支持数据卷 .env 持久配置，纯内网零配置开箱即用）**：
+> **⚡ 容器环境变量与部署核对（支持数据卷 .env 持久配置，非环回监听默认启用门禁保护）**：
 >
-> - 🔴 **公网 / VPS 部署唯一必配**：设置管理密码 `COMIC_SHELF_SECRET="你的管理密码"`（推荐在持久化目录 `./backend/data/.env` 或根目录 `.env` 中设置，亦可在 NAS 界面添加；纯内网家庭环境直接留空免密）；
+> - 🔴 **访问门禁必配（ADR 0045）**：Docker 容器默认监听 `0.0.0.0`，必须在持久化目录 `./backend/data/.env` 或根目录 `.env`（或 NAS 环境变量界面）中设置管理密码 `COMIC_SHELF_SECRET="你的强管理密码"`；若确属受保护的纯内网家庭环境需要免密运行，须显式设置 `COMIC_SHELF_ALLOW_NO_AUTH=true`，否则容器启动将 fail-closed 安全退出；
 > - 🟡 **存储持久化生命线**：将宿主机存储卷映射至容器内的 `/app/data`（所有漫画原图、元数据与搜图索引均保存在此处；持久化卷内的 `.env` 在镜像重构升级时 100% 保留）；
 > - 🟢 **其余环境变量**：内置默认值（8000 端口、3 路防封下载并发、4 路缩略图限流等），初次部署通常无需调整。
 >

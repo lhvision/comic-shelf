@@ -2,7 +2,7 @@
 
 - **日期**：2026-11-06
 - **状态**：Accepted
-- **关联**：承接 ADR 0003 (认证与防盗链)、ADR 0026 (数据中枢架构定位)、指导 `DEPLOYMENT.md` 与 `docker-compose.yml`
+- **关联**：承接 ADR 0003 (认证与防盗链)、ADR 0026 (数据中枢架构定位)、[ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md) (非回环免密启动门禁)，指导 `DEPLOYMENT.md` 与 `docker-compose.yml`
 
 ## 背景与问题
 
@@ -25,8 +25,8 @@
    在宿主机项目根目录下通过 `env_file: [{ path: .env, required: false }]` 注入。宿主机 Docker Compose 命令行在拉起容器前解析该文件并注入容器内核环境变量；
 3. **Tier 3（存储卷兜底）：持久化数据卷 `.env`（`/app/data/.env`）**：
    容器启动后，Python 后端通过 `Path(os.getenv("COMIC_SHELF_DATA", ...)) / ".env"` 动态探测持久化挂载卷。若某配置项在上述高优先级中未被设置，则读取数据卷中的 `.env` 补充注入；
-4. **Tier 4（最低兜底）：代码内置开箱默认值**：
-   当上述环境均未声明时（如内网免密模式下的空密码、默认 8000 端口等），安全回退至生产级基准默认值。
+4. **Tier 4（最低兜底）：代码内置开箱默认值与非回环安全门禁**：
+   当上述环境均未声明时，基础运行参数安全回退至生产级基准默认值（默认 8000 端口等）。为防止公网 VPS 漏配 `.env` 导致全员馆长权限裸奔，仅本机回环监听（`127.0.0.1` / `::1` / `localhost`）允许空口令零配置直启；容器或非回环网卡（如 `0.0.0.0:8000`）未设置 `COMIC_SHELF_SECRET` 时默认拒绝启动，纯内网家庭免密模式须显式声明 `COMIC_SHELF_ALLOW_NO_AUTH=true`（见 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）。
 
 ### 二、Compose 编排文件瘦身与无密模板化
 
@@ -50,4 +50,4 @@
 2. **多形态部署无缝兼顾**：
    - 开发者 / VPS：复制 `cp .env.example .env` 走标准 Compose 注入；
    - NAS / 预构建单容器 / 卷持久化：复制 `cp .env.example backend/data/.env`（容器内 `/app/data/.env`），无感知热插拔；
-   - 纯内网家庭用户：零配置直接拉起，享受局域网免密极速阅览。
+   - 纯内网家庭用户：本机回环零配置直启；Docker / NAS 局域网监听只需在 `.env` 显式声明一行 `COMIC_SHELF_ALLOW_NO_AUTH=true`（或设置 `COMIC_SHELF_SECRET`），兼顾防公网误暴露与局域网免密极速阅览。

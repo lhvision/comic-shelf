@@ -1,12 +1,16 @@
 import argparse
+import ipaddress
 import logging
 import os
 import re
+import sys
 from pathlib import Path
 
 import uvicorn
 
-import app.config  # noqa: F401 - trigger dotenv cascade before reading CLI defaults / log config
+import app.config
+
+server_logger = logging.getLogger("paper_room.server")
 
 # 分享直达链接的票据（?token= / ?temp_token=）、只能在 URL 里填凭据的 MCP 客户端与 MCP 会话号都可能出现在请求行里
 _SECRET_QUERY = re.compile(r"([?&](?:token|temp_token|session_id)=)[^&]*")
@@ -40,6 +44,43 @@ class QuietAccessLogFilter(logging.Filter):
         return True
 
 
+def is_loopback_bind_host(host: str) -> bool:
+    """Return True if bind host strictly resolves to a local loopback interface."""
+    cleaned = (host or "").strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned:
+        return False
+    if cleaned.lower() == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback
+
+
+def enforce_non_loopback_auth_guard(host: str, *, auth_secret: str, allow_no_auth: bool) -> None:
+    """Refuse unauthenticated curator exposure on non-loopback interfaces unless explicitly opted in."""
+    if is_loopback_bind_host(host) or bool(auth_secret.strip()):
+        return
+    if not allow_no_auth:
+        msg = (
+            f"安全启动拦截：当前监听非环回地址 ({host}) 但未配置馆长访问口令 COMIC_SHELF_SECRET。\n"
+            "公网或共享网络裸奔将直接暴露完整馆长写入与管理权限！\n"
+            "请在 .env 中设置 COMIC_SHELF_SECRET=<高强度口令>；"
+            "若确认处于受信任的纯内网环境且需要免密模式，请显式设置 COMIC_SHELF_ALLOW_NO_AUTH=true。"
+        )
+        print(msg, file=sys.stderr)
+        raise SystemExit(1)
+    server_logger.warning(
+        "安全告警：当前在非环回地址 (%s) 以免密馆长模式运行 (COMIC_SHELF_ALLOW_NO_AUTH=true)，请确保端口绝不暴露于公网！",
+        host,
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Paper Room (纸间) Server")
     parser.add_argument("--host", default=os.getenv("COMIC_SHELF_HOST", "127.0.0.1"), help="Host to bind")
@@ -54,6 +95,19 @@ if __name__ == "__main__":
     if args.reload:
         # Expose dev reload flag to Uvicorn reloader child processes so dev CORS/CSRF stays active even if dist/ exists
         os.environ["COMIC_SHELF_RELOAD"] = "1"
+
+    effective_secret = os.getenv("COMIC_SHELF_SECRET", app.config.AUTH_SECRET).strip()
+    raw_allow_no_auth = os.getenv("COMIC_SHELF_ALLOW_NO_AUTH")
+    effective_allow_no_auth = (
+        app.config.ALLOW_NO_AUTH
+        if raw_allow_no_auth is None
+        else raw_allow_no_auth.strip().lower() in {"1", "true", "yes"}
+    )
+    enforce_non_loopback_auth_guard(
+        args.host,
+        auth_secret=effective_secret,
+        allow_no_auth=effective_allow_no_auth,
+    )
 
     access_log_env = os.getenv("COMIC_SHELF_ACCESS_LOG", "true").lower()
     enable_access_log = access_log_env not in {"0", "false", "no", "off"}
@@ -84,6 +138,8 @@ if __name__ == "__main__":
         reload_excludes=reload_excludes,
         # Comic locks, caches and background jobs are process-local.
         workers=1,
+        # Keep raw socket peer IP/scheme intact so app.auth enforces TRUSTED_PROXY_NETWORKS as single source of truth.
+        proxy_headers=False,
         timeout_keep_alive=30,
         timeout_graceful_shutdown=3,
         backlog=2048,

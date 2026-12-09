@@ -20,7 +20,10 @@ import pydantic_core
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from .. import auth as _auth_mod
 from ..abuse import (
+    RequestBodyTimeoutError,
+    RequestBodyTooLargeError,
     check_guest_rate_limit,
     is_ip_login_locked,
     record_ip_login_failure_and_check_lock,
@@ -29,7 +32,7 @@ from ..auth import (
     extract_header_token,
     get_client_ip,
     is_auth_required,
-    is_curator_token_async,
+    normalize_rate_limit_ip,
     safe_compare_digest,
 )
 from ..config import MCP_TOKEN, PUBLIC_URL
@@ -50,6 +53,7 @@ from ..imsearch import (
     search_imsearch,
     try_acquire_image_search_slot,
 )
+from ..ocr.search_limits import _KEYWORD_SLOTS, _SEMANTIC_SLOTS
 from ..providers import provider_list
 from .common import store
 
@@ -61,6 +65,8 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "paper-room-mcp"
 SERVER_VERSION = "0.1.0"
 _MAX_MCP_SESSIONS = 50
+_MAX_MCP_QUEUE_SIZE = 32
+_DEFAULT_MCP_JSON_BYTES = 256 * 1024
 # 查询关键词长度上限（台词检索与书架检索），与 REST 出口的 `q` 一致
 _MAX_QUERY_CHARS = 200
 _MAX_MCP_BATCH_SIZE = 20
@@ -516,7 +522,15 @@ def _tool_search_by_dialogue(arguments: dict[str, Any]) -> dict[str, Any]:
     source = arguments.get("source")
     limit = max(1, min(int(arguments.get("limit", 5)), 50))
 
-    diag_results = search_dialogues(query=text, source=source, limit=limit, is_guest=False, user_id="curator")
+    if not _KEYWORD_SLOTS.acquire(blocking=False):
+        return {
+            "content": [{"type": "text", "text": "台词搜索繁忙，请稍后重试"}],
+            "isError": True,
+        }
+    try:
+        diag_results = search_dialogues(query=text, source=source, limit=limit, is_guest=False, user_id="curator")
+    finally:
+        _KEYWORD_SLOTS.release()
     hits = []
     for d in diag_results:
         query = _bubble_query(d)
@@ -567,13 +581,21 @@ def _tool_search_by_meaning(arguments: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("meaning 语义描述不能为空")
     if len(meaning) > _MAX_QUERY_CHARS:
         raise ValueError(f"meaning 不能超过 {_MAX_QUERY_CHARS} 字")
-    out = search_dialogues_semantic(
-        query=meaning,
-        source=arguments.get("source"),
-        limit=max(1, min(int(arguments.get("limit", 5)), 50)),
-        is_guest=False,
-        user_id="curator",
-    )
+    if not _SEMANTIC_SLOTS.acquire(blocking=False):
+        return {
+            "content": [{"type": "text", "text": "语义台词搜索繁忙，请稍后重试"}],
+            "isError": True,
+        }
+    try:
+        out = search_dialogues_semantic(
+            query=meaning,
+            source=arguments.get("source"),
+            limit=max(1, min(int(arguments.get("limit", 5)), 50)),
+            is_guest=False,
+            user_id="curator",
+        )
+    finally:
+        _SEMANTIC_SLOTS.release()
     payload = []
     for h in out["results"]:
         url = f"/comic/{h['source']}/{h['source_id']}/read/{h['page_index']}"
@@ -835,10 +857,10 @@ def _tool_create_direct_pass(arguments: dict[str, Any]) -> dict[str, Any]:
     direct_path = f"/comic/{safe_src}/{safe_sid}/read/{safe_page}?temp_token={res['token']}"
 
     raw_base = str(arguments.get("base_url") or "").strip()
-    if raw_base:
-        base_url = _normalize_base_url(raw_base)
-    elif PUBLIC_URL:
+    if PUBLIC_URL:
         base_url = _normalize_base_url(PUBLIC_URL)
+    elif raw_base:
+        base_url = _normalize_base_url(raw_base)
     else:
         base_url = ""
 
@@ -1054,7 +1076,7 @@ async def read_resource(uri: str | None) -> dict[str, Any]:
 # Prompt Builder Registry
 # ----------------------------------------------------------------------
 def _prompt_find_comic_by_scene(arguments: dict[str, Any]) -> dict[str, Any]:
-    clue = arguments.get("clue", "")
+    clue = str(arguments.get("clue") or "").strip()[:_MAX_QUERY_CHARS]
     return {
         "description": "名场面与台词联合定位",
         "messages": [
@@ -1075,7 +1097,7 @@ def _prompt_find_comic_by_scene(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def _prompt_recommend_comic(arguments: dict[str, Any]) -> dict[str, Any]:
-    pref = arguments.get("preference", "热门")
+    pref = (str(arguments.get("preference") or "").strip() or "热门")[:_MAX_QUERY_CHARS]
     return {
         "description": "漫画推荐提示",
         "messages": [
@@ -1174,6 +1196,9 @@ async def _process_single_jsonrpc_request(req_data: Any) -> dict[str, Any] | Non
             handler = PROMPT_HANDLERS.get(prompt_name) if isinstance(prompt_name, str) else None
             if handler is None:
                 return _jsonrpc_error(msg_id, -32601, f"Prompt not found: {prompt_name}")
+            if not check_guest_rate_limit("mcp"):
+                logger.warning("MCP rate limit exceeded for prompt '%s'", prompt_name)
+                return _jsonrpc_error(msg_id, -32000, "MCP 提示词获取频次超限，请稍后重试 (Rate limit exceeded)")
             return _jsonrpc_result(msg_id, handler(arguments))
         case _:
             return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
@@ -1204,43 +1229,33 @@ async def process_jsonrpc_request(req_data: Any) -> Any:
 
 
 async def _require_mcp_auth_async(request: Request) -> None:
-    """MCP 面只认显式请求头中的馆长口令或 `COMIC_SHELF_MCP_TOKEN`（禁用 Cookie 鉴权，纯异步防阻塞事件循环）。
+    """MCP 面只认显式请求头中的根馆长口令或 `COMIC_SHELF_MCP_TOKEN`（ADR 0044）。
 
-    不认浏览器会话 Cookie：防止同机多端口或同站页面借助自动附带的 Cookie 跨域调用 MCP 工具读取私密藏书；
-    不认机器密钥：那把钥匙同时握在外部创作端手里（建本与画页上传都要用），外发到智能体配置里
-    等于连"往库里写东西"一起交出去，换它得连流水线一起重启；而 MCP 工具按馆长视角取料，
-    机器密钥进来就能读到隐藏本台词。
-
-    失败尝试走与 `/api/auth/login` 同一套 IP 锁规则，但单独记在 `mcp:<ip>` 键下：全站中间件对
-    `/api/mcp` 是提前放行的，这里不计数就没有任何东西挡得住对着密钥的反复猜测；而与网页登录共用
-    一个计数的话，一个配错凭据、不停重连的智能体会把同 IP 的馆长网页登录一起锁死。
+    硬性拒绝浏览器 `cs_curator_*` 会话令牌、会话 Cookie、查询串凭据与机器密钥，确保网页会话与
+    外部智能体凭据物理隔离。失败尝试经 `normalize_rate_limit_ip` 与 REST 登录共享同一套 IP 锁，
+    杜绝跨通道双倍试错预算（已建立的网页 `cs_curator_*` Cookie 会话在 `auth.py` 中优先放行，不受连带锁死）。
     """
     if not is_auth_required():
         return
 
-    ip = get_client_ip(request)
-    # 取不到 IP 时保持空键（abuse 对空键不计数），免得所有无 IP 请求挤进同一个 "mcp:" 桶互相锁死
-    key = f"mcp:{ip}" if ip else ""
-    if is_ip_login_locked(key):
+    rate_ip = normalize_rate_limit_ip(get_client_ip(request))
+    if is_ip_login_locked(rate_ip):
         raise HTTPException(
             status_code=429,
             detail="MCP 凭据尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
             headers={"Retry-After": "300"},
         )
 
-    # 严格仅认显式请求头凭据（Authorization: Bearer / X-Auth-Token），忽略并拒绝浏览器会话 Cookie
     token = extract_header_token(request)
-    # 先快速检查独立 MCP_TOKEN（纯内存常量比较，避免无关 SQLite 查询）
     if MCP_TOKEN and token and safe_compare_digest(token, MCP_TOKEN):
         return
-    # 仅校显式请求头里的馆长口令或馆长会话，绝不回退读 Cookie 或设备令牌
-    if await is_curator_token_async(token):
-        # 成功不清零计数（同 /api/auth/login）：否则手握 MCP 凭据的人每猜 9 次馆长口令
-        # 就用自己的凭据成功一次把计数清掉，可以无限试下去
+    master_secret = _auth_mod.AUTH_SECRET
+    if master_secret and token and not token.startswith("cs_curator_") and safe_compare_digest(token, master_secret):
         return
 
-    # 同一个错误凭据窗口内只计一次：配错凭据、不停重连的智能体不会把自己锁死
-    if record_ip_login_failure_and_check_lock(key, f"{token}\0{request.headers.get('x-machine-token', '').strip()}"):
+    if record_ip_login_failure_and_check_lock(
+        rate_ip, f"{token}\0{(request.headers.get('x-machine-token') or '').strip()}"
+    ):
         raise HTTPException(
             status_code=429,
             detail="MCP 凭据尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
@@ -1248,7 +1263,6 @@ async def _require_mcp_auth_async(request: Request) -> None:
         )
     raise HTTPException(
         status_code=401,
-        # 文案固定：若随是否配置子凭据而变，匿名者凭一次 401 就能摸清这台服务配没配子凭据
         detail="未授权访问：MCP 接口需要馆长口令或 MCP 凭据 (Curator or MCP Credential Required)",
         headers={"WWW-Authenticate": "Bearer"},
     )
@@ -1275,7 +1289,7 @@ async def mcp_sse_endpoint(request: Request) -> StreamingResponse:
                 detail=f"MCP 并发会话数超限（最大支持 {_MAX_MCP_SESSIONS} 个并发会话）",
             )
         session_id = secrets.token_hex(16)
-        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=100)
+        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=_MAX_MCP_QUEUE_SIZE)
         _mcp_sessions[session_id] = queue
 
     # 刻意不把调用方自带的凭据拼进下面这个 URL：uvicorn 与反代访问日志默认记完整查询串，
@@ -1322,7 +1336,32 @@ class _McpBodyTooLargeError(Exception):
     pass
 
 
-async def _read_bounded_mcp_json(request: Request, max_bytes: int | None = None) -> Any:
+def _is_image_search_rpc_item(item: Any) -> bool:
+    if not isinstance(item, dict) or item.get("method") != "tools/call":
+        return False
+    params = item.get("params")
+    return isinstance(params, dict) and params.get("name") == "search_by_image"
+
+
+def _allows_large_mcp_payload(payload: Any) -> bool:
+    """Allow >256 KiB JSON-RPC payloads only when ``tools/call`` invokes ``search_by_image``."""
+    if _is_image_search_rpc_item(payload):
+        return True
+    if isinstance(payload, list) and any(_is_image_search_rpc_item(it) for it in payload):
+        return all(
+            _is_image_search_rpc_item(it)
+            or len(json.dumps(it, ensure_ascii=False).encode("utf-8")) <= _DEFAULT_MCP_JSON_BYTES
+            for it in payload
+        )
+    return False
+
+
+async def _read_bounded_mcp_json(
+    request: Request,
+    max_bytes: int | None = None,
+    *,
+    enforce_non_image_cap: bool = False,
+) -> Any:
     """Read and parse MCP JSON-RPC body with a hard byte ceiling before buffering into RAM."""
     ceiling = _MAX_MCP_BODY_BYTES if max_bytes is None else max_bytes
     raw_cl = request.headers.get("content-length", "")
@@ -1333,13 +1372,22 @@ async def _read_bounded_mcp_json(request: Request, max_bytes: int | None = None)
         except ValueError:
             pass
     if not isinstance(request, Request):
-        return await request.json()
+        parsed = await request.json()
+        if enforce_non_image_cap and not _allows_large_mcp_payload(parsed):
+            if len(json.dumps(parsed, ensure_ascii=False).encode("utf-8")) > _DEFAULT_MCP_JSON_BYTES:
+                raise _McpBodyTooLargeError
+        return parsed
     buf = bytearray()
     async for chunk in request.stream():
         buf.extend(chunk)
         if len(buf) > ceiling:
             raise _McpBodyTooLargeError
-    return pydantic_core.from_json(buf)
+    if enforce_non_image_cap and len(buf) > _DEFAULT_MCP_JSON_BYTES and b"search_by_image" not in buf:
+        raise _McpBodyTooLargeError
+    parsed = pydantic_core.from_json(buf)
+    if enforce_non_image_cap and len(buf) > _DEFAULT_MCP_JSON_BYTES and not _allows_large_mcp_payload(parsed):
+        raise _McpBodyTooLargeError
+    return parsed
 
 
 @router.post("/api/mcp/messages")
@@ -1363,7 +1411,9 @@ async def mcp_messages_endpoint(
         raise HTTPException(status_code=404, detail="MCP session not found or expired")
 
     try:
-        payload = await _read_bounded_mcp_json(request)
+        payload = await _read_bounded_mcp_json(request, enforce_non_image_cap=True)
+    except RequestBodyTooLargeError, RequestBodyTimeoutError:
+        raise
     except _McpBodyTooLargeError:
         raise HTTPException(status_code=413, detail="MCP 请求体超过体积上限")
     except Exception:
@@ -1385,7 +1435,9 @@ async def mcp_direct_rpc_endpoint(request: Request) -> Response:
     """Direct HTTP JSON-RPC 2.0 endpoint for stateless or simple MCP tool callers."""
     await _require_mcp_auth_async(request)
     try:
-        payload = await _read_bounded_mcp_json(request)
+        payload = await _read_bounded_mcp_json(request, enforce_non_image_cap=True)
+    except RequestBodyTooLargeError, RequestBodyTimeoutError:
+        raise
     except _McpBodyTooLargeError:
         return JSONResponse(status_code=413, content=_jsonrpc_error(None, -32600, "Request payload too large"))
     except Exception:

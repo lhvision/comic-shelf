@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
@@ -77,8 +78,14 @@ ENABLE_DOCS = os.getenv("COMIC_SHELF_ENABLE_DOCS", "false").lower() in ("1", "tr
 ENABLE_AUTO_UPDATE = os.getenv("COMIC_SHELF_ENABLE_AUTO_UPDATE", "true").lower() in ("1", "true", "yes")
 AUTO_UPDATE_INTERVAL_SECONDS = int(os.getenv("COMIC_SHELF_AUTO_UPDATE_INTERVAL_SECONDS", "172800"))  # 172800s = 2 days
 
-# Curator key for full access (blank = open access, non-blank = protected)
+# Curator key for full access (blank = open access on loopback, non-blank = protected)
 AUTH_SECRET = os.getenv("COMIC_SHELF_SECRET", "").strip()
+
+# Explicit escape hatch to allow passwordless curator access when binding non-loopback addresses (e.g. trusted LAN NAS)
+ALLOW_NO_AUTH = os.getenv("COMIC_SHELF_ALLOW_NO_AUTH", "false").lower() in ("1", "true", "yes")
+
+# Minimum free disk space floor on DATA_DIR (MiB) before pausing lazy downloads / derivatives (<= 0 disables check)
+MIN_FREE_MB = int(os.getenv("COMIC_SHELF_MIN_FREE_MB", "512"))
 
 # Machine API token for external pipeline / Paper Studio synchronization
 MACHINE_TOKEN = os.getenv("COMIC_SHELF_MACHINE_TOKEN", "").strip()
@@ -90,18 +97,64 @@ MCP_TOKEN = os.getenv("COMIC_SHELF_MCP_TOKEN", "").strip()
 # 公网访问基准地址（供 MCP 等外部智能体签发单本沙箱直达免密阅读链接时拼接绝对 URL，如 https://comic.example.com）
 PUBLIC_URL = os.getenv("COMIC_SHELF_PUBLIC_URL", "").strip().rstrip("/")
 
-# Trust reverse-proxy headers (X-Forwarded-For rightmost, X-Forwarded-Proto, X-Forwarded-Host rightmost)
+# Trust reverse-proxy headers only when True AND direct peer IP belongs to TRUSTED_PROXY_NETWORKS
 TRUST_FORWARDED_HEADERS = os.getenv("COMIC_SHELF_TRUST_FORWARDED_HEADERS", "true").lower() in ("1", "true", "yes")
 
-# Explicitly trust Cloudflare edge header (CF-Connecting-IP); enable ONLY when all origin traffic arrives via Cloudflare
+DEFAULT_TRUSTED_PROXIES = "127.0.0.1,::1,172.16.0.0/12"
+TRUSTED_PROXIES_RAW = os.getenv("COMIC_SHELF_TRUSTED_PROXIES", DEFAULT_TRUSTED_PROXIES).strip()
+
+
+def parse_trusted_proxy_networks(
+    raw: str,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse comma-separated IP/CIDR entries into canonical IPv4/IPv6 network objects."""
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token.startswith("[") and token.endswith("]"):
+            token = token[1:-1].strip()
+        try:
+            net = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            logger.warning("安全配置告警：忽略非法的 COMIC_SHELF_TRUSTED_PROXIES 条目 %r", part.strip())
+            continue
+        if isinstance(net, ipaddress.IPv6Network) and net.prefixlen == 128 and net.network_address.ipv4_mapped:
+            net = ipaddress.ip_network(net.network_address.ipv4_mapped, strict=False)
+        networks.append(net)
+    return tuple(dict.fromkeys(networks))
+
+
+TRUSTED_PROXY_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = parse_trusted_proxy_networks(
+    TRUSTED_PROXIES_RAW
+)
+
+# Explicitly trust Cloudflare edge header (CF-Connecting-IP); honored ONLY when verified via Cloudflare edge / tunnel
 TRUST_CLOUDFLARE = os.getenv("COMIC_SHELF_TRUST_CLOUDFLARE", "false").lower() in ("1", "true", "yes")
 
+
+def _sanitize_cors_origins(origins: Sequence[str]) -> list[str]:
+    """Normalize explicit CORS origins and strip '*' so allow_credentials=True never reflects arbitrary origins."""
+    cleaned: list[str] = []
+    saw_wildcard = False
+    for raw in origins:
+        if not raw:
+            continue
+        item = raw.strip().rstrip("/")
+        if not item:
+            continue
+        if item == "*":
+            saw_wildcard = True
+            continue
+        cleaned.append(item)
+    if saw_wildcard:
+        logger.warning("安全配置告警：COMIC_SHELF_CORS_ORIGINS 包含通配符 '*'，凭据模式下禁止通配反射，已自动忽略 '*'")
+    return list(dict.fromkeys(cleaned))
+
+
 # Explicit cross-origin allowlist (comma-separated origins, e.g. "https://reader.example.com")
-CORS_ORIGINS: tuple[str, ...] = tuple(
-    origin.strip().rstrip("/")
-    for origin in os.getenv("COMIC_SHELF_CORS_ORIGINS", "").split(",")
-    if origin.strip().rstrip("/")
-)
+CORS_ORIGINS: tuple[str, ...] = tuple(_sanitize_cors_origins(os.getenv("COMIC_SHELF_CORS_ORIGINS", "").split(",")))
 
 # Opt-in to broad LAN/localhost regex CORS in production (default false when serving built dist/)
 CORS_ALLOW_LAN = os.getenv("COMIC_SHELF_CORS_ALLOW_LAN", "false").lower() in ("1", "true", "yes")
@@ -137,10 +190,8 @@ def resolve_dist_dir() -> Path:
     return candidates[0]
 
 
-_INITIAL_DIST_DIR = resolve_dist_dir()
-DEV_MODE = os.getenv("COMIC_SHELF_RELOAD", "").lower() in ("1", "true", "yes") or not (
-    _INITIAL_DIST_DIR.exists() and (_INITIAL_DIST_DIR / "index.html").exists()
-)
+RELOAD = os.getenv("COMIC_SHELF_RELOAD", "").lower() in ("1", "true", "yes")
+DEV_MODE = RELOAD or (os.getenv("COMIC_SHELF_DEV", "").lower() in ("1", "true", "yes"))
 
 
 def get_cors_settings(
@@ -153,12 +204,12 @@ def get_cors_settings(
     effective_dev = DEV_MODE if dev_mode is None else dev_mode
     effective_allow_lan = CORS_ALLOW_LAN if allow_lan is None else allow_lan
     raw_origins = CORS_ORIGINS if cors_origins is None else cors_origins
-    explicit_origins = [o.strip().rstrip("/") for o in raw_origins if o and o.strip().rstrip("/")]
+    explicit_origins = _sanitize_cors_origins(raw_origins)
 
     if effective_dev or effective_allow_lan:
         merged = list(dict.fromkeys([*DEV_DEFAULT_CORS_ORIGINS, *explicit_origins]))
         return merged, DEV_LAN_ORIGIN_REGEX
-    return list(dict.fromkeys(explicit_origins)), None
+    return explicit_origins, None
 
 
 _VALID_COOKIE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")

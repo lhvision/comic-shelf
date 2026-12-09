@@ -27,7 +27,19 @@ fi
 IMSEARCH_CONF="$DATA_DIR/imsearch"
 LIBRARY_DATA="$DATA_DIR/library"
 LOG_FILE="/tmp/imsearch.log"
-PORT=8765
+# imsearch 侧车本身无内置 HTTP 鉴权：默认仅监听本机回环 127.0.0.1:8765；
+# 跨主机 / 独立 NAS 识图部署请显式设置 IMSEARCH_ADDR=0.0.0.0:8765 并配合防火墙仅放行后端主机。
+PORT="${IMSEARCH_PORT:-8765}"
+BIND_ADDR="${IMSEARCH_ADDR:-127.0.0.1:$PORT}"
+
+health_url() {
+  local host="${BIND_ADDR%:*}"
+  local port="${BIND_ADDR##*:}"
+  if [ -z "$host" ] || [ "$host" = "0.0.0.0" ]; then
+    host="127.0.0.1"
+  fi
+  echo "http://$host:$port/metrics"
+}
 
 # Auto-detect Python interpreter
 PYTHON=""
@@ -55,23 +67,23 @@ is_running() {
 
 cmd_start() {
   if is_running; then
-    echo "⚠️ imsearch 服务已在运行中 (PID: $(get_pid))，监听端口 :$PORT"
+    echo "⚠️ imsearch 服务已在运行中 (PID: $(get_pid))，监听地址 $BIND_ADDR"
     return 0
   fi
 
   echo "🚀 正在启动 imsearch 识图服务..."
   echo "   - 特征库路径: $IMSEARCH_CONF"
   echo "   - 运行日志:   $LOG_FILE"
-  echo "   - 监听端口:   0.0.0.0:$PORT"
+  echo "   - 监听地址:   $BIND_ADDR (可通过 IMSEARCH_ADDR 覆盖)"
 
-  setsid "$IMSEARCH_BIN" -c "$IMSEARCH_CONF" server --addr "0.0.0.0:$PORT" </dev/null > "$LOG_FILE" 2>&1 &
+  setsid "$IMSEARCH_BIN" -c "$IMSEARCH_CONF" server --addr "$BIND_ADDR" </dev/null > "$LOG_FILE" 2>&1 &
   local new_pid=$!
 
   # 等待启动探测
   sleep 2
   if is_running; then
     echo "✅ imsearch 服务启动成功！(PID: $(get_pid))"
-    echo "   健康检查: http://127.0.0.1:$PORT/metrics"
+    echo "   健康检查: $(health_url)"
     echo "   查看实时日志: bash scripts/imsearch.sh logs"
   else
     echo "❌ 启动失败，请查看日志:"
@@ -108,10 +120,10 @@ cmd_status() {
     local pid
     pid="$(get_pid)"
     echo "🟢 状态: 运行中 (PID: $pid)"
-    echo "   - 监听端口: :$PORT"
+    echo "   - 监听地址: $BIND_ADDR"
     echo "   - 数据目录: $IMSEARCH_CONF"
     echo "   - 进程资源: $(ps -p "$pid" -o %cpu,%mem,cmd --no-headers 2>/dev/null || echo 'N/A')"
-    if curl -s --noproxy "127.0.0.1,localhost" -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/metrics" 2>/dev/null | grep -q "200"; then
+    if curl -s --noproxy "127.0.0.1,localhost,${BIND_ADDR%:*}" -o /dev/null -w "%{http_code}" "$(health_url)" 2>/dev/null | grep -q "200"; then
       echo "   - 健康状态: 正常 (HTTP 200 OK)"
     else
       echo "   - 健康状态: 响应异常"

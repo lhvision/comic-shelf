@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
 from ..auth import is_auth_required, is_curator, require_curator
 from ..gate import (
@@ -23,7 +23,7 @@ from ..models import (
     ProviderInfo,
 )
 from ..providers import provider_list
-from .common import store
+from .common import _job_info_for_reader, store
 
 router = APIRouter(tags=["system"])
 
@@ -49,18 +49,22 @@ def running_cache_jobs(request: Request) -> list[JobInfo]:
     """Running background prefetch jobs, for live shelf-card progress (filtering hidden comics for non-curators)."""
     jobs = list_running()
     if is_curator(request):
-        return [JobInfo(**job) for job in jobs]
+        return [_job_info_for_reader(job, request) for job in jobs]
     visible: list[JobInfo] = []
     for job in jobs:
         cover_meta = store.load_cover_meta(job["source"], job["source_id"])
         if cover_meta is not None and not cover_meta[0]:
-            visible.append(JobInfo(**job))
+            visible.append(_job_info_for_reader(job, request))
     return visible
 
 
-@router.get("/api/settings/download-concurrency", response_model=ConcurrencyInfo)
+@router.get(
+    "/api/settings/download-concurrency",
+    response_model=ConcurrencyInfo,
+    dependencies=[Depends(require_curator)],
+)
 def download_concurrency_get() -> ConcurrencyInfo:
-    """Returns current active image download concurrency limits."""
+    """Returns current active image download concurrency limits (curator only)."""
     return ConcurrencyInfo(
         limit=get_download_concurrency(),
         min=1,
@@ -69,9 +73,13 @@ def download_concurrency_get() -> ConcurrencyInfo:
     )
 
 
-@router.put("/api/settings/download-concurrency", response_model=ConcurrencyInfo)
+@router.put(
+    "/api/settings/download-concurrency",
+    response_model=ConcurrencyInfo,
+    dependencies=[Depends(require_curator)],
+)
 def download_concurrency_put(req: ConcurrencyRequest) -> ConcurrencyInfo:
-    """Dynamically updates image download concurrency limit."""
+    """Dynamically updates image download concurrency limit (curator only)."""
     limit = set_download_concurrency(req.limit)
     return ConcurrencyInfo(
         limit=limit,
@@ -81,13 +89,21 @@ def download_concurrency_put(req: ConcurrencyRequest) -> ConcurrencyInfo:
     )
 
 
-@router.get("/api/settings/guest-privacy", response_model=GuestPrivacySettings)
+@router.get(
+    "/api/settings/guest-privacy",
+    response_model=GuestPrivacySettings,
+    dependencies=[Depends(require_curator)],
+)
 def guest_privacy_get() -> GuestPrivacySettings:
-    """Queries guest privacy default configuration for newly imported comics."""
+    """Queries guest privacy default configuration for newly imported comics (curator only)."""
     return GuestPrivacySettings(guest_hide_new_comics=get_guest_hide_new_comics())
 
 
-@router.put("/api/settings/guest-privacy", response_model=GuestPrivacySettings)
+@router.put(
+    "/api/settings/guest-privacy",
+    response_model=GuestPrivacySettings,
+    dependencies=[Depends(require_curator)],
+)
 def guest_privacy_put(req: GuestPrivacySettings, request: Request) -> GuestPrivacySettings:
     """Updates guest privacy default configuration (curator only)."""
     require_curator(request)

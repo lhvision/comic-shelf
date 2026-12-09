@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 from pathlib import Path
 from typing import Any
 
 import pymupdf
+from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,41 @@ EXT_MAP = {
 
 
 MAX_PDF_PAGES = 5000
+MAX_PDF_PAGE_IMAGE_BYTES = 50 * 1024 * 1024
+MAX_PDF_IMAGE_DIMENSION = 65535
+_DEFAULT_MAX_PDF_PIXELS = 89_478_485
+
+
+class _PdfImageBombError(ValueError):
+    """Raised when an embedded PDF image exceeds safe byte or pixel limits."""
+
+
+def _max_pdf_image_pixels() -> int:
+    return int(Image.MAX_IMAGE_PIXELS or _DEFAULT_MAX_PDF_PIXELS)
+
+
+def _check_pdf_image_dimensions(width: int, height: int) -> None:
+    max_pixels = _max_pdf_image_pixels()
+    if (
+        width <= 0
+        or height <= 0
+        or width > MAX_PDF_IMAGE_DIMENSION
+        or height > MAX_PDF_IMAGE_DIMENSION
+        or width * height > max_pixels
+    ):
+        raise _PdfImageBombError(f"PDF 内嵌图像尺寸超出安全上限 ({width}x{height})")
+
+
+def _validate_extracted_pdf_image(img_bytes: bytes, width: int = 0, height: int = 0) -> None:
+    if len(img_bytes) > MAX_PDF_PAGE_IMAGE_BYTES:
+        raise _PdfImageBombError(f"PDF 单页内嵌图像体积超出安全上限 ({len(img_bytes)}B)")
+    if width or height:
+        _check_pdf_image_dimensions(width, height)
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            _check_pdf_image_dimensions(int(im.size[0]), int(im.size[1]))
+    except Image.DecompressionBombError as exc:
+        raise _PdfImageBombError(f"PDF 内嵌图像触发解压炸弹防护: {exc}") from exc
 
 
 def is_pdf_file(path_or_name: str | Path) -> bool:
@@ -63,27 +100,38 @@ def unpack_pdf(pdf_path: Path, output_dir: Path) -> tuple[list[tuple[int, Path, 
 
             if len(imgs) == 1:
                 try:
-                    xref = imgs[0][0]
+                    img_info = imgs[0]
+                    xref = img_info[0]
+                    if len(img_info) >= 4 and (img_info[2] or img_info[3]):
+                        _check_pdf_image_dimensions(int(img_info[2] or 0), int(img_info[3] or 0))
                     base_img = doc.extract_image(xref)
+                    raw_bytes = base_img["image"]
+                    _validate_extracted_pdf_image(
+                        raw_bytes,
+                        int(base_img.get("width") or 0),
+                        int(base_img.get("height") or 0),
+                    )
                     raw_ext = base_img.get("ext", "jpg").lower()
                     ext = EXT_MAP.get(raw_ext, f".{raw_ext}")
                     dest_file = output_dir / f"{idx:05d}{ext}"
-                    dest_file.write_bytes(base_img["image"])
+                    dest_file.write_bytes(raw_bytes)
                     extracted.append((idx, dest_file, ext))
                     done = True
+                except _PdfImageBombError:
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "Failed raw extraction for page %d in %s: %s, falling back to render", idx, pdf_path, exc
                     )
 
             if not done:
-                # Fallback: rasterize page to high-quality pixmap (200 DPI, capped for memory safety)
+                # Fallback: rasterize page to high-quality pixmap (200 DPI, strictly capped at <=3500px per side)
                 rect = page.rect
                 max_dim_pt = max(rect.width, rect.height)
-                dpi = 200
-                if max_dim_pt > 0 and (max_dim_pt * dpi / 72) > 3500:
-                    dpi = max(72, int(3500 * 72 / max_dim_pt))
-                pix = page.get_pixmap(dpi=dpi)
+                scale = 200.0 / 72.0
+                if max_dim_pt > 0 and (max_dim_pt * scale) > 3500.0:
+                    scale = 3500.0 / max_dim_pt
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
                 ext = ".png"
                 dest_file = output_dir / f"{idx:05d}{ext}"
                 pix.save(str(dest_file))
@@ -101,12 +149,11 @@ def unpack_pdf(pdf_path: Path, output_dir: Path) -> tuple[list[tuple[int, Path, 
 
 def is_blank_or_solid_page(img_bytes: bytes) -> bool:
     """Detects if an extracted page image is a solid blank (near-black or near-white) separator page (>99% uniform)."""
+    if not img_bytes or len(img_bytes) > MAX_PDF_PAGE_IMAGE_BYTES:
+        return False
     try:
-        import io
-
-        from PIL import Image
-
         with Image.open(io.BytesIO(img_bytes)) as im:
+            _check_pdf_image_dimensions(int(im.size[0]), int(im.size[1]))
             if im.format == "JPEG":
                 im.draft("RGB", (64, 64))
             thumb = im.convert("RGB").resize((32, 32), Image.Resampling.BILINEAR, reducing_gap=3.0)
@@ -128,7 +175,10 @@ def is_separator_page(doc: pymupdf.Document | None, pno_1_based: int) -> bool:
         page = doc[pno_1_based - 1]
         imgs = page.get_images()
         if len(imgs) == 1:
-            base_img = doc.extract_image(imgs[0][0])
+            img_info = imgs[0]
+            if len(img_info) >= 4 and (img_info[2] or img_info[3]):
+                _check_pdf_image_dimensions(int(img_info[2] or 0), int(img_info[3] or 0))
+            base_img = doc.extract_image(img_info[0])
             return is_blank_or_solid_page(base_img.get("image", b""))
     except Exception:
         pass

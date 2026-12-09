@@ -25,14 +25,31 @@ import {
 import { useShelfState } from '@/composables/useShelfState'
 import { useLibraryStore } from '@/stores/library'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
-import type { ComicSource, ReadingStatus, SortKey } from '@/types'
+import type { ComicSource, ReadingStatus, RemoteComicSource, SortKey } from '@/types'
 
-const ALLOWED_SOURCES = [
+const ALLOWED_REMOTE_IMPORT_SOURCES = [
   'jm',
   'picacg',
-  'local',
   'copymanga',
-] as const satisfies readonly ComicSource[]
+] as const satisfies readonly RemoteComicSource[]
+
+function assertAllowedWebMcpImportSource(
+  rawSource: unknown,
+): asserts rawSource is RemoteComicSource {
+  if (rawSource === 'local') {
+    throw new Error(
+      'WebMCP 已禁用服务器本地路径导入（source: "local"），仅支持远端图源 Provider (source: "jm" | "picacg" | "copymanga")。',
+    )
+  }
+  if (
+    typeof rawSource !== 'string' ||
+    !ALLOWED_REMOTE_IMPORT_SOURCES.includes(rawSource as RemoteComicSource)
+  ) {
+    throw new Error(
+      '收录漫画必须显式指定远端来源 Provider (source: "jm" | "picacg" | "copymanga")，为杜绝多平台车号冲突，系统已不再提供隐式猜测。',
+    )
+  }
+}
 
 /**
  * `useShelfWebMCP` 依赖项契约
@@ -404,20 +421,11 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
       required: ['source', 'source_id'],
     },
     async execute(args) {
-      const {
-        source,
-        source_id,
-        page,
-        fromBeginning,
-        chapter_id,
-        bubble_box,
-        other_boxes,
-        bubble_text,
-      } = (args ?? {}) as {
+      const { source, source_id, page, chapter_id, bubble_box, other_boxes, bubble_text } = (args ??
+        {}) as {
         source?: string
         source_id?: string
         page?: number
-        fromBeginning?: boolean
         chapter_id?: string
         bubble_box?: number[]
         other_boxes?: number[][]
@@ -427,7 +435,7 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
         throw new Error('参数 "source" 与 "source_id" 均为必填项。')
       }
 
-      const targetPage = typeof page === 'number' && page >= 1 ? page : fromBeginning ? 1 : 1
+      const targetPage = typeof page === 'number' && page >= 1 ? page : 1
       const queryObj: Record<string, string> = { page: String(targetPage) }
       if (chapter_id) {
         queryObj.chapter = chapter_id
@@ -544,38 +552,19 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
       tags = [],
     } = opts
 
-    if (!rawSource || !ALLOWED_SOURCES.includes(rawSource as ComicSource)) {
-      throw new Error(
-        '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")，为杜绝多平台车号冲突，系统已不再提供隐式猜测。',
-      )
-    }
+    assertAllowedWebMcpImportSource(rawSource)
 
-    let importedSource: string = rawSource
-    let importedSourceId = inputVal
-    let importedTitle = inputVal
-    let pageCount = 0
-    let fromCache = false
-
-    if (rawSource === 'local') {
-      const res = await api.importLocalPath({ path: inputVal })
-      importedSource = res.meta.source
-      importedSourceId = res.meta.source_id
-      importedTitle = res.meta.title
-      pageCount = res.meta.page_count
-      fromCache = false
-    } else {
-      const result = await store.importComic({
-        id: inputVal,
-        source: rawSource,
-        prefetch_covers: typeof prefetch_covers === 'number' ? prefetch_covers : 4,
-        prefetch_all: Boolean(prefetch_all),
-      })
-      importedSource = result.meta.source
-      importedSourceId = result.meta.source_id
-      importedTitle = result.meta.title
-      pageCount = result.meta.page_count
-      fromCache = result.from_cache
-    }
+    const result = await store.importComic({
+      id: inputVal,
+      source: rawSource,
+      prefetch_covers: typeof prefetch_covers === 'number' ? prefetch_covers : 4,
+      prefetch_all: Boolean(prefetch_all),
+    })
+    const importedSource = result.meta.source
+    const importedSourceId = result.meta.source_id
+    const importedTitle = result.meta.title
+    const pageCount = result.meta.page_count
+    const fromCache = result.from_cache
 
     const warnings: string[] = []
     let favorited = false
@@ -616,34 +605,29 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
     }
   }
 
-  // 工具 7: 收录/导入新漫画至本地书库（仅馆长权限注册）
+  // 工具 7: 收录/导入新漫画至本地书库（仅馆长权限注册，且严格隔离仅允许远端图源，禁止宿主机本地路径导入）
   const importComicTool = canWrite.value
     ? useWebMCP({
         name: 'shelf_import_comic',
         description:
-          '将漫画收录导入至本地书库。支持禁漫车号、哔咔画卷 ID/分享链接、拷贝漫画 Slug/分享链接、以及服务器本地目录/PDF 导入；必须显式指定图源 Provider（jm、picacg、local 或 copymanga），严禁省略以避免跨平台车号冲突；支持后台离线全本预缓存、初始标签设定与收藏联动',
+          '将远端漫画收录导入至本地书库。支持禁漫车号、哔咔画卷 ID/分享链接、拷贝漫画 Slug/分享链接；必须显式指定远端图源 Provider（jm、picacg 或 copymanga），严禁省略以避免跨平台车号冲突；支持后台离线全本预缓存、初始标签设定与收藏联动',
         inputSchema: {
           type: 'object',
           properties: {
             source: {
               type: 'string',
-              enum: ['jm', 'picacg', 'local', 'copymanga'],
+              enum: ['jm', 'picacg', 'copymanga'],
               description:
-                '必须显式指定的图源 Provider（"jm"、"picacg"、"local" 或 "copymanga"），严禁省略以避免跨平台车号冲突',
+                '必须显式指定的远端图源 Provider（"jm"、"picacg" 或 "copymanga"），严禁省略以避免跨平台车号冲突',
             },
             id: {
               type: 'string',
               description:
-                '漫画车号、作品 ID 或本地路径（例如禁漫 "523607" 或 "JM523607"、哔咔 24 位 ID 或分享链接、服务器本地目录 "public/tiya-frames"）',
+                '漫画车号、作品 ID 或分享链接（例如禁漫 "523607" 或 "JM523607"、哔咔 24 位 ID 或分享链接、拷贝漫画 Slug）',
             },
             source_id: {
               type: 'string',
               description: '（兼容别名，推荐使用 id）与 id 等效的漫画唯一作品标识符',
-            },
-            local_path: {
-              type: 'string',
-              description:
-                '（兼容别名，推荐使用 id）若导入服务器本地已有文件夹或 PDF 文件，可传入本地路径（此时 source 必须为 "local"）',
             },
             prefetch_all: {
               type: 'boolean',
@@ -670,21 +654,11 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
           required: ['source'],
         },
         async execute(args) {
-          const {
-            id,
-            source_id,
-            source: rawSource,
-            local_path,
-            prefetch_all = false,
-            prefetch_covers = 4,
-            favorite = false,
-            tags = [],
-            open_after = false,
-          } = (args ?? {}) as {
+          const rawArgs = (args ?? {}) as {
             id?: string
             source_id?: string
             source?: ComicSource
-            local_path?: string
+            local_path?: unknown
             prefetch_all?: boolean
             prefetch_covers?: number
             favorite?: boolean
@@ -692,19 +666,28 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
             open_after?: boolean
           }
 
-          if (!rawSource || !ALLOWED_SOURCES.includes(rawSource as ComicSource)) {
+          if (rawArgs.local_path !== undefined && rawArgs.local_path !== '') {
             throw new Error(
-              '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")，为杜绝多平台车号冲突，系统已不再提供隐式猜测。',
+              'WebMCP 已禁用服务器本地路径导入（local_path / source: "local"），仅支持远端图源 Provider (source: "jm" | "picacg" | "copymanga")。',
             )
           }
 
-          if (local_path && rawSource !== 'local') {
-            throw new Error('传入 local_path 本地路径时，图源 source 必须为 "local"。')
-          }
+          const {
+            id,
+            source_id,
+            source: rawSource,
+            prefetch_all = false,
+            prefetch_covers = 4,
+            favorite = false,
+            tags = [],
+            open_after = false,
+          } = rawArgs
 
-          const inputVal = (source_id || id || local_path || '').trim()
+          assertAllowedWebMcpImportSource(rawSource)
+
+          const inputVal = (source_id || id || '').trim()
           if (!inputVal) {
-            throw new Error('请提供漫画车号、作品 ID 或本地路径（id / source_id / local_path）。')
+            throw new Error('请提供漫画车号或作品 ID（id / source_id）。')
           }
 
           const res = await importOneComic({
@@ -746,20 +729,20 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
   // 批量收录单例互斥锁：防止并发调用导致风控节流失效与竞态冲突
   let isBatchRunning = false
 
-  // 工具 8: 批量收录/导入新漫画至本地书库（仅馆长权限注册）
+  // 工具 8: 批量收录/导入新漫画至本地书库（仅馆长权限注册，仅允许远端图源）
   const batchImportComicsTool = canWrite.value
     ? useWebMCP({
         name: 'shelf_batch_import_comics',
         description:
-          '批量收录导入多部漫画至本地书库。单次批量严格同源，必须显式指定统一图源 Provider（jm、picacg、local 或 copymanga）；支持传入以换行、逗号或分号分隔的车号列表纯文本（例如 "JM523607, JM123456" 或多行粘贴）；内部以 5 秒安全间隔串行执行防风控；单本失败隔离容错，返回结构化汇总报告',
+          '批量收录导入多部远端漫画至本地书库。单次批量严格同源，必须显式指定统一远端图源 Provider（jm、picacg 或 copymanga）；支持传入以换行、逗号或分号分隔的车号列表纯文本（例如 "JM523607, JM123456" 或多行粘贴）；内部以 5 秒安全间隔串行执行防风控；单本失败隔离容错，返回结构化汇总报告',
         inputSchema: {
           type: 'object',
           properties: {
             source: {
               type: 'string',
-              enum: ['jm', 'picacg', 'local', 'copymanga'],
+              enum: ['jm', 'picacg', 'copymanga'],
               description:
-                '必须显式指定的统一图源 Provider（"jm"、"picacg"、"local" 或 "copymanga"）。单次批量严格同源，严禁省略以避免跨平台车号冲突',
+                '必须显式指定的统一远端图源 Provider（"jm"、"picacg" 或 "copymanga"）。单次批量严格同源，严禁省略以避免跨平台车号冲突',
             },
             items: {
               type: 'string',
@@ -810,11 +793,7 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
               tags?: string[]
             }
 
-            if (!rawSource || !ALLOWED_SOURCES.includes(rawSource as ComicSource)) {
-              throw new Error(
-                '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")，为杜绝多平台车号冲突，系统已不再提供隐式猜测。',
-              )
-            }
+            assertAllowedWebMcpImportSource(rawSource)
 
             const candidateList = String(rawInput ?? '')
               .split(/[\n,;，；\t]+/)

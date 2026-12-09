@@ -6,7 +6,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ..abuse import (
     clear_pin_failures,
@@ -24,6 +24,7 @@ from ..auth import (
     get_client_ip,
     is_auth_required,
     is_request_secure,
+    normalize_rate_limit_ip,
     require_curator,
     resolve_request_auth,
     safe_compare_digest,
@@ -38,6 +39,7 @@ from ..db import (
     create_guest_pass,
     delete_all_curator_sessions,
     delete_curator_session,
+    delete_direct_passes_for_comic,
     delete_guest_device,
     delete_guest_pass,
     get_device_by_token,
@@ -81,6 +83,14 @@ def auth_status(request: Request, response: Response) -> AuthStatusResponse:
     response.headers["Cache-Control"] = "no-store"
     auth_req = is_auth_required()
     user_id, username, role = resolve_request_auth(request)
+    if user_id.startswith("direct:"):
+        parts = user_id.split(":", 2)
+        has_parts = len(parts) == 3 and bool(parts[1]) and bool(parts[2])
+        cover_meta = store.load_cover_meta(parts[1], parts[2]) if has_parts else None
+        if cover_meta is None or cover_meta[0]:
+            if has_parts:
+                delete_direct_passes_for_comic(parts[1], parts[2])
+            user_id, username, role = "default", "", "unauthorized"
     curator = role == "admin"
     guest = role == "guest"
     authed = curator or guest
@@ -88,12 +98,6 @@ def auth_status(request: Request, response: Response) -> AuthStatusResponse:
     is_sec = is_request_secure(request)
     if authed and hasattr(request.state, "new_device_token"):
         set_device_cookie(response, request.state.new_device_token, secure=is_sec)
-
-    # Cookie self-healing: if client is authenticated via Bearer header or storage but
-    # the HttpOnly cookie is missing, re-issue the cookie so browser <img> tags and media can load
-    if authed and token and not request.cookies.get(COOKIE_NAME):
-        if curator and token.startswith("cs_curator_"):
-            set_auth_cookie(response, token, secure=is_sec)
 
     # Clear stale invalid cookies on unlocked status checks so browsers drop expired/revoked tokens cleanly
     if not authed:
@@ -134,7 +138,8 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
         return LoginResponse(ok=True, token="", role="admin", username="馆长", user_id="curator")
 
     ip = get_client_ip(request)
-    if is_ip_login_locked(ip):
+    rate_ip = normalize_rate_limit_ip(ip)
+    if is_ip_login_locked(rate_ip):
         raise HTTPException(status_code=429, detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试")
     # 登录成功一律不清零失败计数，只等 60 秒窗口自然过期：否则手握直达票据或访客证的人每试 9 次
     # 就用自己那张票登录一次把计数清掉，对馆长口令可以无限试下去
@@ -146,7 +151,7 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
             if field:
                 field.encode("utf-8")
     except UnicodeEncodeError:
-        locked = record_ip_login_failure_and_check_lock(ip, secret)
+        locked = record_ip_login_failure_and_check_lock(rate_ip, secret)
         if locked:
             raise HTTPException(
                 status_code=429, detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试"
@@ -155,22 +160,27 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
     if secret.startswith("cs_curator_") and verify_and_touch_curator_session(secret):
         set_auth_cookie(response, secret, secure=is_sec)
         clear_device_cookie(response, secure=is_sec)
-        return LoginResponse(ok=True, token=secret, role="admin", username="馆长", user_id="curator")
+        return LoginResponse(ok=True, token="", role="admin", username="馆长", user_id="curator")
 
     if AUTH_SECRET and safe_compare_digest(secret, AUTH_SECRET):
         ua = request.headers.get("user-agent", "")[:250]
         session_token = create_curator_session(client_ip=ip, user_agent=ua)
         set_auth_cookie(response, session_token, secure=is_sec)
         clear_device_cookie(response, secure=is_sec)  # Clean up any lingering guest device session
-        return LoginResponse(ok=True, token=session_token, role="admin", username="馆长", user_id="curator")
+        return LoginResponse(ok=True, token="", role="admin", username="馆长", user_id="curator")
 
     dp = get_direct_pass(secret)
     if dp is not None:
+        cover_meta = store.load_cover_meta(dp["source"], dp["source_id"])
+        if cover_meta is None:
+            raise HTTPException(status_code=404, detail="直达画集不存在或已被移除")
+        if cover_meta[0]:
+            raise HTTPException(status_code=403, detail="全局隐藏作品禁止通过单本直达链接访问")
         set_auth_cookie(response, dp["token"], secure=is_sec, max_age=dp.get("expires_in", 7200))
         clear_device_cookie(response, secure=is_sec)
         return LoginResponse(
             ok=True,
-            token=dp["token"],
+            token="",
             role="guest",
             username="临时单本读者",
             user_id=f"direct:{dp['source']}:{dp['source_id']}",
@@ -180,10 +190,10 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
     pass_item = get_guest_pass_by_token(secret)
     if pass_item is not None:
         if not pass_item["is_active"]:
-            record_ip_login_failure_and_check_lock(ip, secret)
+            record_ip_login_failure_and_check_lock(rate_ip, secret)
             raise HTTPException(status_code=401, detail="该访客通行证已被停用")
         if pass_item["is_expired"]:
-            record_ip_login_failure_and_check_lock(ip, secret)
+            record_ip_login_failure_and_check_lock(rate_ip, secret)
             raise HTTPException(status_code=401, detail="通行证已过期，请联系馆长续期")
 
         ua = request.headers.get("user-agent", "")
@@ -262,17 +272,17 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
                 requires_pin=True,
             )
 
-        locked, lock_reason = is_pin_locked(pass_item["id"], ip)
+        locked, lock_reason = is_pin_locked(pass_item["id"], rate_ip)
         if locked:
             raise HTTPException(status_code=429, detail=lock_reason)
 
         if not verify_guest_pass_pin(pass_item["id"], req.pin.strip()):
-            is_now_locked, failure_reason = record_pin_failure_and_check_lock(pass_item["id"], ip)
+            is_now_locked, failure_reason = record_pin_failure_and_check_lock(pass_item["id"], rate_ip)
             if is_now_locked:
                 raise HTTPException(status_code=429, detail=failure_reason)
             raise HTTPException(status_code=401, detail="PIN 码错误，请重新输入")
 
-        clear_pin_failures(pass_item["id"], ip)
+        clear_pin_failures(pass_item["id"], rate_ip)
 
         try:
             dev = register_guest_device(pass_item["id"], user_agent=ua, ip=ip)
@@ -294,7 +304,7 @@ def auth_login(req: LoginRequest, request: Request, response: Response) -> Login
             is_claimed=True,
         )
 
-    if record_ip_login_failure_and_check_lock(ip, secret):
+    if record_ip_login_failure_and_check_lock(rate_ip, secret):
         raise HTTPException(status_code=429, detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试")
     raise HTTPException(status_code=401, detail="通行口令错误，请重试")
 
@@ -312,13 +322,17 @@ def auth_logout(request: Request, response: Response, all: bool = False) -> dict
     check_cookie_csrf(request, force_write=True)
     all_devices = all or request.query_params.get("all") in ("1", "true") or request.headers.get("x-logout-all") == "1"
     if all_devices:
-        if is_auth_required() and is_ip_login_locked(get_client_ip(request)):
+        _uid, _name, role = resolve_request_auth(request)
+        if (
+            role != "admin"
+            and is_auth_required()
+            and is_ip_login_locked(normalize_rate_limit_ip(get_client_ip(request)))
+        ):
             raise HTTPException(
                 status_code=429,
                 detail="口令尝试过于频繁，该网络地址已临时锁定 5 分钟，请稍后再试",
                 headers={"Retry-After": "300"},
             )
-        resolve_request_auth(request)
         require_curator(request)
         delete_all_curator_sessions()
     else:
@@ -342,14 +356,14 @@ def auth_logout(request: Request, response: Response, all: bool = False) -> dict
 # ----------------------------------------------------------------------
 
 
-@router.get("/api/curator/passes", response_model=list[GuestPassItem])
+@router.get("/api/curator/passes", response_model=list[GuestPassItem], dependencies=[Depends(require_curator)])
 def curator_list_passes(request: Request) -> list[GuestPassItem]:
     """Lists all active and expired guest passes for curator management."""
     require_curator(request)
     return [GuestPassItem(**p) for p in list_guest_passes()]
 
 
-@router.post("/api/curator/passes", response_model=GuestPassItem)
+@router.post("/api/curator/passes", response_model=GuestPassItem, dependencies=[Depends(require_curator)])
 def curator_create_pass(req: CreateGuestPassRequest, request: Request) -> GuestPassItem:
     """Creates a new guest pass with customizable token and device quota."""
     require_curator(request)
@@ -366,7 +380,7 @@ def curator_create_pass(req: CreateGuestPassRequest, request: Request) -> GuestP
     return GuestPassItem(**p)
 
 
-@router.patch("/api/curator/passes/{pass_id}", response_model=GuestPassItem)
+@router.patch("/api/curator/passes/{pass_id}", response_model=GuestPassItem, dependencies=[Depends(require_curator)])
 def curator_update_pass(pass_id: int, req: UpdateGuestPassRequest, request: Request) -> GuestPassItem:
     """Updates metadata, status, PIN or expiration of an existing guest pass."""
     require_curator(request)
@@ -391,7 +405,7 @@ def curator_update_pass(pass_id: int, req: UpdateGuestPassRequest, request: Requ
     return GuestPassItem(**p)
 
 
-@router.delete("/api/curator/passes/{pass_id}")
+@router.delete("/api/curator/passes/{pass_id}", dependencies=[Depends(require_curator)])
 def curator_delete_pass(pass_id: int, request: Request) -> dict[str, bool]:
     """Permanently revokes and deletes a guest pass and all its associated device tokens."""
     require_curator(request)
@@ -401,7 +415,7 @@ def curator_delete_pass(pass_id: int, request: Request) -> dict[str, bool]:
     return {"ok": True}
 
 
-@router.delete("/api/curator/passes/{pass_id}/devices/{device_id}")
+@router.delete("/api/curator/passes/{pass_id}/devices/{device_id}", dependencies=[Depends(require_curator)])
 def curator_delete_pass_device(pass_id: int, device_id: int, request: Request) -> dict[str, bool]:
     """Forcefully disconnects and evicts a specific device under a guest pass."""
     require_curator(request)
@@ -411,23 +425,24 @@ def curator_delete_pass_device(pass_id: int, device_id: int, request: Request) -
     return {"ok": True}
 
 
-@router.post("/api/auth/direct-pass", response_model=DirectPassResponse)
+@router.post("/api/auth/direct-pass", response_model=DirectPassResponse, dependencies=[Depends(require_curator)])
 def create_direct_pass_api(req: DirectPassCreateRequest, request: Request) -> DirectPassResponse:
     """Issues a sandboxed temporary direct pass for a single comic (Single-Book Sandbox)."""
     require_curator(request)
-    cover_meta = store.load_cover_meta(req.source, req.source_id)
-    if cover_meta is None:
+    meta = store.load_meta(req.source, req.source_id)
+    if meta is None:
         raise HTTPException(status_code=404, detail=f"指定作品不存在: {req.source}/{req.source_id}")
-    _hidden, page_count, _max_covers = cover_meta
-    safe_page = min(max(1, req.page_index), max(1, page_count))
+    if meta.hidden_from_guest:
+        raise HTTPException(status_code=403, detail="全局隐藏作品禁止签发单本直达链接")
+    safe_page = min(max(1, req.page_index), max(1, meta.page_count))
     result = create_direct_pass(
-        source=req.source,
-        source_id=req.source_id,
+        source=meta.source,
+        source_id=meta.source_id,
         page_index=safe_page,
         ttl_seconds=req.ttl_seconds,
     )
-    safe_src = quote(req.source, safe="")
-    safe_sid = quote(req.source_id, safe="")
+    safe_src = quote(meta.source, safe="")
+    safe_sid = quote(meta.source_id, safe="")
     direct_url = f"/comic/{safe_src}/{safe_sid}/read/{safe_page}?temp_token={result['token']}"
     return DirectPassResponse(
         token=result["token"],

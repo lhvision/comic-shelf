@@ -683,14 +683,49 @@ describe('combineSignals and withWidth', () => {
   })
 
   it('omits auth token query parameter from discoveryCoverUrl so secrets never leak in URLs', () => {
-    setStoredToken('curator-master-secret')
+    setStoredToken('guest-pass-token')
     try {
       const url = api.discoveryCoverUrl('picacg', 'abc123', 'https://example.com/cover.jpg')
       expect(url).toContain('/api/discovery/cover?')
       expect(url).toContain('source=picacg')
       expect(url).toContain('source_id=abc123')
       expect(url).not.toContain('token=')
-      expect(url).not.toContain('curator-master-secret')
+      expect(url).not.toContain('guest-pass-token')
+    } finally {
+      setStoredToken('')
+    }
+  })
+
+  it('sends same-origin credentials, omits Authorization without guest token, and never stores or sends cs_curator_* tokens', async () => {
+    const capturedInits: RequestInit[] = []
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      capturedInits.push(init ?? {})
+      return mockJsonResponse({ ok: true })
+    })
+
+    try {
+      // 1. No stored token -> credentials: 'same-origin' and NO Authorization header
+      setStoredToken('')
+      await api.health()
+      expect(capturedInits[0]?.credentials).toBe('same-origin')
+      expect(new Headers(capturedInits[0]?.headers).has('Authorization')).toBe(false)
+
+      // 2. setStoredToken refuses to persist cs_curator_* session tokens
+      setStoredToken('cs_curator_should_not_persist')
+      expect(localStorage.getItem('comic-shelf:auth-token')).toBeNull()
+
+      // 3. Even if legacy storage contained cs_curator_*, request() omits Authorization Bearer
+      localStorage.setItem('comic-shelf:auth-token', 'cs_curator_legacy_pre_upgrade')
+      await api.health()
+      expect(new Headers(capturedInits[1]?.headers).has('Authorization')).toBe(false)
+
+      // 4. Regular guest pass token IS sent alongside same-origin cookies
+      setStoredToken('guest-roam-pass-123')
+      await api.health()
+      expect(capturedInits[2]?.credentials).toBe('same-origin')
+      expect(new Headers(capturedInits[2]?.headers).get('Authorization')).toBe(
+        'Bearer guest-roam-pass-123',
+      )
     } finally {
       setStoredToken('')
     }

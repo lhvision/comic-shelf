@@ -9,10 +9,18 @@ from collections import OrderedDict
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 
-from ..abuse import _TokenBucket
-from ..auth import can_read, get_client_ip, get_current_user_id, is_curator, is_machine, require_curator
+from ..abuse import RequestBodyTimeoutError, RequestBodyTooLargeError, _TokenBucket
+from ..auth import (
+    can_read,
+    get_client_ip,
+    get_current_user_id,
+    is_curator,
+    is_machine,
+    normalize_rate_limit_ip,
+    require_curator,
+)
 from ..db import (
     STORY_CONTEXT_MAX_LINES,
     dialogue_vector_status,
@@ -66,7 +74,7 @@ def _image_search_slot(request: Request) -> Generator[None]:
                 detail="以图搜图服务繁忙，请稍后重试",
                 headers={"Retry-After": "2"},
             )
-        client_ip = get_client_ip(request)
+        client_ip = normalize_rate_limit_ip(get_client_ip(request))
         with _IMAGE_RATE_LOCK:
             now = time.monotonic()
             while (
@@ -99,15 +107,34 @@ def image_search_status() -> ImageSearchStatusResponse:
     return ImageSearchStatusResponse(**status)
 
 
-@router.post("/api/search/image", response_model=list[ImageSearchItem])
-async def image_search(request: Request, file: UploadFile = File(...)) -> list[ImageSearchItem]:
+async def _extract_and_read_search_image(request: Request, direct_file: UploadFile | None = None) -> bytes:
+    """Read bounded image bytes from an explicit UploadFile (unit tests) or bounded multipart form."""
+    if direct_file is not None:
+        return await direct_file.read(MAX_SEARCH_IMAGE_SIZE + 1)
+
+    try:
+        form = await request.form(max_files=1, max_fields=2)
+    except HTTPException, RequestBodyTooLargeError, RequestBodyTimeoutError:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无效的表单上传请求或字段数量超限") from exc
+    try:
+        uploaded = form.get("file")
+        if uploaded is None or isinstance(uploaded, str) or not hasattr(uploaded, "read"):
+            raise HTTPException(status_code=400, detail="请通过 file 字段上传图片文件")
+        return await uploaded.read(MAX_SEARCH_IMAGE_SIZE + 1)
+    finally:
+        await form.close()
+
+
+async def image_search(request: Request, file: UploadFile | None = None) -> list[ImageSearchItem]:
     """Perform visual search by uploading a screenshot or cropped image."""
     try:
         if not check_imsearch_status()["available"]:
             raise HTTPException(status_code=503, detail="以图搜图服务未启动或暂时不可用")
 
         with _image_search_slot(request):
-            content = await file.read(MAX_SEARCH_IMAGE_SIZE + 1)
+            content = await _extract_and_read_search_image(request, file)
             if len(content) > MAX_SEARCH_IMAGE_SIZE:
                 raise HTTPException(status_code=413, detail="上传图片体积超过 15MB 限制")
             if not content:
@@ -129,7 +156,14 @@ async def image_search(request: Request, file: UploadFile = File(...)) -> list[I
                 filtered.append(r)
         return filtered
     finally:
-        await file.close()
+        if file is not None:
+            await file.close()
+
+
+@router.post("/api/search/image", response_model=list[ImageSearchItem])
+async def image_search_endpoint(request: Request) -> list[ImageSearchItem]:
+    """HTTP multipart visual search endpoint gating form parsing behind availability and concurrency/IP slots."""
+    return await image_search(request)
 
 
 @router.get("/api/search/dialogue", response_model=DialogueSearchResponse)
@@ -194,7 +228,11 @@ def search_dialogue_semantic_endpoint(
     return SemanticDialogueResponse(total=len(out["results"]), **out)
 
 
-@router.post("/api/search/dialogue-vectors/rebuild", response_model=DialogueVectorsResponse)
+@router.post(
+    "/api/search/dialogue-vectors/rebuild",
+    response_model=DialogueVectorsResponse,
+    dependencies=[Depends(require_curator)],
+)
 def rebuild_dialogue_vectors_endpoint(request: Request) -> DialogueVectorsResponse:
     """全库重编台词向量（整库在 CPU 上要跑几十秒）。只对馆长开放：机器密钥的这个 POST 在全站中间件就被 403 挡下。
 
@@ -206,7 +244,11 @@ def rebuild_dialogue_vectors_endpoint(request: Request) -> DialogueVectorsRespon
     return DialogueVectorsResponse(**status)
 
 
-@router.get("/api/search/dialogue-vectors/status", response_model=DialogueVectorStatusResponse)
+@router.get(
+    "/api/search/dialogue-vectors/status",
+    response_model=DialogueVectorStatusResponse,
+    dependencies=[Depends(require_curator)],
+)
 def dialogue_vectors_status_endpoint(request: Request) -> DialogueVectorStatusResponse:
     """馆长查看全库待建及失败状态；机器和访客不能推断隐藏书库数量。"""
     require_curator(request)

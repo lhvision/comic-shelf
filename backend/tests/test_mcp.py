@@ -264,7 +264,7 @@ def test_mcp_tool_execution():
         )
         assert pass_data_base["direct_path"].startswith("/comic/local/mcp_test_comic/read/5?temp_token=")
 
-        # 4c. create_direct_pass with PUBLIC_URL env
+        # 4c. create_direct_pass with PUBLIC_URL env (must also override caller-supplied base_url)
         with patch("app.routers.mcp.PUBLIC_URL", "https://env-manga.example.com"):
             res_pass_env = asyncio.run(
                 execute_tool(
@@ -279,6 +279,23 @@ def test_mcp_tool_execution():
             assert not res_pass_env["isError"]
             pass_data_env = json.loads(res_pass_env["content"][0]["text"])
             assert pass_data_env["direct_url"].startswith(
+                "https://env-manga.example.com/comic/local/mcp_test_comic/read/5?temp_token="
+            )
+
+            res_pass_override = asyncio.run(
+                execute_tool(
+                    "create_direct_pass",
+                    {
+                        "source": "local",
+                        "source_id": "mcp_test_comic",
+                        "page_index": 5,
+                        "base_url": "https://attacker-override.example.org",
+                    },
+                )
+            )
+            assert not res_pass_override["isError"]
+            pass_data_override = json.loads(res_pass_override["content"][0]["text"])
+            assert pass_data_override["direct_url"].startswith(
                 "https://env-manga.example.com/comic/local/mcp_test_comic/read/5?temp_token="
             )
 
@@ -595,7 +612,7 @@ def test_http_direct_rpc_and_sandbox_middleware():
             assert False, "机器密钥打开了 MCP，按馆长视角能读到隐藏本台词"
         except HTTPException as exc:
             assert exc.status_code == 401
-        clear_ip_login_failures("mcp:127.0.0.1")
+        clear_ip_login_failures("127.0.0.1")
         auth_mod.MACHINE_TOKEN = ""
         config_mod.MACHINE_TOKEN = ""
 
@@ -604,18 +621,20 @@ def test_http_direct_rpc_and_sandbox_middleware():
         pass_info = create_direct_pass(source="local", source_id="mcp_test_comic", page_index=3, ttl_seconds=1800)
         temp_token = pass_info["token"]
 
-        # 2a. Direct pass login via /api/auth/login
+        # 2a. Direct pass login via /api/auth/login (ADR 0044: HttpOnly cookie only, token == "")
         from fastapi import Response
 
         from app.models import LoginRequest
         from app.routers.auth import auth_login
 
+        direct_http_resp = Response()
         login_resp = auth_login(
             LoginRequest(secret=temp_token),
             req_rpc_unauth,
-            Response(),
+            direct_http_resp,
         )
         assert login_resp.ok is True
+        assert login_resp.token == ""
         assert login_resp.role == "guest"
         assert login_resp.user_id == "direct:local:mcp_test_comic"
         assert login_resp.username == "临时单本读者"
@@ -694,14 +713,17 @@ def test_http_direct_rpc_and_sandbox_middleware():
 
         # 2e. Direct pass rate limiting on reading page binary endpoint (/file)
         from app.abuse import _guest_rate_buckets
+        from app.db.passes import get_direct_pass
 
         status_file, _body_file, next_called = asyncio.run(
             _call_mw("/api/library/local/mcp_test_comic/pages/1/file", query_params={"temp_token": temp_token})
         )
         assert next_called is True and status_file == 200
 
-        # Simulate exhausted rate-limiting token bucket for this direct reader
-        rate_key = "direct:local:mcp_test_comic:127.0.0.1"
+        # Simulate exhausted rate-limiting token bucket for this direct reader (keyed by direct_pass:<id>)
+        dp_record = get_direct_pass(temp_token)
+        assert dp_record is not None
+        rate_key = f"direct_pass:{dp_record['id']}"
         assert rate_key in _guest_rate_buckets
         _guest_rate_buckets[rate_key].tokens = 0.0
         status_limited, _body_limited, next_called = asyncio.run(
@@ -863,7 +885,7 @@ def test_mcp_scoped_credential_and_hidden_book_refusal():
     auth_mod.AUTH_SECRET = "super-secret-curator-key"
     config_mod.MACHINE_TOKEN = "dedicated-machine-key"
     auth_mod.MACHINE_TOKEN = "dedicated-machine-key"
-    clear_ip_login_failures("mcp:127.0.0.1")
+    clear_ip_login_failures("127.0.0.1")
 
     def rpc(headers):
         req = make_mock_request(
@@ -882,16 +904,16 @@ def test_mcp_scoped_credential_and_hidden_book_refusal():
     try:
         for scoped in ("", "agent-scoped-key"):
             mcp_mod.MCP_TOKEN = scoped
-            clear_ip_login_failures("mcp:127.0.0.1")
+            clear_ip_login_failures("127.0.0.1")
             try:
                 rpc({"X-Machine-Token": "dedicated-machine-key"})
                 assert False, f"MCP_TOKEN={scoped!r} 时机器密钥仍打得开 MCP，能按馆长视角读到隐藏本"
             except HTTPException as exc:
                 assert exc.status_code == 401
-            assert len(abuse_mod._login_failed_history.get("mcp:127.0.0.1", [])) == 1, (
-                "机器密钥被拒却没记 mcp:<ip> 失败，挡不住对 MCP 的反复猜测"
+            assert len(abuse_mod._login_failed_history.get("127.0.0.1", [])) == 1, (
+                "机器密钥被拒却没记 IP 失败，挡不住对 MCP 的反复猜测"
             )
-        clear_ip_login_failures("mcp:127.0.0.1")
+        clear_ip_login_failures("127.0.0.1")
 
         assert rpc({"Authorization": "Bearer agent-scoped-key"}).status_code == 200
         assert rpc({"Authorization": "Bearer super-secret-curator-key"}).status_code == 200
@@ -983,11 +1005,17 @@ def test_mcp_handshake_url_is_credential_free_and_failures_get_locked():
             assert False, "认不出的会话应当 404"
         except HTTPException as exc:
             assert exc.status_code == 404, exc.status_code
-        assert f"mcp:{stranger_ip}" not in abuse_mod._login_failed_history, "认不出的会话被记成了凭据失败"
+        assert stranger_ip not in abuse_mod._login_failed_history, "认不出的会话被记成了凭据失败"
 
         await gen.aclose()
 
-        # 4. 反复试错要撞锁：与 /api/auth/login 同一套规则（10 个不同的错凭据/60 秒 → 锁 5 分钟），但分开计数
+        # Pre-establish an active curator browser session on the same IP before MCP lockout
+        established_sess = db_mod.create_curator_session(
+            client_ip=agent_ip,
+            current_secret="super-secret-curator-key",
+        )
+
+        # 4. 反复试错要撞锁：与 /api/auth/login 共享同一套归一化 IP 锁（杜绝 REST+MCP 双倍试错预算）
         for i in range(10):
             if i == 9:
                 # 猜到第 9 次时用正确凭据成功一次：成功不许清零计数，否则可以无限猜下去
@@ -1037,14 +1065,23 @@ def test_mcp_handshake_url_is_credential_free_and_failures_get_locked():
         except HTTPException as exc:
             assert exc.status_code == 429, exc.status_code
             assert exc.headers.get("Retry-After") == "300"
-        # 配错凭据的智能体不许连带锁掉同 IP 的馆长网页登录
-        assert not abuse_mod.is_ip_login_locked(agent_ip), "MCP 试错锁到了同 IP 的 /api/auth/login"
+
+        assert abuse_mod.is_ip_login_locked(agent_ip), "MCP 失败未与全站共享统一 IP 锁"
+        # 已建立的浏览器馆长会话（cs_curator_* Cookie）在同 IP 被锁期间仍正常放行，不被连带锁死
+        web_req = from_ip(
+            make_mock_request(
+                path="/api/library",
+                cookies={auth_mod.COOKIE_NAME: established_sess},
+            ),
+            agent_ip,
+        )
+        assert auth_mod.resolve_request_auth(web_req)[2] == "admin"
 
     try:
         asyncio.run(flow())
         print("  ✓ MCP credential-free handshake and failure lockout passed")
     finally:
-        clear_ip_login_failures(f"mcp:{agent_ip}")
+        clear_ip_login_failures(agent_ip)
         auth_mod.AUTH_SECRET = ""
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1318,42 +1355,37 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
         assert sort_enum == ["recent", "title", "pages", "cached"]
         assert set(sort_enum) == set(index_mod._SORT_PRIMARY_CLAUSES)
 
-        # 2. _require_mcp_auth_async: MCP_TOKEN fast-path triggers zero SQLite reads
+        # 2. _require_mcp_auth_async: MCP_TOKEN and AUTH_SECRET fast-paths trigger zero SQLite reads,
+        #    while browser cs_curator_* session tokens MUST be rejected with 401 (ADR 0044)
         auth_mod.AUTH_SECRET = "async-curator-secret"
         config_mod.AUTH_SECRET = "async-curator-secret"
         mcp_mod.MCP_TOKEN = "async-mcp-token"
-        clear_ip_login_failures(f"mcp:{ip}")
         clear_ip_login_failures(ip)
 
-        req_mcp_tok = make_mock_request(
-            path="/api/mcp/rpc",
-            method="POST",
-            headers={"Authorization": "Bearer async-mcp-token"},
-        )
-        req_mcp_tok.client = type("Client", (), {"host": ip})()
-        with patch.object(passes_mod, "get_db", side_effect=AssertionError("MCP_TOKEN fast-path must not hit SQLite")):
-            asyncio.run(mcp_mod._require_mcp_auth_async(req_mcp_tok))
+        for valid_tok in ("async-mcp-token", "async-curator-secret"):
+            req_valid = make_mock_request(
+                path="/api/mcp/rpc",
+                method="POST",
+                headers={"Authorization": f"Bearer {valid_tok}"},
+            )
+            req_valid.client = type("Client", (), {"host": ip})()
+            with patch.object(passes_mod, "get_db", side_effect=AssertionError("MCP auth must not hit SQLite")):
+                asyncio.run(mcp_mod._require_mcp_auth_async(req_valid))
 
-        # Curator session token succeeds via is_curator_token_async (cold DB -> warm cache)
         curator_sess = db_mod.create_curator_session(client_ip=ip, current_secret="async-curator-secret")
-        req_sess_cold = make_mock_request(
+        req_sess = make_mock_request(
             path="/api/mcp/rpc",
             method="POST",
             headers={"Authorization": f"Bearer {curator_sess}"},
         )
-        req_sess_cold.client = type("Client", (), {"host": ip})()
-        asyncio.run(mcp_mod._require_mcp_auth_async(req_sess_cold))
+        req_sess.client = type("Client", (), {"host": ip})()
+        try:
+            asyncio.run(mcp_mod._require_mcp_auth_async(req_sess))
+            assert False, "Browser cs_curator_* session token must be rejected on MCP (ADR 0044)"
+        except HTTPException as exc:
+            assert exc.status_code == 401
 
-        req_sess_warm = make_mock_request(
-            path="/api/mcp/rpc",
-            method="POST",
-            headers={"Authorization": f"Bearer {curator_sess}"},
-        )
-        req_sess_warm.client = type("Client", (), {"host": ip})()
-        with patch.object(passes_mod, "get_db", side_effect=AssertionError("Warm curator session must hit cache")):
-            asyncio.run(mcp_mod._require_mcp_auth_async(req_sess_warm))
-
-        # Guest device token is rejected with 401 and isolated into mcp:<ip> bucket
+        # Guest device token is rejected with 401 and counted in unified IP lock bucket
         gp = db_mod.create_guest_pass("McpGuest", expires_days=7)
         dev = db_mod.register_guest_device(gp["id"], user_agent="TestUA", ip=ip)
         req_guest = make_mock_request(
@@ -1367,13 +1399,12 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
             assert False, "Guest device must be rejected by _require_mcp_auth_async"
         except HTTPException as exc:
             assert exc.status_code == 401
-        assert len(abuse_mod._login_failed_history.get(f"mcp:{ip}", [])) == 1
-        assert ip not in abuse_mod._login_failed_history
+        assert len(abuse_mod._login_failed_history.get(ip, [])) == 2
 
-        # Trigger remaining 9 distinct wrong MCP credentials -> the 10th attempt must immediately return 429 + Retry-After
+        # Trigger remaining 8 distinct wrong MCP credentials -> the 10th attempt must immediately return 429 + Retry-After
         lock_statuses: list[int] = []
         lock_retry_after = None
-        for i in range(9):
+        for i in range(8):
             req_wrong = make_mock_request(
                 path="/api/mcp/rpc",
                 method="POST",
@@ -1387,9 +1418,9 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
                 lock_statuses.append(exc.status_code)
                 if exc.status_code == 429 and exc.headers:
                     lock_retry_after = exc.headers.get("Retry-After")
-        assert lock_statuses == [401] * 8 + [429], f"Expected 10th distinct failure to return 429, got {lock_statuses}"
+        assert lock_statuses == [401] * 7 + [429], f"Expected 10th distinct failure to return 429, got {lock_statuses}"
         assert lock_retry_after == "300"
-        clear_ip_login_failures(f"mcp:{ip}")
+        clear_ip_login_failures(ip)
 
         # 3. Malformed JSON in authors_json / tags_json safely falls back to [] across MCP tools & resources
         assert mcp_mod._safe_json_str_list("{corrupt") == []
@@ -1436,7 +1467,6 @@ def test_mcp_auth_async_safe_json_and_sort_schema():
 
         print("  ✓ MCP async auth, safe JSON list fallback, and sort schema passed")
     finally:
-        clear_ip_login_failures(f"mcp:{ip}")
         clear_ip_login_failures(ip)
         db_mod.invalidate_auth_session_cache()
         auth_mod.AUTH_SECRET = orig_auth
@@ -1460,22 +1490,25 @@ def test_mcp_rejects_session_cookie_auth():
         auth_mod.AUTH_SECRET = "mcp-cookie-guard-secret"
         config_mod.AUTH_SECRET = "mcp-cookie-guard-secret"
         mcp_mod.MCP_TOKEN = "mcp-cookie-guard-subkey"
-        clear_ip_login_failures(f"mcp:{ip}")
+        clear_ip_login_failures(ip)
 
         curator_sess = db_mod.create_curator_session(client_ip=ip, current_secret="mcp-cookie-guard-secret")
         rpc_payload = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}}
 
-        # 1. Valid curator session cookie, master secret cookie, MCP token cookie, and query-only token MUST be rejected
-        for label, cookies, qparams in (
-            ("curator_session_cookie", {auth_mod.COOKIE_NAME: curator_sess}, None),
-            ("master_secret_cookie", {auth_mod.COOKIE_NAME: "mcp-cookie-guard-secret"}, None),
-            ("mcp_token_cookie", {auth_mod.COOKIE_NAME: "mcp-cookie-guard-subkey"}, None),
-            ("query_only_token", None, {"token": "mcp-cookie-guard-subkey"}),
+        # 1. Valid curator session cookie, master secret cookie, MCP token cookie, query-only token,
+        #    AND header-borne browser cs_curator_* session token MUST all be rejected (ADR 0044)
+        for label, hdrs_bad, cookies, qparams in (
+            ("curator_session_cookie", None, {auth_mod.COOKIE_NAME: curator_sess}, None),
+            ("curator_session_bearer", {"Authorization": f"Bearer {curator_sess}"}, None, None),
+            ("master_secret_cookie", None, {auth_mod.COOKIE_NAME: "mcp-cookie-guard-secret"}, None),
+            ("mcp_token_cookie", None, {auth_mod.COOKIE_NAME: "mcp-cookie-guard-subkey"}, None),
+            ("query_only_token", None, None, {"token": "mcp-cookie-guard-subkey"}),
         ):
-            clear_ip_login_failures(f"mcp:{ip}")
+            clear_ip_login_failures(ip)
             req_rpc = make_mock_request(
                 path="/api/mcp/rpc",
                 method="POST",
+                headers=hdrs_bad,
                 cookies=cookies,
                 query_params=qparams,
                 json_body=rpc_payload,
@@ -1487,9 +1520,11 @@ def test_mcp_rejects_session_cookie_auth():
             except HTTPException as exc:
                 assert exc.status_code == 401, (label, exc.status_code)
 
+            clear_ip_login_failures(ip)
             req_sse = make_mock_request(
                 path="/api/mcp/sse",
                 method="GET",
+                headers=hdrs_bad,
                 cookies=cookies,
                 query_params=qparams,
             )
@@ -1500,10 +1535,10 @@ def test_mcp_rejects_session_cookie_auth():
             except HTTPException as exc:
                 assert exc.status_code == 401, (label, exc.status_code)
 
-        # 2. Explicit Authorization: Bearer and X-Auth-Token headers succeed
-        clear_ip_login_failures(f"mcp:{ip}")
+        # 2. Explicit Authorization: Bearer and X-Auth-Token headers with MCP_TOKEN or AUTH_SECRET succeed
+        clear_ip_login_failures(ip)
         for hdrs in (
-            {"Authorization": f"Bearer {curator_sess}"},
+            {"Authorization": "Bearer mcp-cookie-guard-secret"},
             {"Authorization": "Bearer mcp-cookie-guard-subkey"},
             {"X-Auth-Token": "mcp-cookie-guard-subkey"},
         ):
@@ -1512,12 +1547,12 @@ def test_mcp_rejects_session_cookie_auth():
             resp = asyncio.run(mcp_direct_rpc_endpoint(req_ok))
             assert resp.status_code == 200, (hdrs, resp.status_code)
 
-        print("  ✓ MCP rejects session cookie auth (explicit headers only) passed")
+        print("  ✓ MCP rejects session cookie & cs_curator_* auth (explicit MCP/master headers only) passed")
     finally:
         if curator_sess:
             db_mod.delete_curator_session(curator_sess)
         db_mod.invalidate_auth_session_cache()
-        clear_ip_login_failures(f"mcp:{ip}")
+        clear_ip_login_failures(ip)
         auth_mod.AUTH_SECRET = orig_auth
         config_mod.AUTH_SECRET = orig_cfg
         mcp_mod.MCP_TOKEN = orig_mcp

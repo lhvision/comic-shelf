@@ -365,4 +365,45 @@ describe('useLastRead LWW synchronization', () => {
     scope.stop()
     vi.useRealTimers()
   })
+
+  it('keeps reading progress local-only for single-book direct: sessions without calling server progress endpoints', async () => {
+    vi.useFakeTimers()
+    const { authRequired, authenticated, role, userId, isDirectPass } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'direct:jm:777'
+    expect(isDirectPass.value).toBe(true)
+
+    const getSpy = vi.spyOn(api, 'getReadingProgress')
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress')
+    const enqueueSpy = vi.spyOn(offlineDb, 'enqueueOfflineAction')
+
+    const source = ref('jm')
+    const sourceId = ref('777')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    await flushPromises()
+    expect(getSpy).not.toHaveBeenCalled()
+
+    if (lastReadRef) {
+      lastReadRef.value = 9
+    }
+    await nextTick()
+    expect(lastReadRef?.value).toBe(9)
+    expect(localStorage.getItem('comic-shelf:last-read:direct:jm:777:jm/777')).toBe('9')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    window.dispatchEvent(new Event('pagehide'))
+    scope.stop()
+
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(enqueueSpy).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
 })

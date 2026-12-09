@@ -23,13 +23,20 @@ _MAX_LOG_BYTES = 5 * 1024 * 1024  # 5MB rotation threshold
 _PROXY_CRED_RE = re.compile(r"://([^:@\s]*):([^@\s]+)@")
 
 
+def sanitize_proxy_url(text: object) -> str:
+    """Mask credentials (username:password) in proxy URLs or error messages."""
+    if text is None:
+        return ""
+    s = text if isinstance(text, str) else str(text)
+    return _PROXY_CRED_RE.sub(r"://\1:***@", s)
+
+
 def _mask_diag_text(text: str) -> str:
     """脱敏日志中的密码与凭据并规范换行，确保结构化日志严格保持单行契约。"""
     if not text:
         return ""
     # 消除换行符，防止多行异常破坏日志单行格式
-    text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    masked = _PROXY_CRED_RE.sub(r"://\1:***@", text)
+    masked = sanitize_proxy_url(text.replace("\r\n", " ").replace("\n", " ").replace("\r", " "))
     for secret in (JM_PASSWORD, PICA_PASSWORD, AUTH_SECRET, MACHINE_TOKEN, MCP_TOKEN):
         if secret and len(secret) >= 4 and secret in masked:
             masked = masked.replace(secret, "******")

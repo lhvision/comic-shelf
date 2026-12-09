@@ -17,7 +17,7 @@ const LAST_READ_SAVE_DEBOUNCE_MS = 800
  */
 
 export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRefOrGetter<string>) {
-  const { userId, authRequired, authenticated } = useAuth()
+  const { userId, authRequired, authenticated, isDirectPass } = useAuth()
   const { recordOfflineAction } = useOfflineSync()
   const s = computed(() => toValue(source))
   const sid = computed(() => toValue(sourceId))
@@ -29,10 +29,14 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   let sessionEpoch = 0
   let hasPendingReport = false
 
+  // 单本直达沙箱（direct:）为服务端只读凭证，阅读进度仅保存在浏览器本地存储，不发起服务端读写或离线入队
+  const canSyncWithServer = (targetUid = uid.value) =>
+    !(authRequired.value && !authenticated.value) &&
+    !isDirectPass.value &&
+    !targetUid.startsWith('direct:')
+
   const isSessionValid = (capturedEpoch: number, capturedUid: string) =>
-    capturedEpoch === sessionEpoch &&
-    uid.value === capturedUid &&
-    !(authRequired.value && !authenticated.value)
+    capturedEpoch === sessionEpoch && uid.value === capturedUid && canSyncWithServer(capturedUid)
 
   // 2. 翻页时 800ms 防抖上报到后端用户进度表，网络异常时落盘至离线事务队列
   const reportProgress = useDebounceFn(
@@ -64,7 +68,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   )
 
   const scheduleReport = (page: number) => {
-    if (authRequired.value && !authenticated.value) return
+    if (!canSyncWithServer()) return
     if (page > 0 && s.value && sid.value) {
       hasPendingReport = true
       void reportProgress(page, sessionEpoch, uid.value, s.value, sid.value)
@@ -83,7 +87,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     [s, sid, uid],
     async ([curS, curSid, curUid]) => {
       if (!curS || !curSid) return
-      if (authRequired.value && !authenticated.value) return
+      if (!canSyncWithServer(curUid)) return
       const capturedEpoch = sessionEpoch
       try {
         const prog = await api.getReadingProgress(curS, curSid, { priority: 'low' })
@@ -127,7 +131,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   })
 
   const flushProgress = () => {
-    if (authRequired.value && !authenticated.value) {
+    if (!canSyncWithServer()) {
       hasPendingReport = false
       reportProgress.cancel()
       return

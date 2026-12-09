@@ -33,8 +33,17 @@ from ..diagnostics import log_import_diag
 from ..formatting import format_count
 from ..gate import download_gate
 from ..models import Chapter, ComicMeta, DiscoveryItem, FetchedComic, PageRecord, RemotePage
-from ..storage.utils import IMAGE_EXTS
-from .base import ComicProvider, is_valid_image, safe_get_with_redirects
+from ..storage.utils import _PILLOW_SEMAPHORE, IMAGE_EXTS
+from .base import (
+    MAX_REMOTE_COVER_BYTES,
+    MAX_REMOTE_PAGE_BYTES,
+    ComicProvider,
+    _close_response,
+    is_valid_image,
+    read_bounded_response,
+    safe_get_with_redirects,
+    sanitize_proxy_url,
+)
 
 if TYPE_CHECKING:
     from curl_cffi.requests import ProxySpec
@@ -75,7 +84,6 @@ _RAMDISK_FALLBACK_ERRNOS = frozenset(
         errno.ENOENT,
     }
 )
-_PROXY_CRED_RE = re.compile(r"://([^:@\s]*):([^@\s]+)@")
 _JM_PUB_DATE_RE = re.compile(r"上架日期\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _JM_UPD_DATE_RE = re.compile(r"更新日期\s*[:：]\s*([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _JM_LOGIN_KEYWORDS = (
@@ -90,11 +98,6 @@ _JM_LOGIN_KEYWORDS = (
     "消失於無盡宇宙",
     "無效A漫連結",
 )
-
-
-def sanitize_proxy_url(text: str) -> str:
-    """Mask credentials (username:password) in proxy URLs or error messages."""
-    return _PROXY_CRED_RE.sub(r"://\1:***@", text)
 
 
 def _mask_sensitive(text: object) -> str:
@@ -130,6 +133,26 @@ def _format_addtime(val: object) -> str:
         return ""
 
 
+def _is_valid_port_str(port_str: str) -> bool:
+    return port_str.isascii() and port_str.isdigit() and 1 <= int(port_str) <= 65535
+
+
+def _is_safe_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    check_ip: ipaddress.IPv4Address | ipaddress.IPv6Address = (
+        ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
+    )
+    return bool(
+        check_ip.is_global
+        and not (
+            check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_reserved
+            or check_ip.is_multicast
+        )
+    )
+
+
 @functools.lru_cache(maxsize=1024)
 def _is_safe_remote_domain(domain: str) -> bool:
     """Validate that a domain is a safe public hostname.
@@ -145,38 +168,40 @@ def _is_safe_remote_domain(domain: str) -> bool:
     if any(c in d for c in "/?#@%"):
         return False
 
-    # Handle IPv6 brackets or trailing port (e.g. "[::1]:8080" or "127.0.0.1:8080")
-    if d.startswith("[") and "]" in d:
-        host_part = d[1 : d.index("]")]
+    # Handle bracketed IPv6 literals (e.g. "[2606:4700:4700::1111]" or "[2606:4700:4700::1111]:443")
+    if d.startswith("["):
+        close_idx = d.find("]")
+        if close_idx <= 1:
+            return False
+        host_part = d[1:close_idx]
+        rest = d[close_idx + 1 :]
+        if rest:
+            if not rest.startswith(":") or not _is_valid_port_str(rest[1:]):
+                return False
+        try:
+            ipv6 = ipaddress.IPv6Address(host_part)
+        except ValueError:
+            return False
+        return _is_safe_public_ip(ipv6)
+
+    if "[" in d or "]" in d:
+        return False
+
+    # Only split ":port" when there is a single colon; leave multi-colon bare IPv6 literals intact
+    if d.count(":") == 1:
+        host_part, port_str = d.split(":", 1)
+        if not _is_valid_port_str(port_str):
+            return False
     else:
-        host_part = d.split(":")[0]
+        host_part = d
 
     if host_part in {"jm-88.cc", "localhost", "broadcasthost"}:
         return False
 
-    # Check for direct IP addresses
+    # Check for direct IPv4 or bare IPv6 addresses
     try:
         ip = ipaddress.ip_address(host_part)
-        if (
-            not ip.is_global
-            or ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or (
-                isinstance(ip, ipaddress.IPv6Address)
-                and ip.ipv4_mapped
-                and (
-                    not ip.ipv4_mapped.is_global
-                    or ip.ipv4_mapped.is_private
-                    or ip.ipv4_mapped.is_loopback
-                    or ip.ipv4_mapped.is_link_local
-                )
-            )
-        ):
-            return False
-        return True
+        return _is_safe_public_ip(ip)
     except ValueError:
         pass
 
@@ -1355,6 +1380,7 @@ class JMProvider(ComicProvider):
                         host_validator=_validate_jm_redirect_host,
                         headers=headers,
                         timeout=35,
+                        max_bytes=MAX_REMOTE_PAGE_BYTES,
                     )
             except Exception as exc:
                 safe_exc = _mask_sensitive(exc)
@@ -1422,11 +1448,12 @@ class JMProvider(ComicProvider):
         def _decode_in_dir(base_dir: str | None) -> bytes:
             with tempfile.TemporaryDirectory(prefix="pr_jm_", dir=base_dir) as tmp_dir:
                 tmp_path = Path(tmp_dir) / f"decoded{safe_ext}"
-                source = JmImageTool.open_image(raw)
-                try:
-                    JmImageTool.decode_and_save(num, source, str(tmp_path))
-                finally:
-                    source.close()
+                with _PILLOW_SEMAPHORE:
+                    source = JmImageTool.open_image(raw)
+                    try:
+                        JmImageTool.decode_and_save(num, source, str(tmp_path))
+                    finally:
+                        source.close()
                 return tmp_path.read_bytes()
 
         ram_dir = cls._resolve_ram_tmp_dir()
@@ -1502,22 +1529,22 @@ class JMProvider(ComicProvider):
                 netloc=curr_domain, scheme="https", path=norm_path, query="", fragment=""
             ).geturl()
             try:
-                resp = session.get(target_url, headers=headers, timeout=8, allow_redirects=False)
-                if (
-                    resp.status_code == 200
-                    and 16 <= len(resp.content) <= 10 * 1024 * 1024
-                    and self._is_image_bytes(resp.content)
-                ):
-                    return bytes(resp.content)
+                resp = session.get(target_url, headers=headers, timeout=8, allow_redirects=False, stream=True)
+                if resp.status_code == 200:
+                    body = read_bounded_response(resp, max_bytes=MAX_REMOTE_COVER_BYTES)
+                    if 16 <= len(body) <= MAX_REMOTE_COVER_BYTES and self._is_image_bytes(body):
+                        return body
+                else:
+                    _close_response(resp)
                 if resp.status_code == 404 and "_3x4.jpg" in target_url:
                     alt_url = target_url.replace("_3x4.jpg", ".jpg")
-                    alt_resp = session.get(alt_url, headers=headers, timeout=5, allow_redirects=False)
-                    if (
-                        alt_resp.status_code == 200
-                        and 16 <= len(alt_resp.content) <= 10 * 1024 * 1024
-                        and self._is_image_bytes(alt_resp.content)
-                    ):
-                        return bytes(alt_resp.content)
+                    alt_resp = session.get(alt_url, headers=headers, timeout=5, allow_redirects=False, stream=True)
+                    if alt_resp.status_code == 200:
+                        alt_body = read_bounded_response(alt_resp, max_bytes=MAX_REMOTE_COVER_BYTES)
+                        if 16 <= len(alt_body) <= MAX_REMOTE_COVER_BYTES and self._is_image_bytes(alt_body):
+                            return alt_body
+                    else:
+                        _close_response(alt_resp)
             except Exception:
                 continue
         return None

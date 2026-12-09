@@ -41,6 +41,13 @@ export declare function matchDomainToProvider(
 ): MatchedProvider | null
 export declare function getAllConfiguredDomains(customMap?: CustomDomainsMap): string[]
 export declare function getOptionalOriginPattern(rawUrl?: string | null): string | null
+export declare function isLoopbackHost(rawHost?: string | null): boolean
+export declare function isLocalOrPrivateHost(rawHost?: string | null): boolean
+export declare function isCleartextRemoteHttpUrl(rawUrl?: string | null): boolean
+export declare function requiresCleartextTokenConfirmation(
+  serverUrl?: string | null,
+  token?: string | null,
+): boolean
 export declare function validateServerUrl(
   raw?: string | null,
 ): { ok: true; url: string } | { ok: false; msg: string }

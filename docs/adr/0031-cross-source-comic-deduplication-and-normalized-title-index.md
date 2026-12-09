@@ -2,7 +2,7 @@
 
 - **日期**：2026-09-30
 - **状态**：Accepted
-- **关联**：承接 ADR 0015 (万级书库分页与 SQLite 影子索引)、ADR 0030 (强制显式指定图源)；扩充 `CONTEXT.md` 跨源作品查重与异源镜像关联术语
+- **关联**：承接 ADR 0015 (万级书库分页与 SQLite 影子索引)、ADR 0030 (强制显式指定图源)；扩充 `GLOSSARY.md` 跨源作品查重与异源镜像关联术语
 
 ## 背景与问题
 
@@ -78,7 +78,7 @@ CREATE INDEX IF NOT EXISTS idx_comics_index_norm_title ON comics_index(normalize
    - 若初次入库，返回 `from_cache: false` 及可能存在的 `cross_matches`。
 2. **单本详情端点扩展（`GET /api/library/{source}/{source_id}`）**：
    响应模型 `ComicDetail` 增补 `mirrors: list[DuplicateCheckMatch] = []`，供详情页标题下方呈现水墨导流卡片。
-   - **隐私隔离不变式**：查询函数 `find_comic_mirrors(..., is_curator=...)` 严格区分访客权限，非馆长时强制注入 `AND hidden_from_guest = 0`，绝对阻断访客通过异源作品刺探隐藏藏书。
+   - **隐私隔离不变式**：查询函数 `find_comic_mirrors(..., is_curator=...)` 严格区分访客权限，非馆长时强制注入 `AND hidden_from_guest = 0`，绝对阻断访客通过异源作品刺探隐藏藏书；`direct:` 单本直达沙箱会话下直接置空 `mirrors = []`，禁止跨本探测馆内其他藏书（见 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）。
 3. **发现榜单端点扩展（`GET /api/discovery/ranking`）**：
    响应模型 `DiscoveryItem` 增补 `mirror_source: str | None` 与 `mirror_source_id: str | None`。
    - **单次批量优化（Batch Mirror Lookups）**：通过 `batch_find_comic_mirrors(missing_items, is_curator=...)` 聚合单次 SQL `IN (...)` 完成全榜单镜像比对，彻底杜绝 N+1 数据库连接与锁开销；

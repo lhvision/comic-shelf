@@ -29,7 +29,7 @@ onSessionReset(() => {
 })
 
 export function useGuestPasses() {
-  const { copy } = useClipboard()
+  const { copy } = useClipboard({ legacy: true })
   const { toast } = useToast()
 
   async function fetchPasses() {

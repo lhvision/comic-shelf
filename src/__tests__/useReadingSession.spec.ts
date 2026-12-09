@@ -322,10 +322,16 @@ describe('useReadingSession', () => {
     authenticated.value = true
   })
 
-  it('strictly enforces single-book sandbox boundary during resume', async () => {
-    const { userId, authenticated } = useAuth()
+  it('strictly enforces single-book sandbox boundary during resume and skips server progress fetch', async () => {
+    const { userId, role, authenticated } = useAuth()
     authenticated.value = true
+    role.value = 'guest'
     userId.value = 'direct:local:book_allowed'
+
+    // Backend returns 403 on GET /progress for direct: passes; tryResumeSession must skip it and preserve local session
+    const progressSpy = vi
+      .spyOn(api, 'getReadingProgress')
+      .mockRejectedValue(new ApiError(403, '单本直达链接为只读模式'))
 
     const { recordSession, session, tryResumeSession } = useReadingSession()
 
@@ -347,12 +353,13 @@ describe('useReadingSession', () => {
 
     expect(await tryResumeSession(router, toastSpy)).toBe(false)
     expect(replaceSpy).not.toHaveBeenCalled()
+    expect(progressSpy).not.toHaveBeenCalled()
 
-    // 2. Session for the ALLOWED comic succeeds
+    // 2. Session for the ALLOWED comic succeeds from local page without hitting GET /progress
     recordSession({
       source: 'local',
       sourceId: 'book_allowed',
-      page: 5,
+      page: 7,
       totalPages: 20,
     })
     if (session.value) {
@@ -360,8 +367,11 @@ describe('useReadingSession', () => {
     }
 
     expect(await tryResumeSession(router, toastSpy)).toBe(true)
-    expect(replaceSpy).toHaveBeenCalledWith('/comic/local/book_allowed/read/5')
+    expect(progressSpy).not.toHaveBeenCalled()
+    expect(session.value?.page).toBe(7)
+    expect(replaceSpy).toHaveBeenCalledWith('/comic/local/book_allowed/read/7')
 
+    role.value = 'admin'
     userId.value = ''
   })
 

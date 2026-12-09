@@ -18,6 +18,9 @@ services:
       # 外部目录直扫放行白名单（若解开下方 volumes 外部挂载，可同步解开此行，须与容器内挂载点保持一致）：
       # COMIC_SHELF_ALLOWED_DIRS: '/external-comics'
       # 其余业务与安全配置（馆长密码、Token、网络代理等）请配置在宿主机根目录 .env 或持久化卷 ./backend/data/.env 中；
+      # ⚠️ 非环回监听门禁（ADR 0045）：容器内 COMIC_SHELF_HOST=0.0.0.0 要求在 .env 或 ./backend/data/.env 中配置
+      #    COMIC_SHELF_SECRET="你的强管理口令"（或仅在受保护纯内网显式设 COMIC_SHELF_ALLOW_NO_AUTH=true），否则启动自动失败退出；
+      # ⚠️ 跨宿主机 / 多级反向代理：请在 .env 中配置 COMIC_SHELF_TRUSTED_PROXIES（受信任反代 IP/CIDR）以精准剥离真实客户端 IP；
       # 详细参数说明与模板参见根目录 .env.example
     volumes:
       # 核心数据持久化目录（存放所有漫画原图、元数据、封面、缩略图、数据库与持久配置 .env 等）：
@@ -29,6 +32,7 @@ services:
     ports:
       # 宿主机访问端口映射（格式为 '宿主机端口:容器内部端口'）：
       # 若 8000 端口已被其他服务占用，只需修改冒号左侧的宿主机端口，例如改为 '9000:8000'
+      # ⚠️ 公网 Linux VPS 经同机 Nginx / Caddy 反代部署时，强烈建议改为 '127.0.0.1:8000:8000'（Docker iptables DNAT 默认会绕过 ufw 防火墙）
       - '8000:8000'
     depends_on:
       - imsearch

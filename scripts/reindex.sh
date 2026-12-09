@@ -131,7 +131,8 @@ else
 fi
 
 if [ "$WAS_RUNNING" = true ]; then
-  echo "🔄 恢复启动 imsearch 服务..."
-  setsid "$IMSEARCH_BIN" -c "$IMSEARCH_DATA" server --addr "0.0.0.0:8765" </dev/null > /tmp/imsearch.log 2>&1 &
+  IMSEARCH_BIND_ADDR="${IMSEARCH_ADDR:-127.0.0.1:8765}"
+  echo "🔄 恢复启动 imsearch 服务 (监听 ${IMSEARCH_BIND_ADDR})..."
+  setsid "$IMSEARCH_BIN" -c "$IMSEARCH_DATA" server --addr "$IMSEARCH_BIND_ADDR" </dev/null > /tmp/imsearch.log 2>&1 &
   sleep 1
 fi

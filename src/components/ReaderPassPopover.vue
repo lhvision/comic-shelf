@@ -10,7 +10,7 @@ import { formatDirectLink } from '@/utils/url'
 
 const { username, logout, getStoredToken, isDirectPass } = useAuth()
 const { toast } = useToast()
-const { copy, copied } = useClipboard({ copiedDuring: 1500 })
+const { copy, copied } = useClipboard({ copiedDuring: 1500, legacy: true })
 
 const isOpen = ref(false)
 const isConfirming = ref(false)
@@ -29,15 +29,19 @@ function onOpen() {
   cancelReturn()
 }
 
-function handleCopyRoamLink() {
+async function handleCopyRoamLink() {
   const token = getStoredToken()
   if (!token) {
     toast('未找到当前借阅口令', 'error')
     return
   }
   const roamUrl = formatDirectLink(window.location.href, token)
-  void copy(roamUrl)
-  toast('已复制跨端入馆链接，在新设备打开输入您的 PIN 码即可入座', 'success')
+  try {
+    await copy(roamUrl)
+    toast('已复制跨端入馆链接，在新设备打开输入您的 PIN 码即可入座', 'success')
+  } catch {
+    toast('复制失败，请手动长按或选中复制', 'error')
+  }
 }
 
 async function handlePromptReturn() {

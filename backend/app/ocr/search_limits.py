@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from fastapi import HTTPException, Request
 
 from ..abuse import _TokenBucket
-from ..auth import get_client_ip
+from ..auth import get_client_ip, normalize_rate_limit_ip
 
 _KEYWORD_SLOTS = threading.BoundedSemaphore(4)
 _SEMANTIC_SLOTS = threading.BoundedSemaphore(1)
@@ -32,7 +32,7 @@ def dialogue_search_slot(request: Request, *, semantic: bool = False) -> Generat
     if not slots.acquire(blocking=False):
         raise HTTPException(status_code=429, detail="台词搜索繁忙，请稍后重试", headers={"Retry-After": "1"})
     try:
-        key = get_client_ip(request), semantic
+        key = normalize_rate_limit_ip(get_client_ip(request)), semantic
         with _RATE_LOCK:
             now = time.monotonic()
             while _BUCKETS and now - next(iter(_BUCKETS.values())).last_time > _IDLE_SECONDS:

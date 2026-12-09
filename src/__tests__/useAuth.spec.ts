@@ -9,6 +9,7 @@ import {
   getStoredAuthProfile,
   setStoredAuthProfile,
   normalizeStorageUserKey,
+  purgeLegacyNonGuestToken,
 } from '@/composables/useAuth'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import { useImageSearch } from '@/composables/useImageSearch'
@@ -18,6 +19,7 @@ import { getSearchHistoryStorageKey, useSearchHistory } from '@/composables/useS
 import { getShelfPreferencesStorageKey, useShelfState } from '@/composables/useShelfState'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
+import * as offlineDb from '@/utils/offlineDb'
 import {
   api,
   ApiError,
@@ -98,11 +100,13 @@ describe('useAuth', () => {
     expect(isGuest.value).toBe(false)
   })
 
-  it('handles login flow as curator', async () => {
+  it('handles login flow as curator in pure HttpOnly cookie mode without storing token in localStorage', async () => {
+    setStoredToken('stale-guest-token')
     vi.spyOn(api, 'login').mockResolvedValueOnce({
       ok: true,
-      token: 'curator-pass-123',
+      token: '',
       role: 'admin',
+      user_id: 'curator',
     })
 
     const { authenticated, canWrite, isGuest, login } = useAuth()
@@ -112,7 +116,7 @@ describe('useAuth', () => {
     expect(authenticated.value).toBe(true)
     expect(canWrite.value).toBe(true)
     expect(isGuest.value).toBe(false)
-    expect(getStoredToken()).toBe('curator-pass-123')
+    expect(getStoredToken()).toBe('')
   })
 
   it('handles login flow as guest', async () => {
@@ -147,32 +151,82 @@ describe('useAuth', () => {
     expect(saved?.role).toBe('unauthorized')
   })
 
-  it('restores curator privileges when status returns guest but valid curator token exists', async () => {
-    setStoredToken('curator-secret-777')
+  it('purges legacy cs_curator_* and non-guest tokens on bootstrap, checkStatus, and URL curator/direct login', async () => {
+    // 1. Bootstrap purge of legacy cs_curator_* token in localStorage
+    localStorage.setItem('comic-shelf:auth-token', 'cs_curator_legacy_tok')
+    purgeLegacyNonGuestToken(null)
+    expect(getStoredToken()).toBe('')
+
+    // 2. Bootstrap purge of legacy raw secret paired with admin profile
+    localStorage.setItem('comic-shelf:auth-token', 'legacy-raw-master-secret')
+    setStoredAuthProfile({
+      authRequired: true,
+      authenticated: true,
+      role: 'admin',
+      username: '馆长',
+      userId: 'curator',
+    })
+    purgeLegacyNonGuestToken()
+    expect(getStoredToken()).toBe('')
+
+    // 3. checkStatus purges leftover localStorage token when Cookie session is admin
+    setStoredAuthProfile(null)
+    localStorage.setItem('comic-shelf:auth-token', 'leftover-secret')
     vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
       auth_required: true,
       authenticated: true,
+      can_write: true,
+      role: 'admin',
+      user_id: 'curator',
+      username: '馆长',
+    })
+    const { authenticated, canWrite, role, checkStatus } = useAuth()
+    await checkStatus()
+    expect(authenticated.value).toBe(true)
+    expect(canWrite.value).toBe(true)
+    expect(role.value).toBe('admin')
+    expect(getStoredToken()).toBe('')
+
+    // 4. URL ?token=<raw-curator-secret> or ?temp_token=<direct> NEVER writes secret to localStorage
+    window.history.replaceState({}, '', '/?token=RAW_MASTER_SECRET_IN_URL')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
       can_write: false,
-      role: 'guest',
+      role: 'unauthorized',
     })
     vi.spyOn(api, 'login').mockResolvedValueOnce({
       ok: true,
-      token: 'curator-secret-777',
+      token: '',
       role: 'admin',
+      user_id: 'curator',
+      username: '馆长',
     })
-
-    const { authenticated, canWrite, isGuest, role, checkStatus } = useAuth()
     await checkStatus()
+    expect(getStoredToken()).toBe('')
+    expect(window.location.search).toBe('')
 
-    expect(authenticated.value).toBe(true)
-    expect(canWrite.value).toBe(true)
-    expect(isGuest.value).toBe(false)
-    expect(role.value).toBe('admin')
-    expect(getStoredToken()).toBe('curator-secret-777')
+    window.history.replaceState({}, '', '/comic/jm/42/read/1?temp_token=direct-ticket-xyz')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: '',
+      role: 'guest',
+      user_id: 'direct:jm:42',
+      username: '临时单本读者',
+    })
+    await checkStatus()
+    expect(getStoredToken()).toBe('')
+    expect(window.location.search).toBe('')
   })
 
-  it('preserves stored token on transient network failure during checkStatus', async () => {
-    setStoredToken('curator-secret-888')
+  it('preserves stored guest token on transient network failure during checkStatus', async () => {
+    setStoredToken('guest-pass-888')
     vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
       auth_required: true,
       authenticated: false,
@@ -184,8 +238,8 @@ describe('useAuth', () => {
     const { checkStatus } = useAuth()
     await checkStatus()
 
-    // Token must NOT be wiped on network errors
-    expect(getStoredToken()).toBe('curator-secret-888')
+    // Guest pass token must NOT be wiped on network errors
+    expect(getStoredToken()).toBe('guest-pass-888')
   })
 
   it('clears stored token when server rejects credentials with ApiError 401', async () => {
@@ -1089,13 +1143,13 @@ describe('useAuth', () => {
     expect(getStoredToken()).toBe('')
   })
 
-  it('blocks concurrent 401 auto-reauth while logout is in flight and forwards snapshotted token', async () => {
-    setStoredToken('cs_curator_live_tok')
+  it('blocks concurrent 401 auto-reauth while logout is in flight and purges legacy stored token', async () => {
+    localStorage.setItem('comic-shelf:auth-token', 'cs_curator_live_tok')
     const logoutDeferred = Promise.withResolvers<{ ok: boolean }>()
     const logoutSpy = vi.spyOn(api, 'logout').mockReturnValueOnce(logoutDeferred.promise)
     const loginSpy = vi.spyOn(api, 'login').mockResolvedValue({
       ok: true,
-      token: 'cs_curator_live_tok',
+      token: '',
       role: 'admin',
       user_id: 'curator',
     })
@@ -1152,5 +1206,137 @@ describe('useAuth', () => {
       stopReset()
       authRequired.value = false
     }
+  })
+
+  it('collapses leading double slashes before replaceState when scrubbing ?token= from URL', async () => {
+    const origLocation = window.location
+    const mockLocation = new URL('http://localhost:5173//evil.com?token=secret-url-tok&keep=1#p2')
+    Object.defineProperty(window, 'location', {
+      value: mockLocation,
+      writable: true,
+      configurable: true,
+    })
+
+    const replaceSpy = vi
+      .spyOn(window.history, 'replaceState')
+      .mockImplementation((_data, _unused, url) => {
+        if (typeof url === 'string' && url.startsWith('//')) {
+          throw new DOMException('Cross-origin replaceState blocked', 'SecurityError')
+        }
+      })
+
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: true,
+      token: '',
+      role: 'admin',
+      user_id: 'curator',
+      username: '馆长',
+    })
+
+    try {
+      const { checkStatus, authenticated } = useAuth()
+      const ok = await checkStatus()
+      expect(ok).toBe(true)
+      expect(authenticated.value).toBe(true)
+      expect(replaceSpy).toHaveBeenCalledWith(window.history.state, '', '/evil.com?keep=1#p2')
+    } finally {
+      Object.defineProperty(window, 'location', {
+        value: origLocation,
+        writable: true,
+        configurable: true,
+      })
+    }
+  })
+
+  it('purges curator IndexedDB offline metadata on explicit logout', async () => {
+    const purgeSpy = vi.spyOn(offlineDb, 'purgeUserOfflineMetadata').mockResolvedValueOnce()
+    vi.spyOn(api, 'logout').mockResolvedValueOnce({ ok: true })
+
+    const { authenticated, role, userId, username, logout } = useAuth()
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    username.value = '馆长'
+
+    await logout()
+
+    expect(purgeSpy).toHaveBeenCalledExactlyOnceWith('curator', 'admin')
+    expect(authenticated.value).toBe(false)
+    expect(role.value).toBe('unauthorized')
+    expect(userId.value).toBe('')
+  })
+
+  it('purges IndexedDB offline metadata on unrecovered 401 and unauthenticated checkStatus transition while preserving transient guest offline cache', async () => {
+    const purgeSpy = vi.spyOn(offlineDb, 'purgeUserOfflineMetadata').mockResolvedValue()
+    const { authRequired, authenticated, role, userId, username, checkStatus } = useAuth()
+
+    // 1. Unrecovered 401 for curator session (no stored localStorage token) purges curator IndexedDB metadata
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    username.value = '馆长'
+    setStoredToken('')
+
+    notifyUnauthorized()
+    await flushPromises()
+
+    expect(purgeSpy).toHaveBeenCalledExactlyOnceWith('curator', 'admin')
+    expect(authenticated.value).toBe(false)
+    expect(role.value).toBe('unauthorized')
+    purgeSpy.mockClear()
+
+    // 2. checkStatus() detecting remotely revoked curator session purges curator IndexedDB metadata
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = 'curator'
+    username.value = '馆长'
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+
+    await checkStatus()
+    expect(purgeSpy).toHaveBeenCalledExactlyOnceWith('curator', 'admin')
+    expect(authenticated.value).toBe(false)
+    purgeSpy.mockClear()
+
+    // 3. Roaming guest transient network error during stored silent re-auth preserves offline cache,
+    //    whereas explicit 401 rejection or PIN challenge purges guest offline metadata
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:5'
+    setStoredToken('roam-guest-tok')
+    vi.spyOn(api, 'authStatus').mockResolvedValueOnce({
+      auth_required: true,
+      authenticated: false,
+      can_write: false,
+      role: 'unauthorized',
+    })
+    vi.spyOn(api, 'login').mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await checkStatus()
+    expect(purgeSpy).not.toHaveBeenCalled()
+
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:5'
+    vi.spyOn(api, 'login').mockResolvedValueOnce({
+      ok: false,
+      token: 'roam-guest-tok',
+      role: 'guest',
+      username: 'Guest5',
+      requires_pin: true,
+    })
+    notifyUnauthorized()
+    await flushPromises()
+    expect(purgeSpy).toHaveBeenCalledExactlyOnceWith('guest:5', 'guest')
   })
 })

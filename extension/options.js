@@ -11,6 +11,7 @@ import {
   findDomainOwner,
   migrateCustomDomains,
   getOptionalOriginPattern,
+  requiresCleartextTokenConfirmation,
   validateServerUrl,
 } from './constants.js'
 
@@ -98,6 +99,8 @@ export async function initOptionsPage({ signal } = {}) {
   const serverUrlInput = document.getElementById('serverUrl')
   const serverUrlError = document.getElementById('serverUrlError')
   const tokenInput = document.getElementById('token')
+  const cleartextWarningBox = document.getElementById('cleartextWarningBox')
+  const allowCleartextTokenInput = document.getElementById('allowCleartextToken')
   const enableNotificationsInput = document.getElementById('enableNotifications')
   const providerSelect = document.getElementById('providerSelect')
   const domainInput = document.getElementById('domainInput')
@@ -136,11 +139,45 @@ export async function initOptionsPage({ signal } = {}) {
 
   // 本地草稿与已持久化快照
   let customDomainsDraft = createEmptyCustomDomainsMap()
+  let lastCleartextOriginDraft = ''
   let savedSnapshot = {
     serverUrl: 'http://localhost:8000',
     token: '',
+    cleartextConfirmedOrigin: '',
     enableNotifications: true,
     customDomains: createEmptyCustomDomainsMap(),
+  }
+
+  function extractOrigin(urlStr) {
+    if (!urlStr) return ''
+    return URL.parse(urlStr)?.origin || ''
+  }
+
+  function getDraftCleartextState() {
+    const validated = validateServerUrl(serverUrlInput.value)
+    const normalizedUrl = validated.ok ? validated.url : ''
+    const currentToken = tokenInput.value.trim()
+    const needsConfirm = Boolean(
+      normalizedUrl && requiresCleartextTokenConfirmation(normalizedUrl, currentToken),
+    )
+    const origin = needsConfirm ? extractOrigin(normalizedUrl) : ''
+    return { needsConfirm, origin }
+  }
+
+  function syncCleartextWarningUi({ resetOnOriginChange = true } = {}) {
+    if (!cleartextWarningBox || !allowCleartextTokenInput) return
+    const { needsConfirm, origin } = getDraftCleartextState()
+    cleartextWarningBox.hidden = !needsConfirm
+    if (!needsConfirm) {
+      allowCleartextTokenInput.checked = false
+      lastCleartextOriginDraft = ''
+      return
+    }
+    if (resetOnOriginChange && lastCleartextOriginDraft !== origin) {
+      allowCleartextTokenInput.checked =
+        Boolean(origin) && origin === savedSnapshot.cleartextConfirmedOrigin
+    }
+    lastCleartextOriginDraft = origin
   }
 
   // 1. 脏状态与离开防护检测（仅在存在未保存修改时动态挂载 beforeunload，保持 bfcache 友好）
@@ -163,6 +200,9 @@ export async function initOptionsPage({ signal } = {}) {
     const urlDirty = currentUrl !== savedSnapshot.serverUrl
     const tokenDirty = currentToken !== savedSnapshot.token
     const notifDirty = enableNotificationsInput.checked !== savedSnapshot.enableNotifications
+    const { needsConfirm, origin } = getDraftCleartextState()
+    const draftConfirmedOrigin = needsConfirm && allowCleartextTokenInput?.checked ? origin : ''
+    const cleartextDirty = draftConfirmedOrigin !== savedSnapshot.cleartextConfirmedOrigin
 
     const sources = BUILTIN_PROVIDERS.map((p) => p.source)
     const domainsDirty = sources.some((src) => {
@@ -172,7 +212,7 @@ export async function initOptionsPage({ signal } = {}) {
       return draftList.some((d, idx) => d !== savedList[idx])
     })
 
-    return urlDirty || tokenDirty || notifDirty || domainsDirty
+    return urlDirty || tokenDirty || notifDirty || domainsDirty || cleartextDirty
   }
 
   function updateDirtyState() {
@@ -435,6 +475,7 @@ export async function initOptionsPage({ signal } = {}) {
   const stored = await chrome.storage.local.get({
     serverUrl: 'http://localhost:8000',
     token: '',
+    cleartextConfirmedOrigin: '',
     enableNotifications: true,
     customDomains: {},
   })
@@ -455,6 +496,7 @@ export async function initOptionsPage({ signal } = {}) {
   savedSnapshot = {
     serverUrl: stored.serverUrl || 'http://localhost:8000',
     token: stored.token || '',
+    cleartextConfirmedOrigin: stored.cleartextConfirmedOrigin || '',
     enableNotifications:
       stored.enableNotifications !== false && stored.enableNotifications !== 'false',
     customDomains: cloneCustomDomains(migratedCustomMap),
@@ -464,6 +506,7 @@ export async function initOptionsPage({ signal } = {}) {
   tokenInput.value = savedSnapshot.token
   enableNotificationsInput.checked = savedSnapshot.enableNotifications
   customDomainsDraft = cloneCustomDomains(migratedCustomMap)
+  syncCleartextWarningUi({ resetOnOriginChange: true })
   renderProviderCards()
   updateDirtyState()
 
@@ -599,11 +642,12 @@ export async function initOptionsPage({ signal } = {}) {
     listenerOpts,
   )
 
-  // 监听输入框变更触发脏状态感知
+  // 监听输入框变更触发脏状态感知与明文 HTTP 风险提示联动
   serverUrlInput.addEventListener(
     'input',
     () => {
       clearServerUrlError()
+      syncCleartextWarningUi({ resetOnOriginChange: true })
       updateDirtyState()
     },
     listenerOpts,
@@ -611,10 +655,20 @@ export async function initOptionsPage({ signal } = {}) {
   tokenInput.addEventListener(
     'input',
     () => {
+      syncCleartextWarningUi({ resetOnOriginChange: true })
       updateDirtyState()
     },
     listenerOpts,
   )
+  if (allowCleartextTokenInput) {
+    allowCleartextTokenInput.addEventListener(
+      'change',
+      () => {
+        updateDirtyState()
+      },
+      listenerOpts,
+    )
+  }
   enableNotificationsInput.addEventListener(
     'change',
     async () => {
@@ -650,6 +704,8 @@ export async function initOptionsPage({ signal } = {}) {
       tokenInput.value = savedSnapshot.token
       enableNotificationsInput.checked = savedSnapshot.enableNotifications
       customDomainsDraft = cloneCustomDomains(savedSnapshot.customDomains)
+      lastCleartextOriginDraft = ''
+      syncCleartextWarningUi({ resetOnOriginChange: true })
       clearServerUrlError()
       setDomainFeedback('')
       setSuggestHint('')
@@ -660,27 +716,48 @@ export async function initOptionsPage({ signal } = {}) {
     listenerOpts,
   )
 
-  // 9. 保存配置（首个 await 前快照草稿并同步请求非本机服务源权限以保留用户手势）
-  async function handleSave() {
-    if (saveBtn.disabled) return
+  // 9. 保存与测试连接前同步草稿校验（零 await，严格保留浏览器用户手势供 chrome.permissions.request 使用）
+  function validateDraftBeforeAction(cleartextBlockMsg) {
     const validated = validateServerUrl(serverUrlInput.value)
     if (!validated.ok) {
       setServerUrlError(validated.msg)
       serverUrlInput.focus()
-      return
+      return null
     }
     clearServerUrlError()
     serverUrlInput.value = validated.url
+    syncCleartextWarningUi({ resetOnOriginChange: false })
     updateDirtyState()
 
     const token = tokenInput.value.trim()
+    const needsCleartextConfirm = requiresCleartextTokenConfirmation(validated.url, token)
+    if (cleartextWarningBox) {
+      cleartextWarningBox.hidden = !needsCleartextConfirm
+    }
+    if (needsCleartextConfirm && !allowCleartextTokenInput?.checked) {
+      allowCleartextTokenInput?.focus()
+      showStatus(cleartextBlockMsg, 'error', false)
+      return null
+    }
+    return { url: validated.url, token, needsCleartextConfirm }
+  }
+
+  async function handleSave() {
+    if (saveBtn.disabled) return
+    const draft = validateDraftBeforeAction(
+      '安全拦截：当前为非本机明文 http:// 地址且配置了访问口令。请改用 https://，或勾选上方明文传输风险确认后再保存。',
+    )
+    if (!draft) return
+    const { url, token, needsCleartextConfirm } = draft
+    const cleartextConfirmedOrigin =
+      needsCleartextConfirm && allowCleartextTokenInput?.checked ? extractOrigin(url) : ''
     const enableNotifications = enableNotificationsInput.checked
     const persistedDomains = cloneCustomDomains(customDomainsDraft)
 
     saveBtn.disabled = true
     resetBtn.disabled = true
     try {
-      const perm = await requestServerOriginPermission(validated.url)
+      const perm = await requestServerOriginPermission(url)
       if (!perm.granted) {
         const reason = perm.error ? `（${perm.error}）` : ''
         showStatus(
@@ -693,15 +770,17 @@ export async function initOptionsPage({ signal } = {}) {
 
       const prevOriginPattern = getOptionalOriginPattern(savedSnapshot.serverUrl)
       await chrome.storage.local.set({
-        serverUrl: validated.url,
+        serverUrl: url,
         token,
+        cleartextConfirmedOrigin,
         enableNotifications,
         customDomains: persistedDomains,
       })
 
       savedSnapshot = {
-        serverUrl: validated.url,
+        serverUrl: url,
         token,
+        cleartextConfirmedOrigin,
         enableNotifications,
         customDomains: cloneCustomDomains(persistedDomains),
       }
@@ -755,16 +834,11 @@ export async function initOptionsPage({ signal } = {}) {
     'click',
     async () => {
       if (testBtn.disabled) return
-      const validated = validateServerUrl(serverUrlInput.value)
-      if (!validated.ok) {
-        setServerUrlError(validated.msg)
-        serverUrlInput.focus()
-        return
-      }
-      clearServerUrlError()
-      serverUrlInput.value = validated.url
-      updateDirtyState()
-      const token = tokenInput.value.trim()
+      const draft = validateDraftBeforeAction(
+        '安全拦截：拒绝在未经确认的情况下向非本机明文 http:// 地址发送口令。请改用 https://，或勾选上方明文传输风险确认后再测试连接。',
+      )
+      if (!draft) return
+      const { url, token } = draft
 
       // 激活加载态（通过原生 hidden 切换静态图标，零 innerHTML）
       testBtn.disabled = true
@@ -775,7 +849,7 @@ export async function initOptionsPage({ signal } = {}) {
 
       try {
         // 必须在首个 await 之前同步发起 permissions.request 以保留用户手势
-        const perm = await requestServerOriginPermission(validated.url)
+        const perm = await requestServerOriginPermission(url)
         if (!perm.granted) {
           const reason = perm.error ? `（${perm.error}）` : ''
           showStatus(
@@ -797,7 +871,7 @@ export async function initOptionsPage({ signal } = {}) {
 
         let resp
         try {
-          resp = await fetch(`${validated.url}/api/auth/status`, {
+          resp = await fetch(`${url}/api/auth/status`, {
             headers,
             ...(token ? { redirect: 'error' } : {}),
             signal: controller.signal,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -10,14 +11,76 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
+from ..diagnostics import sanitize_proxy_url
 from ..models import DiscoveryItem, FetchedComic, RemotePage
 
 logger = logging.getLogger("paper_room.provider.base")
 
+MAX_REMOTE_PAGE_BYTES = 50 * 1024 * 1024
+MAX_REMOTE_COVER_BYTES = 10 * 1024 * 1024
 _AVIF_BRANDS = (b"avif", b"avis")
 _MAX_FTYP_BOX_SCAN = 4096
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _CROSS_ORIGIN_SENSITIVE_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+
+
+def _close_response(resp: Any) -> None:
+    close_fn = getattr(resp, "close", None)
+    if callable(close_fn):
+        try:
+            close_fn()
+        except Exception:
+            pass
+
+
+def read_bounded_response(resp: Any, max_bytes: int = MAX_REMOTE_PAGE_BYTES) -> bytes:
+    """Read a streaming or buffered HTTP response with strict Content-Length and cumulative byte ceilings."""
+    resp_headers = getattr(resp, "headers", None)
+    if resp_headers is not None and hasattr(resp_headers, "get"):
+        raw_cl = resp_headers.get("Content-Length") or resp_headers.get("content-length")
+        if raw_cl is not None:
+            try:
+                cl_val = int(str(raw_cl).strip())
+            except TypeError, ValueError:
+                cl_val = -1
+            if cl_val > max_bytes:
+                _close_response(resp)
+                raise RuntimeError(f"远端响应体积超出安全上限 ({cl_val} > {max_bytes}B)")
+
+    raw_content = getattr(resp, "content", None)
+    is_live_stream = isinstance(getattr(resp, "queue", None), queue.Queue)
+    if not is_live_stream and isinstance(raw_content, bytes | bytearray):
+        if len(raw_content) > 0 or not callable(getattr(resp, "iter_content", None)):
+            if len(raw_content) > max_bytes:
+                _close_response(resp)
+                raise RuntimeError(f"远端响应体积超出安全上限 ({len(raw_content)} > {max_bytes}B)")
+            return bytes(raw_content)
+
+    iter_fn = getattr(resp, "iter_content", None)
+    if not callable(iter_fn):
+        return bytes(raw_content) if isinstance(raw_content, bytes | bytearray) else b""
+
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        for chunk in iter_fn():
+            if not chunk:
+                continue
+            buf = bytes(chunk)
+            total += len(buf)
+            if total > max_bytes:
+                _close_response(resp)
+                raise RuntimeError(f"远端响应流式传输超出安全上限 (>{max_bytes}B)")
+            chunks.append(buf)
+    finally:
+        _close_response(resp)
+
+    body = b"".join(chunks)
+    try:
+        resp.content = body
+    except AttributeError, TypeError:
+        pass
+    return body
 
 
 def safe_get_with_redirects(
@@ -29,8 +92,9 @@ def safe_get_with_redirects(
     proxies: Any = None,
     timeout: int = 10,
     max_hops: int = 3,
+    max_bytes: int = MAX_REMOTE_PAGE_BYTES,
 ) -> Any:
-    """逐跳校验协议、端口、凭据与主机安全性的受控 GET，防 302 重定向绕过 SSRF 防护。
+    """逐跳校验协议、端口、凭据与主机安全性的受控流式 GET，防 302 重定向绕过 SSRF 与超大响应打爆内存。
 
     跨源跳转时自动剥离 ``Authorization`` / ``Cookie`` / ``Proxy-Authorization`` 敏感请求头。
     ``host_validator`` 接收小写主机名，不合法时抛出 ``ValueError`` 或 ``RuntimeError``。
@@ -60,13 +124,14 @@ def safe_get_with_redirects(
             curr_headers = {k: v for k, v in curr_headers.items() if k.lower() not in _CROSS_ORIGIN_SENSITIVE_HEADERS}
         prev_origin = origin
 
-        kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": False}
+        kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": False, "stream": True}
         if curr_headers is not None:
             kwargs["headers"] = curr_headers
         if proxies is not None:
             kwargs["proxies"] = proxies
         resp = session.get(curr_url, **kwargs)
         if getattr(resp, "status_code", None) not in _REDIRECT_STATUS_CODES:
+            read_bounded_response(resp, max_bytes=max_bytes)
             return resp
         resp_headers = getattr(resp, "headers", None)
         raw_location = (
@@ -74,7 +139,9 @@ def safe_get_with_redirects(
         )
         location = str(raw_location).strip() if raw_location is not None else ""
         if not location:
+            read_bounded_response(resp, max_bytes=max_bytes)
             return resp
+        _close_response(resp)
         curr_url = urljoin(curr_url, location)
     raise RuntimeError("远端请求重定向次数过多")
 
@@ -214,3 +281,16 @@ class ComicProvider(ABC):
             "id_pattern": self.id_pattern,
             "example": self.example,
         }
+
+
+__all__ = [
+    "MAX_REMOTE_COVER_BYTES",
+    "MAX_REMOTE_PAGE_BYTES",
+    "ComicProvider",
+    "_close_response",
+    "is_avif_bytes",
+    "is_valid_image",
+    "read_bounded_response",
+    "safe_get_with_redirects",
+    "sanitize_proxy_url",
+]

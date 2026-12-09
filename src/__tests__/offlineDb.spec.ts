@@ -13,6 +13,7 @@ import {
   clearOfflineActions,
   deleteCachedComicDetail,
   removeOfflineActionsForComic,
+  purgeUserOfflineMetadata,
   clearAllMetadataDb,
 } from '@/utils/offlineDb'
 import type { ComicDetail, LibrarySummary } from '@/types'
@@ -86,7 +87,24 @@ class MockIDBObjectStore {
   }
 
   delete(key: unknown) {
-    this.data.delete(key)
+    if (typeof key === 'object' && key !== null && 'lower' in key && 'upper' in key) {
+      const range = key as {
+        lower: string
+        upper: string
+        lowerOpen?: boolean
+        upperOpen?: boolean
+      }
+      for (const existingKey of Array.from(this.data.keys())) {
+        if (typeof existingKey !== 'string') continue
+        const aboveLower = range.lowerOpen ? existingKey > range.lower : existingKey >= range.lower
+        const belowUpper = range.upperOpen ? existingKey < range.upper : existingKey <= range.upper
+        if (aboveLower && belowUpper) {
+          this.data.delete(existingKey)
+        }
+      }
+    } else {
+      this.data.delete(key)
+    }
     const req = new MockIDBRequest()
     queueMicrotask(() => {
       req.result = undefined
@@ -691,5 +709,54 @@ describe('offlineDb utils', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('purges only target user offline metadata via purgeUserOfflineMetadata (with and without IDBKeyRange)', async () => {
+    const hiddenDetail = makeMockDetail('hidden-secret-999')
+    hiddenDetail.meta.hidden_from_guest = true
+    const guestDetail = makeMockDetail('guest-public-100')
+
+    await saveShelfSnapshot('curator', { items: [], facets: null })
+    await saveShelfSnapshot('guest:5', { items: [], facets: null })
+    await saveComicDetail('curator', hiddenDetail)
+    await saveComicDetail('guest:5', guestDetail)
+    await enqueueOfflineAction({
+      type: 'favorite',
+      payload: { source: 'jm', sourceId: 'hidden-secret-999', favorite: true },
+      userId: 'curator',
+    })
+    await enqueueOfflineAction({
+      type: 'reading_progress',
+      payload: { source: 'jm', sourceId: 'guest-public-100', page: 3 },
+      userId: 'guest:5',
+    })
+
+    const prevKeyRange = (globalThis as unknown as { IDBKeyRange?: unknown }).IDBKeyRange
+    ;(globalThis as unknown as { IDBKeyRange: unknown }).IDBKeyRange = {
+      bound: (lower: string, upper: string) => ({
+        lower,
+        upper,
+        lowerOpen: false,
+        upperOpen: false,
+      }),
+    }
+    try {
+      await purgeUserOfflineMetadata('curator', 'admin')
+    } finally {
+      ;(globalThis as unknown as { IDBKeyRange?: unknown }).IDBKeyRange = prevKeyRange
+    }
+
+    const rawDb = mockDatabases.get('comic-shelf-meta')
+    expect(rawDb?.stores.get('shelf_snapshots')?.data.has('shelf_curator')).toBe(false)
+    expect(rawDb?.stores.get('comic_details')?.data.has('curator/jm/hidden-secret-999')).toBe(false)
+    expect(await getShelfSnapshot('default')).toBeNull()
+    expect(await getComicDetail('curator', 'jm', 'hidden-secret-999')).toBeNull()
+    expect(await getShelfSnapshot('guest:5')).not.toBeNull()
+    expect((await getComicDetail('guest:5', 'jm', 'guest-public-100'))?.meta.source_id).toBe(
+      'guest-public-100',
+    )
+    const remainingActions = await getOfflineActions()
+    expect(remainingActions).toHaveLength(1)
+    expect(remainingActions[0]?.userId).toBe('guest:5')
   })
 })

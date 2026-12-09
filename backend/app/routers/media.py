@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from ..auth import is_curator
+from ..auth import is_curator, require_curator
 from ..config import COVER_THUMB_WIDTH
+from ..diagnostics import _mask_diag_text
 from ..jobs import get_job, start_job
 from ..models import CacheProgress, FetchedComic, JobInfo, PageResponse
 from ..storage.utils import _find_page
@@ -18,6 +20,8 @@ from .common import (
     _guess_media_type,
     _image_cache_headers,
     _is_direct_pass_request,
+    _job_info_for_reader,
+    _media_error_detail,
     _prefetch_worker,
     _require_known_source,
     _require_meta,
@@ -25,6 +29,8 @@ from .common import (
     _stat_nonempty,
     store,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["media"])
 
@@ -41,9 +47,14 @@ def cache_progress(source: str, source_id: str, request: Request) -> CacheProgre
     )
 
 
-@router.post("/api/library/{source}/{source_id}/cache", response_model=CacheProgress)
+@router.post(
+    "/api/library/{source}/{source_id}/cache",
+    response_model=CacheProgress,
+    dependencies=[Depends(require_curator)],
+)
 def cache_all(source: str, source_id: str, request: Request) -> CacheProgress:
     """Triggers background prefetching of all pages and covers in a comic."""
+    require_curator(request)
     _require_meta(source, source_id, request)
     fetched = store.load_fetched(source, source_id)
     if fetched is None:
@@ -83,7 +94,7 @@ def cache_job(source: str, source_id: str, request: Request) -> JobInfo:
     job = get_job(source, source_id)
     if job is None:
         return JobInfo(source=source, source_id=source_id, running=False, done=True, total=0, prefetched=0)
-    return JobInfo(**job)
+    return _job_info_for_reader(job, request)
 
 
 @router.get("/api/library/{source}/{source_id}/pages/{index}", response_model=PageResponse)
@@ -132,9 +143,17 @@ def page_file(source: str, source_id: str, index: int, request: Request, ext: st
     except HTTPException:
         raise
     except (FileNotFoundError, KeyError) as exc:
-        raise HTTPException(status_code=404, detail=f"页面文件不存在：{exc}") from exc
+        logger.warning("Page %d missing for %s/%s: %s", index, source, source_id, _mask_diag_text(str(exc)))
+        raise HTTPException(
+            status_code=404,
+            detail=_media_error_detail("页面文件不存在", exc, request),
+        ) from None
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"页面下载失败：{exc}") from exc
+        logger.warning("Page %d download failed for %s/%s: %s", index, source, source_id, _mask_diag_text(str(exc)))
+        raise HTTPException(
+            status_code=502,
+            detail=_media_error_detail("页面下载失败", exc, request, fallback_suffix="，请稍后重试"),
+        ) from None
     return _build_media_response(
         path,
         _stat_nonempty(path),
@@ -181,9 +200,17 @@ def page_thumbnail(source: str, source_id: str, index: int, request: Request, ex
     except HTTPException:
         raise
     except (FileNotFoundError, KeyError) as exc:
-        raise HTTPException(status_code=404, detail=f"缩略图源文件不存在：{exc}") from exc
+        logger.warning("Thumb %d missing for %s/%s: %s", index, source, source_id, _mask_diag_text(str(exc)))
+        raise HTTPException(
+            status_code=404,
+            detail=_media_error_detail("缩略图源文件不存在", exc, request),
+        ) from None
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"页面缩略图生成失败：{exc}") from exc
+        logger.warning("Thumb %d generation failed for %s/%s: %s", index, source, source_id, _mask_diag_text(str(exc)))
+        raise HTTPException(
+            status_code=502,
+            detail=_media_error_detail("页面缩略图生成失败", exc, request, fallback_suffix="，请稍后重试"),
+        ) from None
     return _build_media_response(
         path,
         _stat_nonempty(path),

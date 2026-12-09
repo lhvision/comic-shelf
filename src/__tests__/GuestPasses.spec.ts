@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { useGuestPasses } from '@/composables/useGuestPasses'
 import { api } from '@/api/client'
 import type { GuestPass } from '@/types'
@@ -25,8 +25,23 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 describe('useGuestPasses', () => {
+  const origExecCommandDesc = Object.getOwnPropertyDescriptor(document, 'execCommand')
+
   beforeEach(() => {
     vi.clearAllMocks()
+    Object.defineProperty(document, 'execCommand', {
+      value: vi.fn<(cmd: string) => boolean>(() => true),
+      configurable: true,
+      writable: true,
+    })
+  })
+
+  afterEach(() => {
+    if (origExecCommandDesc) {
+      Object.defineProperty(document, 'execCommand', origExecCommandDesc)
+    } else {
+      delete (document as unknown as { execCommand?: unknown }).execCommand
+    }
   })
 
   it('fetches passes and updates state', async () => {
@@ -216,6 +231,34 @@ describe('useGuestPasses', () => {
     const ok = await copyShareLink(pass)
     expect(ok).toBe(true)
     expect(mockToast).toHaveBeenCalledWith('专属直达链接已复制，朋友打开即可免密入馆', 'success')
+  })
+
+  it('falls back to legacy execCommand copy on plain-HTTP NAS when navigator.clipboard is unavailable', async () => {
+    const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const execCommandMock = vi.fn<(cmd: string) => boolean>(() => true)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    })
+    Object.defineProperty(document, 'execCommand', {
+      value: execCommandMock,
+      configurable: true,
+      writable: true,
+    })
+
+    try {
+      const { copyToken, copyShareLink } = useGuestPasses()
+      expect(await copyToken('lan-pass-tok')).toBe(true)
+      expect(await copyShareLink('lan-pass-tok')).toBe(true)
+      expect(execCommandMock).toHaveBeenCalledWith('copy')
+      expect(execCommandMock).toHaveBeenCalledTimes(2)
+    } finally {
+      if (origClipboardDesc) {
+        Object.defineProperty(navigator, 'clipboard', origClipboardDesc)
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard
+      }
+    }
   })
 
   it('supports passes with is_cooling_locked and is_rate_limited flags', async () => {

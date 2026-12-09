@@ -34,7 +34,6 @@ from .media import read_image_size
 from .pdf import detect_pdf_chapters, is_pdf_file, unpack_pdf
 from .utils import (
     _NATURAL_SPLIT,
-    _PROJ_ROOT_RESOLVED,
     CURRENT_DECODE_VERSION,
     IMAGE_EXTS,
     _is_path_allowed,
@@ -226,22 +225,22 @@ class ComicStoreLocalMixin:
 
     @staticmethod
     def _resolve_and_verify_server_path(server_path: str, must_be_dir: bool = False) -> Path:
-        """Resolve a user-specified server path relative to project root or cwd and verify security allowlists."""
-        raw_path = Path(server_path).expanduser()
-        if not raw_path.is_absolute():
-            cand1 = (_PROJ_ROOT_RESOLVED / raw_path) if _PROJ_ROOT_RESOLVED is not None else None
-            cand2 = Path.cwd() / raw_path
-            raw_path = cand1 if (cand1 is not None and cand1.exists()) else cand2
-
-        if not raw_path.exists():
+        """Resolve a user-specified server path and verify explicit COMIC_SHELF_ALLOWED_DIRS allowlists."""
+        cleaned = (server_path or "").strip()
+        if not cleaned:
             raise HTTPException(status_code=400, detail=f"指定路径不存在：{server_path}")
-        if must_be_dir and not raw_path.is_dir():
-            raise HTTPException(status_code=400, detail=f"指定目录不存在或不是文件夹：{server_path}")
+        raw_path = Path(cleaned).expanduser()
+        if not raw_path.is_absolute():
+            raw_path = Path.cwd() / raw_path
         if not _is_path_allowed(raw_path):
             raise HTTPException(
                 status_code=400,
-                detail=f"出于安全考虑，禁止从指定目录导入（{raw_path}）。如需导入，请配置 COMIC_SHELF_ALLOWED_DIRS 环境变量。",
+                detail="出于安全考虑，禁止从指定目录导入。如需导入，请配置 COMIC_SHELF_ALLOWED_DIRS 环境变量。",
             )
+        if not raw_path.exists():
+            raise HTTPException(status_code=400, detail=f"指定路径不存在：{cleaned}")
+        if must_be_dir and not raw_path.is_dir():
+            raise HTTPException(status_code=400, detail=f"指定目录不存在或不是文件夹：{cleaned}")
         return raw_path
 
     @staticmethod

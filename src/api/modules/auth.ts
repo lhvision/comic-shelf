@@ -56,7 +56,7 @@ export async function authStatus(options?: RequestOptions): Promise<AuthStatus> 
  * @param secret 馆长主密码或通行证 Token
  * @param pin 可选的二级 PIN 码
  * @param username 可选的用户名
- * @returns 登录结果，包含签发的 JWT Token 及角色信息
+ * @returns 登录结果（馆长与单本直达经 HttpOnly Cookie 建立会话，`token` 为空串；常规访客返回漫游口令）
  */
 export async function login(secret: string, pin?: string, username?: string): Promise<LoginResult> {
   return request<LoginResult>(

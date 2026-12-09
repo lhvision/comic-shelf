@@ -238,6 +238,72 @@
         overflow: visible;
       }
 
+      /* 明文 HTTP 远程口令风险确认卡片 */
+      .cleartext-warning-box {
+        margin-bottom: 16px;
+        padding: 12px 14px;
+        border-radius: var(--radius-1);
+        background: var(--warning-soft);
+        border: 1px solid var(--warning);
+        color: var(--ink-0);
+        font-size: 0.8rem;
+        line-height: 1.45;
+      }
+
+      .cleartext-warning-header {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--warning);
+        font-size: 0.84rem;
+        margin-bottom: 6px;
+      }
+
+      .cleartext-warning-header svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+      }
+
+      .cleartext-warning-desc {
+        color: var(--ink-1);
+        font-size: 0.77rem;
+        margin-bottom: 10px;
+      }
+
+      .cleartext-warning-desc code {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--paper-0);
+        border: 1px solid var(--line);
+      }
+
+      .cleartext-confirm-label {
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-start;
+        gap: 8px;
+        margin-bottom: 0;
+        padding: 8px 10px;
+        border-radius: var(--radius-1);
+        background: var(--paper-0);
+        border: 1px solid var(--line);
+        cursor: pointer;
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: var(--ink-0);
+        user-select: none;
+      }
+
+      .cleartext-confirm-label input[type='checkbox'] {
+        margin-top: 2px;
+        accent-color: var(--accent);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
       /* 通知偏好开关 */
       .toggle-row {
         display: flex;
@@ -932,6 +998,29 @@
             aria-describedby="tokenHint"
           />
           <p id="tokenHint" class="hint">若服务端配置了写权限口令，请在此填入以获准收录入库。</p>
+        </div>
+
+        <div id="cleartextWarningBox" class="cleartext-warning-box" role="alert" hidden>
+          <div class="cleartext-warning-header">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+              ></path>
+              <line x1="12" y1="9" x2="12" y2="13"></line>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <strong>明文 HTTP 口令传输风险确认</strong>
+          </div>
+          <p class="cleartext-warning-desc">
+            当前服务地址使用未加密的明文
+            <code>http://</code>
+            且非本机回环，访问口令在传输途中可能被网络节点嗅探截获。公网或跨网部署请改用
+            <code>https://</code>。
+          </p>
+          <label class="cleartext-confirm-label" for="allowCleartextToken">
+            <input type="checkbox" id="allowCleartextToken" />
+            <span>我已确认当前内网链路可信，允许向该 HTTP 地址明文发送访问口令</span>
+          </label>
         </div>
 
         <div class="form-group">

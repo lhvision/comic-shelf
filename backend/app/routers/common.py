@@ -17,10 +17,12 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from ..auth import get_current_user_id, is_auth_required, is_curator
+from ..abuse import check_guest_rate_limit
+from ..auth import get_current_user_id, get_request_auth_identity, get_user_context, is_auth_required, is_curator
 from ..db import is_user_favorite
+from ..diagnostics import _mask_diag_text
 from ..events import broadcast_event
-from ..models import ComicMeta, CompactComicDetail, FetchedComic
+from ..models import ComicMeta, CompactComicDetail, FetchedComic, JobInfo
 from ..providers.registry import PROVIDERS
 from ..storage import ComicStore
 
@@ -222,6 +224,50 @@ def _client_accepts_webp(request: Request, ext: str | None = None) -> bool:
     return "image/webp" in accept
 
 
+def _media_error_detail(prefix: str, exc: Exception, request: Request | None, *, fallback_suffix: str = "") -> str:
+    """Return sanitized exception detail for curators, or generic message for non-curators to prevent path/proxy leaks."""
+    if request is not None and is_curator(request):
+        return f"{prefix}：{_mask_diag_text(str(exc))}"
+    return f"{prefix}{fallback_suffix}"
+
+
+def _job_info_for_reader(job: dict[str, Any], request: Request) -> JobInfo:
+    """Project a background job dict into ``JobInfo``, redacting error/warning internals for non-curators."""
+    raw_err = str(job.get("error") or "")
+    raw_warnings = [str(w) for w in (job.get("warnings") or []) if w]
+    payload: dict[str, Any] = dict(job)
+    if is_curator(request):
+        payload["error"] = _mask_diag_text(raw_err)
+        payload["warnings"] = [_mask_diag_text(w) for w in raw_warnings]
+    else:
+        payload["error"] = "缓存任务执行失败，请联系馆长排查" if raw_err else ""
+        payload["warnings"] = ["部分画页缓存未完成"] if raw_warnings else []
+    return JobInfo(**payload)
+
+
+def _guest_media_rate_key(
+    request: Request,
+    *,
+    uid: str | None = None,
+    role: str | None = None,
+) -> int | str | None:
+    """Resolve the guest token-bucket key for ``request`` when caller has ``guest`` role, else ``None``."""
+    if uid is None or role is None:
+        uid, _name, role = get_user_context(request)
+    if role != "guest":
+        return None
+    if uid.startswith("guest:"):
+        try:
+            return int(uid.split(":", 1)[1])
+        except ValueError, IndexError:
+            return uid
+    if uid.startswith("direct:"):
+        ident = get_request_auth_identity(request)
+        dp_id = getattr(ident, "direct_pass_id", None)
+        return f"direct_pass:{dp_id}" if dp_id else uid
+    return None
+
+
 def _serve_negotiated_image(
     *,
     source: str,
@@ -232,6 +278,7 @@ def _serve_negotiated_image(
     error_subject: str = "封面",
     hidden_from_guest: bool = False,
     request: Request | None = None,
+    throttle_guest_cache_miss: bool = False,
 ) -> FileResponse | Response:
     """Serves a content-negotiated image (WebP or JPEG) with 304 fast-path."""
     ext = "webp" if wants_webp else "jpg"
@@ -253,15 +300,34 @@ def _serve_negotiated_image(
             headers=headers,
         )
 
+    if throttle_guest_cache_miss and request is not None:
+        rate_key = _guest_media_rate_key(request)
+        if rate_key is not None and not check_guest_rate_limit(rate_key):
+            raise HTTPException(
+                status_code=429,
+                detail="阅读翻页速率异常（超过 180 页/分钟），请稍憩数秒",
+                headers={"Retry-After": "5"},
+            )
+
     fetched = store.load_fetched(source, source_id)
     try:
         path = generate_image(fetched, ext)
     except (FileNotFoundError, KeyError) as exc:
-        raise HTTPException(status_code=404, detail=f"{error_subject}不存在或缓存不完整：{exc}") from exc
+        logger.warning("%s missing for %s/%s: %s", error_subject, source, source_id, _mask_diag_text(str(exc)))
+        raise HTTPException(
+            status_code=404,
+            detail=_media_error_detail(f"{error_subject}不存在或缓存不完整", exc, request),
+        ) from None
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"{error_subject}生成失败：{exc}") from exc
+        logger.warning(
+            "%s generation failed for %s/%s: %s", error_subject, source, source_id, _mask_diag_text(str(exc))
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=_media_error_detail(f"{error_subject}生成失败", exc, request, fallback_suffix="，请稍后重试"),
+        ) from None
 
     return _build_media_response(
         path,

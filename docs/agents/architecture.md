@@ -269,7 +269,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 ### 4.6 PDF 画卷无损解包与多卷目录合集导入规范 (ADR 0024)
 
-- **无损抽取直出（Direct Stream Extraction）**：底层优先提取 PDF 页面内嵌的 Image XObject 原生二进制流，0 重编码、0 像素失真、极速落盘；遇到矢量图层或复杂版面自动降级至 300 DPI 栅格化渲染，并设 3500px 尺寸硬上限防内存暴涨。
+- **无损抽取直出（Direct Stream Extraction）**：底层优先提取 PDF 页面内嵌的 Image XObject 原生二进制流（校验单页内嵌图像 `≤ 50 MiB`、宽高 `≤ 65535px` 及 `Image.MAX_IMAGE_PIXELS` 防解压炸弹），0 重编码、0 像素失真、极速落盘；遇到矢量图层或复杂版面自动降级至 200 DPI 栅格化渲染，并设 3500px 单边尺寸硬上限防超大 MediaBox 内存暴涨。
 - **双轨智能分话探测器（Dual-Track Chapter Detector）**：
   - **第一轨（电子书签优先）**：若 PDF 包含大纲目录（`doc.get_toc()`），精准提取章节标题与起始页码；若提取到 $\ge 2$ 章节则立即短路返回，跳过 OCR；
   - **第二轨（OCR 扉页启发式推断）**：若无书签，复用本地轻量 OCR 嗅探纸质目录与各话扉页标志（`第 N 话`、`番外`、`加笔/附录`）；采用步长抽样与最多 40 页候选上限（`MAX_OCR_SCAN_PAGES = 40`），防止击穿 Cloudflare 524 超时；
@@ -308,17 +308,17 @@ JmImageTool.decode_and_save(num, source_image, save_path)
      - 支持请求头 `Authorization: Bearer <TOKEN>`、`X-Machine-Token: <TOKEN>` 或 Query 参数 `token=<TOKEN>`；
   3. `guest`（访客）：持有专属通行证并绑定自设 PIN 码的读者，仅限只读已授权藏书；
   4. `unauthorized`：未鉴权或通行证过期，严格阻断（HTTP 401）。
-- **凭据爆破计数、代理头边界、CORS/CSRF 防护与 SSE 隐私隔离**：`enforce_credential_attempts` / `resolve_request_auth` 在全站中间件、事件流、`GET /api/auth/status`（携带凭据时；匿名查询仍免计罚返回 200）及 `POST /api/auth/logout?all=1` 执行，带了凭据却对不上任何身份就记一次 IP 失败，与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟）；已锁定的 IP 带任何凭据（含 `logout?all=1`）都回 429 + `Retry-After: 300`。客户端 IP 解析（`get_client_ip`）仅在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）时采信 `CF-Connecting-IP`，在 `TRUST_FORWARDED_HEADERS=true` 时仅取 `X-Forwarded-For` 最右端非空值（与 `X-Forwarded-Host` 一致）。生产态托管内置 `dist/` 时关闭宽泛 LAN/localhost 正则 CORS（仅放行显式 `COMIC_SHELF_CORS_ORIGINS`，开发 `--reload` 或显式 `COMIC_SHELF_CORS_ALLOW_LAN=true` 才启用正则）；对仅凭 Cookie 鉴权的写请求（`POST`/`PUT`/`PATCH`/`DELETE`，含免中间件的 `POST /api/auth/logout`）强制执行 `Sec-Fetch-Site`（仅允许 `same-origin`/`none`）与 `Origin`（需匹配 `Host`/受信任 `X-Forwarded-Host` 或显式 `CORS_ORIGINS`/开发模式）CSRF 校验；MCP 接口禁用会话 Cookie 鉴权（仅认显式请求头凭据）。全站中间件、`/api/events/stream` 的 401 响应与未锁定的 `/api/auth/status` 未认证响应均顺手清掉失效的登录 Cookie，所有 `/api/*` 与 `/mcp*` 响应（含 `/api/auth/*`、`/api/events/*`、`/api/mcp/*` 的 401/403/429 异常响应）未显式设置缓存头时统一兜底 `Cache-Control: no-store`；切换至待认领/待验 PIN 访客证时立即清除旧身份 Cookie，登出附带 `Clear-Site-Data: "cache"`；`check_hotlink_protection` 仅在 `TRUST_FORWARDED_HEADERS=True` 时采信 `X-Forwarded-Host` 最右端值并规范解析 IPv6 主机。事件流拒绝直达票据身份订阅，并对 `hidden_from_guest` 作品的所有事件通过 `broadcast_event(..., curator_only=True)` 仅投递给馆长连接（后台存档与单话存档完成广播前实时重查 `load_cover_meta` 杜绝任务途中切换隐藏导致的快照泄露）；`GET /api/cache/jobs` 对非馆长同步过滤隐藏作品与已删作品任务，杜绝普通访客借 SSE 或任务轮询旁听隐藏书号。
+- **凭据爆破计数、受信任代理链剥离、CORS/CSRF 防护与 SSE 隐私隔离（ADR 0044 / ADR 0045）**：`backend/server.py` 显式设 `proxy_headers=False` 并执行非回环免密启动门禁（非回环监听且未配 `COMIC_SHELF_SECRET` 时须显式设 `COMIC_SHELF_ALLOW_NO_AUTH=true` 方可启动）；`_enforce_credential_attempts` / `resolve_request_auth` / `resolve_request_auth_async` 在全站中间件、事件流、`GET /api/auth/status`（携带凭据时；匿名查询仍免计罚返回 200）及 `POST /api/auth/logout?all=1` 执行：先经 `_try_resolve_established_session` 校验已建立的有效随机馆长会话（`cs_curator_*`）或访客设备会话（`device_token`），命中即直接放行而不受共享出口/NAT 下的口令爆破锁牵连；未命中已建立会话且带了无法识别的凭据时计入统一限流键 `normalize_rate_limit_ip(get_client_ip(request))`（IPv4 单地址、公网 IPv6 聚合至 `/64` 前缀防子网轮换绕过），与 `/api/auth/login` 共用计数（60 秒 10 次 → 锁 5 分钟，触线返回 429 + `Retry-After: 300`）。客户端 IP 解析（`get_client_ip`）在开启 `TRUST_FORWARDED_HEADERS=true` 且直连对端命中 `COMIC_SHELF_TRUSTED_PROXIES` 时，对 `X-Forwarded-For` 自右向左逐跳剥离受信任代理（无 `X-Forwarded-For` 或全部为受信跳点时回退采信 `X-Real-IP`）；仅在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true` 且剥离后的最外层入口跳命中 `CLOUDFLARE_NETWORKS` 官方网段（或本机受信 Tunnel）时才采信 `CF-Connecting-IP` 与 `CF-Visitor`。生产态默认严格关闭开发放宽（仅显式 `--reload` 或 `COMIC_SHELF_DEV=true` 才开启开发态，不因缺少 `dist/` 静默降级），默认仅放行显式 `COMIC_SHELF_CORS_ORIGINS`（剔除 `*` 通配符；显式 `COMIC_SHELF_CORS_ALLOW_LAN=true` 或开发态才启用局域网正则）并下发 `Content-Security-Policy` 等基础安全头；开启门禁时 `/docs`、`/redoc`、`/openapi.json` 仅对馆长开放；对仅凭 Cookie 鉴权的写请求（`POST`/`PUT`/`PATCH`/`DELETE`，含免中间件的 `POST /api/auth/logout` 及本机 `vp preview` `:4173` 同源代理）强制执行 `Sec-Fetch-Site`（仅允许 `same-origin`/`none`）与 `Origin`（需匹配 `Host`/受信任 `X-Forwarded-Host` 或显式 `CORS_ORIGINS`/开发模式）CSRF 校验；MCP 接口禁用会话 Cookie 与 `cs_curator_*` 鉴权（仅认显式请求头中的 `COMIC_SHELF_MCP_TOKEN` 或根 `COMIC_SHELF_SECRET`）；数据卷默认保留 `COMIC_SHELF_MIN_FREE_MB=512` 剩余空间熔断水位（低于阈值暂停懒下载与衍生图写入并返回 HTTP `507` 保护同卷 SQLite）。全站中间件、`/api/events/stream` 的 401 响应与未锁定的 `/api/auth/status` 未认证响应均顺手清掉失效的登录 Cookie，所有 `/api/*` 与 `/mcp*` 响应（含 `/api/auth/*`、`/api/events/*`、`/api/mcp/*` 与 `/docs` 的异常响应）未显式设置缓存头时统一兜底 `Cache-Control: no-store`；切换至待认领/待验 PIN 访客证时立即清除旧身份 Cookie，登出、会话淘汰及踢除/停用访客通行证同步断开活跃 SSE 连接，登出附带 `Clear-Site-Data: "cache"`；`check_hotlink_protection` 仅在直连对端受信任且开启 `TRUST_FORWARDED_HEADERS=True` 时采信 `X-Forwarded-Host` 并规范解析 IPv6 主机。事件流拒绝直达票据身份订阅，并对 `hidden_from_guest` 作品的所有事件通过 `broadcast_event(..., curator_only=True)` 仅投递给馆长连接（后台存档与单话存档完成广播前实时重查 `load_cover_meta` 杜绝任务途中切换隐藏导致的快照泄露）；`GET /api/cache/jobs` 对非馆长同步过滤隐藏作品与已删作品任务并对错误详情脱敏，杜绝普通访客借 SSE 或任务轮询旁听隐藏书号与宿主机路径。
 - **单本沙箱临时直达通行证（Single-Book Direct Pass & Sandbox Boundary）**：
   - **凭证契约**：上下文标识为 `_uid = f"direct:{source}:{source_id}"`，角色为 `guest`，由 `create_direct_pass` 签发（默认 2 小时有效，最长 7 天）；
   - **沙箱绝对物理隔离**：单本读者被严格约束在指定的单一作品中：
     - 访问书架全库（`GET /api/library`）、全站图源清单（`GET /api/providers`）、以图搜图（`/api/search/image`）、分镜台词检索（`/api/search/dialogue*`）或全貌统计（`/api/library/facets`）立即响应 HTTP 403 阻断；
     - 尝试访问其他作品的元数据、画页或封面立即响应 HTTP 403；单本详情响应（`GET /api/library/{source}/{source_id}`）跳过 `find_comic_mirrors` 并强制置 `detail.mirrors = []`，避免泄露馆内同书名其他作品；
-    - 所有非单本范围内的修改、删除、全本离线缓存等写操作一律拦截（HTTP 403）；仅放行针对该单本自身的阅读进度（`PUT /progress`）与喜欢标记（`PATCH /favorite`），且数据按 `direct:{source}:{source_id}` 用户隔离存储，绝不污染全局；
+    - 严格只读沙箱：所有写操作（含针对该单本自身的 `PUT /progress` 阅读进度与 `PATCH /favorite` 喜欢标记）均由服务端统一拦截（HTTP 403 只读模式），且标记为 `hidden_from_guest=True` 的隐藏作品拒绝签发与读取（前端翻页进度仅保留于浏览器本地存储，不上报服务端或入队离线同步）；
     - 客户端 WebMCP 上下文全部静默关停，顶栏 `fetchProviders` 静默阻断，杜绝外部 Agent 探测与控制台 403 噪音；
-  - **防抓取与复合滑动窗口频控（Composite Rate Limiting Guard）**：
+  - **防抓取与票据级令牌桶频控（Per-Ticket Rate Limiting Guard）**：
     - 在全局纯 ASGI 中间件 `AuthAndSecurityMiddleware` 中，针对画页二进制端点（`/file`、`/thumbnail`）实施 180 页/分钟频控；
-    - 针对 `direct:` 用户采用 `rate_key = f"{_uid}:{client_ip}"` 复合键，杜绝临时直达链接被公开分享到外部社区后，恶意爬虫多线程高并发刷取全本画页导致宿主机带宽与磁盘 I/O 耗尽；所有单本直达媒体与封面响应统一附加 `X-Paper-Room-Direct: 1` 与 `Cache-Control: private`，阻止 PWA Workbox 将临时直达封面写入持久化缓存。
+    - 针对 `direct:` 用户采用票据主键 `rate_key = f"direct_pass:{dp_id}"` 独立限流桶（不受多出口 IP 轮换绕过），杜绝临时直达链接被公开分享到外部社区后恶意爬虫分布式刷取全本画页导致宿主机带宽与磁盘 I/O 耗尽；所有单本直达媒体与封面响应统一附加 `X-Paper-Room-Direct: 1` 与 `Cache-Control: private`，阻止 PWA Workbox 将临时直达封面写入持久化缓存。
 
 ### 4.9 官方发现与排行榜模块化架构（Discovery Multi-Source Architecture）
 
@@ -352,15 +352,15 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 
 - **三模服务端通信架构**：
   - **SSE 传输（`GET /api/mcp/sse`、`GET /mcp/sse`）**：面向局域网 NAS / 远程 Agent（如 Claude Desktop / Cursor），采用标准 Server-Sent Events 流式握手；
-    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由纯异步 `_require_mcp_auth_async`（热点路径走零 SQLite 缓存，未命中卸载出事件循环）**仅验显式请求头**（`Authorization: Bearer` / `X-Auth-Token`）中的馆长口令或 MCP 子凭据，拒绝浏览器会话 Cookie、查询串凭据与机器密钥，失败计入 `mcp:<ip>` 锁（成功不清零），触达阈值立即返回 HTTP 429 + `Retry-After: 300`；
-    - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`，超限响应 HTTP 429 Too Many Requests，防止长连接泄漏；
-  - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json` 约 20 MiB 流式体积熔断，超限直接返回 HTTP 413）；
+    - **握手 URL 不带凭据**：下发的 `message_endpoint_url` 只含 `session_id`（每连接新发的 128bit 随机值），续话端点凭它认会话、不再验凭据；握手与 `/api/mcp/rpc` 由纯异步 `_require_mcp_auth_async`（热点路径走零 SQLite 缓存，未命中卸载出事件循环）**仅验显式请求头**（`Authorization: Bearer` / `X-Auth-Token`）中的馆长口令或 MCP 子凭据，拒绝浏览器会话 Cookie、查询串凭据与机器密钥，失败统一计入 `normalize_rate_limit_ip` 口令防爆破锁（成功不清零，触达阈值立即返回 HTTP 429 + `Retry-After: 300`；已建立的浏览器 `cs_curator_*` Cookie 会话与访客设备会话因在常规 API 上先经 `_try_resolve_established_session` 放行，不会被同出口 MCP 误配连带锁死）；
+    - **并发会话熔断（Connection Throttling）**：内存会话队列设硬上限 `_MAX_MCP_SESSIONS = 50`（单会话队列上限 `_MAX_MCP_QUEUE_SIZE = 32`），超限响应 HTTP 429 Too Many Requests，防止长连接与未消费消息堆积；
+  - **消息上行传输（`POST /api/mcp/messages`、`POST /mcp/messages`）**：接收与 SSE 会话绑定的 JSON-RPC 2.0 请求（与直接 RPC 共用 `_read_bounded_mcp_json`：非 `search_by_image` 请求体上限 `256 KiB`，识图请求体流式上限约 `20 MiB`，超限直接返回 HTTP 413）；
   - **无状态直接 RPC（`POST /api/mcp/rpc`、`POST /mcp`）**：面向飞书 Bot Webhook、微服务或单次调用的无状态端点；对 JSON-RPC 通知与纯通知批次返回空响应体 `204 No Content`（`Response(status_code=204)`，避免序列化 `null` 触发 `h11` 协议错误）；工具异常对非 `ValueError` 的内部错误统一脱敏，识图工具与 REST 端点共享全局 2 路并发闸门；
   - **本地 Stdio 管道（`backend/app/mcp_server.py`）**：面向本地 IDE / 命令行 Agent，零网络端口暴露，跨进程管道直连。
 - **解耦注册表分发设计（Registry Dispatch Pattern）**：
   - 协议路由与具体工具/资源实现解耦：工具执行由 `TOOL_HANDLERS` 字典映射，资源读取由 `RESOURCE_HANDLERS` 字典映射，杜绝庞大单体 `if/elif` 堆砌；
   - 支持完整的 JSON-RPC 2.0 批量请求数组（Batch Requests）及针对非法入参的标准化错误格式（`-32600 Invalid Request`）：单批请求数量设硬上限 `_MAX_MCP_BATCH_SIZE = 20`（空数组或超过 20 条直接返回 `-32600`），批内并发受 `asyncio.Semaphore(4)`（`_MAX_MCP_BATCH_CONCURRENCY = 4`）约束；
-  - **统一频控守卫**：`tools/call` 与 `resources/read`（SSE、HTTP RPC 与 Stdio 全传输路径）共享 `check_guest_rate_limit("mcp")` 频控，超限时 `resources/read` 返回 JSON-RPC `-32000` 错误。
+  - **统一频控守卫**：`tools/call`、`resources/read` 与 `prompts/get`（SSE、HTTP RPC 与 Stdio 全传输路径）共享 `check_guest_rate_limit("mcp")` 频控（提示词入参同步裁剪至 `200` 字上限，台词工具复用 `_KEYWORD_SLOTS` / `_SEMANTIC_SLOTS` 并发闸门），超限时 `resources/read` 与 `prompts/get` 返回 JSON-RPC `-32000` 错误。
 
 ### 4.11 多章节自动追更巡检不变量（ADR 0029）
 
@@ -535,7 +535,7 @@ JmImageTool.decode_and_save(num, source_image, save_path)
 ## 8. 后端静态检查与测试
 
 - OCR 输入预算和原图核验集中在 `app/ocr/assets.py`；超过预算、原图变化或缺失时拒绝发布，历史无源状态单独统计。
-  HTTP 搜索并发与限频在 `app/ocr/search_limits.py`，继承现有客户端 IP 解析；限流 429 同样必须经真实中间件返回 `no-store`。
+  HTTP 搜索并发与限频在 `app/ocr/search_limits.py`，继承 `normalize_rate_limit_ip(get_client_ip(request))` 客户端 IP 解析与 IPv6 `/64` 归并；限流 429 同样必须经真实中间件返回 `no-store`。
 - `embedding.py` 以完整模型状态绑定会话、维度和签名；每次编码固定该状态，建库每批及查询校验预期签名。
   初始化时观察到模型文件变化不发布状态。存量向量缺少源签名、模型签名或同步元数据时报告 `model_mismatch`，
   保留旧向量与关键词，普通本机同步补建后恢复；没有向量的待建漫画不会阻断已核验向量。

@@ -18,6 +18,7 @@ import {
   MIN_GUEST_PIN_LENGTH,
 } from '@/api/modules/auth'
 import { useToast } from '@/composables/useToast'
+import { purgeUserOfflineMetadata } from '@/utils/offlineDb'
 import type { LoginResult } from '@/types'
 
 const AUTH_PROFILE_STORAGE_KEY = 'comic-shelf:last-auth-profile'
@@ -56,6 +57,33 @@ export function setStoredAuthProfile(profile: StoredAuthProfile | null): void {
 }
 
 const initialProfile = getStoredAuthProfile()
+
+/**
+ * 仅常规持证访客（非 `admin` 馆长、非 `direct:` 单本直达）允许在 `localStorage` 保留漫游 `pass_token`
+ */
+function isRoamableGuestSession(currentRole: string, currentUserId: string): boolean {
+  return currentRole === 'guest' && !currentUserId.startsWith('direct:')
+}
+
+/**
+ * 主动清理历史遗留的 `cs_curator_*` 或非普通访客（馆长 / 单本直达）本地存储口令
+ */
+export function purgeLegacyNonGuestToken(
+  profile: StoredAuthProfile | null = getStoredAuthProfile(),
+): void {
+  const stored = getStoredToken()
+  if (!stored) return
+  if (
+    stored.startsWith('cs_curator_') ||
+    (profile !== null &&
+      profile.role !== 'unauthorized' &&
+      !isRoamableGuestSession(profile.role, profile.userId || ''))
+  ) {
+    setStoredToken('')
+  }
+}
+
+purgeLegacyNonGuestToken(initialProfile)
 
 const authRequired = ref(initialProfile?.authRequired ?? false)
 const authenticated = ref(initialProfile?.authenticated ?? true)
@@ -129,7 +157,6 @@ async function applyAuthenticatedSession(
   options: {
     fallbackRole: 'admin' | 'guest'
     guestFallbackName?: string
-    storeToken?: string
   },
 ): Promise<void> {
   const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
@@ -148,9 +175,11 @@ async function applyAuthenticatedSession(
     await purgeCoverRuntimeCache()
   }
 
-  if (options.storeToken !== undefined) {
-    setStoredToken(options.storeToken)
-  }
+  // 馆长与单本直达完全依托 HttpOnly Cookie，绝不落盘 localStorage；仅常规持证访客保留 pass_token 供跨端漫游链接复制
+  const nextStoredToken = isRoamableGuestSession(nextRole, nextUserId)
+    ? (res.token || '').trim()
+    : ''
+  setStoredToken(nextStoredToken)
   authenticated.value = true
   role.value = nextRole
   const guestName = options.guestFallbackName ?? '访客'
@@ -254,6 +283,11 @@ const directPassComic = computed<{ source: string; sourceId: string } | null>(()
 let isLoggingOut = false
 onUnauthorized(async () => {
   if (reauthenticating.value || isLoggingOut) return
+  const prevUserId = userId.value
+  const prevRole = role.value
+  const wasAuthenticated = authenticated.value && prevRole !== 'unauthorized'
+  let preserveGuestOfflineCache = false
+  purgeLegacyNonGuestToken()
   const stored = getStoredToken()
   if (stored) {
     reauthenticating.value = true
@@ -261,7 +295,7 @@ onUnauthorized(async () => {
       const res = await api.login(stored)
       if (isLoggingOut) return
       if (res.ok) {
-        await applyAuthenticatedSession(res, { fallbackRole: 'admin' })
+        await applyAuthenticatedSession(res, { fallbackRole: 'guest' })
         return
       }
       const challenge = res.requires_pin ? 'pin' : res.requires_claim ? 'claim' : null
@@ -270,11 +304,16 @@ onUnauthorized(async () => {
           username: res.username || '',
           markUnauthorized: true,
         })
+        if (wasAuthenticated) {
+          void purgeUserOfflineMetadata(prevUserId, prevRole)
+        }
         return
       }
     } catch (err: unknown) {
       if (isCredentialRejectedError(err)) {
         setStoredToken('')
+      } else {
+        preserveGuestOfflineCache = true
       }
     } finally {
       reauthenticating.value = false
@@ -287,6 +326,9 @@ onUnauthorized(async () => {
   username.value = ''
   userId.value = ''
   persistCurrentProfile()
+  if (wasAuthenticated && !preserveGuestOfflineCache) {
+    void purgeUserOfflineMetadata(prevUserId, prevRole)
+  }
 })
 
 // 同源跨标签页身份同步：监听其他标签页写入 AUTH_PROFILE_STORAGE_KEY 的 storage 事件（不回写防回声）
@@ -348,13 +390,26 @@ export function useAuth() {
   async function checkStatus() {
     checking.value = true
     try {
-      const prevIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+      purgeLegacyNonGuestToken()
+      const prevUserId = userId.value
+      const prevRole = role.value
+      const prevIdentity = normalizeSessionIdentity(authenticated.value, prevRole, prevUserId)
+      const wasAuthenticated = prevIdentity !== 'unauthorized'
+      let preserveGuestOfflineCache = false
       const status = await api.authStatus()
       const nextUserId = status.user_id || ''
       const nextIdentity = normalizeSessionIdentity(status.authenticated, status.role, nextUserId)
       const switchedIdentity = prevIdentity !== 'unauthorized' && prevIdentity !== nextIdentity
 
-      // 提前探测是否紧接着需要执行 URL 直达或本地口令重登，避免在中间身份上多余触发 notifyAuthSuccess
+      // 若服务端免密或已通过 Cookie 认证为馆长/单本直达，主动清空本地可能遗留的任何非普通访客口令
+      if (
+        (!status.auth_required || status.authenticated) &&
+        !isRoamableGuestSession(status.role, nextUserId)
+      ) {
+        setStoredToken('')
+      }
+
+      // 提前探测是否紧接着需要执行 URL 直达或本地访客口令重登，避免在中间身份上多余触发 notifyAuthSuccess
       let urlToken: string | null = null
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search)
@@ -362,10 +417,7 @@ export function useAuth() {
       }
       const storedBeforeAuth = getStoredToken()
       const willAttemptStoredLogin = Boolean(
-        !urlToken &&
-        status.auth_required &&
-        storedBeforeAuth &&
-        (!status.authenticated || status.role !== 'admin'),
+        !urlToken && status.auth_required && !status.authenticated && storedBeforeAuth,
       )
 
       // 先清理旧会话内存与 SW 封面缓存，再写入新身份（确保 sync watcher 载入新用户偏好而非随后被 reset 清空）
@@ -397,7 +449,6 @@ export function useAuth() {
             pendingAuthSuccessNotice = false
             await applyAuthenticatedSession(res, {
               fallbackRole: 'guest',
-              storeToken: urlToken,
             })
             return true
           }
@@ -415,22 +466,27 @@ export function useAuth() {
             err instanceof Error ? err.message : '该直达通行证已失效或过期，请向馆长申请新凭证'
           toast(msg, 'error')
         } finally {
-          // 清理地址栏 token / temp_token 参数，防止二次复制分享泄露口令
+          // 清理地址栏 token / temp_token 参数，并折叠前导多斜杠防止 //evil.com 触发跨域 SecurityError
           const cleanUrl = new URL(window.location.href)
           cleanUrl.searchParams.delete('token')
           cleanUrl.searchParams.delete('temp_token')
-          window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash)
+          const safePath = cleanUrl.pathname.replace(/^\/+/, '/') || '/'
+          window.history.replaceState(
+            window.history.state,
+            '',
+            safePath + cleanUrl.search + cleanUrl.hash,
+          )
         }
       } else {
-        // If auth is required, check if we have a stored token to restore curator privileges
+        // 若 Cookie 未认证但本地存有持证访客漫游口令，尝试恢复访客会话或引导输入 PIN
         const stored = getStoredToken()
-        if (status.auth_required && stored && (!status.authenticated || role.value !== 'admin')) {
+        if (status.auth_required && !status.authenticated && stored) {
           try {
             const res = await api.login(stored)
             if (res.ok) {
               pendingAuthSuccessNotice = false
               await applyAuthenticatedSession(res, {
-                fallbackRole: 'admin',
+                fallbackRole: 'guest',
                 guestFallbackName: '',
               })
               return true
@@ -445,7 +501,9 @@ export function useAuth() {
             }
           } catch (err: unknown) {
             // Only clear stored token when server explicitly rejected credentials (401/403)
-            if (isCredentialRejectedError(err)) {
+            if (!isCredentialRejectedError(err)) {
+              preserveGuestOfflineCache = true
+            } else {
               setStoredToken('')
               if (!authenticated.value) {
                 username.value = ''
@@ -463,7 +521,7 @@ export function useAuth() {
             const res = await api.login(sessionPending)
             if (res.ok) {
               pendingAuthSuccessNotice = false
-              await applyAuthenticatedSession(res, { fallbackRole: 'guest', storeToken: res.token })
+              await applyAuthenticatedSession(res, { fallbackRole: 'guest' })
               return true
             }
             const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
@@ -479,6 +537,10 @@ export function useAuth() {
             setSessionPendingToken('')
           }
         }
+      }
+
+      if (wasAuthenticated && !authenticated.value && !preserveGuestOfflineCache) {
+        void purgeUserOfflineMetadata(prevUserId, prevRole)
       }
 
       if (pendingAuthSuccessNotice && authenticated.value) {
@@ -504,7 +566,7 @@ export function useAuth() {
       const trimmedSecret = secret.trim()
       const res = await api.login(trimmedSecret, pin?.trim())
       if (res.ok) {
-        await applyAuthenticatedSession(res, { fallbackRole: 'admin', storeToken: res.token })
+        await applyAuthenticatedSession(res, { fallbackRole: 'admin' })
         return true
       }
       const challenge = res.requires_claim ? 'claim' : res.requires_pin ? 'pin' : null
@@ -546,10 +608,7 @@ export function useAuth() {
         username: sanitizedUsername,
       })
       if (res.ok) {
-        await applyAuthenticatedSession(
-          { ...res, role: 'guest' },
-          { fallbackRole: 'guest', storeToken: res.token },
-        )
+        await applyAuthenticatedSession({ ...res, role: 'guest' }, { fallbackRole: 'guest' })
         toast('借阅通行证认领成功！欢迎入馆', 'success')
         return true
       }
@@ -572,6 +631,8 @@ export function useAuth() {
 
   async function logout(): Promise<void> {
     isLoggingOut = true
+    const prevUserId = userId.value
+    const prevRole = role.value
     const currentToken = getStoredToken()
     // 立即清空本地持久化口令并阻断并发 401 自动续登，同时把快照口令透传给注销端点以吊销服务端会话
     setStoredToken('')
@@ -586,7 +647,7 @@ export function useAuth() {
       resetAuthFormState()
       persistCurrentProfile()
       notifyUnauthorized()
-      await purgeCoverRuntimeCache()
+      await Promise.all([purgeCoverRuntimeCache(), purgeUserOfflineMetadata(prevUserId, prevRole)])
       isLoggingOut = false
       toast('已退出入馆状态', 'info')
     }

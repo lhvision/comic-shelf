@@ -1,7 +1,7 @@
 # ADR 0009 — PWA Prompt 更新模式与 SSE 单向系统事件流
 
 - **日期**：2026-09-01
-- **状态**：Accepted
+- **状态**：Accepted（SSE 订阅并发配额、单本直达隔离与凭据吊销即时断流演进见 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）
 
 ## 背景
 
@@ -59,3 +59,4 @@
   - 统一的 SSE 通道为未来的 AI 任务与流式输出提供了现成的基础设施支撑。
 - **注意事项**：
   - 局域网内直接通过明文 HTTP IP（如 `http://<IP>:8000`）访问时，因浏览器 Secure Context 规范限制，Service Worker 不会注册，属于正常降级表现；线上 HTTPS 域名下全量生效。
+  - **SSE 安全边界与即时吊销（2026-12 演进，见 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）**：`/api/events/stream` 对 `direct:` 单本直达票据直接返回 `403` 拒绝接入，对普通会话按主体与源 IP 施加并发连接数上限，且隐藏作品元数据变更广播标记 `curator_only=True` 仅向馆长队列投递；馆长会话注销、访客通行证停用/删除或直达票据失效时，服务端立即向对应协程队列推送终止哨兵主动斩断挂起长连接。

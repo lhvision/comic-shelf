@@ -6,7 +6,7 @@
   "author": "lhvision",
   "type": "module",
   "scripts": {
-    "dev": "vp dev --host 0.0.0.0",
+    "dev": "vp dev",
     "dev:all": "bash scripts/dev.sh",
     "reindex:image": "bash scripts/reindex.sh",
     "imsearch": "bash scripts/imsearch.sh",

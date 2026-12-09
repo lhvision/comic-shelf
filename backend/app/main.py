@@ -10,7 +10,9 @@ import json
 import logging
 import os
 import posixpath
+import re
 import threading
+import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,13 +26,15 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.responses import FileResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .abuse import check_guest_rate_limit
+from . import auth as _auth_mod
+from . import config as _config_mod
+from .abuse import RequestBodyTimeoutError, RequestBodyTooLargeError, check_guest_rate_limit
 from .auth import (
     check_cookie_csrf,
     check_hotlink_protection,
     clear_auth_cookie,
-    get_client_ip,
     get_user_context,
+    is_auth_required,
     is_request_secure,
     resolve_request_auth_async,
 )
@@ -69,7 +73,7 @@ from .routers import (
 )
 from .routers.auth import auth_login
 from .routers.chapters import chapter_cover
-from .routers.common import store
+from .routers.common import _guest_media_rate_key, store
 from .routers.library import delete_comic
 from .routers.media import cover_file, page_info, page_thumbnail
 from .routers.search import search_dialogue_endpoint
@@ -255,20 +259,71 @@ PUBLIC_AUTH_PATHS = frozenset(
         "/api/auth/logout",
     }
 )
-_PUBLIC_AUTH_PREFIXES = ("/api/events", "/api/mcp", "/mcp", "/docs", "/redoc")
+_PUBLIC_AUTH_PREFIXES = ("/api/events", "/api/mcp", "/mcp")
 _BINARY_MEDIA_STEMS = frozenset({"file", "thumbnail", "cover"})
 _RATE_LIMITED_MEDIA_STEMS = frozenset({"file", "thumbnail"})
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _AUTHED_ROLES = frozenset({"admin", "guest", "machine"})
 
+_FAVORITE_MUTATION_RE = re.compile(r"^/api/library/[^/]+/[^/]+/favorite$")
+_PROGRESS_MUTATION_RE = re.compile(r"^/api/library/[^/]+/[^/]+/progress$")
+_MACHINE_LOCAL_UPLOAD_RE = re.compile(r"^/api/library/local/[^/]+/(?:upload-pages|replace-pages)$")
+_MULTIPART_UPLOAD_RE = re.compile(r"^/api/library/[^/]+/[^/]+/(?:upload-pages|replace-pages)$")
+
+_DEFAULT_BODY_LIMIT_BYTES = 1 * 1024 * 1024  # 1 MiB
+_DEFAULT_BODY_TIMEOUT_SECONDS = 15.0
+_IMAGE_SEARCH_BODY_LIMIT_BYTES = 16 * 1024 * 1024  # 16 MiB
+_IMAGE_SEARCH_BODY_TIMEOUT_SECONDS = 30.0
+_MCP_BODY_LIMIT_BYTES = 21 * 1024 * 1024  # 21 MiB
+_MCP_BODY_TIMEOUT_SECONDS = 30.0
+_UPLOAD_BODY_LIMIT_BYTES = int(1.1 * 1024 * 1024 * 1024)  # ~1.1 GiB
+_UPLOAD_BODY_TIMEOUT_SECONDS = 300.0
+
+PRODUCTION_CSP_VALUE = (
+    "default-src 'self'; "
+    "script-src 'self' 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob: data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' blob: data:; "
+    "worker-src 'self' blob:; "
+    "media-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+_PRODUCTION_CSP_BYTES = PRODUCTION_CSP_VALUE.encode("latin-1")
+_BASE_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"x-frame-options", b"DENY"),
+)
+
+
+def _is_docs_path(path: str) -> bool:
+    return path in ("/docs", "/redoc", "/openapi.json") or path.startswith(("/docs/", "/redoc/"))
+
+
+def _is_mcp_path(path: str) -> bool:
+    return path in ("/mcp", "/api/mcp") or path.startswith(("/api/mcp/", "/mcp/"))
+
 
 def _is_public_or_passthrough_path(path: str) -> bool:
-    return (
-        not path.startswith("/api/")
-        or path in PUBLIC_AUTH_PATHS
-        or path.startswith(_PUBLIC_AUTH_PREFIXES)
-        or path == "/openapi.json"
-    )
+    if _is_docs_path(path):
+        return False
+    return not path.startswith("/api/") or path in PUBLIC_AUTH_PATHS or path.startswith(_PUBLIC_AUTH_PREFIXES)
+
+
+def _resolve_body_limits(method: str, path: str) -> tuple[int, float]:
+    if method == "POST":
+        if path == "/api/library/local/inspect-pdf" or _MULTIPART_UPLOAD_RE.match(path):
+            return _UPLOAD_BODY_LIMIT_BYTES, _UPLOAD_BODY_TIMEOUT_SECONDS
+        if path == "/api/search/image":
+            return _IMAGE_SEARCH_BODY_LIMIT_BYTES, _IMAGE_SEARCH_BODY_TIMEOUT_SECONDS
+    if _is_mcp_path(path):
+        return _MCP_BODY_LIMIT_BYTES, _MCP_BODY_TIMEOUT_SECONDS
+    return _DEFAULT_BODY_LIMIT_BYTES, _DEFAULT_BODY_TIMEOUT_SECONDS
 
 
 def _blocked_response(
@@ -304,6 +359,13 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
 
     uid, _name, role = get_user_context(request)
 
+    if _is_docs_path(path):
+        if not is_auth_required() or role == "admin":
+            return None
+        if role in _AUTHED_ROLES:
+            return _blocked_response(403, "接口文档仅对馆长开放")
+        return _unauthorized(request, "未授权访问，需要提供有效的通行口令")
+
     # Check hotlink protection for image binary endpoints (including static extension aliases).
     # 路由的 `file.{ext}` / `thumbnail.{ext}` / `cover.{ext}` 接受任意后缀，故按末段首个 "." 之前判定，
     # 否则 `file.avif`、`file.webp.x` 之类可绕过防盗链与访客限速
@@ -321,15 +383,7 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
         path_tail = path.rsplit("/", 3)
         is_cover_file = len(path_tail) >= 3 and path_tail[-3] == "covers"
         if role == "guest" and stem in _RATE_LIMITED_MEDIA_STEMS and not is_cover_file:
-            rate_key: int | str | None = None
-            if uid.startswith("guest:"):
-                try:
-                    rate_key = int(uid.split(":", 1)[1])
-                except ValueError, IndexError:
-                    pass
-            elif uid.startswith("direct:"):
-                rate_key = f"{uid}:{get_client_ip(request)}"
-
+            rate_key = _guest_media_rate_key(request, uid=uid, role=role)
             if rate_key is not None and not check_guest_rate_limit(rate_key):
                 return _blocked_response(
                     429,
@@ -338,22 +392,20 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
                 )
 
     method = request.method
-    # Allow guest-permitted mutating operations (search, isolated favorite & reading progress)
-    is_user_mutation = (
-        (method == "POST" and path == "/api/search/image")
-        or (method == "PATCH" and path.endswith("/favorite"))
-        or (method == "PUT" and path.endswith("/progress"))
+    # Allow guest-permitted mutating operations strictly on canonical user state & image search routes
+    is_fav_or_progress = (method == "PATCH" and bool(_FAVORITE_MUTATION_RE.match(path))) or (
+        method == "PUT" and bool(_PROGRESS_MUTATION_RE.match(path))
     )
+    is_user_mutation = (method == "POST" and path == "/api/search/image") or is_fav_or_progress
 
     is_write = method in _WRITE_METHODS and not is_user_mutation
     if is_write:
         if role != "admin":
             if role == "machine":
-                # Machine token is strictly scoped to local comic creation and local page uploads (ADR 0008)
-                is_machine_allowed_write = (
-                    path == "/api/library/local/create"
-                    or (path.startswith("/api/library/local/") and path.endswith(("/upload-pages", "/replace-pages")))
-                ) and method != "DELETE"
+                # Machine token is strictly scoped to POST local comic creation and local page uploads (ADR 0008)
+                is_machine_allowed_write = method == "POST" and (
+                    path == "/api/library/local/create" or bool(_MACHINE_LOCAL_UPLOAD_RE.match(path))
+                )
                 if not is_machine_allowed_write:
                     return _blocked_response(
                         403,
@@ -372,8 +424,10 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
             detail = "通行证已过期，请联系馆长续期" if role == "expired" else "未授权访问，需要提供有效的通行口令"
             return _unauthorized(request, detail)
 
-        # Single-Book Sandbox constraint for temporary direct-pass readers
+        # Single-Book Sandbox constraint for temporary direct-pass readers (strictly read-only)
         if uid.startswith("direct:"):
+            if is_fav_or_progress:
+                return _blocked_response(403, "单本直达链接为只读模式")
             parts = uid.split(":", 2)
             if len(parts) < 3 or not parts[1] or not parts[2]:
                 return _blocked_response(403, "临时直达通行证格式非法")
@@ -384,6 +438,22 @@ async def _enforce_auth_and_security(request: Request, path: str) -> JSONRespons
                 return _blocked_response(403, "临时直达通行证仅限阅读指定画集，禁止访问书库全景")
 
     return None
+
+
+def _parse_content_length(raw_headers: list[tuple[bytes, bytes]] | tuple[tuple[bytes, bytes], ...]) -> int | None:
+    """Parse Content-Length header(s), raising ValueError on negative, non-numeric, or conflicting duplicates."""
+    seen: int | None = None
+    for k, v in raw_headers:
+        if k.lower() != b"content-length":
+            continue
+        val_str = v.decode("latin-1").strip()
+        if not val_str:
+            continue
+        parsed = int(val_str)
+        if parsed < 0 or (seen is not None and seen != parsed):
+            raise ValueError("Invalid Content-Length")
+        seen = parsed
+    return seen
 
 
 class AuthAndSecurityMiddleware:
@@ -398,27 +468,83 @@ class AuthAndSecurityMiddleware:
             return
 
         path: str = scope.get("path", "")
-        if not _is_public_or_passthrough_path(path):
-            request = Request(scope)
-            blocked = await _enforce_auth_and_security(request, path)
-            if blocked is not None:
-                await blocked(scope, receive, send)
-                return
+        method: str = str(scope.get("method", "GET")).upper()
+        needs_api_no_store = path.startswith("/api/") or _is_mcp_path(path) or _is_docs_path(path)
+        response_started = False
 
-        if not (path.startswith(("/api/", "/mcp/")) or path == "/mcp"):
-            await self.app(scope, receive, send)
-            return
-
-        async def send_with_cache_control(message: Message) -> None:
+        async def send_with_security_headers(message: Message) -> None:
+            nonlocal response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 raw_headers: list[tuple[bytes, bytes]] | tuple[tuple[bytes, bytes], ...] = message.get("headers") or ()
-                if not any(k.lower() == b"cache-control" for k, _ in raw_headers):
-                    headers: list[tuple[bytes, bytes]] = list(raw_headers)
+                existing_keys = {k.lower() for k, _ in raw_headers}
+                headers: list[tuple[bytes, bytes]] = list(raw_headers)
+                if needs_api_no_store and b"cache-control" not in existing_keys:
                     headers.append((b"cache-control", b"no-store"))
-                    message = {**message, "headers": headers}
+                for sec_k, sec_v in _BASE_SECURITY_HEADERS:
+                    if sec_k not in existing_keys:
+                        headers.append((sec_k, sec_v))
+                if not (_config_mod.DEV_MODE or _auth_mod.DEV_MODE) and b"content-security-policy" not in existing_keys:
+                    headers.append((b"content-security-policy", _PRODUCTION_CSP_BYTES))
+                message = {**message, "headers": headers}
             await send(message)
 
-        await self.app(scope, receive, send_with_cache_control)
+        max_body_bytes, max_body_seconds = _resolve_body_limits(method, path)
+        raw_req_headers = scope.get("headers") or ()
+        try:
+            content_length = _parse_content_length(raw_req_headers)
+        except ValueError:
+            bad_cl = _blocked_response(400, "请求头 Content-Length 格式非法")
+            await bad_cl(scope, receive, send_with_security_headers)
+            return
+
+        if content_length is not None and content_length > max_body_bytes:
+            too_large = _blocked_response(413, "请求体体积超出接口安全上限")
+            await too_large(scope, receive, send_with_security_headers)
+            return
+
+        total_received = 0
+        body_complete = False
+        body_deadline = time.monotonic() + max_body_seconds
+
+        async def bounded_receive() -> Message:
+            nonlocal total_received, body_complete
+            if body_complete or response_started:
+                return await receive()
+            remaining = body_deadline - time.monotonic()
+            if remaining <= 0:
+                raise RequestBodyTimeoutError()
+            try:
+                msg = await asyncio.wait_for(receive(), timeout=remaining)
+            except TimeoutError as exc:
+                raise RequestBodyTimeoutError() from exc
+            if msg.get("type") == "http.request":
+                chunk = msg.get("body", b"")
+                if chunk:
+                    total_received += len(chunk)
+                    if total_received > max_body_bytes:
+                        raise RequestBodyTooLargeError()
+                if not msg.get("more_body", False):
+                    body_complete = True
+            return msg
+
+        if not _is_public_or_passthrough_path(path):
+            request = Request(scope, receive=bounded_receive)
+            blocked = await _enforce_auth_and_security(request, path)
+            if blocked is not None:
+                await blocked(scope, bounded_receive, send_with_security_headers)
+                return
+
+        try:
+            await self.app(scope, bounded_receive, send_with_security_headers)
+        except RequestBodyTooLargeError:
+            if not response_started:
+                too_large = _blocked_response(413, "请求体体积超出接口安全上限")
+                await too_large(scope, receive, send_with_security_headers)
+        except RequestBodyTimeoutError:
+            if not response_started:
+                timed_out = _blocked_response(408, "请求体读取超时")
+                await timed_out(scope, receive, send_with_security_headers)
 
 
 # Starlette 中间件按 LIFO 包裹：CORSMiddleware 必须晚于 AuthAndSecurityMiddleware 注册，

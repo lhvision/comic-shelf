@@ -37,6 +37,8 @@ const props = withDefaults(
     customPages?: boolean
     /** 是否包含多个章节分组（如连载与单行本） */
     hasMultipleGroups?: boolean
+    /** 是否对访客全局隐藏（开启后禁止签发单本直达链接） */
+    hiddenFromGuest?: boolean
   }>(),
   {
     canWrite: true,
@@ -45,6 +47,7 @@ const props = withDefaults(
     customPages: false,
     refreshing: false,
     hasMultipleGroups: false,
+    hiddenFromGuest: false,
   },
 )
 
@@ -72,7 +75,8 @@ const moreOptions = computed<DropdownOption[]>(() => {
       {
         key: 'share_direct',
         label: '分享单本…',
-        hint: '直达链接',
+        disabled: props.hiddenFromGuest,
+        hint: props.hiddenFromGuest ? '已全局隐藏' : '直达链接',
       },
       {
         key: 'append_pages',
@@ -127,7 +131,7 @@ const moreActionHandlers = new Map<string | number, () => void>([
 ])
 
 function onMoreSelect(option: DropdownOption) {
-  if (props.loading) return
+  if (props.loading || option.disabled) return
   moreActionHandlers.get(option.key)?.()
 }
 

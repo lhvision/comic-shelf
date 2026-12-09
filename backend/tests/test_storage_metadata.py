@@ -2254,26 +2254,26 @@ class TestStorageMetadata(unittest.TestCase):
         self.assertNotIn("mutated-by-caller", reloaded.tags)
 
     def test_resolve_project_root_and_path_allowlist_rejects_filesystem_root(self) -> None:
-        """Verify Docker layout resolves to /app (never /) and /etc/passwd is always rejected."""
+        """Verify server-path allowlist requires explicit COMIC_SHELF_ALLOWED_DIRS and always rejects '/'."""
+        from app.config import DATA_DIR, LIBRARY_DIR, TMP_DIR
         from app.storage import utils as storage_utils
 
-        self.assertIsNotNone(storage_utils._PROJ_ROOT_RESOLVED)
-        assert storage_utils._PROJ_ROOT_RESOLVED is not None
-        self.assertNotEqual(storage_utils._PROJ_ROOT_RESOLVED, storage_utils._PROJ_ROOT_RESOLVED.parent)
-
-        self.assertEqual(storage_utils._resolve_project_root("/app/app/storage/utils.py"), Path("/app"))
-        self.assertEqual(storage_utils._resolve_project_root("/backend/app/storage/utils.py"), Path("/backend"))
-        self.assertIsNone(storage_utils._resolve_project_root("/app/storage/utils.py"))
-
-        storage_utils._cached_allowed_bases.cache_clear()
-        self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
-
-        # Even if COMIC_SHELF_ALLOWED_DIRS or _PROJ_ROOT_RESOLVED points to "/", root must never be admitted.
-        with (
-            patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": "/"}),
-            patch.object(storage_utils, "_PROJ_ROOT_RESOLVED", Path("/")),
-        ):
+        with patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": ""}):
             storage_utils._cached_allowed_bases.cache_clear()
+            self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
+            self.assertFalse(storage_utils._is_path_allowed(Path.cwd()))
+            self.assertFalse(storage_utils._is_path_allowed(DATA_DIR))
+            self.assertFalse(storage_utils._is_path_allowed(LIBRARY_DIR))
+            self.assertFalse(storage_utils._is_path_allowed(TMP_DIR))
+
+        # Even if COMIC_SHELF_ALLOWED_DIRS points to "/", filesystem root must never be admitted.
+        with patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": "/"}):
+            storage_utils._cached_allowed_bases.cache_clear()
+            self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
+
+        with patch.dict(os.environ, {"COMIC_SHELF_ALLOWED_DIRS": str(self.store.root)}):
+            storage_utils._cached_allowed_bases.cache_clear()
+            self.assertTrue(storage_utils._is_path_allowed(self.path))
             self.assertFalse(storage_utils._is_path_allowed(Path("/etc/passwd")))
         storage_utils._cached_allowed_bases.cache_clear()
 

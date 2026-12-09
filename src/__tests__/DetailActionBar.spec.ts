@@ -109,6 +109,25 @@ describe('DetailActionBar', () => {
     expect(wrapper.emitted('refreshMetadata')).toHaveLength(1)
   })
 
+  it('disables "分享单本…" in 更多 menu when hiddenFromGuest is true', async () => {
+    const wrapper = mount(DetailActionBar, {
+      props: {
+        ...defaultProps,
+        hiddenFromGuest: true,
+      },
+    })
+
+    const shareItem = wrapper
+      .findAll('[role="menuitem"]')
+      .find((item) => item.text().includes('分享单本'))
+    expect(shareItem).toBeDefined()
+    expect(shareItem?.text()).toContain('已全局隐藏')
+    expect(shareItem?.attributes('disabled')).toBeDefined()
+
+    await shareItem?.trigger('click')
+    expect(wrapper.emitted('shareDirect')).toBeUndefined()
+  })
+
   describe('从第 1 页开始 (Restart reading confirmation)', () => {
     it('directly emits startReading(1) when lastRead <= 1', async () => {
       const wrapper = mount(DetailActionBar, {

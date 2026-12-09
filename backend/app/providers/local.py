@@ -72,4 +72,4 @@ class LocalProvider(ComicProvider):
 
         if path.exists():
             return path.read_bytes()
-        raise FileNotFoundError(f"本地页面文件不存在：{path}")
+        raise FileNotFoundError(f"本地页面文件不存在：第 {page.index} 页 ({path.name})")

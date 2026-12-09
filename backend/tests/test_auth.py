@@ -266,7 +266,7 @@ def test_hotlink_protection():
         assert exc.status_code == 403
         assert "防盗链保护" in exc.detail
 
-    # 3. Referer from localhost dev -> allowed
+    # 3. Referer from localhost dev -> allowed in DEV_MODE, blocked cross-port when DEV_MODE=False
     req_dev_ref = make_mock_request(
         "/api/library/jm/1/covers/1/file",
         headers={
@@ -275,8 +275,18 @@ def test_hotlink_protection():
             "Host": "localhost:8000",
         },
     )
-    # Should not raise
-    auth_mod.check_hotlink_protection(req_dev_ref)
+    orig_dev = auth_mod.DEV_MODE
+    try:
+        auth_mod.DEV_MODE = True
+        auth_mod.check_hotlink_protection(req_dev_ref)
+        auth_mod.DEV_MODE = False
+        try:
+            auth_mod.check_hotlink_protection(req_dev_ref)
+            assert False, "Cross-port dev Referer must be rejected when DEV_MODE=False"
+        except HTTPException as exc:
+            assert exc.status_code == 403
+    finally:
+        auth_mod.DEV_MODE = orig_dev
 
     # 4. Same host referer -> allowed
     req_same_ref = make_mock_request(
@@ -854,38 +864,52 @@ def test_unauthorized_clears_stale_cookie():
 
 
 def test_is_request_secure_trust_forwarded_headers():
-    """验证 is_request_secure 在开启/关闭 TRUST_FORWARDED_HEADERS 时的行为。"""
-    # 1. 开启信任代理（生产默认）：支持 Cloudflare / 反代注入的 https 协议头
-    auth_mod.TRUST_FORWARDED_HEADERS = True
-    req_https_url = make_mock_request()
-    req_https_url.url.scheme = "https"
-    assert auth_mod.is_request_secure(req_https_url) is True
+    """验证 is_request_secure 在受信任代理与 TRUST_FORWARDED_HEADERS / TRUST_CLOUDFLARE 下的行为。"""
+    orig_trust = auth_mod.TRUST_FORWARDED_HEADERS
+    orig_cf = auth_mod.TRUST_CLOUDFLARE
+    try:
+        # 1. 开启信任代理且来源为受信任代理：支持反代注入的 https 协议头；CF-Visitor 需显式开启 TRUST_CLOUDFLARE
+        auth_mod.TRUST_FORWARDED_HEADERS = True
+        auth_mod.TRUST_CLOUDFLARE = False
+        req_https_url = make_mock_request()
+        req_https_url.url.scheme = "https"
+        assert auth_mod.is_request_secure(req_https_url) is True
 
-    req_proto = make_mock_request(headers={"X-Forwarded-Proto": "https"})
-    req_proto.url.scheme = "http"
-    assert auth_mod.is_request_secure(req_proto) is True
+        req_proto = make_mock_request(headers={"X-Forwarded-Proto": "https"})
+        req_proto.url.scheme = "http"
+        assert auth_mod.is_request_secure(req_proto) is True
 
-    req_scheme = make_mock_request(headers={"X-Forwarded-Scheme": "https"})
-    req_scheme.url.scheme = "http"
-    assert auth_mod.is_request_secure(req_scheme) is True
+        req_scheme = make_mock_request(headers={"X-Forwarded-Scheme": "https"})
+        req_scheme.url.scheme = "http"
+        assert auth_mod.is_request_secure(req_scheme) is True
 
-    req_cf = make_mock_request(headers={"CF-Visitor": '{"scheme":"https"}'})
-    req_cf.url.scheme = "http"
-    assert auth_mod.is_request_secure(req_cf) is True
+        req_cf = make_mock_request(headers={"CF-Visitor": '{"scheme":"https"}'})
+        req_cf.url.scheme = "http"
+        assert auth_mod.is_request_secure(req_cf) is False
+        auth_mod.TRUST_CLOUDFLARE = True
+        assert auth_mod.is_request_secure(req_cf) is True
+        auth_mod.TRUST_CLOUDFLARE = False
 
-    req_plain = make_mock_request()
-    req_plain.url.scheme = "http"
-    assert auth_mod.is_request_secure(req_plain) is False
+        # 非受信任直连 peer 伪造的 X-Forwarded-Proto 必须忽略
+        req_untrusted_proto = make_mock_request(headers={"X-Forwarded-Proto": "https"})
+        req_untrusted_proto.url.scheme = "http"
+        req_untrusted_proto.client.host = "203.0.113.55"
+        assert auth_mod.is_request_secure(req_untrusted_proto) is False
 
-    # 2. 关闭信任代理（未配反代环境）：忽略客户端伪造的转发协议头，仅认物理连接
-    auth_mod.TRUST_FORWARDED_HEADERS = False
-    assert auth_mod.is_request_secure(req_https_url) is True
-    assert auth_mod.is_request_secure(req_proto) is False
-    assert auth_mod.is_request_secure(req_scheme) is False
-    assert auth_mod.is_request_secure(req_cf) is False
+        req_plain = make_mock_request()
+        req_plain.url.scheme = "http"
+        assert auth_mod.is_request_secure(req_plain) is False
 
-    # 还原配置
-    auth_mod.TRUST_FORWARDED_HEADERS = True
+        # 2. 关闭信任代理（未配反代环境）：忽略所有转发协议头，仅认物理连接
+        auth_mod.TRUST_FORWARDED_HEADERS = False
+        auth_mod.TRUST_CLOUDFLARE = True
+        assert auth_mod.is_request_secure(req_https_url) is True
+        assert auth_mod.is_request_secure(req_proto) is False
+        assert auth_mod.is_request_secure(req_scheme) is False
+        assert auth_mod.is_request_secure(req_cf) is False
+    finally:
+        auth_mod.TRUST_FORWARDED_HEADERS = orig_trust
+        auth_mod.TRUST_CLOUDFLARE = orig_cf
 
 
 def test_machine_token_permission_boundaries():
@@ -1633,7 +1657,7 @@ def test_auth_status_and_logout_all_rate_limit_and_cookie_cleanup():
 
 
 def test_get_client_ip_proxy_spoofing_protection():
-    """验证 CF-Connecting-IP 默认不信任（需 TRUST_CLOUDFLARE=True），且 X-Forwarded-For 仅采信最右端非空值。"""
+    """验证受信任代理 CIDR 门禁、从右向左剥离 XFF 以及 CF-Connecting-IP 来源校验。"""
     orig_trust_fwd = auth_mod.TRUST_FORWARDED_HEADERS
     orig_trust_cf = auth_mod.TRUST_CLOUDFLARE
     try:
@@ -1642,42 +1666,52 @@ def test_get_client_ip_proxy_spoofing_protection():
         auth_mod.TRUST_CLOUDFLARE = False
         auth_mod.TRUST_FORWARDED_HEADERS = True
 
-        # Spoofed CF-Connecting-IP MUST be ignored and fall back to client.host or rightmost XFF
+        # Untrusted direct peer (10.0.0.5 is NOT in default 127.0.0.1,::1,172.16.0.0/12) MUST ignore XFF & CF headers
+        req_untrusted_peer = make_mock_request(
+            headers={
+                "CF-Connecting-IP": "198.51.100.99",
+                "X-Forwarded-For": "1.1.1.1, 192.0.2.77",
+            }
+        )
+        req_untrusted_peer.client.host = "10.0.0.5"
+        assert auth_mod.get_client_ip(req_untrusted_peer) == "10.0.0.5"
+
+        # Trusted Docker bridge proxy peer (172.18.0.2): ignores CF-Connecting-IP when TRUST_CLOUDFLARE=False, peels XFF
         req_cf_spoof = make_mock_request(headers={"CF-Connecting-IP": "198.51.100.99"})
-        req_cf_spoof.client.host = "10.0.0.5"
-        assert auth_mod.get_client_ip(req_cf_spoof) == "10.0.0.5"
+        req_cf_spoof.client.host = "172.18.0.2"
+        assert auth_mod.get_client_ip(req_cf_spoof) == "172.18.0.2"
 
         req_cf_and_xff = make_mock_request(
             headers={
                 "CF-Connecting-IP": "198.51.100.99",
-                "X-Forwarded-For": "1.1.1.1, 2.2.2.2, 192.0.2.77",
+                "X-Forwarded-For": "1.1.1.1, 192.0.2.77, 172.68.10.25",
             }
         )
-        req_cf_and_xff.client.host = "10.0.0.5"
-        assert auth_mod.get_client_ip(req_cf_and_xff) == "192.0.2.77"
+        req_cf_and_xff.client.host = "172.18.0.2"
+        assert auth_mod.get_client_ip(req_cf_and_xff) == "172.68.10.25"
 
-        # Trailing blanks / commas in X-Forwarded-For still pick rightmost non-empty value
+        # Trailing blanks / commas in X-Forwarded-For still pick rightmost non-trusted value
         req_xff_trailing = make_mock_request(headers={"X-Forwarded-For": "1.1.1.1, 192.0.2.88,  , "})
-        req_xff_trailing.client.host = "10.0.0.5"
+        req_xff_trailing.client.host = "172.18.0.2"
         assert auth_mod.get_client_ip(req_xff_trailing) == "192.0.2.88"
 
         # Pure comma/whitespace X-Forwarded-For falls back to client.host (never returns "")
         req_xff_empty = make_mock_request(headers={"X-Forwarded-For": " , , "})
-        req_xff_empty.client.host = "10.0.0.5"
-        assert auth_mod.get_client_ip(req_xff_empty) == "10.0.0.5"
+        req_xff_empty.client.host = "172.18.0.2"
+        assert auth_mod.get_client_ip(req_xff_empty) == "172.18.0.2"
 
-        # 2. Explicit opt-in TRUST_CLOUDFLARE=True honors CF-Connecting-IP (and ignores blank CF-Connecting-IP)
+        # 2. Explicit opt-in TRUST_CLOUDFLARE=True honors CF-Connecting-IP when outer hop is a Cloudflare CIDR
         auth_mod.TRUST_CLOUDFLARE = True
         assert auth_mod.get_client_ip(req_cf_and_xff) == "198.51.100.99"
 
         req_cf_blank = make_mock_request(headers={"CF-Connecting-IP": "   ", "X-Forwarded-For": "1.1.1.1, 192.0.2.44"})
-        req_cf_blank.client.host = "10.0.0.5"
+        req_cf_blank.client.host = "172.18.0.2"
         assert auth_mod.get_client_ip(req_cf_blank) == "192.0.2.44"
 
-        # 3. TRUST_FORWARDED_HEADERS=False & TRUST_CLOUDFLARE=False ignores all proxy headers
+        # 3. TRUST_FORWARDED_HEADERS=False & TRUST_CLOUDFLARE=False ignores all proxy headers even from trusted peer
         auth_mod.TRUST_CLOUDFLARE = False
         auth_mod.TRUST_FORWARDED_HEADERS = False
-        assert auth_mod.get_client_ip(req_cf_and_xff) == "10.0.0.5"
+        assert auth_mod.get_client_ip(req_cf_and_xff) == "172.18.0.2"
     finally:
         auth_mod.TRUST_FORWARDED_HEADERS = orig_trust_fwd
         auth_mod.TRUST_CLOUDFLARE = orig_trust_cf

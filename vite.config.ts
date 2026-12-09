@@ -216,8 +216,9 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
-              url.pathname.startsWith('/api/library/') &&
-              (url.pathname.includes('/covers/') || url.pathname.includes('/cover')),
+              /^\/api\/library\/[^/]+\/[^/]+\/(?:covers\/\d+\/file(?:\.[a-z0-9]+)?|chapters\/[^/]+\/cover(?:\.[a-z0-9]+)?)$/i.test(
+                url.pathname,
+              ),
             handler: 'CacheFirst',
             options: {
               cacheName: 'manga-images-covers-cache',

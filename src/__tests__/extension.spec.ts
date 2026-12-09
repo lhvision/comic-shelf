@@ -23,6 +23,9 @@ import {
   matchDomainToProvider,
   getAllConfiguredDomains,
   getOptionalOriginPattern,
+  isLoopbackHost,
+  isLocalOrPrivateHost,
+  requiresCleartextTokenConfirmation,
   validateServerUrl,
 } from '../../extension/constants.js'
 import { initOptionsPage } from '../../extension/options.js'
@@ -1183,14 +1186,34 @@ describe('extension service-worker', () => {
         ok: true,
         url: 'https://nas.example.com:8443',
       })
-      // Schemeless host:port, http-* hostname, IPv4, IPv6
+      // Schemeless local/loopback/intranet/RFC1918 -> http://
       expect(validateServerUrl('localhost:8000')).toEqual({
         ok: true,
         url: 'http://localhost:8000',
       })
+      expect(validateServerUrl('127.0.0.2:8000')).toEqual({
+        ok: true,
+        url: 'http://127.0.0.2:8000',
+      })
       expect(validateServerUrl('http-nas.local:8000')).toEqual({
         ok: true,
         url: 'http://http-nas.local:8000',
+      })
+      expect(validateServerUrl('nas:8000')).toEqual({
+        ok: true,
+        url: 'http://nas:8000',
+      })
+      expect(validateServerUrl('10.0.0.5:8000')).toEqual({
+        ok: true,
+        url: 'http://10.0.0.5:8000',
+      })
+      expect(validateServerUrl('172.16.0.1:8000')).toEqual({
+        ok: true,
+        url: 'http://172.16.0.1:8000',
+      })
+      expect(validateServerUrl('172.31.255.254:8000')).toEqual({
+        ok: true,
+        url: 'http://172.31.255.254:8000',
       })
       expect(validateServerUrl('192.168.1.10:8000/')).toEqual({
         ok: true,
@@ -1200,6 +1223,36 @@ describe('extension service-worker', () => {
         ok: true,
         url: 'http://[::1]:8000',
       })
+
+      // Schemeless public domains & public IPv4 -> https://
+      expect(validateServerUrl('comic.myvps.com')).toEqual({
+        ok: true,
+        url: 'https://comic.myvps.com',
+      })
+      expect(validateServerUrl('comic.myvps.com:8443/')).toEqual({
+        ok: true,
+        url: 'https://comic.myvps.com:8443',
+      })
+      expect(validateServerUrl('172.32.0.1:8443')).toEqual({
+        ok: true,
+        url: 'https://172.32.0.1:8443',
+      })
+      expect(validateServerUrl('203.0.113.10:8443')).toEqual({
+        ok: true,
+        url: 'https://203.0.113.10:8443',
+      })
+
+      expect(isLoopbackHost('localhost')).toBe(true)
+      expect(isLoopbackHost('127.255.0.1')).toBe(true)
+      expect(isLoopbackHost('[::1]')).toBe(true)
+      expect(isLoopbackHost('192.168.1.10')).toBe(false)
+      expect(isLocalOrPrivateHost('172.20.1.1')).toBe(true)
+      expect(isLocalOrPrivateHost('172.32.1.1')).toBe(false)
+      expect(requiresCleartextTokenConfirmation('http://localhost:8000', 'secret')).toBe(false)
+      expect(requiresCleartextTokenConfirmation('https://comic.myvps.com', 'secret')).toBe(false)
+      expect(requiresCleartextTokenConfirmation('http://192.168.1.10:8000', '')).toBe(false)
+      expect(requiresCleartextTokenConfirmation('http://192.168.1.10:8000', 'secret')).toBe(true)
+      expect(requiresCleartextTokenConfirmation('http://comic.myvps.com:8000', 'secret')).toBe(true)
 
       // Non-http(s) schemes rejected rather than rewritten to http://
       for (const badScheme of [
@@ -1453,6 +1506,95 @@ describe('extension service-worker', () => {
       )
       const importRes = await freshSw.importComic({ source: 'jm', id: '40009', name: '禁漫天堂' })
       expect(importRes.detailUrl).toBe('http://localhost:8000/comic/jm/40009')
+    })
+
+    it('requires explicit user confirmation before transmitting non-empty token over non-loopback http:// in options & service-worker', async () => {
+      const { chrome, store } = createChromeMock()
+      setGlobalChrome(chrome)
+      await initOptionsPage({ signal: ac.signal })
+
+      const serverUrlInput = document.getElementById('serverUrl') as HTMLInputElement
+      const tokenInput = document.getElementById('token') as HTMLInputElement
+      const warningBox = document.getElementById('cleartextWarningBox') as HTMLElement
+      const confirmCheckbox = document.getElementById('allowCleartextToken') as HTMLInputElement
+      const testBtn = document.getElementById('testBtn') as HTMLButtonElement
+      const saveBtn = document.getElementById('saveBtn') as HTMLButtonElement
+      const statusBox = document.getElementById('statusBox') as HTMLElement
+
+      expect(warningBox.hidden).toBe(true)
+
+      serverUrlInput.value = 'http://comic.myvps.com:8000'
+      serverUrlInput.dispatchEvent(new Event('input'))
+      tokenInput.value = 'curator-secret-token'
+      tokenInput.dispatchEvent(new Event('input'))
+
+      // Warning box immediately reveals and checkbox starts unchecked
+      expect(warningBox.hidden).toBe(false)
+      expect(confirmCheckbox.checked).toBe(false)
+
+      const fetchMock = vi.fn<FetchFn>().mockResolvedValue(
+        new Response(JSON.stringify({ auth_required: true, can_write: true, role: 'admin' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      globalThis.fetch = fetchMock
+
+      // 1. Test connection without checking confirmation -> blocked, zero fetch or permission request
+      testBtn.click()
+      await flushMicrotasks()
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(chrome.permissions.request).not.toHaveBeenCalled()
+      expect(statusBox.classList.contains('error')).toBe(true)
+
+      // 2. Save without checking confirmation -> blocked, zero storage write
+      saveBtn.click()
+      await flushMicrotasks()
+      expect(chrome.storage.local.set).not.toHaveBeenCalled()
+
+      // 3. User explicitly checks confirmation -> test & save proceed cleanly
+      confirmCheckbox.checked = true
+      confirmCheckbox.dispatchEvent(new Event('change'))
+
+      testBtn.click()
+      expect(chrome.permissions.request).toHaveBeenCalledWith({
+        origins: ['http://comic.myvps.com:8000/*'],
+      })
+      await flushMicrotasks()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(statusBox.classList.contains('success')).toBe(true)
+
+      saveBtn.click()
+      await flushMicrotasks()
+      expect(store.cleartextConfirmedOrigin).toBe('http://comic.myvps.com:8000')
+
+      // 4. Editing URL to a DIFFERENT non-loopback http:// origin resets confirmation checkbox
+      serverUrlInput.value = 'http://other-host.example.com:8000'
+      serverUrlInput.dispatchEvent(new Event('input'))
+      expect(confirmCheckbox.checked).toBe(false)
+
+      // 5. Service-worker defense-in-depth: blocks unconfirmed cleartext token in storage
+      fetchMock.mockClear()
+      store.serverUrl = 'http://unconfirmed.example.com:8000'
+      store.token = 'curator-secret-token'
+      store.cleartextConfirmedOrigin = ''
+
+      const blockedSwRes = await importComic({ source: 'jm', id: '50001', name: '禁漫天堂' })
+      expect(blockedSwRes).toEqual({ ok: false })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ text: 'WARN' })
+      expect(chrome.runtime.openOptionsPage).toHaveBeenCalled()
+
+      // Once confirmed for that exact origin, service-worker permits the import
+      store.cleartextConfirmedOrigin = 'http://unconfirmed.example.com:8000'
+      globalThis.fetch = vi.fn<FetchFn>().mockResolvedValueOnce(
+        new Response(JSON.stringify({ from_cache: false, meta: { title: 'Confirmed' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      const allowedSwRes = await importComic({ source: 'jm', id: '50002', name: '禁漫天堂' })
+      expect(allowedSwRes.ok).toBe(true)
     })
   })
 })

@@ -230,6 +230,7 @@ onMounted(async () => {
         :source="source"
         :custom-pages="detail.meta.custom_pages"
         :has-multiple-groups="hasMultipleGroups"
+        :hidden-from-guest="Boolean(detail.meta.hidden_from_guest)"
         @start-reading="startReading"
         @cache-all="cacheAll"
         @refresh-metadata="refreshMetadata"
@@ -407,6 +408,7 @@ onMounted(async () => {
         :title="detail.meta.title"
         :page-count="detail.meta.page_count"
         :last-read="lastReadPage"
+        :hidden-from-guest="Boolean(detail.meta.hidden_from_guest)"
       />
     </template>
   </div>

@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 class PageRecord(BaseModel):
@@ -494,6 +494,13 @@ class LoginRequest(BaseModel):
     pin: str | None = Field(default=None, max_length=10)
     username: str | None = Field(default=None, max_length=20)
 
+    @field_validator("secret")
+    @classmethod
+    def _validate_secret_length(cls, v: str) -> str:
+        if len(v) > 512:
+            raise ValueError("口令长度超出上限")
+        return v
+
 
 class LoginResponse(BaseModel):
     ok: bool
@@ -511,6 +518,13 @@ class ClaimGuestPassRequest(BaseModel):
     token: str
     pin: str = Field(min_length=4, max_length=6, pattern=r"^\d{4,6}$")
     username: str | None = Field(default=None, max_length=20)
+
+    @field_validator("token")
+    @classmethod
+    def _validate_token_length(cls, v: str) -> str:
+        if len(v) > 512:
+            raise ValueError("通行凭证长度超出上限")
+        return v
 
 
 class GuestDeviceItem(BaseModel):
@@ -567,7 +581,7 @@ class DirectPassResponse(BaseModel):
 class CreateGuestPassRequest(BaseModel):
     username: str = Field(min_length=1, max_length=20)
     expires_days: int | None = Field(default=None, gt=0)
-    custom_token: str | None = Field(default=None, min_length=4, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
+    custom_token: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_\-]+$")
     pin: str | None = Field(default=None, pattern=r"^\d{4,6}$")
     max_devices: int = Field(default=2, ge=1, le=5)
 
@@ -584,8 +598,8 @@ class UpdateGuestPassRequest(BaseModel):
 
 
 class ReadingProgressRequest(BaseModel):
-    page: int = Field(ge=1)
-    total_pages: int = 0
+    page: int = Field(ge=1, le=1_000_000)
+    total_pages: int = Field(default=0, le=1_000_000)
 
 
 class ReadingProgressResponse(BaseModel):

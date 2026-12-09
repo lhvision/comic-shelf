@@ -317,7 +317,7 @@ export function useComicDetailWebMCP(
     ? useWebMCP({
         name: 'detail_create_direct_pass',
         description:
-          '为当前漫画签发单本沙箱临时直达阅读通行证（Single-Book Sandbox Direct Pass）。生成的链接携带独立单本临时令牌（temp_token），受访者只能阅读当前漫画的指定页与后续章节，无法访问书架其他私密典藏或执行任何写操作与配置修改。',
+          '为当前漫画签发单本沙箱临时直达阅读通行证（Single-Book Sandbox Direct Pass）。生成的链接携带独立单本临时令牌（temp_token），受访者只能阅读当前漫画的指定页与后续章节，无法访问书架其他私密典藏或执行任何写操作与配置修改（已开启对访客全局隐藏的作品禁止签发）。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -333,6 +333,12 @@ export function useComicDetailWebMCP(
           },
         },
         async execute(args) {
+          if (detail.value?.meta.hidden_from_guest) {
+            throw new Error(
+              '全局隐藏作品禁止签发单本直达链接，请先在编辑资料中取消对访客隐藏后再签发。',
+            )
+          }
+
           const { page, ttl_seconds } = (args ?? {}) as {
             page?: number
             ttl_seconds?: number

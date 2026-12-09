@@ -271,7 +271,7 @@ _原理：将所有解密漫画原图、封面图、缩略图强制缓存在距�
      (http.request.uri.path contains "/api/library/" and (http.request.uri.path.extension in {"webp" "jpg" "jpeg" "png" "avif" "gif"} or ends_with(http.request.uri.path, "/file") or ends_with(http.request.uri.path, "/thumbnail")))
      ```
    - **Cache eligibility（缓存资格）**：选择 **Eligible for cache (符合缓存条件)**。
-   - **Edge TTL（边缘缓存生存时间）**：选择 **`Use cache-control header if present, bypass cache if not`**（推荐：遵守公开藏书 30 天 `public, immutable` 边缘强缓存，同时严格放过隐藏藏书 `hidden_from_guest=True` 的 `Cache-Control: private` 响应头，避免边缘节点将私密作品误缓存给访客或 `direct:` 单本沙箱；仅当全库无任何隐藏藏书时才可改为 `Ignore cache-control header and use TTL` ➔ `1 month`）。
+   - **Edge TTL（边缘缓存生存时间）**：选择 **`Use cache-control header if present, bypass cache if not`**（推荐：开启 `COMIC_SHELF_SECRET` 鉴权模式时所有媒体默认返回 `Cache-Control: private`，隐藏藏书 `hidden_from_guest=True` 额外返回 `Cache-Control: private, no-store` 与 `X-Paper-Room-Hidden: 1`，仅免密开放模式下非隐藏藏书返回 30 天 `public, immutable`；保持该选项可严格放过所有 `private` 响应，杜绝共享边缘节点向未鉴权访客或 `direct:` 单本沙箱泄漏受保护/私密画页——若启用鉴权仍需边缘缓存非隐藏藏书，须先按 [DEPLOYMENT.md §6](../DEPLOYMENT.md) 配合 Cloudflare WAF 边缘 Cookie 门禁并确保隐藏藏书始终绕过）。
    - **Browser TTL（浏览器客户端缓存）**：选择 **Respect origin headers (遵循源服务器 TTL)**。
 3. 点击右下角 **Deploy（部署）**。
 4. **公开藏书切换为隐藏时的清缓存提示**：若某本漫画此前已按公开状态被 Cloudflare 边缘节点缓存，随后被切换为 `hidden_from_guest=True`，源站新请求虽会改发 `Cache-Control: private`，但边缘节点上已命中的旧无版本 `/pages/*/file.*` 缓存条目不会自动失效；请前往 **Caching ➔ Configuration ➔ Purge Cache** 手动清理对应 URL（或执行 Purge Everything）。
@@ -381,7 +381,7 @@ _原理：虽然未鉴权的访客无法通过口令进入主界面，但若合�
 
 ### 6.8 配置 Cloudflare 专属源站通信印章与 NPM 准入门禁（彻底封杀公网 IP 嗅探直连，实现零信任闭环）
 
-> ⚠️ **公网部署必配，不是可选加固。** 纸间的登录与 MCP 失败锁按客户端 IP 记账：走 Cloudflare 橙云 → NPM 两层反代时，NPM 追加到 `X-Forwarded-For` 最右端的是 Cloudflare 边缘节点 IP，需在纸间 `.env` 显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）才会优先读取 `CF-Connecting-IP` 获取真实访客 IP（内网直连无该头时会自动回落到 `X-Forwarded-For` 最右端）。源站只要能被直连，这两个头就能随手伪造：每次换一个 IP，锁永远不触发；或者冒用馆长的 IP，把馆长锁在门外。只有保证公网回源流量全部经过 Cloudflare（它会覆写 `CF-Connecting-IP`）并经 NPM 校验印章放行，记下的 IP 才可信。
+> ⚠️ **公网部署必配，不是可选加固。** 纸间的登录与 MCP 失败锁按客户端 IP 记账：走 Cloudflare 橙云 → NPM 两层反代时，纸间会先校验直连对端（NPM）命中 `COMIC_SHELF_TRUSTED_PROXIES`（若 NPM 运行在另一台局域网主机而非同机回环/Docker 网桥，需将该 NPM 的内网 IP 加入 `COMIC_SHELF_TRUSTED_PROXIES`），并在显式开启 `COMIC_SHELF_TRUST_CLOUDFLARE=true`（默认 `false`）且剥离出的外层入口跳属于 Cloudflare 官方网段时才读取 `CF-Connecting-IP`（内网分流直连无 Cloudflare 入口跳时自动回落至内网设备真实 IP）。源站只要能被公网绕过 NPM 直连，或 NPM 未在局域网分支剥离伪造的 `CF-Connecting-IP`，来源记账就会失真。只有保证公网回源流量全部经过 Cloudflare 并经 NPM 校验印章放行，记下的 IP 才完全可信。
 
 _原理：虽然公网域名 `comic.yourdomain.com` 受到 Cloudflare 严密保护，但家庭宽带的公网 IP 若曾被网络扫描器（如 Shodan/Censys）记录，攻击者可能尝试直接扫描 `https://<家庭公网IP>:38443` 绕过 Cloudflare WAF。通过利用 Cloudflare Transform Rules 在向源站转发时注入私有请求头（`X-Origin-Secret`），并在 NPM 代理主机的 Advanced 选项卡中进行印章与内网白名单校验，即可实现：**仅放行持合法印章的回源流量与家庭局域网 Wi-Fi 直连，一切外部公网 IP 直连探测在 NPM 网关层直接返回 403 Forbidden 击落**。_
 
@@ -405,23 +405,30 @@ _原理：虽然公网域名 `comic.yourdomain.com` 受到 Cloudflare 严密保�
 3. 在 **`Custom Nginx Configuration`** 多行文本框中粘贴以下配置（将密钥替换为你步骤 1 中填写的密钥）：
 
 ```nginx
-# 1. 默认拒绝
+# 1. 默认拒绝，并默认清空客户端自报的 Cloudflare 头（防止内网分流分支伪造 CF-Connecting-IP / CF-Visitor）
 set $origin_auth_ok 0;
+set $trusted_cf_ip "";
+set $trusted_cf_visitor "";
 
-# 2. 允许家庭局域网设备直连（内网 Split-Horizon DNS 免检）
+# 2. 允许家庭局域网设备直连（内网 Split-Horizon DNS 免检，不透传客户端伪造的 CF-* 头）
 if ($remote_addr ~* "^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|127\.0\.0\.1|::1|fe80:|fd)") {
     set $origin_auth_ok 1;
 }
 
-# 3. 校验 Cloudflare 专属暗号（只有经过小黄云 CDN 转发的合法回源才具备此印章）
+# 3. 校验 Cloudflare 专属暗号（只有经过小黄云 CDN 转发的合法回源才具备此印章，保留真实 CF-* 头）
 if ($http_x_origin_secret = "YOUR_ORIGIN_SECRET_KEY") {
     set $origin_auth_ok 1;
+    set $trusted_cf_ip $http_cf_connecting_ip;
+    set $trusted_cf_visitor $http_cf_visitor;
 }
 
 # 4. 拦截直连嗅探与外部公网 IP 扫描
 if ($origin_auth_ok = 0) {
     return 403;
 }
+
+proxy_set_header CF-Connecting-IP $trusted_cf_ip;
+proxy_set_header CF-Visitor $trusted_cf_visitor;
 ```
 
 4. 点击 **Save** 保存。

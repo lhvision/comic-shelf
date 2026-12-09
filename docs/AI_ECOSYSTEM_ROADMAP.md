@@ -2,7 +2,7 @@
 
 > 本文档记录纸间在完成多源收录（JM / Local / PicAcg）与阅读器核心基建后，关于**外部智能连接、AI 剧本与漫画创作、私有模型微调与互动游戏化**的探索性设计方案与演进蓝图。
 >
-> 与确定性架构决策记录（[ADR 0013](docs/adr/0013-picacg-provider-and-architecture-fidelity.md)、[ADR 0026](docs/adr/0026-central-data-hub-and-polyrepo-ecosystem.md)）解耦，本文档作为前瞻提案库与需求蓄水池，为后续各阶段的落地与重构提供设计参考。
+> 与确定性架构决策记录（[ADR 0013](./adr/0013-picacg-provider-and-architecture-fidelity.md)、[ADR 0026](./adr/0026-central-data-hub-and-polyrepo-ecosystem.md)）解耦，本文档作为前瞻提案库与需求蓄水池，为后续各阶段的落地与重构提供设计参考。
 
 ---
 
@@ -96,7 +96,7 @@
 - `recommend_unread(user_id?, limit=5)`：
   基于读者的阅读进度与喜欢偏好，推荐同标签或同作者的未读藏书。
 - `create_direct_pass(source, source_id, page_index=1, ttl_seconds=7200)`：
-  签发单本锁定的带时效直达阅读链接。
+  签发单本锁定的带时效只读直达阅读链接（对标记 `hidden_from_guest` 全局隐藏的作品硬性拒绝签发，见 [ADR 0044](./adr/0044-cookie-only-curator-session-and-mcp-isolation.md)）。
 
 #### (2) 前端视口操作面工具（Frontend WebMCP Tools 全量 4 大视口矩阵）
 
@@ -134,7 +134,7 @@
 - `detail_toggle_favorite({ favorite? })`：
   切换或显式设定当前漫画的喜欢（喜欢/取消喜欢）状态。
 - `detail_create_direct_pass({ page?, ttl_seconds? })`：
-  为当前漫画签发单本沙箱临时直达阅读链接（携带独立 `temp_token`，默认有效时长 2 小时，受访者仅能阅读当前漫画且无法访问书架其他私密典藏与写接口）。**【仅馆长权限】**
+  为当前漫画签发单本沙箱临时直达阅读链接（携带一次性兑换 `temp_token`，默认有效时长 2 小时，对 `hidden_from_guest` 隐藏作品硬性拒绝签发；受访者入场即兑换为纯 `HttpOnly` Cookie 只读会话，仅能阅读当前漫画且无法访问书架其他私密典藏与任何写接口）。**【仅馆长权限】**
 
 ##### 3. 阅读器视口工具（Reader Viewport / `useReaderWebMCP`）
 
@@ -185,9 +185,9 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
 
 ### 1. 架构拓扑与多项目独立性
 
-- **物理分仓独立演进**：飞书 / QQ 搜图 Bot 作为独立的微服务项目（如 `paper-feishu-bot`，基于 Node/Bun/TypeScript 或 Python），遵循 [ADR 0026](docs/adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 多项目独立仓库规范，绝不侵入纸间核心读者端代码；
+- **物理分仓独立演进**：飞书 / QQ 搜图 Bot 作为独立的微服务项目（如 `paper-feishu-bot`，基于 Node/Bun/TypeScript 或 Python），遵循 [ADR 0026](./adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 多项目独立仓库规范，绝不侵入纸间核心读者端代码；
 - **通道协议标准连接**：Bot 接收到群聊或私聊中的图片与指令后，通过标准 MCP 协议（`POST /api/mcp/rpc` 或 `/api/mcp/sse`）及 REST API 与纸间通信；
-- **凭据隔离（MCP Token Auth）**：Bot 配置专用的 `COMIC_SHELF_MCP_TOKEN`，享有只读机器级接口接入权，与馆长 Web 端登录凭据（`COMIC_SHELF_SECRET`）严格隔离。
+- **凭据隔离（MCP Token Auth）**：Bot 配置专用的 `COMIC_SHELF_MCP_TOKEN`，享有只读检索与非隐藏作品单本沙箱签发权，与浏览器馆长登录会话（`cs_curator_*` `HttpOnly` Cookie）及机器令牌（`COMIC_SHELF_MACHINE_TOKEN`）物理隔离（`/api/mcp/*` 硬性拒绝网页会话 Cookie、会话令牌、查询串凭据与机器密钥，见 [ADR 0044](./adr/0044-cookie-only-curator-session-and-mcp-isolation.md)）。
 
 ### 2. 机器人群私双轨权限分流（Group vs Private Chat Dual-Track Gating）
 
@@ -203,8 +203,8 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
 当群友在群里找本子出处并命中时，Bot 调用 `create_direct_pass` 签发临时阅读凭证：
 
 1. **阅读范围物理死锁**：
-   - 链接格式：`https://comic.yourdomain.com/comic/{source}/{source_id}/read/{page}?temp_token=...`；
-   - 访客在浏览器打开后，后端中间件将权限限制为 `direct:{source}:{source_id}`。仅放行该本漫画的详情、章节与画页请求；任何试图访问书架列表（`/api/library`）或其他漫画的请求直接被 `403 Forbidden` 阻断；
+   - 链接格式：`https://comic.yourdomain.com/comic/{source}/{source_id}/read/{page}?temp_token=...`（对 `hidden_from_guest` 全局隐藏作品一律拒绝签发与访问）；
+   - 访客在浏览器打开后，前端立即经 `/api/auth/login` 将 `temp_token` 兑换为纯 `HttpOnly` Cookie 会话并剥离地址栏查询串，后端中间件将权限锁死为只读 `direct:{source}:{source_id}`（`can_write=False`）。仅放行该本漫画的详情（自动清空 `mirrors`）、章节与画页请求；任何试图访问书架列表（`/api/library`）、其他漫画或写进度/收藏接口的请求直接被 `403 Forbidden` 阻断；
    - 前端顶栏导航与结尾卡推荐彻底隐退，防止顺藤摸瓜外泄全站私人藏书；同时绑定 180 页/分钟令牌桶限流，防止脚本爬虫。
 2. **长篇漫画动态时效（Dynamic TTL）**：
    - **短篇单行本（≤ 100 页）**：Bot 传入 `ttl_seconds=7200`（默认 2 小时有效），满足即时查证阅读；
@@ -299,7 +299,7 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
    - 外部 Studio 产出 `{index}.ocr.json` 后，通过本机 CLI `bash scripts/ocr.sh sync`（容器内为 `python -m app.ocr.sync`） 增量同步进 SQLite FTS5，避免每次重启全盘轮询卡死；
    - 漫画被删除或重新装订（Re-binding）时，联动事务原子清空该作品所有 FTS5 记录，彻底杜绝“搜得出台词但画页不存在或页码错位”的幽灵索引。
 2. **简繁双向互通归一化（Simplified/Traditional Bidirectional Search）**：✅ 已落地并升级
-   - 汉化组多为港台或民间繁体，读者常输入简体。**台词出口采用索引侧归一**：`comic_dialogues_fts.text_norm` 在写入时折成简体字形，倒排只建这一列，查询侧单次归一，繁简混排行不再漏召回（全库 100% 可命中，展示与高亮仍保留页面原字形）；书架元数据出口因写入侧无法规范，继续走查询侧多组 `LIKE` OR 补偿。详见 [ADR 0017](docs/adr/0017-dialogue-search-fts5.md)「决策 2 · 修订」。
+   - 汉化组多为港台或民间繁体，读者常输入简体。**台词出口采用索引侧归一**：`comic_dialogues_fts.text_norm` 在写入时折成简体字形，倒排只建这一列，查询侧单次归一，繁简混排行不再漏召回（全库 100% 可命中，展示与高亮仍保留页面原字形）；书架元数据出口因写入侧无法规范，继续走查询侧多组 `LIKE` OR 补偿。详见 [ADR 0017](./adr/0017-comic-dialogue-fts-and-bubble-overlay.md)「决策 2 · 修订」。
 3. **气泡级多行文本几何聚类（Bubble-level Line Clustering）**：
    - 严禁把原始 OCR 吐出的碎片行直接存为独立气泡；外部管线必须按几何欧氏距离与排版流向聚类为完整对白句子，输出包围整个气泡的单个 `box`。
 4. **主流引擎聚焦与开源语料冷启动（Engine Diversity Fallback & Open Corpus Cold Start）**：
@@ -357,7 +357,7 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
   - **超出资源预算的模型**：按需租赁云端算力，单独核对训练数据的使用与传输边界；
   - **环境隔离**：OCR 的 `.venv-ocr` 仅用于推理依赖；训练另建独立 PyTorch 环境。
 - **本地推理与演进**：
-  - 推理服务遵循 [ADR 0026](docs/adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 的设备无关迁移边界；
+  - 推理服务遵循 [ADR 0026](./adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 的设备无关迁移边界；
   - 模型规模、量化方式和上下文长度按目标环境验证，可通过 llama.cpp 提供 OpenAI 兼容的 HTTP 接口。
 
 ### 4. 判别模型定位与台词检索重排（XLM-R / Reranker 判官，维持暂缓）
@@ -367,7 +367,7 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
   - 业内称此类模型为**精排模型（Reranker）**，其本质是“判官”：把 Query（查询）和 Candidate（候选文本）放在一起拼成单一序列输入，输出匹配概率或分数。**它不生成文字，也无法理解图像**。
 - **针对各下游任务的效能评估**：
   - **对 OCR**：**没有帮助**。OCR 的核心瓶颈是文本行检测与字符识别解码，判别模型既不能切图也不能吐字，无法改善 OCR 准确率；
-  - **对台词检索**：**维持暂缓**。它只能用来对 FTS5 / 向量召回的候选进行第二轮重排。然而当前纸间语义出口的主要使用者是 AI Agent（[ADR 0028](docs/adr/0028-dialogue-semantic-search.md)），Agent 依靠自身上下文理解就是更强大的判官；检索的瓶颈主要在脏 OCR 语料（现已通过 v6 重跑解决）且缺乏成规模的人类偏好评测集。后续若确实需要引入精排，**优先尝试现成开源的 `bge-reranker`（同类编码器架构，已成熟支持中日英多语言），坚决不自己从零训练**；
+  - **对台词检索**：**维持暂缓**。它只能用来对 FTS5 / 向量召回的候选进行第二轮重排。然而当前纸间语义出口的主要使用者是 AI Agent（[ADR 0028](./adr/0028-dialogue-semantic-search-separate-exit.md)），Agent 依靠自身上下文理解就是更强大的判官；检索的瓶颈主要在脏 OCR 语料（现已通过 v6 重跑解决）且缺乏成规模的人类偏好评测集。后续若确实需要引入精排，**优先尝试现成开源的 `bge-reranker`（同类编码器架构，已成熟支持中日英多语言），坚决不自己从零训练**；
   - **对剧本生成**：**第一版完全用不上**。其能力仅限于对生成的多个候选文案打分挑选，或辅助语料离线打标，在首期零代码流程中属于过度设计。
 - **维持暂缓的三个启用前提（缺一不可）**：
   1. **成规模的评测集与标注数据**：拥有成规模的“查询 → 应命中页”标注与成对偏好样本，否则无法证明其比当前排序更优；
@@ -383,13 +383,13 @@ WebMCP 作为运行在浏览器宿主内的模型上下文通道，遵循**最�
 2. **通用模型文风/人设稳定不达标**：评测集指标明确证实，通用的商业或开源大模型在文风还原度、人设一致性或二次元特定语境上**稳定不达标**，且经过详尽 Prompt 调整与检索参考注入（Few-shot Retrieval）后依然无法弥补；
 3. **语料已彻底清洗重跑**：底层台词与剧本语料库已完成高质量清洗重构，38 本 legacy 侧车已全部用 v6 重跑完毕，副文本、水印与低质噪声已完全过滤。
 
-_特别注意：当前漫画 OCR 侧车未标注说话人（Speaker）且无独立分镜信息（[ADR 0017](docs/adr/0017-dialogue-search-fts5.md) 决策不做说话人标注），在启动自训练前必须重新评估这一语料结构缺失对对话剧本微调的影响。_
+_特别注意：当前漫画 OCR 侧车未标注说话人（Speaker）且无独立分镜信息（[ADR 0017](./adr/0017-comic-dialogue-fts-and-bubble-overlay.md) 决策不做说话人标注），在启动自训练前必须重新评估这一语料结构缺失对对话剧本微调的影响。_
 
 ---
 
 ## 五、 远期低功耗私有推理服务演进
 
-> 本节为可选部署方案，遵循 [ADR 0026](docs/adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 的设备无关迁移边界，不记录实际设备配置或采购状态。
+> 本节为可选部署方案，遵循 [ADR 0026](./adr/0026-central-data-hub-and-polyrepo-ecosystem.md) 的设备无关迁移边界，不记录实际设备配置或采购状态。
 
 ### 1. 部署条件
 

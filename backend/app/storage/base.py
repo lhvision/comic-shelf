@@ -77,7 +77,6 @@ class ComicStoreBase:
             weakref.WeakValueDictionary()
         )
         self._locks_guard = threading.Lock()
-        self._thumb_semaphore = threading.BoundedSemaphore(int(os.getenv("COMIC_SHELF_THUMB_CONCURRENCY", "4")))
         self._meta_cache_max = _META_CACHE_MAX
         self._fetched_cache_max = _FETCHED_CACHE_MAX
         self._cover_meta_cache_max = _COVER_META_CACHE_MAX
@@ -121,6 +120,10 @@ class ComicStoreBase:
     @staticmethod
     def _safe(value: str) -> str:
         return _safe_name(value)
+
+    @classmethod
+    def _is_canonical_key(cls, source: str, source_id: str) -> bool:
+        return bool(source and source_id and source == cls._safe(source) and source_id == cls._safe(source_id))
 
     def comic_dir(self, source: str, source_id: str) -> Path:
         return self.root / self._safe(source) / self._safe(source_id)
@@ -301,17 +304,18 @@ class ComicStoreBase:
         """保留线程重入锁，并与本机 OCR 索引提交共用书籍文件锁。"""
         from ..ocr.assets import comic_asset_lock
 
-        key = (source, source_id)
+        safe_src, safe_sid = self._safe(source), self._safe(source_id)
+        key = (safe_src, safe_sid)
         with self._locks_guard:
             lock = self._page_locks.get(key)
             if lock is None:
                 lock = threading.RLock()
                 self._page_locks[key] = lock
-        with lock, comic_asset_lock(self.root, self._safe(source), self._safe(source_id)):
+        with lock, comic_asset_lock(self.root, safe_src, safe_sid):
             yield
 
     def _lock_for_page(self, source: str, source_id: str, index: int) -> threading.RLock:
-        key = (source, source_id, index)
+        key = (self._safe(source), self._safe(source_id), index)
         with self._locks_guard:
             lock = self._page_locks.get(key)
             if lock is None:
@@ -320,7 +324,7 @@ class ComicStoreBase:
             return lock
 
     def _claim_page_download(self, source: str, source_id: str, index: int) -> tuple[threading.Event, bool]:
-        key = (source, source_id, index)
+        key = (self._safe(source), self._safe(source_id), index)
         with self._locks_guard:
             existing = self._download_waiters.get(key)
             if existing is not None:
@@ -330,9 +334,10 @@ class ComicStoreBase:
             return event, True
 
     def _release_page_download(self, source: str, source_id: str, index: int, event: threading.Event) -> None:
+        key = (self._safe(source), self._safe(source_id), index)
         with self._locks_guard:
-            if self._download_waiters.get((source, source_id, index)) is event:
-                self._download_waiters.pop((source, source_id, index), None)
+            if self._download_waiters.get(key) is event:
+                self._download_waiters.pop(key, None)
         event.set()
 
     _SAVE_MARKER = ".in-progress"
@@ -635,14 +640,15 @@ class ComicStoreBase:
                         self._shared_meta_refs.pop(key, None)
 
             self._shared_meta_refs[meta_id] = weakref.ref(meta, _evict_ref)
-        key = (source, source_id)
+        canonical_src, canonical_sid = meta.source, meta.source_id
+        key = (canonical_src, canonical_sid)
         self._meta_cache[key] = (stamp, meta)
         self._compact_detail_cache.pop(key, None)
         self._meta_cache.move_to_end(key)
         while len(self._meta_cache) > self._meta_cache_max:
             evicted_key, _ = self._meta_cache.popitem(last=False)
             self._compact_detail_cache.pop(evicted_key, None)
-        self._cache_cover_meta_unlocked(source, source_id, stamp, self._cover_meta_from_meta(meta))
+        self._cache_cover_meta_unlocked(canonical_src, canonical_sid, stamp, self._cover_meta_from_meta(meta))
 
     def _cache_fetched_unlocked(
         self,
@@ -654,7 +660,7 @@ class ComicStoreBase:
         fetched: FetchedComic,
     ) -> None:
         """写入有界 LRU _fetched_cache（调用方需持有 _cache_guard）。"""
-        key = (source, source_id)
+        key = (meta.source, meta.source_id)
         self._fetched_cache[key] = (remote_stamp, pages, meta, fetched)
         self._fetched_cache.move_to_end(key)
         while len(self._fetched_cache) > self._fetched_cache_max:
@@ -666,6 +672,8 @@ class ComicStoreBase:
         优先命中轻量内存缓存与 SQLite 影子索引，避免书架滚动加载数千本千页漫画封面时
         反复解析完整 album.json 或冲刷 _meta_cache。
         """
+        if not self._is_canonical_key(source, source_id):
+            return None
         path = self.album_path(source, source_id)
         stat_res = self._stat_stamp_and_mtime(path)
         key = (source, source_id)
@@ -682,6 +690,8 @@ class ComicStoreBase:
                 return cached_cover[1]
             cached_meta = self._meta_cache.get(key)
             if cached_meta is not None and cached_meta[0] == stamp:
+                if cached_meta[1].source != source or cached_meta[1].source_id != source_id:
+                    return None
                 cover_meta = self._cover_meta_from_meta(cached_meta[1])
                 self._cache_cover_meta_unlocked(source, source_id, stamp, cover_meta)
                 return cover_meta
@@ -693,7 +703,7 @@ class ComicStoreBase:
         except Exception:
             row = None
 
-        if row is not None:
+        if row is not None and row.get("source_id", source_id) == source_id and row.get("source", source) == source:
             row_mtime = float(row.get("mtime") or 0.0)
             if row_mtime > 0.0 and row_mtime == album_mtime:
                 cover_indices: list[Any] = []
@@ -937,6 +947,8 @@ class ComicStoreBase:
 
     def retire_auto_update(self, source: str, source_id: str) -> bool:
         """在作品锁内将默认 15 天自动追更归档为 0，淘汰内存缓存后在锁外同步 SQLite 索引。"""
+        if not self._is_canonical_key(source, source_id):
+            return False
         album_path = self.album_path(source, source_id)
         if not album_path.exists():
             return False
@@ -1025,6 +1037,8 @@ class ComicStoreBase:
 
     def load_meta(self, source: str, source_id: str, verify_cache: bool = False) -> ComicMeta | None:
         """Loads comic metadata from memory cache or album.json with self-healing support."""
+        if not self._is_canonical_key(source, source_id):
+            return None
         path = self.album_path(source, source_id)
         # 无锁快路径：单次 stat 核验 (ino, mtime_ns, size)，命中内存缓存时免抢文件锁与读盘
         stamp = self._stat_stamp(path)
@@ -1035,6 +1049,8 @@ class ComicStoreBase:
             with self._cache_guard:
                 cached = self._meta_cache.get(key)
                 if cached is not None and cached[0] == stamp:
+                    if cached[1].source != source or cached[1].source_id != source_id:
+                        return None
                     self._meta_cache.move_to_end(key)
                     return cached[1]
         with self._lock_for(source, source_id):
@@ -1046,12 +1062,16 @@ class ComicStoreBase:
                 with self._cache_guard:
                     cached = self._meta_cache.get(key)
                     if cached is not None and cached[0] == stamp:
+                        if cached[1].source != source or cached[1].source_id != source_id:
+                            return None
                         self._meta_cache.move_to_end(key)
                         return cached[1]
 
             try:
                 meta = ComicMeta.model_validate_json(path.read_text(encoding="utf-8"))
             except Exception:
+                return None
+            if meta.source != source or meta.source_id != source_id:
                 return None
 
             if verify_cache:
@@ -1150,14 +1170,16 @@ class ComicStoreBase:
 
     def load_fetched(self, source: str, source_id: str, verify_cache: bool = False) -> FetchedComic | None:
         """Loads both metadata and remote page descriptors, executing self-healing decode migrations if needed."""
+        if not self._is_canonical_key(source, source_id):
+            return None
         meta = self.load_meta(source, source_id, verify_cache=verify_cache)
         if meta is None:
             return None
 
-        remote_path = self.remote_path(source, source_id)
+        remote_path = self.remote_path(meta.source, meta.source_id)
         remote_stamp = self._stat_stamp(remote_path)
 
-        key = (source, source_id)
+        key = (meta.source, meta.source_id)
         # 无锁快路径：remote_pages 仅随 remote.json 变化失效，不因 album.json 缓存标记变动而反复重读解析；
         # 重绑前必须在 _cache_guard 内核对 meta 仍是最新 _meta_cache 快照，防并发 refresh 拼出旧 meta + 新 remote_pages。
         if not verify_cache:
@@ -1304,6 +1326,8 @@ class ComicStoreBase:
         )
 
     def delete(self, source: str, source_id: str) -> bool:
+        if not self._is_canonical_key(source, source_id):
+            return False
         try:
             from ..jobs import cancel_job
 
@@ -1375,6 +1399,13 @@ class ComicStoreBase:
                             f.unlink(missing_ok=True)
             _write_json_atomic(self.album_path(source, source_id), meta.model_dump())
             self._commit_written_meta(meta, keep_fetched=True)
+            if meta.hidden_from_guest:
+                try:
+                    from ..db import delete_direct_passes_for_comic
+
+                    delete_direct_passes_for_comic(meta.source, meta.source_id)
+                except Exception:
+                    logger.exception("Failed to revoke direct passes for hidden comic %s/%s", source, source_id)
         if "cover_indices" in updates and updates["cover_indices"] is not None:
             # Regenerate covers with active pre-warming (both 720px & 360px WEBP + JPEG)
             fetched = self.load_fetched(source, source_id)

@@ -2,7 +2,7 @@
 
 - **日期**：2026-08-30
 - **状态**：Accepted
-- **关联**：承接并加固 ADR 0007（访客通行证设备插槽配额与 LRU 淘汰漫游架构）
+- **关联**：承接并加固 [ADR 0007](./0007-guest-pass-device-slots-and-lru-eviction.md)（访客通行证设备插槽配额与 LRU 淘汰漫游架构）；反代真实 IP 右向左剥离、IPv6 `/64` 限流归并与已建立会话免受共享出口失败锁误伤见 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)
 
 ## 背景
 

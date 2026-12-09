@@ -37,7 +37,14 @@ from ..config import (
 )
 from ..gate import download_gate
 from ..models import Chapter, ComicMeta, FetchedComic, PageRecord, RemotePage
-from .base import ComicProvider, is_valid_image
+from .base import (
+    MAX_REMOTE_PAGE_BYTES,
+    ComicProvider,
+    _close_response,
+    is_valid_image,
+    read_bounded_response,
+    sanitize_proxy_url,
+)
 
 if TYPE_CHECKING:
     from curl_cffi.requests import ProxySpec
@@ -116,7 +123,7 @@ class CopyMangaProvider(ComicProvider):
     key = "copymanga"
     label = "拷贝漫画"
     short_label = "拷贝"
-    id_pattern = r"^[a-zA-Z0-9_\-\.]+$"
+    id_pattern = r"^[a-zA-Z0-9-](?:[a-zA-Z0-9._-]*[a-zA-Z0-9-])?$"
     example = "xiangyaochengweiyingzhishilizhe"
     supports_groups = True
 
@@ -175,7 +182,7 @@ class CopyMangaProvider(ComicProvider):
                     self.save_secure_session(SESSION_FILE, {"token": token, "username": COPY_USERNAME})
                     return token
             except Exception as exc:
-                logger.warning("拷贝漫画自动登录失败: %s", exc)
+                logger.warning("拷贝漫画自动登录失败: %s", sanitize_proxy_url(str(exc)))
 
         return ""
 
@@ -184,16 +191,20 @@ class CopyMangaProvider(ComicProvider):
         url = f"{self.base_url}/api/v1/login"
         payload = {"username": username, "password": password, "salt": "", "code": ""}
         proxies: ProxySpec | None = {"http": self.proxy, "https": self.proxy} if self.proxy else None
-        resp = self._session().post(
-            url,
-            data=payload,
-            headers={
-                "User-Agent": DEFAULT_USER_AGENT,
-                "Referer": f"{self.base_url}/login",
-            },
-            proxies=proxies,
-            timeout=10,
-        )
+        try:
+            resp = self._session().post(
+                url,
+                data=payload,
+                headers={
+                    "User-Agent": DEFAULT_USER_AGENT,
+                    "Referer": f"{self.base_url}/login",
+                },
+                proxies=proxies,
+                timeout=10,
+                allow_redirects=False,
+            )
+        except Exception as exc:
+            raise RuntimeError(f"连接拷贝漫画登录服务器失败: {sanitize_proxy_url(str(exc))}") from None
         if resp.status_code == 200:
             data = resp.json()
             if data.get("code") == 200:
@@ -201,7 +212,7 @@ class CopyMangaProvider(ComicProvider):
                 token = results.get("token") or results.get("uuid")
                 if token:
                     return str(token)
-            msg = data.get("message") or "未知错误"
+            msg = sanitize_proxy_url(str(data.get("message") or "未知错误"))
             raise RuntimeError(f"拷贝漫画登录返回失败: {msg}")
         raise RuntimeError(f"拷贝漫画登录 HTTP 异常: {resp.status_code}")
 
@@ -235,10 +246,10 @@ class CopyMangaProvider(ComicProvider):
         # 2. Prefix stripping (e.g. copymanga:, copy:, copy_, copymanga_)
         cleaned = re.sub(r"^(?:copymanga|copy)[:_\-\s]+", "", cleaned, flags=re.IGNORECASE)
 
-        # 3. Strip query parameters, hashes, and trailing slashes
-        cleaned = cleaned.split("?")[0].split("#")[0].rstrip("/")
+        # 3. Strip query parameters, hashes, trailing slashes, and leading/trailing '.' or '_'
+        cleaned = cleaned.split("?")[0].split("#")[0].rstrip("/").strip("._")
 
-        if not re.match(r"^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$", cleaned):
+        if not cleaned or ".." in cleaned or not re.fullmatch(r"[a-zA-Z0-9-](?:[a-zA-Z0-9._-]*[a-zA-Z0-9-])?", cleaned):
             raise ValueError(f"非法的拷贝漫画车号标识: '{raw}'，期望为字母/数字/下划线/连字符组成的 slug")
 
         return cleaned
@@ -256,17 +267,21 @@ class CopyMangaProvider(ComicProvider):
 
         # 1. Fetch comic detail HTML page
         detail_url = f"{self.base_url}/comic/{comic_id}"
-        resp = self._session().get(
-            detail_url,
-            headers=self._get_headers(referer=f"{self.base_url}/"),
-            proxies=proxies,
-            timeout=15,
-        )
+        try:
+            resp = self._session().get(
+                detail_url,
+                headers=self._get_headers(referer=f"{self.base_url}/"),
+                proxies=proxies,
+                timeout=15,
+                allow_redirects=False,
+            )
+        except Exception as exc:
+            raise RuntimeError(f"请求拷贝漫画主页失败: {sanitize_proxy_url(str(exc))}") from None
 
         if resp.status_code == 404 or "404 Not Found" in resp.text:
             raise ValueError(f"拷贝漫画作品不存在或已下架: {comic_id}")
         if resp.status_code != 200:
-            raise RuntimeError(f"请求拷贝漫画主页失败 ({resp.status_code}): {detail_url}")
+            raise RuntimeError(f"请求拷贝漫画主页失败 ({resp.status_code}): {sanitize_proxy_url(detail_url)}")
 
         html = resp.text
 
@@ -363,22 +378,28 @@ class CopyMangaProvider(ComicProvider):
 
         # 9. Request chapters list API
         chapters_api_url = f"{self.base_url}/comicdetail/{comic_id}/chapters"
-        ch_resp = self._session().get(
-            chapters_api_url,
-            headers={
-                **self._get_headers(referer=detail_url, is_api=True),
-                "dnts": dnt,
-            },
-            proxies=proxies,
-            timeout=15,
-        )
+        try:
+            ch_resp = self._session().get(
+                chapters_api_url,
+                headers={
+                    **self._get_headers(referer=detail_url, is_api=True),
+                    "dnts": dnt,
+                },
+                proxies=proxies,
+                timeout=15,
+                allow_redirects=False,
+            )
+        except Exception as exc:
+            raise RuntimeError(f"请求拷贝漫画章节列表接口失败: {sanitize_proxy_url(str(exc))}") from None
 
         if ch_resp.status_code != 200:
-            raise RuntimeError(f"请求拷贝漫画章节列表接口失败 ({ch_resp.status_code}): {chapters_api_url}")
+            raise RuntimeError(
+                f"请求拷贝漫画章节列表接口失败 ({ch_resp.status_code}): {sanitize_proxy_url(chapters_api_url)}"
+            )
 
         ch_data = ch_resp.json()
         if ch_data.get("code") != 200:
-            msg = ch_data.get("message") or "请求异常"
+            msg = sanitize_proxy_url(str(ch_data.get("message") or "请求异常"))
             raise RuntimeError(f"拷贝漫画章节接口返回错误: {msg}")
 
         encrypted_results = ch_data.get("results", "")
@@ -389,7 +410,7 @@ class CopyMangaProvider(ComicProvider):
             decrypted_chapters_json = aes_decrypt(ccz, encrypted_results)
             chapters_info = json.loads(decrypted_chapters_json)
         except Exception as exc:
-            raise RuntimeError(f"解密拷贝漫画章节列表失败: {exc}") from exc
+            raise RuntimeError(f"解密拷贝漫画章节列表失败: {sanitize_proxy_url(str(exc))}") from None
 
         groups = chapters_info.get("groups", {})
         if not groups:
@@ -479,15 +500,19 @@ class CopyMangaProvider(ComicProvider):
 
             chap_url = f"{self.base_url}/comic/{comic_id}/chapter/{cid}"
             sess = self._session()
-            c_resp = sess.get(
-                chap_url,
-                headers=self._get_headers(referer=detail_url),
-                proxies=proxies,
-                timeout=15,
-            )
+            try:
+                c_resp = sess.get(
+                    chap_url,
+                    headers=self._get_headers(referer=detail_url),
+                    proxies=proxies,
+                    timeout=15,
+                    allow_redirects=False,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"请求拷贝漫画单话失败: {sanitize_proxy_url(str(exc))}") from None
 
             if c_resp.status_code != 200:
-                raise RuntimeError(f"请求拷贝漫画单话失败 ({c_resp.status_code}): {chap_url}")
+                raise RuntimeError(f"请求拷贝漫画单话失败 ({c_resp.status_code}): {sanitize_proxy_url(chap_url)}")
 
             chap_html = c_resp.text
             cct_match = re.search(r"var\s+cct\s*=\s*[\"']([^\"']+)[\"']", chap_html)
@@ -513,7 +538,9 @@ class CopyMangaProvider(ComicProvider):
                     if isinstance(item, dict) and isinstance((u := item.get("url")), str) and u.strip()
                 ]
             except Exception as exc:
-                raise RuntimeError(f"解密章节「{chap_item['name']}」画页列表失败: {exc}") from exc
+                raise RuntimeError(
+                    f"解密章节「{chap_item['name']}」画页列表失败: {sanitize_proxy_url(str(exc))}"
+                ) from None
             if not urls:
                 raise RuntimeError(f"拷贝漫画章节「{chap_item['name']}」未返回有效画页列表（可能上游数据不完整）")
             return chap_item, urls
@@ -667,27 +694,35 @@ class CopyMangaProvider(ComicProvider):
                             proxies=proxies,
                             timeout=20,
                             allow_redirects=False,
+                            stream=True,
                         )
-                    if resp.status_code in (301, 302, 303, 307, 308):
+                        status_code = resp.status_code
+                        if status_code == 200:
+                            data = read_bounded_response(resp, max_bytes=MAX_REMOTE_PAGE_BYTES)
+                        else:
+                            _close_response(resp)
+                            data = b""
+                    if status_code in (301, 302, 303, 307, 308):
                         loc = resp.headers.get("Location")
                         if not loc:
-                            raise RuntimeError(f"重定向缺少 Location 标头: {curr_url}")
+                            raise RuntimeError(f"重定向缺少 Location 标头: {sanitize_proxy_url(curr_url)}")
                         next_url = urljoin(curr_url, loc)
                         _validate_download_url(next_url)
                         curr_url = next_url
                         continue
-                    if resp.status_code == 200:
-                        data = resp.content
+                    if status_code == 200:
                         if not is_valid_image(data):
-                            raise ValueError(f"下载的画页非有效图片格式 (Magic Bytes 校验失败): {curr_url}")
+                            raise ValueError(
+                                f"下载的画页非有效图片格式 (Magic Bytes 校验失败): {sanitize_proxy_url(curr_url)}"
+                            )
                         return data
-                    raise RuntimeError(f"下载画页失败 ({resp.status_code}): {curr_url}")
-                raise RuntimeError(f"下载画页重定向次数过多: {url}")
+                    raise RuntimeError(f"下载画页失败 ({status_code}): {sanitize_proxy_url(curr_url)}")
+                raise RuntimeError(f"下载画页重定向次数过多: {sanitize_proxy_url(url)}")
+            except ValueError as exc:
+                raise ValueError(sanitize_proxy_url(str(exc))) from None
             except Exception as exc:
-                last_exc = exc
-                if isinstance(exc, ValueError):
-                    break
+                last_exc = RuntimeError(sanitize_proxy_url(str(exc)))
                 if attempt == 0:
                     time.sleep(0.5)
 
-        raise last_exc or RuntimeError(f"下载画页失败: {url}")
+        raise last_exc or RuntimeError(f"下载画页失败: {sanitize_proxy_url(url)}")

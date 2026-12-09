@@ -10,6 +10,7 @@ import {
   migrateCustomDomains,
   getAllConfiguredDomains,
   getOptionalOriginPattern,
+  requiresCleartextTokenConfirmation,
   validateServerUrl,
 } from './constants.js'
 
@@ -171,12 +172,14 @@ async function getConfig() {
   const data = await chrome.storage.local.get({
     serverUrl: 'http://localhost:8000',
     token: '',
+    cleartextConfirmedOrigin: '',
     enableNotifications: true,
   })
   const serverUrl = (data.serverUrl || 'http://localhost:8000').trim().replace(/\/+$/, '')
   return {
     serverUrl,
     token: (data.token || '').trim(),
+    cleartextConfirmedOrigin: (data.cleartextConfirmedOrigin || '').trim(),
     enableNotifications: data.enableNotifications !== false && data.enableNotifications !== 'false',
   }
 }
@@ -462,6 +465,21 @@ async function importComic(comic, { openTab = false, silent = false } = {}) {
       return { ok: false }
     }
     serverUrl = validatedServer.url
+
+    const serverOrigin = URL.parse(serverUrl)?.origin || ''
+    if (
+      requiresCleartextTokenConfirmation(serverUrl, token) &&
+      config.cleartextConfirmedOrigin !== serverOrigin
+    ) {
+      flight.settled = true
+      await setBadge('WARN', '#d97706')
+      await showNotification(
+        '明文 HTTP 口令传输已拦截',
+        `当前服务地址（${serverOrigin}）使用未加密 http:// 且配置了口令，请改用 https:// 或在扩展选项页确认明文传输风险。`,
+      )
+      await safeOpenOptionsPage()
+      return { ok: false }
+    }
 
     const originPattern = getOptionalOriginPattern(serverUrl)
     if (originPattern && typeof chrome !== 'undefined' && chrome?.permissions?.contains) {

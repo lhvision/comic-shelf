@@ -151,10 +151,7 @@ export async function openOfflineDb(): Promise<IDBDatabase | null> {
   return promise
 }
 
-function getEffectiveUserKey(userId?: string): string {
-  return normalizeStorageUserKey(userId)
-}
-
+/* ---------------- 1. 书架快照管理 ---------------- */
 /**
  * 仅明确标识为馆长（`curator`）时才允许跨键回退与读取 `hidden_from_guest` 作品。
  * 访客（`guest:*`）、单本直达沙箱（`direct:*`）与未认证缺省键（`default`）一律严格隔离。
@@ -167,8 +164,6 @@ function isDirectPassUserKey(userKey?: string): boolean {
   return Boolean(userKey && userKey.startsWith('direct:'))
 }
 
-/* ---------------- 1. 书架快照管理 ---------------- */
-
 /**
  * 保存书架列表、全貌统计与数据源快照至 IndexedDB
  */
@@ -180,7 +175,7 @@ export async function saveShelfSnapshot(
     providers?: ProviderInfo[]
   },
 ): Promise<void> {
-  const userKey = getEffectiveUserKey(userId)
+  const userKey = normalizeStorageUserKey(userId)
   // 单本直达沙箱用户禁止写入任何书架快照
   if (isDirectPassUserKey(userKey)) return
 
@@ -217,7 +212,7 @@ export async function getShelfSnapshot(userId?: string): Promise<ShelfSnapshotDa
   const db = await openOfflineDb()
   if (!db) return null
 
-  const userKey = getEffectiveUserKey(userId)
+  const userKey = normalizeStorageUserKey(userId)
   // 单本直达沙箱用户禁止读取任何书架快照
   if (isDirectPassUserKey(userKey)) return null
 
@@ -280,7 +275,7 @@ export async function saveComicDetail(userId: string, detail: ComicDetail): Prom
   const db = await openOfflineDb()
   if (!db || !detail?.meta?.source || !detail.meta.source_id) return
 
-  const userKey = getEffectiveUserKey(userId)
+  const userKey = normalizeStorageUserKey(userId)
   const key = `${userKey}/${detail.meta.source}/${detail.meta.source_id}`
   const record: CachedComicDetailRecord = {
     key,
@@ -357,7 +352,7 @@ export async function getComicDetail(
   const db = await openOfflineDb()
   if (!db || !source || !sourceId) return null
 
-  const userKey = getEffectiveUserKey(userId)
+  const userKey = normalizeStorageUserKey(userId)
   // 单本直达沙箱用户严格限定只能访问自身授权的那一本漫画
   if (isDirectPassUserKey(userKey) && userKey !== `direct:${source}:${sourceId}`) {
     return null
@@ -428,7 +423,7 @@ export async function getAllCachedComicDetails(userId?: string): Promise<ComicDe
   const db = await openOfflineDb()
   if (!db) return []
 
-  const userKey = getEffectiveUserKey(userId)
+  const userKey = normalizeStorageUserKey(userId)
   if (isDirectPassUserKey(userKey)) return []
   const allowCuratorAccess = isCuratorUserKey(userKey)
   const { promise, resolve } = Promise.withResolvers<ComicDetail[]>()
@@ -478,7 +473,7 @@ export async function deleteCachedComicDetail(
     const tx = openTransaction(db, STORE_DETAILS, 'readwrite', true)
     const store = tx.objectStore(STORE_DETAILS)
     if (targetUserId !== undefined) {
-      store.delete(`${getEffectiveUserKey(targetUserId)}/${source}/${sourceId}`)
+      store.delete(`${normalizeStorageUserKey(targetUserId)}/${source}/${sourceId}`)
     } else {
       const req = store.getAll()
       req.onsuccess = () => {
@@ -671,6 +666,96 @@ export async function clearOfflineActions(): Promise<void> {
     resolve()
   }
   return promise
+}
+
+/**
+ * 按用户身份精准清除离线书架快照、漫画详情缓存与待同步动作（供显式登出清理隐私元数据使用）。
+ * 仅删除目标用户命名空间（馆长登出同步覆盖缺省 `default` 桶），不影响同设备其他用户的离线缓存。
+ */
+export function purgeUserOfflineMetadata(userId?: string, role?: string): Promise<void> {
+  if (!isIndexedDbSupported()) return Promise.resolve()
+
+  return openOfflineDb().then((db) => {
+    if (!db) return
+
+    const fallback = role === 'admin' ? 'curator' : normalizeStorageUserKey(role)
+    const userKey = normalizeStorageUserKey(userId, fallback)
+    const keysToPurge =
+      role === 'admin' || userKey === 'curator'
+        ? new Set([userKey, 'curator', 'default'])
+        : new Set([userKey])
+
+    const { promise, resolve } = Promise.withResolvers<void>()
+    let settled = false
+    const hasKeyRange =
+      typeof IDBKeyRange !== 'undefined' && typeof IDBKeyRange.bound === 'function'
+    let pending = hasKeyRange ? 2 : 3
+
+    const finishStep = () => {
+      pending -= 1
+      if (pending <= 0 && !settled) {
+        settled = true
+        resolve()
+      }
+    }
+    const abortResolve = () => {
+      if (!settled) {
+        settled = true
+        resolve()
+      }
+    }
+
+    try {
+      const tx = db.transaction([STORE_SHELF, STORE_DETAILS, STORE_ACTIONS], 'readwrite')
+      const shelfStore = tx.objectStore(STORE_SHELF)
+      const detailStore = tx.objectStore(STORE_DETAILS)
+      const actionStore = tx.objectStore(STORE_ACTIONS)
+
+      for (const k of keysToPurge) {
+        shelfStore.delete(`shelf_${k}`)
+        if (hasKeyRange) {
+          detailStore.delete(IDBKeyRange.bound(`${k}/`, `${k}/\uffff`))
+        }
+      }
+
+      if (!hasKeyRange) {
+        const detailsReq = detailStore.getAll()
+        detailsReq.onsuccess = () => {
+          const records = (detailsReq.result as CachedComicDetailRecord[]) || []
+          for (const r of records) {
+            for (const k of keysToPurge) {
+              if (r.key.startsWith(`${k}/`)) {
+                detailStore.delete(r.key)
+                break
+              }
+            }
+          }
+          finishStep()
+        }
+        detailsReq.onerror = () => finishStep()
+      }
+
+      const actionsReq = actionStore.getAll()
+      actionsReq.onsuccess = () => {
+        const records = (actionsReq.result as OfflineActionRecord[]) || []
+        for (const r of records) {
+          const actionUserKey = normalizeStorageUserKey(r.userId, fallback)
+          if (keysToPurge.has(actionUserKey) && r.id !== undefined) {
+            actionStore.delete(r.id)
+          }
+        }
+        finishStep()
+      }
+      actionsReq.onerror = () => finishStep()
+
+      tx.oncomplete = () => finishStep()
+      tx.onerror = () => abortResolve()
+      tx.onabort = () => abortResolve()
+    } catch {
+      abortResolve()
+    }
+    return promise
+  })
 }
 
 /**

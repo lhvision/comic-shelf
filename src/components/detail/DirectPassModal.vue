@@ -23,21 +23,29 @@ import type { DirectPassResponse } from '@/types'
 
 const open = defineModel<boolean>('open', { default: false })
 
-const props = defineProps<{
-  /** 漫画图源 Provider (jm, local, picacg) */
-  source: string
-  /** 漫画车号 / 唯一 ID */
-  sourceId: string
-  /** 漫画标题 */
-  title: string
-  /** 全书总页数 */
-  pageCount: number
-  /** 上次阅读页码 */
-  lastRead?: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    /** 漫画图源 Provider (jm, local, picacg) */
+    source: string
+    /** 漫画车号 / 唯一 ID */
+    sourceId: string
+    /** 漫画标题 */
+    title: string
+    /** 全书总页数 */
+    pageCount: number
+    /** 上次阅读页码 */
+    lastRead?: number
+    /** 是否已开启对访客全局隐藏（全局隐藏优先于单本直达链接） */
+    hiddenFromGuest?: boolean
+  }>(),
+  {
+    lastRead: undefined,
+    hiddenFromGuest: false,
+  },
+)
 
 const { toast } = useToast()
-const { copy, copied } = useClipboard({ copiedDuring: 2000 })
+const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
 
 /** 有效借阅时长选项配置（严格遵循 ≤4 黄金认知负荷） */
 interface DurationOption {
@@ -150,6 +158,10 @@ function handleDurationKeydown(event: KeyboardEvent, currentIndex: number) {
 
 /** 触发接口生成直达通行证 */
 async function handleGenerate() {
+  if (props.hiddenFromGuest) {
+    toast('全局隐藏作品禁止签发单本直达链接，请先取消对访客隐藏', 'error')
+    return
+  }
   if (!isPageValid.value || generating.value) return
   generating.value = true
   try {
@@ -180,8 +192,12 @@ async function handleGenerate() {
 /** 复制生成的直达链接 */
 async function handleCopy() {
   if (!fullDirectUrl.value) return
-  await copy(fullDirectUrl.value)
-  toast('已复制直达阅读链接到剪贴板', 'success')
+  try {
+    await copy(fullDirectUrl.value)
+    toast('已复制直达阅读链接到剪贴板', 'success')
+  } catch {
+    toast('复制失败，请手动长按或选中复制', 'error')
+  }
 }
 
 /** 重新配置与生成 */
@@ -222,6 +238,21 @@ function handleClose() {
         </div>
       </div>
 
+      <!-- 全局隐藏冲突阻断告示 -->
+      <div
+        v-if="hiddenFromGuest"
+        class="flex gap-2.5 p-3 rounded-2 bg-danger-soft border border-danger"
+        role="alert"
+      >
+        <AppIcon name="eye-off" size="sm" class="text-danger shrink-0 mt-0.5" />
+        <div class="text-xs leading-body text-ink-0">
+          <strong class="block text-danger mb-0.5">全局隐藏作品禁止签发单本直达链接</strong>
+          <p class="m-0 text-ink-1">
+            该作品已设为「对访客隐藏」，全局隐藏优先于单本直达链接。如需分享，请先在「编辑资料」中关闭对访客隐藏。
+          </p>
+        </div>
+      </div>
+
       <!-- 主视图过渡区（配置表单 ⇄ 借阅票笺） -->
       <Transition name="fade-slide" mode="out-in">
         <!-- 未生成：配置表单 -->
@@ -241,6 +272,7 @@ function handleClose() {
                   type="number"
                   min="1"
                   :max="pageCount"
+                  :disabled="hiddenFromGuest"
                   class="w-16 p-0 border-0 bg-transparent text-sm font-mono font-semibold text-center outline-none"
                   :class="isPageValid ? 'text-ink-0' : 'text-danger'"
                   @keydown.enter="handleGenerate"
@@ -417,7 +449,7 @@ function handleClose() {
           variant="primary"
           type="button"
           :loading="generating"
-          :disabled="!isPageValid"
+          :disabled="hiddenFromGuest || !isPageValid"
           @click="handleGenerate"
         >
           立即签发

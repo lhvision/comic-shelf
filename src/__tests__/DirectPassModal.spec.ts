@@ -9,14 +9,15 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 const mockCopy = vi.fn<() => Promise<void>>()
+const mockUseClipboard = vi.fn<(opts?: Record<string, unknown>) => unknown>(() => ({
+  copy: mockCopy,
+  copied: { value: false },
+}))
 vi.mock('@vueuse/core', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
-    useClipboard: () => ({
-      copy: mockCopy,
-      copied: { value: false },
-    }),
+    useClipboard: (opts?: Record<string, unknown>) => mockUseClipboard(opts),
   }
 })
 
@@ -205,5 +206,26 @@ describe('DirectPassModal Component', () => {
     await cancelBtn!.trigger('click')
 
     expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
+  })
+
+  it('enables legacy clipboard fallback and blocks direct pass generation when hiddenFromGuest is true', async () => {
+    const wrapper = createWrapper({ hiddenFromGuest: true })
+    expect(mockUseClipboard).toHaveBeenCalledWith(expect.objectContaining({ legacy: true }))
+
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('全局隐藏作品禁止签发单本直达链接')
+
+    const generateBtn = wrapper
+      .findAll('.modal-footer-actions button')
+      .find((b) => b.text().includes('立即签发'))
+    expect(generateBtn?.attributes('disabled')).toBeDefined()
+
+    const input = wrapper.find<HTMLInputElement>('#direct-pass-page')
+    expect(input.attributes('disabled')).toBeDefined()
+    await generateBtn!.trigger('click')
+    await input.trigger('keydown.enter')
+
+    expect(api.createDirectPass).not.toHaveBeenCalled()
   })
 })

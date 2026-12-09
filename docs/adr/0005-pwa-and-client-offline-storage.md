@@ -1,7 +1,7 @@
 # ADR 0005 — 渐进式 PWA 离线架构与客户端存储管理隔离机制
 
 - **日期**：2026-08-29
-- **状态**：Accepted
+- **状态**：Accepted（端侧会话退场清扫与受控媒体 `Cache-Control: private` 演进见 [ADR 0044](./0044-cookie-only-curator-session-and-mcp-isolation.md)）
 
 ## 背景
 
@@ -94,3 +94,10 @@
 2. **精简客户端离线预算为主书库封面（1,000 张上限）**：
    - 客户端离线图片预算全量收敛为 `manga-images-covers-cache` 单桶（包含作品封面与章节封面，1,000 张上限，约 30~50MB）；
    - 彻底移除双桶预算换算与端侧手动修剪逻辑，仪表盘全面做减法，聚焦于「书库封面离线预算（1,000 张上限）」与「纸间核心外壳」，操作按钮对齐为「清理书库封面缓存」。
+
+---
+
+## 补充决议（2026-12）：鉴权媒体私有缓存与登出/401 全量清扫（ADR 0044）
+
+- 门禁开启时，受鉴权保护的画页与封面响应头统一使用 `Cache-Control: private, max-age=2592000, immutable`（仅免密模式下使用 `public`），防范共享反代或中间层缓存越权串流；
+- 读者主动退出登录或因 `401 Unauthorized` / 会话校验失活回落至未授权态时，客户端联动执行全局会话重置（`notifySessionReset`，清空内存缓存与 `localStorage` 活跃在读会话 `SESSION_KEY`）、`purgeUserOfflineMetadata()`（按用户命名空间清除 `comic-shelf-meta` IndexedDB 书架快照、作品详情与离线队列）以及 `purgeCoverRuntimeCache()`（删除 `manga-images-covers-cache` 封面缓存桶），杜绝共享设备残留馆长隐藏藏书元数据与封面（详见 [ADR 0044](./0044-cookie-only-curator-session-and-mcp-isolation.md)）。

@@ -277,14 +277,82 @@ export function getOptionalOriginPattern(rawUrl) {
 
 const INVALID_SERVER_URL_MSG = '请输入合法的 URL 地址 (如 http://localhost:8000)'
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
-const SCHEMELESS_HOST_PORT_RE = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i
+const NON_HOST_SCHEME_RE =
+  /^(?:javascript|data|vbscript|file|ftp|blob|about|chrome|chrome-extension|mailto|ws|wss):/i
+const SCHEMELESS_HOST_PORT_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*:\d+(?:[/?#]|$)/i
 const LEADING_SLASH_RE = /^[/\\]/
 const HTTP_PREFIX_RE = /^https?:/i
 const HTTP_ORIGIN_RE = /^https?:\/\/[^/\\]/i
 
+function parseIpv4Octets(hostname) {
+  if (!hostname || !/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) return null
+  const octets = hostname.split('.').map(Number)
+  return octets.every((n) => n >= 0 && n <= 255) ? octets : null
+}
+
+/**
+ * 判断主机名是否为本机回环地址（localhost / *.localhost / 127.0.0.0/8 / [::1]）
+ * @param {string} [rawHost]
+ * @returns {boolean}
+ */
+export function isLoopbackHost(rawHost) {
+  if (!rawHost || typeof rawHost !== 'string') return false
+  const host = rawHost.trim().toLowerCase().replace(/\.$/, '')
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === '[::1]' || host === '::1') return true
+  const octets = parseIpv4Octets(host)
+  return Boolean(octets && octets[0] === 127)
+}
+
+/**
+ * 判断主机名是否属于本机回环、局域网主机名（单标签主机名 / *.local）或 RFC1918 私网 IPv4（10/8、172.16/12、192.168/16）。
+ * 无协议头输入仅在此类本地/内网主机上自动补全 `http://`，公网域名与公网 IP 一律自动补全 `https://`。
+ * @param {string} [rawHost]
+ * @returns {boolean}
+ */
+export function isLocalOrPrivateHost(rawHost) {
+  if (!rawHost || typeof rawHost !== 'string') return false
+  const host = rawHost.trim().toLowerCase().replace(/\.$/, '')
+  if (!host) return false
+  if (isLoopbackHost(host)) return true
+  if (host.endsWith('.local')) return true
+  if (!host.includes('.') && !host.startsWith('[')) return true
+  const octets = parseIpv4Octets(host)
+  if (!octets) return false
+  if (octets[0] === 10) return true
+  if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true
+  return octets[0] === 192 && octets[1] === 168
+}
+
+/**
+ * 判断给定服务 URL 是否使用了非本机回环的明文 `http://` 协议
+ * @param {string} [rawUrl]
+ * @returns {boolean}
+ */
+export function isCleartextRemoteHttpUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false
+  const parsed = URL.parse(rawUrl)
+  if (!parsed || parsed.protocol !== 'http:') return false
+  return !isLoopbackHost(parsed.hostname)
+}
+
+/**
+ * 判断在当前服务地址与口令组合下，是否需要用户显式确认明文 HTTP 口令传输风险
+ * @param {string} [serverUrl]
+ * @param {string} [token]
+ * @returns {boolean}
+ */
+export function requiresCleartextTokenConfirmation(serverUrl, token) {
+  const cleanToken = typeof token === 'string' ? token.trim() : ''
+  if (!cleanToken) return false
+  return isCleartextRemoteHttpUrl(serverUrl)
+}
+
 /**
  * 校验并规范化纸间服务 URL（options 页与 service-worker 共用单一校验源）：
  * - 先大小写不敏感检测已有协议头（区分 hostname:port 与显式 scheme），杜绝 HTTPS:// 降级或 ftp/file/javascript 穿透；
+ * - 无协议头时：本机回环、单标签内网名、`.local` 及 RFC1918 私网 IPv4 补 `http://`，公网域名/IP 强制补 `https://`；
  * - 拒绝前导斜杠/反斜杠及 `http://\` 等畸形起源；
  * - 拒绝凭据段（user:pass@）及查询参数/锚点（?/#），确保 API 路径拼接与通知展示安全。
  * @param {string} raw
@@ -298,8 +366,20 @@ export function validateServerUrl(raw) {
     return { ok: false, msg: INVALID_SERVER_URL_MSG }
   }
 
-  const normalized =
-    !SCHEME_RE.test(input) || SCHEMELESS_HOST_PORT_RE.test(input) ? `http://${input}` : input
+  const isSchemeless =
+    !SCHEME_RE.test(input) ||
+    (!NON_HOST_SCHEME_RE.test(input) && SCHEMELESS_HOST_PORT_RE.test(input))
+
+  let normalized = input
+  if (isSchemeless) {
+    const probe = URL.parse(`http://${input}`)
+    if (!probe || !probe.hostname) {
+      return { ok: false, msg: INVALID_SERVER_URL_MSG }
+    }
+    const defaultScheme = isLocalOrPrivateHost(probe.hostname) ? 'http' : 'https'
+    normalized = `${defaultScheme}://${input}`
+  }
+
   const parsed = URL.parse(normalized)
   if (!parsed) return { ok: false, msg: INVALID_SERVER_URL_MSG }
 

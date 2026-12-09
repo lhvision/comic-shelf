@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ReaderPassPopover from '@/components/ReaderPassPopover.vue'
 import { useAuth } from '@/composables/useAuth'
 import { api, getStoredToken } from '@/api/client'
@@ -84,6 +84,7 @@ describe('ReaderPassPopover component', () => {
     expect(confirmBtn.text()).toBe('确认释放席位')
 
     await confirmBtn.trigger('click')
+    await flushPromises()
     expect(mockToast).toHaveBeenCalledWith('已交还借阅凭证，设备席位已释放', 'info')
   })
 
@@ -92,18 +93,46 @@ describe('ReaderPassPopover component', () => {
     const wrapper = mount(ReaderPassPopover)
     await wrapper.find('.btn-return-pass').trigger('click')
     await wrapper.find('.confirm-actions .btn-danger').trigger('click')
+    await flushPromises()
     expect(mockToast).toHaveBeenCalledWith('注销失败，请稍后重试', 'error')
   })
 
-  it('handles copy roam link successfully', async () => {
-    vi.mocked(getStoredToken).mockReturnValue('test-token-789')
-    const wrapper = mount(ReaderPassPopover)
-    const copyBtn = wrapper.find('.btn-copy-roam')
-    expect(copyBtn.exists()).toBe(true)
-    await copyBtn.trigger('click')
-    expect(mockToast).toHaveBeenCalledWith(
-      '已复制跨端入馆链接，在新设备打开输入您的 PIN 码即可入座',
-      'success',
-    )
+  it('handles copy roam link successfully including plain-HTTP legacy clipboard fallback', async () => {
+    const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const origExecCommandDesc = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    const execCommandMock = vi.fn<(cmd: string) => boolean>(() => true)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    })
+    Object.defineProperty(document, 'execCommand', {
+      value: execCommandMock,
+      configurable: true,
+      writable: true,
+    })
+
+    try {
+      vi.mocked(getStoredToken).mockReturnValue('test-token-789')
+      const wrapper = mount(ReaderPassPopover)
+      const copyBtn = wrapper.find('.btn-copy-roam')
+      expect(copyBtn.exists()).toBe(true)
+      await copyBtn.trigger('click')
+      expect(execCommandMock).toHaveBeenCalledWith('copy')
+      expect(mockToast).toHaveBeenCalledWith(
+        '已复制跨端入馆链接，在新设备打开输入您的 PIN 码即可入座',
+        'success',
+      )
+    } finally {
+      if (origClipboardDesc) {
+        Object.defineProperty(navigator, 'clipboard', origClipboardDesc)
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard
+      }
+      if (origExecCommandDesc) {
+        Object.defineProperty(document, 'execCommand', origExecCommandDesc)
+      } else {
+        delete (document as unknown as { execCommand?: unknown }).execCommand
+      }
+    }
   })
 })

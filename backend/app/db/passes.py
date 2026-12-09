@@ -446,6 +446,7 @@ def update_guest_pass(
         base_time = now if (new_expires_at is None or new_expires_at < now) else new_expires_at
         new_expires_at = base_time + extend_days * 86400
 
+    evicted_device_ids: list[int] = []
     try:
         with get_db() as conn:
             conn.execute(
@@ -479,14 +480,27 @@ def update_guest_pass(
                     (pass_id,),
                 ).fetchall()
                 while len(dev_rows) > new_max_devices:
-                    oldest_id = dev_rows.pop(0)["id"]
+                    oldest_id = int(dev_rows.pop(0)["id"])
                     conn.execute("DELETE FROM guest_devices WHERE id = ?", (oldest_id,))
+                    evicted_device_ids.append(oldest_id)
 
             conn.commit()
     except sqlite3.IntegrityError:
         raise ValueError("该通行口令已存在，请更换口令")
 
     _invalidate_device_cache()
+    from ..events import (
+        revoke_guest_device_streams,
+        revoke_guest_pass_streams,
+        sync_guest_pass_stream_expiry,
+    )
+
+    if not new_is_active or reset_token or reset_pin or (new_expires_at is not None and new_expires_at <= now):
+        revoke_guest_pass_streams(pass_id)
+    else:
+        for did in evicted_device_ids:
+            revoke_guest_device_streams(did)
+        sync_guest_pass_stream_expiry(pass_id, new_expires_at)
     return get_guest_pass_by_id(pass_id)
 
 
@@ -502,6 +516,10 @@ def delete_guest_pass(pass_id: int) -> bool:
         conn.commit()
         deleted = cur.rowcount > 0
     _invalidate_device_cache()
+    if deleted:
+        from ..events import revoke_guest_pass_streams
+
+        revoke_guest_pass_streams(pass_id)
     return deleted
 
 
@@ -541,10 +559,12 @@ def register_guest_device(
             if len(dev_rows) >= max_devices and is_eviction_cooling_locked(pass_id):
                 raise ValueError("该通行证近期设备置换过于频繁，已触发安全保护锁定 10 分钟，暂不允许新设备接入")
 
+            evicted_ids: list[int] = []
             while len(dev_rows) >= max_devices:
-                oldest_id = dev_rows.pop(0)["id"]
+                oldest_id = int(dev_rows.pop(0)["id"])
                 conn.execute("DELETE FROM guest_devices WHERE id = ?", (oldest_id,))
                 record_eviction_and_check_lock(pass_id)
+                evicted_ids.append(oldest_id)
 
             token = secrets.token_hex(24)
             safe_ua = str(user_agent) if isinstance(user_agent, str) else ""
@@ -561,6 +581,11 @@ def register_guest_device(
             dev_id = cur.lastrowid
             row = conn.execute("SELECT * FROM guest_devices WHERE id = ?", (dev_id,)).fetchone()
             _invalidate_device_cache()
+            if evicted_ids:
+                from ..events import revoke_guest_device_streams
+
+                for eid in evicted_ids:
+                    revoke_guest_device_streams(eid)
             return dict(row)
 
 
@@ -629,6 +654,10 @@ def delete_guest_device(device_id: int, pass_id: int | None = None) -> bool:
         conn.commit()
         deleted = cur.rowcount > 0
     _invalidate_device_cache()
+    if deleted:
+        from ..events import revoke_guest_device_streams
+
+        revoke_guest_device_streams(device_id)
     return deleted
 
 
@@ -704,6 +733,19 @@ def get_direct_pass(token: str) -> dict[str, Any] | None:
     return res
 
 
+def delete_direct_passes_for_comic(source: str, source_id: str) -> int:
+    """Revokes all direct passes for a comic and evicts matching direct-pass cache entries."""
+    with get_db() as conn:
+        cur = conn.execute(
+            "DELETE FROM direct_passes WHERE source = ? AND source_id = ?",
+            (source, source_id),
+        )
+        conn.commit()
+        removed = cur.rowcount
+    invalidate_direct_pass_cache(source, source_id)
+    return removed
+
+
 def clean_expired_direct_passes() -> int:
     """Purges expired direct passes from the database."""
     now = int(time.time())
@@ -756,14 +798,20 @@ def create_curator_session(
     safe_ua = (user_agent or "").strip()[:250]
     secret_hash = _get_curator_secret_hash(current_secret)
 
+    evicted_tokens: list[str] = []
     with get_db() as conn:
-        # Purge expired sessions before evaluating capacity
+        expired_rows = conn.execute("SELECT token FROM curator_sessions WHERE expires_at <= ?", (now,)).fetchall()
+        evicted_tokens.extend(str(r["token"]) for r in expired_rows)
         conn.execute("DELETE FROM curator_sessions WHERE expires_at <= ?", (now,))
 
         # Cap max active curator sessions to MAX_CURATOR_SESSIONS (evict oldest by last_active_at)
-        existing = conn.execute("SELECT id FROM curator_sessions ORDER BY last_active_at DESC, id DESC").fetchall()
+        existing = conn.execute(
+            "SELECT id, token FROM curator_sessions ORDER BY last_active_at DESC, id DESC"
+        ).fetchall()
         if len(existing) >= MAX_CURATOR_SESSIONS:
-            overflow = [r["id"] for r in existing[MAX_CURATOR_SESSIONS - 1 :]]
+            overflow_rows = existing[MAX_CURATOR_SESSIONS - 1 :]
+            overflow = [r["id"] for r in overflow_rows]
+            evicted_tokens.extend(str(r["token"]) for r in overflow_rows)
             conn.executemany("DELETE FROM curator_sessions WHERE id = ?", [(i,) for i in overflow])
 
         conn.execute(
@@ -774,6 +822,11 @@ def create_curator_session(
             (token, secret_hash, now, now, expires_at, safe_ip, safe_ua),
         )
     _invalidate_curator_cache()
+    if evicted_tokens:
+        from ..events import revoke_curator_session_streams
+
+        for tok in evicted_tokens:
+            revoke_curator_session_streams(tok)
     return token
 
 
@@ -810,6 +863,10 @@ def verify_and_touch_curator_session(
         # Invalidate old session immediately if master password was rotated in .env
         if expected_hash and not secrets.compare_digest(str(row["secret_hash"]), expected_hash):
             conn.execute("DELETE FROM curator_sessions WHERE id = ?", (row["id"],))
+            _invalidate_curator_cache(clean)
+            from ..events import revoke_curator_session_streams
+
+            revoke_curator_session_streams(clean)
             return False
 
         effective_last_active = int(row["last_active_at"])
@@ -841,6 +898,9 @@ def delete_curator_session(token: str) -> bool:
         cur = conn.execute("DELETE FROM curator_sessions WHERE token = ?", (clean,))
         deleted = cur.rowcount > 0
     _invalidate_curator_cache(clean)
+    from ..events import revoke_curator_session_streams
+
+    revoke_curator_session_streams(clean)
     return deleted
 
 
@@ -850,6 +910,9 @@ def delete_all_curator_sessions() -> int:
         cur = conn.execute("DELETE FROM curator_sessions")
         deleted = cur.rowcount
     _invalidate_curator_cache()
+    from ..events import revoke_curator_session_streams
+
+    revoke_curator_session_streams(all_curator=True)
     return deleted
 
 
@@ -857,8 +920,13 @@ def clean_expired_curator_sessions() -> int:
     """Purges expired curator sessions from the database."""
     now = int(time.time())
     with get_db() as conn:
+        expired_rows = conn.execute("SELECT token FROM curator_sessions WHERE expires_at <= ?", (now,)).fetchall()
         cur = conn.execute("DELETE FROM curator_sessions WHERE expires_at <= ?", (now,))
         removed = cur.rowcount
     if removed > 0:
         _invalidate_curator_cache()
+        from ..events import revoke_curator_session_streams
+
+        for r in expired_rows:
+            revoke_curator_session_streams(str(r["token"]))
     return removed

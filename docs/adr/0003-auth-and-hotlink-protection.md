@@ -2,6 +2,9 @@
 
 - **日期**：2026-08-22
 - **状态**：Accepted
+- **关联**：后续由 [ADR 0006](./0006-curator-guest-passes-and-sqlite-isolation.md)、[ADR 0044](./0044-cookie-only-curator-session-and-mcp-isolation.md) 与 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md) 细化演进
+
+> 2026-12-09 更新：浏览器端**馆长会话**已由 [ADR 0044](./0044-cookie-only-curator-session-and-mcp-isolation.md) 升级为纯 `HttpOnly` Cookie 承载（`cs_curator_<hex>`，响应体 `token: ""`，不再向 `localStorage` 落盘馆长凭据，`Authorization: Bearer` 仅保留给外部自动化客户端、浏览器扩展与常规持证访客漫游口令）；非回环网卡免密启动已由 [ADR 0045](./0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md) 收紧为须显式设置 `COMIC_SHELF_ALLOW_NO_AUTH=true`（本机回环保持零配置即开即用）。
 
 ## 背景
 

@@ -189,35 +189,38 @@ export function useReadingSession() {
     }
 
     let resumePage = s.page
-    try {
-      const prog = await api.getReadingProgress(s.source, s.sourceId, { timeoutMs: 600 })
-      // 防御 TOCTOU：在异步网络等待期间，若账号切换、注销或会话被外部清空/失活，放弃恢复
-      if (!isResumeStillValid()) {
-        return false
-      }
-      if (prog && prog.last_page > 0) {
-        resumePage = prog.last_page
-        const total = prog.total_pages || s.totalPages
-        // 对齐端侧会话缓存与时间戳
-        session.value = {
-          ...s,
-          page: resumePage,
-          totalPages: total > 0 ? total : s.totalPages,
-          updatedAt: prog.updated_at ? prog.updated_at * 1000 : Date.now(),
+    // 单本直达沙箱（direct:）为纯端侧只读模式，不访问服务端进度端点（避免触发 403 误清本地会话）
+    if (!isDirectPass.value && !currentUid.startsWith('direct:')) {
+      try {
+        const prog = await api.getReadingProgress(s.source, s.sourceId, { timeoutMs: 600 })
+        // 防御 TOCTOU：在异步网络等待期间，若账号切换、注销或会话被外部清空/失活，放弃恢复
+        if (!isResumeStillValid()) {
+          return false
         }
-      }
-    } catch (err: unknown) {
-      // 靶向安全防护：若作品在远端已被删除 (404) 或失去了访问权限 (401/403)，彻底清理幽灵会话并停留在书架
-      if (
-        err instanceof ApiError &&
-        (err.status === 404 || err.status === 401 || err.status === 403)
-      ) {
-        if (isResumeStillValid()) {
-          clearSession()
+        if (prog && prog.last_page > 0) {
+          resumePage = prog.last_page
+          const total = prog.total_pages || s.totalPages
+          // 对齐端侧会话缓存与时间戳
+          session.value = {
+            ...s,
+            page: resumePage,
+            totalPages: total > 0 ? total : s.totalPages,
+            updatedAt: prog.updated_at ? prog.updated_at * 1000 : Date.now(),
+          }
         }
-        return false
+      } catch (err: unknown) {
+        // 靶向安全防护：若作品在远端已被删除 (404) 或失去了访问权限 (401/403)，彻底清理幽灵会话并停留在书架
+        if (
+          err instanceof ApiError &&
+          (err.status === 404 || err.status === 401 || err.status === 403)
+        ) {
+          if (isResumeStillValid()) {
+            clearSession()
+          }
+          return false
+        }
+        // 离线、超时或普通网络波动时，平滑降级使用端侧 LocalStorage 记录
       }
-      // 离线、超时或普通网络波动时，平滑降级使用端侧 LocalStorage 记录
     }
 
     // 完整 TOCTOU 复核：即使网络请求超时/异常落入 catch，跳转前仍须确认身份与目标会话未在等待窗口内切换

@@ -12,8 +12,9 @@ from functools import lru_cache
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from ..abuse import check_user_mutation_rate_limit
 from ..auth import get_current_user_id, is_curator, require_curator
 from ..db import (
     batch_existing_comic_keys,
@@ -404,7 +405,12 @@ def discovery_cover(
             event.set()
 
 
-@router.post("/api/library/import", response_model=ImportResult, response_model_exclude_none=True)
+@router.post(
+    "/api/library/import",
+    response_model=ImportResult,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_curator)],
+)
 def import_comic(req: ImportRequest) -> ImportResult:
     """Imports remote comic metadata into local library and initiates background page caching."""
     t_start = time.perf_counter()
@@ -531,7 +537,11 @@ def comic_detail(source: str, source_id: str, request: Request) -> CompactComicD
     return detail
 
 
-@router.delete("/api/library/{source}/{source_id}", response_model=DeleteResponse)
+@router.delete(
+    "/api/library/{source}/{source_id}",
+    response_model=DeleteResponse,
+    dependencies=[Depends(require_curator)],
+)
 def delete_comic(source: str, source_id: str) -> DeleteResponse:
     """Permanently deletes a comic from the local library, purging FTS dialogues, index, and cached images."""
     _require_known_source(source)
@@ -551,11 +561,13 @@ def delete_comic(source: str, source_id: str) -> DeleteResponse:
     "/api/library/{source}/{source_id}/metadata",
     response_model=CompactComicDetail,
     response_model_exclude_none=True,
+    dependencies=[Depends(require_curator)],
 )
 def update_comic_metadata(
     source: str, source_id: str, req: MetadataUpdateRequest, request: Request
 ) -> CompactComicDetail:
     """Updates editable metadata fields (title, authors, tags, works, actors) of a comic."""
+    require_curator(request)
     _require_known_source(source)
     cover_meta = store.load_cover_meta(source, source_id)
     was_hidden = bool(cover_meta[0]) if cover_meta is not None else False
@@ -572,18 +584,28 @@ def update_comic_metadata(
 @router.patch("/api/library/{source}/{source_id}/favorite", response_model=FavoriteResponse)
 def set_favorite(source: str, source_id: str, req: FavoriteRequest, request: Request) -> FavoriteResponse:
     """Toggles or updates the favorite status of a comic for the authenticated user."""
-    _require_meta(source, source_id, request)
     user_id = get_current_user_id(request)
-    new_fav = set_user_favorite(user_id, source, source_id, req.favorite)
+    if user_id.startswith("direct:"):
+        raise HTTPException(status_code=403, detail="单本直达链接为只读模式，不支持修改喜欢状态")
+    if not check_user_mutation_rate_limit(user_id):
+        raise HTTPException(
+            status_code=429,
+            detail="收藏操作过于频繁，请稍后重试",
+            headers={"Retry-After": "2"},
+        )
+    meta = _require_meta(source, source_id, request)
+    new_fav = set_user_favorite(user_id, meta.source, meta.source_id, req.favorite)
     return FavoriteResponse(ok=True, favorite=new_fav)
 
 
 @router.get("/api/library/{source}/{source_id}/progress", response_model=ReadingProgressResponse)
 def get_reading_progress_api(source: str, source_id: str, request: Request) -> ReadingProgressResponse:
     """Fetches current user's reading progress for a given comic."""
-    meta = _require_meta(source, source_id, request)
     user_id = get_current_user_id(request)
-    prog = get_user_progress(user_id, source, source_id)
+    if user_id.startswith("direct:"):
+        raise HTTPException(status_code=403, detail="单本直达链接为只读模式，不保存服务端阅读进度")
+    meta = _require_meta(source, source_id, request)
+    prog = get_user_progress(user_id, meta.source, meta.source_id)
     if prog is None:
         return ReadingProgressResponse(ok=True, last_page=0, total_pages=meta.page_count, updated_at=0)
     return ReadingProgressResponse(
@@ -602,7 +624,16 @@ def save_reading_progress_api(
     request: Request,
 ) -> ReadingProgressResponse:
     """Records updated reading progress for the authenticated user."""
-    meta = _require_meta(source, source_id, request)
     user_id = get_current_user_id(request)
-    prog = set_user_progress(user_id, source, source_id, req.page, req.total_pages or meta.page_count)
+    if user_id.startswith("direct:"):
+        raise HTTPException(status_code=403, detail="单本直达链接为只读模式，不保存服务端阅读进度")
+    if not check_user_mutation_rate_limit(user_id):
+        raise HTTPException(
+            status_code=429,
+            detail="阅读进度上报过于频繁，请稍后重试",
+            headers={"Retry-After": "2"},
+        )
+    meta = _require_meta(source, source_id, request)
+    safe_total = meta.page_count if meta.page_count > 0 else max(0, min(req.total_pages, 1_000_000))
+    prog = set_user_progress(user_id, meta.source, meta.source_id, req.page, safe_total)
     return ReadingProgressResponse(ok=True, **prog)

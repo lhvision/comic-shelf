@@ -90,10 +90,18 @@ describe('WebMCP Composables', () => {
 
     it('handles simulated execution for all reader tools', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -240,10 +248,18 @@ describe('WebMCP Composables', () => {
   describe('useShelfWebMCP', () => {
     it('handles shelf search, dialogue FTS5, random pick, import, and opening comics', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -502,8 +518,17 @@ describe('WebMCP Composables', () => {
         const updateMetaSpy = vi.spyOn(api, 'updateMetadata').mockResolvedValue(mockImportDetail)
         vi.spyOn(api, 'detail').mockResolvedValue(mockImportDetail)
 
+        const importLocalSpy = vi.spyOn(api, 'importLocalPath')
         const importComicExecute = registeredTools['shelf_import_comic']
         expect(importComicExecute).toBeDefined()
+
+        // Schema must NOT expose source="local" or local_path
+        const importProps = (registeredSchemas['shelf_import_comic']?.properties ?? {}) as Record<
+          string,
+          { enum?: string[] }
+        >
+        expect(importProps.source?.enum).toEqual(['jm', 'picacg', 'copymanga'])
+        expect(importProps).not.toHaveProperty('local_path')
 
         // 缺少 source 时必须阻断并返回友好中文错误提示
         const missingSourceRes = (await importComicExecute!({ id: '999999' })) as {
@@ -512,7 +537,7 @@ describe('WebMCP Composables', () => {
         }
         expect(missingSourceRes.isError).toBe(true)
         expect(missingSourceRes.content[0]?.text).toContain(
-          '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")',
+          '收录漫画必须显式指定远端来源 Provider (source: "jm" | "picacg" | "copymanga")',
         )
 
         // 传入非法 source 时必须阻断
@@ -525,24 +550,21 @@ describe('WebMCP Composables', () => {
         }
         expect(invalidSourceRes.isError).toBe(true)
         expect(invalidSourceRes.content[0]?.text).toContain(
-          '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")',
+          '收录漫画必须显式指定远端来源 Provider (source: "jm" | "picacg" | "copymanga")',
         )
 
-        // 传入 local_path 但 source 不为 local 时必须阻断
-        const conflictLocalRes = (await importComicExecute!({
-          local_path: 'public/frames',
-          source: 'jm',
+        // 传入 source="local" 或 local_path 时必须严格阻断，严禁调用 api.importLocalPath
+        const localSourceRes = (await importComicExecute!({
+          id: '/etc/passwd',
+          source: 'local',
         })) as {
           content: Array<{ text: string }>
           isError?: boolean
         }
-        expect(conflictLocalRes.isError).toBe(true)
-        expect(conflictLocalRes.content[0]?.text).toContain(
-          '传入 local_path 本地路径时，图源 source 必须为 "local"',
-        )
+        expect(localSourceRes.isError).toBe(true)
+        expect(localSourceRes.content[0]?.text).toContain('WebMCP 已禁用服务器本地路径导入')
 
-        // 传入 local_path 且附带 id 但 source 不为 local 时同样必须阻断
-        const conflictLocalWithIdRes = (await importComicExecute!({
+        const localPathRes = (await importComicExecute!({
           id: '523607',
           local_path: 'public/frames',
           source: 'jm',
@@ -550,10 +572,9 @@ describe('WebMCP Composables', () => {
           content: Array<{ text: string }>
           isError?: boolean
         }
-        expect(conflictLocalWithIdRes.isError).toBe(true)
-        expect(conflictLocalWithIdRes.content[0]?.text).toContain(
-          '传入 local_path 本地路径时，图源 source 必须为 "local"',
-        )
+        expect(localPathRes.isError).toBe(true)
+        expect(localPathRes.content[0]?.text).toContain('WebMCP 已禁用服务器本地路径导入')
+        expect(importLocalSpy).not.toHaveBeenCalled()
 
         const importRes = await importComicExecute!({
           id: '999999',
@@ -616,10 +637,18 @@ describe('WebMCP Composables', () => {
 
     it('handles batch comic import with error isolation, deduplication and skipped cache items', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -714,10 +743,10 @@ describe('WebMCP Composables', () => {
         }
         expect(missingSourceBatchRes.isError).toBe(true)
         expect(missingSourceBatchRes.content[0]?.text).toContain(
-          '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")',
+          '收录漫画必须显式指定远端来源 Provider (source: "jm" | "picacg" | "copymanga")',
         )
 
-        // 验证传入非法 source 时的快速阻断
+        // 验证传入非法 source 及 source="local" 时的快速阻断
         const invalidSourceBatchRes = (await registeredTools['shelf_batch_import_comics']!({
           source: 'unknown',
           items: 'JM111111',
@@ -727,8 +756,18 @@ describe('WebMCP Composables', () => {
         }
         expect(invalidSourceBatchRes.isError).toBe(true)
         expect(invalidSourceBatchRes.content[0]?.text).toContain(
-          '收录漫画必须显式指定来源 Provider (source: "jm" | "picacg" | "local" | "copymanga")',
+          '收录漫画必须显式指定远端来源 Provider (source: "jm" | "picacg" | "copymanga")',
         )
+
+        const localSourceBatchRes = (await registeredTools['shelf_batch_import_comics']!({
+          source: 'local',
+          items: '/srv/comics/book1',
+        })) as {
+          content: Array<{ text: string }>
+          isError?: boolean
+        }
+        expect(localSourceBatchRes.isError).toBe(true)
+        expect(localSourceBatchRes.content[0]?.text).toContain('WebMCP 已禁用服务器本地路径导入')
 
         const batchRes = (await registeredTools['shelf_batch_import_comics']!({
           source: 'jm',
@@ -795,10 +834,18 @@ describe('WebMCP Composables', () => {
   describe('useComicDetailWebMCP', () => {
     it('handles reading start, caching, chapter switching, metadata update and inspection', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -953,6 +1000,17 @@ describe('WebMCP Composables', () => {
           }),
         )
 
+        // 9. Globally hidden work (hidden_from_guest: true) must reject direct pass creation
+        vi.mocked(api.createDirectPass).mockClear()
+        mockDetail.meta.hidden_from_guest = true
+        const hiddenDirectPassRes = (await createDirectPass!({ page: 1 })) as {
+          content: Array<{ text: string }>
+          isError?: boolean
+        }
+        expect(hiddenDirectPassRes.isError).toBe(true)
+        expect(hiddenDirectPassRes.content[0]?.text).toContain('全局隐藏作品禁止签发单本直达链接')
+        expect(api.createDirectPass).not.toHaveBeenCalled()
+
         scope.stop()
       } finally {
         // @ts-expect-error restore
@@ -964,10 +1022,18 @@ describe('WebMCP Composables', () => {
   describe('useDiscoveryWebMCP', () => {
     it('handles ranking queries, timeframe switching, ingestion and navigation', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -1075,10 +1141,18 @@ describe('WebMCP Composables', () => {
   describe('WebMCP Role Isolation (Guest vs Curator Gating)', () => {
     it('does not register curator-only tools on guest sessions while keeping read tools active', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document
@@ -1183,10 +1257,18 @@ describe('WebMCP Composables', () => {
 
     it('completely shuts down all WebMCP registration for single-book sandbox temporary sessions (Zero MCP Attack Surface)', async () => {
       const registeredTools: Record<string, (args: unknown) => Promise<unknown>> = {}
+      const registeredSchemas: Record<string, Record<string, unknown>> = {}
       const registerToolMock = vi.fn<
-        (toolDef: { name: string; execute: (args: unknown) => Promise<unknown> }) => void
+        (toolDef: {
+          name: string
+          inputSchema?: Record<string, unknown>
+          execute: (args: unknown) => Promise<unknown>
+        }) => void
       >((toolDef) => {
         registeredTools[toolDef.name] = toolDef.execute
+        if (toolDef.inputSchema) {
+          registeredSchemas[toolDef.name] = toolDef.inputSchema
+        }
       })
 
       // @ts-expect-error mock window.document

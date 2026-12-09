@@ -773,23 +773,30 @@ def test_curator_sessions_and_zero_exposure():
     req_login.url.scheme = "https"
     resp_login = Response()
 
+    from http.cookies import SimpleCookie
+
     res = auth_router_mod.auth_login(LoginRequest(secret=curator_secret), req_login, resp_login)
     assert res.ok is True
     assert res.role == "admin"
-    assert res.token.startswith("cs_curator_")
-    # CRITICAL: Raw master secret is NEVER returned as token
-    assert res.token != curator_secret
+    # ADR 0044: Curator login is pure HttpOnly Cookie-only — JSON response never exposes cs_curator_* or master secret
+    assert res.token == ""
 
     # Check cookie was set with session token, not master secret
     cookie_headers = [v.decode("latin-1") for k, v in resp_login.raw_headers if k == b"set-cookie"]
-    assert any(f"{auth_mod.COOKIE_NAME}={res.token}" in c for c in cookie_headers)
     assert not any(curator_secret in c for c in cookie_headers)
+    parsed_cookie = SimpleCookie()
+    for hdr in cookie_headers:
+        parsed_cookie.load(hdr)
+    assert auth_mod.COOKIE_NAME in parsed_cookie
+    session_token = parsed_cookie[auth_mod.COOKIE_NAME].value
+    assert session_token.startswith("cs_curator_")
+    assert session_token != curator_secret
 
-    # 6. Session token authenticates user as curator
+    # 6. Session token (Cookie) authenticates user as curator
     req_curator = MagicMock()
     req_curator.state = type("State", (), {})()
-    req_curator.headers.get = lambda k, default="": f"Bearer {res.token}" if k.lower() == "authorization" else ""
-    req_curator.cookies.get = lambda k, default="": ""
+    req_curator.headers.get = lambda k, default="": ""
+    req_curator.cookies.get = lambda k, default="": session_token if k == auth_mod.COOKIE_NAME else ""
     req_curator.client.host = "10.0.0.1"
     u_id, u_name, u_role = auth_mod.get_user_context(req_curator)
     assert u_role == "admin"
@@ -808,8 +815,8 @@ def test_curator_sessions_and_zero_exposure():
 
     # 8. Curator logout revokes session
     req_logout = MagicMock()
-    req_logout.headers.get = lambda k, default="": f"Bearer {res.token}" if k.lower() == "authorization" else ""
-    req_logout.cookies.get = lambda k, default="": ""
+    req_logout.headers.get = lambda k, default="": ""
+    req_logout.cookies.get = lambda k, default="": session_token if k == auth_mod.COOKIE_NAME else ""
     req_logout.client.host = "10.0.0.1"
     req_logout.url.scheme = "https"
     resp_logout = Response()
@@ -817,12 +824,12 @@ def test_curator_sessions_and_zero_exposure():
     logout_res = auth_router_mod.auth_logout(req_logout, resp_logout)
     assert logout_res.get("ok") is True
     # Verify session is deleted
-    assert db_mod.verify_and_touch_curator_session(res.token) is False
+    assert db_mod.verify_and_touch_curator_session(session_token) is False
     # Subsequent request with revoked session fails
     req_revoked = MagicMock()
     req_revoked.state = type("State", (), {})()
-    req_revoked.headers.get = lambda k, default="": f"Bearer {res.token}" if k.lower() == "authorization" else ""
-    req_revoked.cookies.get = lambda k, default="": ""
+    req_revoked.headers.get = lambda k, default="": ""
+    req_revoked.cookies.get = lambda k, default="": session_token if k == auth_mod.COOKIE_NAME else ""
     req_revoked.client.host = "10.0.0.1"
     _r_id, _r_name, r_role = auth_mod.get_user_context(req_revoked)
     assert r_role != "admin"
@@ -872,7 +879,7 @@ def test_curator_sessions_and_zero_exposure():
     with db_mod.get_db() as conn:
         assert conn.execute("SELECT COUNT(*) as cnt FROM curator_sessions").fetchone()["cnt"] == 0
 
-    # 12. Cookie Self-Healing on auth_status
+    # 12. ADR 0044: No Bearer-to-Cookie Self-Healing on auth_status
     tok_heal = db_mod.create_curator_session(client_ip="10.0.0.5", current_secret=curator_secret)
     req_heal = MagicMock()
     req_heal.state = type("State", (), {})()
@@ -886,9 +893,9 @@ def test_curator_sessions_and_zero_exposure():
     st = auth_router_mod.auth_status(req_heal, resp_heal)
     assert st.authenticated is True
     assert st.role == "admin"
-    # Verify cookie was self-healed and attached to response
+    # Verify auth_status does NOT self-heal Bearer tokens into Set-Cookie
     heal_cookie_headers = [v.decode("latin-1") for k, v in resp_heal.raw_headers if k == b"set-cookie"]
-    assert any(f"{auth_mod.COOKIE_NAME}={tok_heal}" in c for c in heal_cookie_headers)
+    assert heal_cookie_headers == []
 
     # 13. Zero-Exposure on auth_status: raw master secret Bearer MUST NOT trigger Set-Cookie with master secret
     req_status_raw = MagicMock()

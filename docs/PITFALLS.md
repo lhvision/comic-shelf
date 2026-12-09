@@ -21,7 +21,7 @@
 
 - **症状**：服务端路径导入可探测或扫描敏感系统目录（如 `/etc/`、`/root/`）。
 - **根因**：直接透传用户物理路径给文件遍历/读取，未做沙箱白名单约束。
-- **红线**：严禁未受限的用户输入物理路径直接参与文件 I/O；必须经 `_is_path_allowed()` 白名单校验，严格受限于 `DATA_DIR`、项目根目录与 `ALLOWED_DIRS` 沙箱。
+- **红线**：严禁未受限的用户输入物理路径直接参与文件 I/O；必须经 `_is_path_allowed()` 白名单校验，严格受限于显式声明的 `COMIC_SHELF_ALLOWED_DIRS` 根目录（留空则彻底禁用服务端本地路径直扫，禁止隐式放行 `DATA_DIR` / 项目根目录 / 文件系统根 `/`，且白名单校验必须先于 `exists()` 以消除路径探测侧信道，见 [ADR 0045](adr/0045-trusted-proxy-peeling-and-non-loopback-auth-guard.md)）。
 
 ### 6. View Transitions 边界与阅读器防抢占
 
