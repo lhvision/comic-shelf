@@ -28,11 +28,11 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="issued-voucher-card flex flex-col gap-4 bg-paper-0 rounded-2 p-fluid-5 shadow-2">
+  <div class="issued-voucher-card flex flex-col gap-4 bg-paper-0 rounded-3 p-fluid-5 shadow-2">
     <div
       class="flex flex-col items-center gap-1 text-center pb-3 border-b border-dashed border-line"
     >
-      <span class="font-mono text-caption font-semibold text-accent tracking-[0.08em]">
+      <span class="font-mono text-caption font-semibold text-accent-strong tracking-[0.08em]">
         〔 通行凭据已印发 〕
       </span>
       <h3 class="m-0 font-display text-lg font-bold text-ink-0 max-w-full wrap-anywhere">
@@ -47,7 +47,7 @@ const emit = defineEmits<{
 
     <GuestPassActions :pass="pass" variant="voucher" />
 
-    <div class="flex-between gap-3 pt-3 border-t border-line">
+    <div class="flex-between gap-3 pt-3 border-t border-line max-xs:flex-col max-xs:items-stretch">
       <AppButton
         variant="secondary"
         size="md"
@@ -70,8 +70,9 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-/* 双色 --mix 边框留在 scoped */
+/* 双色 --mix 边框与古籍藏书票四角内凹弧（Chromium 139+ & Safari/iOS 27.3+ 双引擎原生） */
 .issued-voucher-card {
   border: 1px solid --mix(var(--accent), 35%, var(--line));
+  corner-shape: scoop;
 }
 </style>

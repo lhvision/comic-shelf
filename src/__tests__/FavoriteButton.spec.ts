@@ -32,19 +32,21 @@ describe('FavoriteButton component', () => {
     mockSetFavorite.mockResolvedValue({ ok: true })
   })
 
-  it('renders correct state and aria-pressed', () => {
+  it('renders correct state and aria-pressed with optional comicTitle context', () => {
     const wrapper = mount(FavoriteButton, {
       props: {
         source: 'jm',
         sourceId: '123456',
         favorite: false,
+        comicTitle: '纸间测试卷',
       },
     })
 
     const btn = wrapper.find('.favorite-button')
     expect(btn.exists()).toBe(true)
     expect(btn.attributes('aria-pressed')).toBe('false')
-    expect(btn.attributes('aria-label')).toBe('标记喜欢')
+    expect(btn.attributes('aria-label')).toBe('标记喜欢《纸间测试卷》')
+    expect(btn.attributes('aria-busy')).toBeUndefined()
   })
 
   it('emits toggled and calls api.setFavorite on click', async () => {
@@ -115,8 +117,8 @@ describe('FavoriteButton component', () => {
     }
   })
 
-  it('does not render when interactive is false', () => {
-    const wrapper = mount(FavoriteButton, {
+  it('does not render button when interactive is false and omits badge when not favorited', () => {
+    const favoritedReadOnly = mount(FavoriteButton, {
       props: {
         source: 'jm',
         sourceId: '123456',
@@ -125,6 +127,34 @@ describe('FavoriteButton component', () => {
       },
     })
 
-    expect(wrapper.find('.favorite-button').exists()).toBe(false)
+    expect(favoritedReadOnly.find('.favorite-button').exists()).toBe(false)
+    expect(favoritedReadOnly.find('.favorite-badge').exists()).toBe(true)
+
+    const unfavoritedReadOnly = mount(FavoriteButton, {
+      props: {
+        source: 'jm',
+        sourceId: '123456',
+        favorite: false,
+        interactive: false,
+      },
+    })
+
+    expect(unfavoritedReadOnly.find('.favorite-button').exists()).toBe(false)
+    expect(unfavoritedReadOnly.find('.favorite-badge').exists()).toBe(false)
+  })
+
+  it('uses glossary-aligned fallback error copy for non-Error failures', async () => {
+    mockSetFavorite.mockRejectedValue('unknown failure')
+
+    const wrapper = mount(FavoriteButton, {
+      props: {
+        source: 'jm',
+        sourceId: '123456',
+        favorite: false,
+      },
+    })
+
+    await wrapper.find('.favorite-button').trigger('click')
+    expect(mockToast).toHaveBeenCalledWith('更新喜欢状态失败，请稍后重试', 'error')
   })
 })

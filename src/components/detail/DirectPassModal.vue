@@ -368,16 +368,16 @@ function handleClose() {
         <!-- 已生成：典雅借阅票笺与一键复制 -->
         <div v-else key="result" class="result-panel flex flex-col gap-3">
           <div
-            class="relative flex flex-col gap-3 py-3.5 px-4 rounded-2 bg-paper-0 border border-dashed border-line-strong shadow-1"
+            class="direct-pass-voucher relative flex flex-col gap-3 p-fluid-5 rounded-3 bg-paper-0 border border-dashed border-line-strong shadow-1"
           >
-            <div class="flex-between border-b border-line pb-2">
-              <div class="inline-flex items-center gap-1.5 font-semibold text-sm text-accent">
+            <div class="flex-between flex-wrap gap-2 border-b border-line pb-2">
+              <div
+                class="inline-flex items-center gap-1.5 font-semibold text-sm text-accent-strong"
+              >
                 <AppIcon name="check" size="sm" />
                 <span>纸间 · 借阅笺已立</span>
               </div>
-              <span class="font-mono text-caption tracking-[0.05em] text-ink-2">
-                SINGLE-BOOK SANDBOX
-              </span>
+              <span class="font-mono text-caption tracking-[0.05em] text-ink-1">单本沙箱</span>
             </div>
 
             <div class="flex flex-col gap-1.5">
@@ -400,20 +400,20 @@ function handleClose() {
               </div>
             </div>
 
-            <div class="flex gap-2 mt-1">
+            <div class="flex gap-2 mt-1 max-xs:flex-col">
               <input
                 type="text"
                 readonly
                 aria-label="生成的单本阅读直达链接"
                 :value="fullDirectUrl"
-                class="link-input flex-1 py-2 px-3 rounded-1 border border-line bg-paper-1 text-ink-0 text-xs font-mono outline-none focus:border-accent"
+                class="link-input flex-1 min-w-0 w-full py-2 px-3 rounded-1 border border-line bg-paper-1 text-ink-0 text-xs font-mono outline-none focus:border-accent"
                 @focus="($event.target as HTMLInputElement).select()"
               />
               <AppButton
                 ref="copyButtonEl"
                 variant="primary"
                 size="md"
-                class="btn-copy shrink-0"
+                class="btn-copy shrink-0 max-xs:w-full"
                 :icon="copied ? 'check' : 'copy'"
                 type="button"
                 @click="handleCopy"
@@ -464,6 +464,11 @@ function handleClose() {
 .config-form,
 .result-panel {
   --_slide-y: 4px;
+}
+
+/* 古籍借阅笺四角内凹弧（Chromium 139+ & Safari/iOS 27.3+ 双引擎原生） */
+.direct-pass-voucher {
+  corner-shape: scoop;
 }
 
 .config-form {

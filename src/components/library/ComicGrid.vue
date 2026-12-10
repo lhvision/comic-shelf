@@ -852,7 +852,7 @@ watch(
 }
 
 .cover-skeleton {
-  aspect-ratio: 3 / 4.15;
+  aspect-ratio: 3 / 4.05;
 }
 
 .line-skeleton {
@@ -1021,7 +1021,7 @@ watch(
   filter: none;
 }
 
-/* 
+/*
  * 性能优化（Trace-20260914，PITFALLS #76 深度根治）：
  * 彻底废除 <TransitionGroup name="shelf-card"> 包装，改用原生标准 <div class="comic-grid">。
  * 根因：Vue 3 官方 <TransitionGroup> 在 render 阶段无条件遍历所有子节点调用 getBoundingClientRect()，

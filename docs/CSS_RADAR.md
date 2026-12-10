@@ -31,6 +31,7 @@
    - [2.17 CSS `if()` 行内条件函数](#217-css-if-行内条件函数)
    - [2.18 CSS `@function` 自定义函数](#218-css-function-自定义函数)
    - [2.19 现代排版、表单与语义收敛（`field-sizing` / `text-box` / `<search>` / `clip-path` / Level 4 范围语法）](#219-现代排版表单与语义收敛field-sizing--text-box--search--clip-path--level-4-范围语法)
+   - [2.20 `corner-shape` — 原生内凹切角与古籍票笺轮廓（双引擎已就绪）](#220-corner-shape--原生内凹切角与古籍票笺轮廓双引擎已就绪)
 3. [渐进增强特性（Progressive Enhancement）](#3-渐进增强特性progressive-enhancement)
    - [3.1 `interpolate-size: allow-keywords` 与 CSS Grid 复合轨道](#31-interpolate-size-allow-keywords-与-css-grid-复合轨道)
    - [3.2 `::details-content` — 原生展开内容伪元素](#32-details-content--原生展开内容伪元素)
@@ -52,7 +53,7 @@
    - [4.4 CSS `progress()` 数学函数](#44-css-progress-数学函数)
    - [4.5 CSS 动态鼠标跟随锚点（Mouse-Follow Anchor）](#45-css-动态鼠标跟随锚点mouse-follow-anchor)
    - [4.6 `text-fit` — 容器宽度文字自动适配（Stage 1-2 / Chrome 150+）](#46-text-fit--容器宽度文字自动适配stage-1-2--chrome-150)
-   - [4.7 CSS `border-shape` 与 `shape()` 一体化气泡轮廓裁切（Stage 1-2 / 实验草案）](#47-css-border-shape-与-shape-一体化气泡轮廓裁切stage-1-2--实验草案)
+   - [4.7 CSS `border-shape`、`polygon(round)` 与 `shape()` 一体化轮廓裁切](#47-css-border-shapepolygonround-与-shape-一体化轮廓裁切)
    - [4.8 `contrast-color()` — 背景对比色自动推导（Baseline 2026 / 评估否决）](#48-contrast-color--背景对比色自动推导baseline-2026--评估否决)
    - [4.9 `attr()` — CSS Values Level 5 高级类型解析（双引擎已就绪 / 评估归档）](#49-attr--css-values-level-5-高级类型解析双引擎已就绪--评估归档)
 5. [升级路线图（Roadmap）](#5-升级路线图roadmap)
@@ -109,7 +110,9 @@
 | CSS 动态鼠标跟随锚点                                   |              144+               |                ⏳                |                  27+                  |                      🧪 Stage 2                      |                                                        📋 路线图（未来漫画阅读器局部高倍放大镜）                                                         |
 | **`text-box` (`text-box-trim` / `text-box-edge`)**     |              133+               |                ❌                |                 18.2+                 |       🔶 Limited Availability（双引擎已就绪）        |                ✅ 已落地（`main.css` `.cache-check` / 导入设置行 / `GuestModal` / `StoragePopover` / `CreateComicView` 单行图标文字对齐）                |
 | **`text-fit`**                                         |              150+               |                ❌                |                  ❌                   |                      🧪 Stage 2                      |                           ✅ 渐进增强（`ReaderTopBar` `.text-fit-shrink` / `MetadataPanel` `.meta-id`，Safari 回退 ellipsis）                            |
-| **`border-shape` / `shape()`**                         |             148+🚩              |                ❌                |                  ❌                   |                     🧪 Stage 1-2                     |                                               📋 实验探索（固定徽章提示储备，通用组件因动态内容形变慎用）                                                |
+| **`corner-shape`（`scoop`/`bevel`/`squircle`）**       |              139+               |            _preview_             |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                                     ✅ 已落地（`DirectPassModal` 已签发借阅笺 / `GuestSuccessVoucher` 访客通行凭据）                                     |
+| **`shape()`（`<basic-shape>` 矢量路径）**              |              135+               |               148+               |                 18.4+                 |                   ✅ Baseline 2026                   |                          ✅ 已落地（`ComicCard` 顶层封面 `.cover-front` 左上同心 S 形喜欢内凹槽，零渐变锯齿，取代多层 `mask`）                           |
+| **`border-shape` / `polygon(round ...)`**              |           147+ / 150+           |                ❌                |                  ❌                   |                   🧪 Experimental                    |                 ✅ 渐进增强（`ComicCard` 顶层封面 Chrome 147+ 原生描边+阴影跟随 S 形曲线，Safari 回退 `clip-path: shape()` + 原生底影）                  |
 | CSS `if()` 行内条件                                    |              137+               |                ❌                |                 27.3+                 |       🔶 Limited Availability（双引擎已就绪）        |                                          ✅ 已落地（单属性 `@media`/`@supports` 内联收敛，LightningCSS 0 告警）                                          |
 | CSS `@function`                                        |              139+               |                ❌                |        27.3+ _(MWG BCD 未录)_         |       🔶 Limited Availability（双引擎已就绪）        |                                    ✅ 已落地（`--mix()` / `--reader-bubble-glow()`，LightningCSS 非致命 minify 告警）                                    |
 | **`field-sizing: content`**                            |              123+               |               152+               |                 26.2+                 |                   ✅ Baseline 2026                   |                                           ✅ 已落地（`main.css` `.field-textarea` 自动撑高 + `4.5lh`–`14lh`）                                            |
@@ -978,6 +981,41 @@ overflow: hidden;
 
 ---
 
+### 2.20 `corner-shape` — 原生内凹切角与古籍票笺轮廓（双引擎已就绪）
+
+**MDN**：[`corner-shape`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/corner-shape) · [`corner-top-left-shape`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/corner-top-left-shape) · [CSS Borders Level 4](https://drafts.csswg.org/css-borders-4/#corner-shaping)  
+**可用性（MDN BCD 2026-12）**：Chrome / Edge / Chrome Android / WebView **139+**、Samsung Internet **30.0+**、Safari / iOS / iPadOS **27.3+**（Firefox preview）；完美命中纸间双引擎目标基线  
+**构建工具链实测**：`LightningCSS 1.33.0`（含 `minify: true`）**0 错误、0 警告**原样输出 `corner-shape` 与单角长属性  
+**本项目落地状态**：✅ **已落地（`DirectPassModal.vue` 已签发借阅笺与 `GuestSuccessVoucher.vue` 访客通行凭据）**
+
+#### 核心价值与工程降维（对比 `chokcoco/iCSS #271`）
+
+传统实现「镂空内凹圆角边框」（如 [chokcoco/iCSS #271](https://github.com/chokcoco/iCSS/issues/271)）需要利用 `radial-gradient` 平铺偏移叠加 4 条 `linear-gradient` 拼凑四边，不仅公式繁琐、抗锯齿易露接缝，而且无法原生支持 `border-dashed` 虚线边框、`box-shadow` 阴影与 `:focus-visible` 焦点环。
+
+在双引擎基线下，`corner-shape: scoop` 直接在 `border-radius` 划定的角区将外凸圆弧翻转为内凹 1/4 圆弧：
+
+1. **全装饰属性原生跟随**：`background`、`border`（含 `solid` / `dashed` 虚线）、`box-shadow`、`outline` 与 `overflow: hidden` 全部自动沿内凹圆弧渲染，零额外 DOM 与 `filter: drop-shadow` 网格合成开销；
+2. **克制分级边界**：仅用于单张高光仪式凭据（`DirectPassModal` 借阅笺与 `GuestSuccessVoucher` 通行凭据），不泛化到高密度纵向管理列表（`GuestCard` 维持常规圆角避免视觉噪声）；
+3. **几何边界（与 `shape()` / `border-shape` 分工）**：`corner-shape: scoop` 画出的是单段 1/4 内凹圆弧（两端与直边干脆相交，恰如古籍藏书票/票券缺角），不适合需要两端平滑外圆角且与圆形按钮同心等距的凹槽；书架卡片顶层封面 `.cover-front` 左上喜欢切口因此采用 Baseline 2026 `clip-path: shape(...)` + Chrome 147+ `border-shape` 渐进增强（见 §4.7）。
+
+#### 纸间生产落地范式
+
+```css
+/* 古籍借阅笺与访客通行凭据四角内凹弧（DirectPassModal.vue / GuestSuccessVoucher.vue） */
+.direct-pass-voucher,
+.issued-voucher-card {
+  border-radius: var(--radius-3);
+  corner-shape: scoop;
+}
+```
+
+**避坑要点**：
+
+- `corner-shape` 必须搭配非零 `border-radius` 生效，且若同元素声明了 `border-shape`，`border-radius` 与 `corner-shape` 会被整体忽略；
+- 内凹弧会沿角区向内吃进半径 `r`，须确保容器内边距留出安全余量（借阅笺保持 `p-fluid-5` 与 `max-xs:flex-col` / `min-w-0` 防窄屏内容冲破内凹边框）。
+
+---
+
 ## 3. 渐进增强特性（Progressive Enhancement）
 
 ### 3.1 `interpolate-size: allow-keywords` 与 CSS Grid 复合轨道
@@ -1621,20 +1659,26 @@ text-fit: <fit-type> <fit-target>;
 
 ---
 
-### 4.7 CSS `border-shape` 与 `shape()` 一体化气泡轮廓裁切（Stage 1-2 / 实验草案）
+### 4.7 CSS `border-shape`、`polygon(round)` 与 `shape()` 一体化轮廓裁切
 
-**MDN**：[shape()](https://developer.mozilla.org/en-US/docs/Web/CSS/basic-shape/shape) · [border-shape (Draft)](https://drafts.csswg.org/css-borders-4/#border-shape)  
-**规范阶段**：Stage 1-2（CSS Borders and Backgrounds Module Level 4 / CSS Shapes Level 2）  
-**可用**：Chrome 148+🚩 · Firefox ❌ · Safari ❌  
-**参考**：[张鑫旭 全新的CSS border-shape属性简介](https://www.zhangxinxu.com/wordpress/2026/06/css-border-shape/) · [张鑫旭 新时代下的tooltip提示效果的最佳实现](https://www.zhangxinxu.com/wordpress/2026/09/best-tooltip-effect/)  
-**本项目落地决策**：📋 **前瞻实验储备；明确适用与禁忌边界（限定固定宽高/微标气泡，通用长文本 Tooltip 坚守当前 CSS Anchor + 伪元素方案）**
+**MDN**：[`border-shape`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/border-shape) · [`shape()`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/basic-shape/shape) · [`polygon()`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/basic-shape/polygon) · [CSS Borders Level 4](https://drafts.csswg.org/css-borders-4/#border-shape)  
+**可用性（MDN BCD 2026-12）**：
 
-**核心原理与语法**：
+- **`shape()`（`<basic-shape>`）**：Chrome / Android **135+**（Samsung 29+）、Safari / iOS **18.4+**、Firefox **148+**（✅ **Baseline 2026**，双引擎 100% 原生可用，用于 `clip-path` / `offset-path`）；
+- **`border-shape`**：Chrome / Edge / Chrome Android / WebView **147+**（Samsung **31.0+**）· Firefox ❌ · Safari / iOS ❌（实验特性，仅作 Chrome 独占渐进增强）；
+- **`polygon(round <length>, ...)`**：Chrome / Edge / Chrome Android / WebView **150+** · Firefox ❌ · Safari / iOS ❌ · Samsung ❌（实验特性）。  
+  **构建工具链实测**：`LightningCSS 1.33.0` 对 `border-shape: polygon(round ...)`、`border-shape: shape(...)`、`clip-path: shape(...)` 与对应 `@supports` 条件均 **0 错误、0 警告**原样透传。  
+  **参考**：[张鑫旭 全新的CSS border-shape属性简介](https://www.zhangxinxu.com/wordpress/2026/06/css-border-shape/) · [张鑫旭 新时代下的tooltip提示效果的最佳实现](https://www.zhangxinxu.com/wordpress/2026/09/best-tooltip-effect/) · [chokcoco/iCSS #272 内凹平滑圆角](https://github.com/chokcoco/iCSS/issues/272)  
+  **本项目落地决策**：✅ **分层落地 — `ComicCard.vue` 顶层封面 `.cover-front` 左上喜欢凹槽已落地双引擎 `clip-path: shape(...)` + Chrome 147+ `border-shape` 渐进增强（以变量推导同心圆弧 + 两端平滑外圆角肩部，彻底取代 `chokcoco/iCSS #272` 多层 `mask`）；古籍票笺四角内凹走 `corner-shape: scoop`（见 §2.20）；通用动态浮层（`AppTooltip` / `AppPopover`）继续坚守 Popover + Anchor 方案。**
 
-1. **一体化路径轮廓（`shape(...)`）**：
-   使用全新 CSS `shape()` 函数（类似 SVG 路径语法的简化指令：`from`, `hline`, `vline`, `line`, `arc`, `close`），直接在单层 DOM 元素上裁切出带三角形指向尖角的异形气泡。
+**核心原理与关键限制**：
+
+1. **一体化路径轮廓（`shape(...)` 与 `polygon(round ...)`）**：
+   - `shape()` 使用 CSS 原生路径指令（`from` / `hline` / `vline` / `line` / `arc` / `close`），支持 `var()` / `calc()` / `%` 混合坐标，**双引擎 Baseline 2026 已全通**；配合 `clip-path` 可直接淘汰 [chokcoco/iCSS #272](https://github.com/chokcoco/iCSS/issues/272) 的多层 `radial-gradient` `mask` + `sin/cos` 拼接（零抗锯齿毛边且精准裁切命中热区），但会裁掉元素自身的 `border` 与 `box-shadow`（Modern Web Guidance `shaped-cutouts` 亦强调只应对纯图/纯视觉层裁切，严禁直接套在含动态文字容器上防裁字）；
+   - `polygon(round var(--r), ...)` 可对多边形全部顶点统一倒圆角，写法极简（如 `border-shape: polygon(round var(--r), ...)` 切出随图标大小缩放的 S 形内凹角），但所有顶点共享同一倒圆半径且目前仅 Chrome 150+ 支持。
 2. **原生不规则边框（`border-shape`）**：
-   解决传统 `clip-path` 裁切后无法直接声明外描边的历史痛点。通过 `border-shape: var(--shape)`，浏览器渲染引擎直接沿着 `shape()` 路径计算并渲染真实清晰的 1px 细边框，无需借助多重 `drop-shadow()` 模糊滤镜模拟。
+   - 解决 `clip-path` 裁断描边与阴影的历史痛点，`border`、`outline` 与 `box-shadow` 沿任意 `<basic-shape>` 曲线贴合渲染；
+   - **规范硬限制**：一旦声明 `border-shape`，元素上的 `border-radius` 与 `corner-shape` 会被整体忽略；`border-style` 强制以 `solid` 渲染（不支持 `dashed` 虚线）；`border-width` / `border-color` 取单边统一应用于整圈轮廓。
 
 ```css
 .mention-tooltip {
@@ -1674,8 +1718,9 @@ text-fit: <fit-type> <fit-target>;
 2. **视口碰撞翻转时的极度复杂性**：
    - 传统方案通过 `@container anchored(fallback: flip-block)`，只需通过 CSS 重置伪元素 `::before` 的 `top/bottom` 方向即可反转小尖角；
    - 若使用 `shape()`，在发生 `flip-block`（向上翻转）或 `flip-inline`（向左翻转）时，必须为每一种方位分别逆向计算一套全新的 `shape()` 路径字符串，维护成本与认知负荷极高；
-3. **纸间的最佳落地场景**：
-   - 纳入纸间设计系统实验库，保留用于**宽高与文字完全固定的单体微标指示气泡**（例如阅读器虚拟滑动悬浮页码浮标 `12/80`、阅读模式按键标签），通用复杂浮层继续坚定采用黄金组合拳（HTML Popover API + CSS Anchor Positioning + `@container anchored(fallback)` + 伪元素小三角）。
+3. **纸间的最佳落地场景与降级细节**：
+   - **已落地生产场景**：`src/components/ComicCard.vue` 顶层封面 `.cover-front`（纯图片视觉层，不包裹动态折行文本）使用双引擎 `clip-path: shape(...)`（变量推导固定半径同心圆弧 + 两端 `--radius-2` 外圆角肩部，随 `@container` 断点响应缩放、零比例畸变），并在 Chrome 147+ 经 `@supports (border-shape: shape(from 0px 0px, close))` 渐进升级为原生 `border-shape`；Safari 27.3 降级侧以退让左上切口的 `::before` 复用原生 `box-shadow: var(--shadow-2)`（零 `filter` 离屏开销），并给 `.cover-front` 设置不透明暖纸底色 `background: var(--paper-2)` 防止图片加载瞬间透出 `::before` 内截断边；
+   - **保留边界**：通用复杂浮层（`<AppTooltip>` / `<AppPopover>`）继续坚定采用黄金组合拳（HTML Popover API + CSS Anchor Positioning + `@container anchored(fallback)` + 伪元素小三角），禁止套用百分比 `shape()`。
 
 ---
 
@@ -1785,6 +1830,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **三轴多端与现代视口/无障碍基线治理（2026-11）**：全站统一视口断点为 `480 / 680 / 960` 并扩展 `@container (inline-size)` 至 `MetadataPanel` / `ChapterCard` / `DirectPassModal`；触控热区解耦为纯 `@media (pointer: coarse)` 驱动 `--target-size: 44px`；全面替换 `100vh`/`vh` 为 `100dvh`/`dvh`、补充 `scroll-padding-top` / `overscroll-behavior: contain` / `scrollbar-gutter: stable` 与 `.cluster` `flex-wrap: balance`，废除全局 `0.01ms !important` 减动效反模式，并清剿存量未定义 Token、局部 Hex、死前缀与 `transition: all`。
 - [x] **双引擎基线确立与 `@function` / `if()` / `progress()` 原生收敛（2026-11）**：确立 Chromium 139+ & Safari/iOS 27.3+ 双引擎目标基线（显式排除 Firefox，写入 `AGENTS.md`）；在 `tokens.css` 落地全局 `--mix()` 自定义函数并收敛全仓近两百处 `color-mix(in oklab, ...)`，`ReaderBubbleOverlay.vue` 落地 `--reader-bubble-glow()`；在 `tokens.css` / `main.css` / `AmbientWatermark.vue` / `AppButton.vue` / `ReaderTopBar.vue` / `MetadataPanel.vue` / `BackToTop.vue` / `CacheProgress.vue` / `ReaderLoadingState.vue` / `ReaderFloatingPill.vue` 落地内联 `if()`；`AppProgressBar.vue` 剥离 JS `scaleTransform` 回退改为原生 CSS `progress()` 直驱。
 - [x] **Android 基线对齐与现代 CSS/HTML 深度清理（2026-12）**：清理 `tokens.css` `oklch()` 前 30 行冗余 `#hex` 回退；剥离 `ReaderView` / `ReaderViewport` / `CoverCarousel` 过时 `@supports (animation-timeline)` 包裹，将 `AppHeader` 与 `ChapterSwitcher` 全面升格为零 JS / 零哨兵的纯 CSS `scroll(self inline)` 边缘渐隐（统一显式 `animation-duration: auto` 长属性，`ChapterSwitcher` 仅保留 `mask-clip: no-clip` `@supports` 护栏）；落地 `.field-textarea` `field-sizing: content`、`.visually-hidden` `clip-path: inset(50%)`、原生 `<search>`、`<form>` + IME 防护、`Modal` `overscroll-behavior: contain` 以及全站 24 文件 Media/Container Level 4 范围语法。
+- [x] **双引擎原生 `corner-shape: scoop` 与封面同心 S 形 `shape()` / `border-shape` 落地（2026-12）**：在 `ComicCard.vue` 顶层封面舞台 `.cover-front-stage` 左上角嵌入暖纸/朱砂 `FavoriteButton`（与封面共享 3D 倾斜舞台，`.deck-leaf` 静置隐身防灰角穿帮），以 Baseline 2026 `clip-path: shape(...)` 切出与圆形按钮 100% 同心的平滑 S 形内凹槽（Chrome 147+ 渐进升级为 `border-shape` 还原 1px 描边+投影，Safari 27.3 以退让切口 `::before` 复用原生 `box-shadow: var(--shadow-2)` 实现零 `filter` 离屏开销），外卡恢复方正 `--radius-3` 圆角；在 `DirectPassModal.vue` 借阅笺与 `GuestSuccessVoucher.vue` 通行凭据落地四角 `corner-shape: scoop` 强化古籍藏书票隐喻。
 
 ### 短期（预计 2026 Q4，等 Safari / 双引擎对齐）
 
@@ -1797,9 +1843,10 @@ text-fit: <fit-type> <fit-target>;
 - [ ] **漫画阅读器高倍放大镜（Mouse-Follow Loupe）**：基于 CSS 鼠标跟随锚点实现画卷高倍率检字与画质细节放大器；
 - [ ] **`@container style(...)` 范围语法全量演进**：Chromium 142+ 与 Safari 27.3+ 均已支持范围语法，后续可按需将离散密度状态模式演进为样式查询。
 
-### 长期（等 `text-fit` 等 Chrome 独占特性在 Safari 落地）
+### 长期（等 `text-fit` / `border-shape` 等 Chrome 独占特性在 Safari 落地）
 
-- [ ] **`text-fit` 阅读器顶栏长标题压缩去 `@supports`**：当前已有 `if(supports(text-fit: shrink): ...)` 渐进增强，待 Safari 稳定支持后可直接无条件启用 `text-fit: shrink consistent`。
+- [ ] **`text-fit` 阅读器顶栏长标题压缩去 `@supports`**：当前已有 `if(supports(text-fit: shrink): ...)` 渐进增强，待 Safari 稳定支持后可直接无条件启用 `text-fit: shrink consistent`；
+- [ ] **`border-shape` 书架封面切口去降级伪元素**：待 Safari 稳定支持 `border-shape: shape(...)` 后，移除 `ComicCard.vue` 的 `@supports not (border-shape: ...)` `::before` 阴影降级分支。
 
 ---
 
@@ -1808,6 +1855,10 @@ text-fit: <fit-type> <fit-target>;
 ### 规范与 MDN 官方文档
 
 - [MDN CSS 参考](https://developer.mozilla.org/en-US/docs/Web/CSS)
+- [MDN corner-shape 属性](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/corner-shape)
+- [MDN border-shape 属性](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/border-shape)
+- [MDN shape() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/basic-shape/shape)
+- [MDN polygon() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/basic-shape/polygon)
 - [MDN contrast-color() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/color_value/contrast-color)
 - [MDN attr() 函数](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/attr)
 - [W3C CSS Values and Units Module Level 5: attr()](https://drafts.csswg.org/css-values-5/#attr-notation)

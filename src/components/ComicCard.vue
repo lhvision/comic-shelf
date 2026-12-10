@@ -63,19 +63,26 @@ const {
   stop: stopHoverPrefetch,
 } = useTimeoutFn(prefetchRoute, HOVER_PREFETCH_DELAY_MS, { immediate: false })
 
-/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；桌面端详情 API 预取经 90ms 悬停意图去抖，避免快速扫过书架触发请求风暴；触屏按下立即纯网络预取、不动 DOM */
+function isFavoriteEvent(event: Event): boolean {
+  return event.target instanceof Element && Boolean(event.target.closest('.cover-favorite'))
+}
+
+/** 仅桌面鼠标悬停或非触屏键盘聚焦时加载 3 张叠牌封面；桌面端详情 API 预取经 90ms 悬停意图去抖，避免快速扫过书架触发请求风暴；触屏按下由 onPointerDown 负责纯网络预取并排除喜欢按钮 */
 function onPointerEnter(event: PointerEvent) {
-  if (event.pointerType === 'mouse') {
-    loadDeck()
-    if (!prefetched && !isHoverPrefetchPending.value) {
-      startHoverPrefetch()
-    }
-    return
+  if (event.pointerType !== 'mouse') return
+  loadDeck()
+  if (!prefetched && !isHoverPrefetchPending.value) {
+    startHoverPrefetch()
   }
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (isFavoriteEvent(event)) return
   prefetchRoute()
 }
 
-function onFocusIn() {
+function onFocusIn(event: FocusEvent) {
+  if (isFavoriteEvent(event)) return
   if (!isTouchDevice.value) {
     loadDeck()
   }
@@ -115,7 +122,7 @@ const effectiveCover = computed(() => {
     :data-completed="isCompleted"
     @pointerenter="onPointerEnter"
     @pointerleave="stopHoverPrefetch()"
-    @pointerdown="prefetchRoute"
+    @pointerdown="onPointerDown"
     @focusin="onFocusIn"
   >
     <RouterLink
@@ -124,14 +131,6 @@ const effectiveCover = computed(() => {
       @click="setActiveCover(comic.source, comic.source_id)"
     >
       <div class="cover-deck">
-        <FavoriteButton
-          :source="comic.source"
-          :source-id="comic.source_id"
-          :favorite="comic.favorite"
-          :interactive="authenticated"
-          @toggled="(value) => emit('favoriteToggled', comic.source, comic.source_id, value)"
-        />
-
         <div
           v-for="(cover, index) in deckCovers"
           :key="cover"
@@ -153,58 +152,70 @@ const effectiveCover = computed(() => {
             aria-hidden="true"
           />
         </div>
-        <div
-          class="cover-front"
-          :style="isTargetCover ? { viewTransitionName: 'comic-cover-active' } : undefined"
-        >
-          <img
-            v-if="effectiveCover"
-            class="cover-image"
-            :src="effectiveCover"
-            :srcset="coverFailed ? undefined : coverSrcset(effectiveCover)"
-            sizes="(max-width: 680px) 120px, 240px"
-            width="360"
-            height="498"
-            :alt="`${comic.title} 封面`"
-            :loading="priority === 'lazy' ? 'lazy' : 'eager'"
-            :fetchpriority="priority === 'high' ? 'high' : undefined"
-            decoding="async"
-            @error="onCoverError"
-          />
-          <div v-else class="cover-placeholder">
-            <span>{{ comic.display_id }}</span>
+        <div class="cover-front-stage">
+          <div
+            class="cover-front"
+            :style="isTargetCover ? { viewTransitionName: 'comic-cover-active' } : undefined"
+          >
+            <img
+              v-if="effectiveCover"
+              class="cover-image"
+              :src="effectiveCover"
+              :srcset="coverFailed ? undefined : coverSrcset(effectiveCover)"
+              sizes="(max-width: 680px) 120px, 240px"
+              width="360"
+              height="498"
+              :alt="`${comic.title} 封面`"
+              :loading="priority === 'lazy' ? 'lazy' : 'eager'"
+              :fetchpriority="priority === 'high' ? 'high' : undefined"
+              decoding="async"
+              @error="onCoverError"
+            />
+            <div v-else class="cover-placeholder">
+              <span>{{ comic.display_id }}</span>
+            </div>
+            <span
+              v-if="hasNew"
+              class="reading-stamp truncate is-new-chapter"
+              :title="`追更有新话！上次翻至第 ${comic.last_page || 1} 页（全书已增至 ${comic.page_count} 页）`"
+            >
+              新话 · {{ comic.last_page || 1 }}P / {{ comic.page_count }}P
+            </span>
+            <span
+              v-else-if="isCompleted && !hideCompletedStamp"
+              class="reading-stamp truncate is-completed"
+              title="全书已读"
+            >
+              已读
+            </span>
+            <span
+              v-else-if="isInProgress"
+              class="reading-stamp truncate is-reading"
+              :title="`上次翻至第 ${comic.last_page} 页`"
+            >
+              {{ comic.last_page }}P / {{ comic.page_count }}P
+            </span>
+            <span class="id-stamp truncate" :title="comic.display_id">{{ comic.display_id }}</span>
+            <RouterLink
+              v-if="searchMatch"
+              :to="`/comic/${comic.source}/${comic.source_id}/read/${searchMatch.bestMatchPage}`"
+              class="match-stamp touch-target--y truncate"
+              @click.stop
+              :title="`第 ${searchMatch.bestMatchPage} 页匹配度 ${Math.round(searchMatch.bestScore * 100)}%，点击直接阅读`"
+            >
+              P.{{ searchMatch.bestMatchPage }} · {{ Math.round(searchMatch.bestScore * 100) }}%
+            </RouterLink>
           </div>
-          <span
-            v-if="hasNew"
-            class="reading-stamp truncate is-new-chapter"
-            :title="`追更有新话！上次翻至第 ${comic.last_page || 1} 页（全书已增至 ${comic.page_count} 页）`"
-          >
-            新话 · {{ comic.last_page || 1 }}P / {{ comic.page_count }}P
-          </span>
-          <span
-            v-else-if="isCompleted && !hideCompletedStamp"
-            class="reading-stamp truncate is-completed"
-            title="全书已读"
-          >
-            已读
-          </span>
-          <span
-            v-else-if="isInProgress"
-            class="reading-stamp truncate is-reading"
-            :title="`上次翻至第 ${comic.last_page} 页`"
-          >
-            {{ comic.last_page }}P / {{ comic.page_count }}P
-          </span>
-          <span class="id-stamp truncate" :title="comic.display_id">{{ comic.display_id }}</span>
-          <RouterLink
-            v-if="searchMatch"
-            :to="`/comic/${comic.source}/${comic.source_id}/read/${searchMatch.bestMatchPage}`"
-            class="match-stamp touch-target--y truncate"
-            @click.stop
-            :title="`第 ${searchMatch.bestMatchPage} 页匹配度 ${Math.round(searchMatch.bestScore * 100)}%，点击直接阅读`"
-          >
-            P.{{ searchMatch.bestMatchPage }} · {{ Math.round(searchMatch.bestScore * 100) }}%
-          </RouterLink>
+
+          <FavoriteButton
+            class="cover-favorite"
+            :source="comic.source"
+            :source-id="comic.source_id"
+            :comic-title="comic.title"
+            :favorite="comic.favorite"
+            :interactive="authenticated"
+            @toggled="(value) => emit('favoriteToggled', comic.source, comic.source_id, value)"
+          />
         </div>
       </div>
 
@@ -283,8 +294,8 @@ const effectiveCover = computed(() => {
     border-color var(--duration-2) var(--ease-out);
 }
 
-/* Hover Hysteresis Guard: 锚定至静止宿主容器 .comic-card，且仅响应键盘 focus-visible 与桌面 hover，杜绝触屏误触发悬停态 */
-.comic-card:has(:focus-visible) .card-link {
+/* Hover Hysteresis Guard: 锚定至静止宿主容器 .comic-card，且仅响应卡片链接自身 focus-visible 与桌面 hover，杜绝触屏误触发悬停态与聚焦喜欢钮时的视觉归属混淆 */
+.comic-card:has(.card-link:focus-visible) .card-link {
   translate: 0 -0.35rem;
   border-color: var(--line-strong);
   box-shadow: var(--shadow-2);
@@ -293,26 +304,26 @@ const effectiveCover = computed(() => {
 .cover-deck {
   position: relative;
   width: 100%;
-  aspect-ratio: 3 / 4.15;
+  aspect-ratio: 3 / 4.05;
   flex-shrink: 0;
 }
 
-.comic-card:has(:focus-visible) .cover-deck {
+.comic-card:has(.card-link:focus-visible) .cover-deck {
   perspective: 60rem;
 }
 
 .deck-leaf {
   position: absolute;
-  inset: 7% 13% 0;
+  inset: 5% 13% 0;
   border-radius: var(--radius-2);
   background-color: --mix(var(--paper-2), 88%, var(--ink-2));
   overflow: hidden;
   border: 1px solid --mix(var(--ink-0), 12%);
   transform-origin: center bottom;
-  opacity: 0.65;
+  opacity: 0;
   transition:
     transform var(--duration-3) var(--ease-out),
-    opacity var(--duration-2) var(--ease-out);
+    opacity var(--duration-1) var(--ease-out);
 }
 
 .deck-leaf-img {
@@ -333,36 +344,105 @@ const effectiveCover = computed(() => {
 
 .deck-leaf[data-deck-index='2'] {
   transform: translateY(0) scale(0.9);
-  opacity: 0;
 }
 
-.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='0'] {
+.comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='0'] {
   opacity: 0.85;
   transform: translateX(-14%) rotate(5deg) scale(0.96);
 }
 
-.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='1'] {
+.comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='1'] {
   opacity: 0.85;
   transform: translateY(-6%) scale(0.96);
 }
 
-.comic-card:has(:focus-visible) .deck-leaf[data-deck-index='2'] {
+.comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='2'] {
   opacity: 0.85;
   transform: translateX(14%) rotate(-5deg) scale(0.96);
 }
 
-.cover-front {
+/* 顶层封面与左上喜欢印章共用 3D 舞台，保持修长书本比例（左右 10%）与原 2% 叠牌顶差（顶 7% / 叠牌 5%） */
+.cover-front-stage {
+  --_fav-size: 1.875rem;
+  --_fav-gap: var(--space-1);
+  --_cov-r: var(--radius-2);
+  --_fn: calc(var(--_fav-size) + var(--_fav-gap));
+  --_fi: calc(var(--_fav-size) / 2 + var(--_fav-gap));
+  --_fh: calc(var(--_fav-size) / 2);
+  --_fe: calc(var(--_fn) + var(--_cov-r));
+  --_cover-shape: shape(
+    from var(--_fe) 0px,
+    hline to calc(100% - var(--_cov-r)),
+    arc to 100% var(--_cov-r) of var(--_cov-r) small cw,
+    vline to calc(100% - var(--_cov-r)),
+    arc to calc(100% - var(--_cov-r)) 100% of var(--_cov-r) small cw,
+    hline to var(--_cov-r),
+    arc to 0px calc(100% - var(--_cov-r)) of var(--_cov-r) small cw,
+    vline to var(--_fe),
+    arc to var(--_cov-r) var(--_fn) of var(--_cov-r) small cw,
+    hline to var(--_fh),
+    arc to var(--_fn) var(--_fh) of var(--_fi) small ccw,
+    vline to var(--_cov-r),
+    arc to var(--_fe) 0px of var(--_cov-r) small cw,
+    close
+  );
   position: absolute;
-  inset: 9% 10% 0;
-  border-radius: var(--radius-2);
-  overflow: hidden;
-  border: 1px solid --mix(var(--ink-0), 14%);
-  box-shadow: var(--shadow-2);
+  inset: 7% 10% 0;
   transform-origin: center bottom;
   transition: transform var(--duration-3) var(--ease-out);
 }
 
-.comic-card:has(:focus-visible) .cover-front {
+.cover-front-stage > .cover-favorite {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-card-stamp);
+}
+
+.cover-front {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-2);
+  background: var(--paper-2);
+  overflow: hidden;
+  border: 1px solid --mix(var(--ink-0), 14%);
+  box-shadow: var(--shadow-2);
+}
+
+/* 仅当顶层封面渲染喜欢印章宿主时，以 Baseline 2026 clip-path: shape() 切出与按钮同心的 S 形平滑内凹槽 */
+.cover-front-stage:has(> .cover-favorite) .cover-front {
+  border-color: transparent;
+  box-shadow: none;
+  clip-path: var(--_cover-shape);
+}
+
+.cover-front-stage:has(> .cover-favorite) .reading-stamp {
+  max-width: min(65%, calc(100% - var(--_fe) - var(--space-3)));
+}
+
+/* Safari 27.3 / Chrome 139–146：以退让左上切口的原生 box-shadow 伪元素复用 --shadow-2，与 PC 视觉几乎一致且零 filter 离屏 GPU 开销 */
+@supports not (border-shape: shape(from 0px 0px, close)) {
+  .cover-front-stage:has(> .cover-favorite)::before {
+    content: '';
+    position: absolute;
+    inset: calc(var(--_fe) + var(--space-4)) var(--space-1) 0;
+    border-radius: 0 0 var(--radius-2) var(--radius-2);
+    box-shadow: var(--shadow-2);
+    pointer-events: none;
+  }
+}
+
+/* Chrome 147+ 渐进增强：升级为原生 border-shape，让 1px 封面描边与 box-shadow 沿同心 S 形曲线无缝贴合 */
+@supports (border-shape: shape(from 0px 0px, close)) {
+  .cover-front-stage:has(> .cover-favorite) .cover-front {
+    border-color: --mix(var(--ink-0), 14%);
+    box-shadow: var(--shadow-2);
+    clip-path: none;
+    border-shape: var(--_cover-shape);
+  }
+}
+
+.comic-card:has(.card-link:focus-visible) .cover-front-stage {
   transform: rotateX(-3deg) rotateY(4deg) translateY(-0.35rem);
 }
 
@@ -392,8 +472,18 @@ const effectiveCover = computed(() => {
     transform: translateX(14%) rotate(-5deg) scale(0.96);
   }
 
-  .comic-card:hover .cover-front {
+  .comic-card:hover .cover-front-stage {
     transform: rotateX(-3deg) rotateY(4deg) translateY(-0.35rem);
+  }
+}
+
+/* 粗指针设备：将 44×44px 触控热区改为圆形并向封面外留白偏移，100% 包裹按钮且 0px 侵入封面画面 */
+@media (pointer: coarse) {
+  .cover-front-stage > .cover-favorite::before {
+    top: -10px;
+    left: -10px;
+    transform: none;
+    border-radius: 50%;
   }
 }
 
@@ -401,7 +491,7 @@ const effectiveCover = computed(() => {
   .comic-card,
   .card-link,
   .deck-leaf,
-  .cover-front {
+  .cover-front-stage {
     transition: none;
   }
 
@@ -413,30 +503,30 @@ const effectiveCover = computed(() => {
   }
 
   .comic-card:hover .card-link,
-  .comic-card:has(:focus-visible) .card-link {
+  .comic-card:has(.card-link:focus-visible) .card-link {
     translate: none;
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='0'],
-  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='0'] {
-    opacity: 0.65;
+  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='0'] {
+    opacity: 0;
     transform: translateY(-4px) scale(0.96);
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='1'],
-  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='1'] {
-    opacity: 0.65;
+  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='1'] {
+    opacity: 0;
     transform: translateY(-8px) scale(0.92);
   }
 
   .comic-card:hover .deck-leaf[data-deck-index='2'],
-  .comic-card:has(:focus-visible) .deck-leaf[data-deck-index='2'] {
+  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='2'] {
     opacity: 0;
     transform: translateY(0) scale(0.9);
   }
 
-  .comic-card:hover .cover-front,
-  .comic-card:has(:focus-visible) .cover-front {
+  .comic-card:hover .cover-front-stage,
+  .comic-card:has(.card-link:focus-visible) .cover-front-stage {
     transform: none;
   }
 }
@@ -558,6 +648,19 @@ const effectiveCover = computed(() => {
 
 .card-progress {
   margin-left: auto;
+}
+
+@container (width <= 250px) {
+  .cover-front-stage {
+    --_fav-size: 1.75rem;
+  }
+
+  @media (pointer: coarse) {
+    .cover-front-stage > .cover-favorite::before {
+      top: -12px;
+      left: -12px;
+    }
+  }
 }
 
 @container (width <= 220px) {

@@ -186,6 +186,69 @@ describe('ComicCard component', () => {
     expect(outerClicked).toBe(false)
   })
 
+  it('mounts FavoriteButton inside cover-front-stage as a sibling of cover-front so it tilts in 3D lockstep without being clipped', () => {
+    const comic = createSampleComic({ favorite: true })
+    const wrapper = mount(ComicCard, {
+      props: { comic },
+      global: {
+        stubs: {
+          RouterLink: { template: '<a><slot /></a>' },
+          AppTextClamp: true,
+          FavoriteButton: true,
+        },
+      },
+    })
+
+    const stage = wrapper.find('.cover-front-stage')
+    const coverFront = wrapper.find('.cover-front')
+    const fav = wrapper.find('.cover-favorite')
+    expect(stage.exists()).toBe(true)
+    expect(coverFront.exists()).toBe(true)
+    expect(fav.exists()).toBe(true)
+    expect(stage.element.contains(fav.element)).toBe(true)
+    expect(coverFront.element.contains(fav.element)).toBe(false)
+  })
+
+  it('does not prefetch comic detail or mount deck images on FavoriteButton touch/focus, while card touch still prefetches', async () => {
+    vi.useFakeTimers()
+    const detailSpy = vi.spyOn(api, 'detail').mockResolvedValue(undefined as never)
+    try {
+      const comic = createSampleComic({ source: 'jm', source_id: '765434' })
+      const wrapper = mount(ComicCard, {
+        props: { comic },
+        global: {
+          stubs: {
+            RouterLink: { template: '<a><slot /></a>' },
+            AppTextClamp: true,
+            FavoriteButton: {
+              template: '<button class="favorite-button" type="button" />',
+            },
+          },
+        },
+      })
+
+      const card = wrapper.find('.comic-card')
+      const fav = wrapper.find('.cover-favorite')
+      // 模拟真实触屏事件序：先向宿主派发非冒泡的 pointerenter(touch)，再冒泡 pointerdown(touch)
+      await card.trigger('pointerenter', { pointerType: 'touch' })
+      await fav.trigger('pointerdown', { pointerType: 'touch' })
+      await fav.trigger('focusin')
+      vi.advanceTimersByTime(150)
+
+      expect(detailSpy).not.toHaveBeenCalled()
+      expect(wrapper.findAll('.deck-leaf-img').length).toBe(0)
+
+      // 触屏按在卡片主体上仍可正常触发低优先级详情预取且不挂载叠牌 DOM
+      await wrapper.find('.card-link').trigger('pointerdown', { pointerType: 'touch' })
+      expect(detailSpy).toHaveBeenCalledExactlyOnceWith('jm', '765434', { priority: 'low' })
+      expect(wrapper.findAll('.deck-leaf-img').length).toBe(0)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+      detailSpy.mockRestore()
+    }
+  })
+
   it('renders 已读 stamp for completed comic and hides it when hideCompletedStamp is true', () => {
     const comic = createSampleComic({
       last_page: 20,
