@@ -11,6 +11,7 @@
 
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import type { IconName } from '@/components/icons'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
 
 const props = defineProps<{
@@ -22,7 +23,7 @@ const emit = defineEmits<{
   clear: []
 }>()
 
-const commandIcons: Record<SearchCommandType, string> = {
+const commandIcons: Record<SearchCommandType, IconName> = {
   dialogue: 'message-square',
   id: 'book-open',
   author: 'users',
@@ -34,11 +35,7 @@ const commandIcons: Record<SearchCommandType, string> = {
 <template>
   <div class="search-command-chip" :class="`is-${props.command}`">
     <div class="chip-badge">
-      <AppIcon
-        :name="commandIcons[props.command] || 'message-square'"
-        size="xs"
-        class="chip-icon"
-      />
+      <AppIcon :name="commandIcons[props.command]" size="1.2rem" />
       <span class="chip-label">{{ props.label }}</span>
     </div>
     <AppButton
@@ -76,11 +73,6 @@ const commandIcons: Record<SearchCommandType, string> = {
   align-items: center;
   gap: var(--space-1);
   color: var(--accent);
-}
-
-.chip-icon {
-  width: 1.2rem;
-  height: 1.2rem;
 }
 
 .chip-label {

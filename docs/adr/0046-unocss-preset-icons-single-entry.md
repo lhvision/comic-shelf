@@ -10,10 +10,10 @@
 
 核心契约：
 
-1. **零 Vue 依赖单源注册表**：`src/components/icons/index.ts` 定义唯一的 `ICON_REGISTRY`（`IconName -> i-ph-*` 短横线类名，契合 `uno.config.ts` 的 `separators: [':']`），同时驱动 `uno.config.ts` 的 `safelist` 与 `AppIcon.vue` 的运行时解析（经 `Object.hasOwn` 防原型键穿透），0 自定义 SVG。
+1. **零 Vue 依赖单源注册表**：`src/components/icons/index.ts` 定义唯一的 `ICON_REGISTRY`（`IconName -> i-ph-*` 短横线类名，契合 `uno.config.ts` 的 `separators: [':']`），同时驱动 `uno.config.ts` 的 `safelist` 与 `AppIcon.vue` 的运行时解析（经 `typeof` 与 `Object.hasOwn` 防非字符串及原型键穿透，数值与小数像素字符串均自动补 `px` 防 CSS IACVT），0 自定义 SVG。
 2. **Phosphor 水墨双阶选型**：实体/器物类图标采用 `duotone`（CSS `mask` + `currentColor` 呈现 100% 浓墨轮廓 + 20% 淡墨水洗衬底，自动适配暖纸、朱砂与暗室阅读器），实心喜欢态采用 `i-ph-heart-fill`；纯开放几何/方向符号（`close`、`check`、`plus`、`minus`、`menu`、`refresh`、箭头、折角）以及在 12–14px 淡墨或空实对比下易受灰底衬干扰的 `info`、`logout`、`heart` 采用同套 `regular`。
-3. **移除 `strokeWidth`、层叠尺寸与高对比度契约**：移除 `<AppIcon>` 的 `strokeWidth` prop（CSS mask 烘焙静态 SVG，不支持逐实例改线宽）；`presetIcons` 规则落入 `@layer components` 并移除重复 `width`/`height`，由 `AppIcon.vue` 在 `@layer components` 通过 `--_icon-size` 统一托管尺寸（确保外部 `<style scoped>` 与 `@layer utilities` 可按层序覆写且不受遗留 `font-size` 误影响），并补充 `@media (forced-colors: active) { .app-icon { forced-color-adjust: none; } }` 防止高对比度模式下遮罩背景被覆写为 `Canvas` 而隐身。
-4. **双门禁守卫**：`src/__tests__/UnoGovernance.spec.ts` 守卫两条红线——① 禁止业务 `.vue` `<template>` 直接出现裸 `i-*`（之所以放单测而非 `uno.config.ts` `blocklist`，是因为引擎 `blocklist` 会连 `safelist` 一并阻断）；② 校验 `ICON_REGISTRY` 全量图标均归属 `i-ph-*` 且经 `presetIcons` 真实生成非空 CSS 遮罩（防拼写错误静默空白）。
+3. **移除 `strokeWidth`、层叠尺寸与高对比度契约**：移除 `<AppIcon>` 的 `strokeWidth` prop（CSS mask 烘焙静态 SVG，不支持逐实例改线宽）；`presetIcons` 规则落入 `@layer components` 并经 `processor` 移除重复的 `width`/`height` 及多余的 `color: inherit`（避免后加载的 `.i-ph-*` 覆写 `main.css` `@layer components` 中的 `.fold-badge-icon` / `.sentinel-icon` 等共享图标着色），由 `AppIcon.vue` 在 `@layer components` 通过 `--_icon-size` 统一托管尺寸（确保外部 `<style scoped>` 与 `@layer utilities` 可按层序覆写且不受遗留 `font-size` 误影响）；高对比度防隐身规则置于 `@layer components` 外的 `@media (forced-colors: active) { .app-icon.app-icon { forced-color-adjust: preserve-parent-color; color: inherit; } }`（无 `!important` 提权压过父组件单类 scoped 着色），在防遮罩背景被改写为 `Canvas` 的同时精确继承父元素的系统强制色（`ButtonText` / `GrayText` / `LinkText` / `CanvasText`）。
+4. **双门禁守卫**：`uno.config.ts` `blocklist` 以谓词函数在引擎层直接阻断所有未登记、异构图标集或带变体/模式的 `i-*`（仅放行 `ICON_SAFELIST`）；`src/__tests__/UnoGovernance.spec.ts` 同步守卫两条红线——① 禁止业务 `.vue` `<template>` 直接出现任何裸 `i-*`（含已登记名）；② 校验 `ICON_REGISTRY` 全量图标均归属 `i-ph-*` 且经 `presetIcons` 真实生成非空 CSS 遮罩（不含 `width`/`height`/`color` 声明，防拼写错误静默空白与层叠着色覆写）。
 
 ## Considered Options
 

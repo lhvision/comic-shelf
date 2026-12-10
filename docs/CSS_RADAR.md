@@ -120,6 +120,7 @@
 | **Media / Container 范围语法 (`width <= ...`)**        |           104+ / 105+           |            63+ / 110+            |              16.4+ / 16+              |                   ✅ Baseline 2023                   |                                         ✅ 已落地（全站 24 处 `@media` / `@container` 升级至 Level 4 范围语法）                                          |
 | **`contrast-color()`**                                 |              147+               |               146+               |                  26+                  |               🔶 Newly Available 2026                |                                          🚫 经 ui.md 评估否决（抽干纸墨暖调致水泥灰，击穿 WCAG AA 且暗室穿透）                                           |
 | **`attr()`（Values Level 5 类型解析）**                |              133+               |               155+               |                 27.3+                 |               🔶 Newly Available 2026                |                           🚫 不作 UnoCSS 全局预设（动态样式走 Vue `:style` 变量 + `progress()`；仅纯声明式 `data-*` 特例直写）                           |
+| **`forced-color-adjust: preserve-parent-color`**       |              106+               |                ❌                |                  ❌                   |               🔶 Limited Availability                |   ✅ 已落地（`AppIcon.vue` `@media (forced-colors: active)` 纯 CSS 遮罩图标高对比度防隐身并精确继承父系统色；Safari 未实现 `forced-colors`，ADR 0046）   |
 
 **图例**：✅ 可用 · 🔶 部分支持 · 🧪 实验旗 · 🚩 需开 Flag · ❌ 未支持 · 🚫 本项目不采用
 

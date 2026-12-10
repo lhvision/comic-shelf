@@ -25,6 +25,7 @@ describe('AppIcon & icon registry', () => {
     expect(resolveIconSize('lg')).toBe('20px')
     expect(resolveIconSize(18)).toBe('18px')
     expect(resolveIconSize('22')).toBe('22px')
+    expect(resolveIconSize('14.5')).toBe('14.5px')
     expect(resolveIconSize('1.5rem')).toBe('1.5rem')
 
     const wrapper = mount(AppIcon, {
@@ -47,10 +48,11 @@ describe('AppIcon & icon registry', () => {
     expect(filled.classes()).toContain('i-ph-heart-fill')
   })
 
-  it('renders nothing for unregistered names or Object.prototype keys', () => {
+  it('renders nothing for unregistered names, non-strings, or Object.prototype keys', () => {
     expect(resolveIconClass('non-existent-icon')).toBeUndefined()
     expect(resolveIconClass('constructor')).toBeUndefined()
     expect(resolveIconClass('toString')).toBeUndefined()
+    expect(resolveIconClass({ toString: () => 'close' } as unknown as string)).toBeUndefined()
 
     const wrapper = mount(AppIcon, {
       props: {

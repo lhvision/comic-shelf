@@ -18,6 +18,7 @@ import { ICON_REGISTRY, ICON_SAFELIST } from '@/components/icons'
 import unoConfig, {
   DURATION_TOKENS,
   extractVueTemplateClasses,
+  RAW_UNO_ICON_RE,
   TEXT_SIZE_TOKENS,
   Z_INDEX_TOKENS,
 } from '../../uno.config'
@@ -25,9 +26,6 @@ import unoConfig, {
 /** 已被 `uno.config.ts` 清空的 Tailwind 默认色板（含 `b-` / 方向边框别名与任意透明度，用于检出未生成样式的 AI 惯性色阶） */
 const DEFAULT_TAILWIND_COLOR_RE =
   /^(?:bg|text|(?:border|b)(?:-(?:[xytrblse]|block|inline|[bi][se]))?|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-(?:black|white|(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|light|dark)(?:-\d{2,3})?)(?:\/(?:\d+|\[[^\]]+\]))?$/
-
-/** 禁止业务 `.vue` `<template>` 直接散写裸 `i-*` 图标类名（须统一经 `<AppIcon>` / `<AppButton icon>` 与单源注册表消费） */
-const RAW_UNO_ICON_RE = /(?:^|:)i-[a-z0-9-]+(?::[a-z0-9-]+)?(?:\?(?:mask|bg|auto))?$/i
 
 /** 检测循环自定义属性声明（如 `--font-mono: var(--font-mono)`） */
 const CIRCULAR_CSS_VAR_RE = /(--[a-z0-9-]+)\s*:\s*var\(\s*\1\s*\)/i
@@ -80,6 +78,10 @@ function stripVariantPrefixes(token: string): string {
  * @returns 违规原因描述；合规返回 `null`
  */
 async function checkUnoToken(uno: UnoGenerator, token: string): Promise<string | null> {
+  if (RAW_UNO_ICON_RE.test(token)) {
+    return '[raw-icon] 严禁在 `.vue` `<template>` 直接编写裸 `i-*` 图标类名，请统一通过 `<AppIcon>` 或 `<AppButton icon>` 消费单源图标注册表'
+  }
+
   const bare = stripVariantPrefixes(token)
 
   const blocked = uno.getBlocked(token) ?? (bare !== token ? uno.getBlocked(bare) : undefined)
@@ -90,10 +92,6 @@ async function checkUnoToken(uno: UnoGenerator, token: string): Promise<string |
         ? meta.message(token)
         : (meta?.message ?? '命中 uno.config.ts blocklist')
     return `[blocklist] ${msg}`
-  }
-
-  if (RAW_UNO_ICON_RE.test(token)) {
-    return '[raw-icon] 严禁在 `.vue` `<template>` 直接编写裸 `i-*` 图标类名，请统一通过 `<AppIcon>` 或 `<AppButton icon>` 消费单源图标注册表'
   }
 
   if (DEFAULT_TAILWIND_COLOR_RE.test(bare)) {
@@ -468,14 +466,19 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     )
     expect([...engineBlocked.matched]).toEqual([])
 
-    // 模板级图标门禁：禁止业务模板直接编写裸 `i-*` 图标类名（须走 <AppIcon> 单源注册表）
-    const rawIconTokens = [
+    // 模板级与引擎级图标双门禁：模板全量禁写裸 `i-*`（含已登记名）；引擎 blocklist 同步阻断未登记与带变体/模式的 `i-*`
+    const unregisteredOrVariantIcons = [
       'i-ph-heart-duotone',
+      'i-ph-airplane',
       'i-lucide-search',
       'hover:i-ph-x',
+      'i-ph:x',
       'i-mdi:home',
+      'i-ph-x?bg',
       'max-sm:i-ph-heart-fill?mask',
+      'i-custom_set-home',
     ]
+    const rawIconTokens = ['i-ph-x', 'i-ph-book-open-duotone', ...unregisteredOrVariantIcons]
     const rawIconResults = await Promise.all(
       rawIconTokens.map(async (token) => ({
         token,
@@ -483,6 +486,12 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       })),
     )
     expect(rawIconResults.every((item) => item.reason?.startsWith('[raw-icon]'))).toBe(true)
+
+    const engineBlockedIcons = await sharedUno.generate(unregisteredOrVariantIcons, {
+      preflights: false,
+      safelist: false,
+    })
+    expect([...engineBlockedIcons.matched]).toEqual([])
 
     const allowedArbitraryTokens = [
       'border-[1.5px]',
@@ -555,9 +564,10 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(css).toMatch(/@layer components\{[\s\S]*\.i-ph-book-open-duotone\{/)
     expect(css).toContain('mask:var(--un-icon) no-repeat')
     expect(css).toContain('background-color:currentColor')
-    // 宽高统一由 AppIcon.vue `.app-icon` 托管，图标原子规则中不重复输出 width/height
-    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*\bwidth:/)
-    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*\bheight:/)
+    // 宽高由 AppIcon.vue `.app-icon` 托管，颜色由 `<span>` 原生继承；图标原子规则中不重复输出 width/height/color
+    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*(?:[;{])width:/)
+    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*(?:[;{])height:/)
+    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*(?:[;{])color:/)
   })
 
   it('Dockerfile 前端构建阶段须复制 uno.config.ts 且不被 .dockerignore 忽略', () => {

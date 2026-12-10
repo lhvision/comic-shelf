@@ -146,6 +146,9 @@ const BLOCKED_ARBITRARY_LENGTH_RE = new RegExp(
   `^-?(?:${BOX_SPACING_PREFIX}|text|${ROUNDED_PREFIX})-\\[[^\\]()]*?(?<![a-z0-9.])(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:px|rem)(?![a-z])[^\\]()]*\\](?:\\/(?:[\\w.-]+|\\[[^\\]]+\\]))?$`,
   'i',
 )
+/** 匹配裸 `i-*` 图标类名（含变体前缀、冒号分隔及 `?mask|?bg|?auto` 模式后缀，与 `@unocss/preset-icons` 规则对齐） */
+export const RAW_UNO_ICON_RE = /(?:^|:)i-[\w-]+(?::[\w-]+)?(?:\?(?:mask|bg|auto))?$/i
+const ICON_SAFELIST_SET = new Set(ICON_SAFELIST)
 
 /**
  * 纸间响应式与悬停能力自定义媒体查询变体表。
@@ -191,10 +194,12 @@ export default defineConfig<PresetWind4Theme>({
       mode: 'mask',
       warn: true,
       processor: (cssObject) => {
-        // 尺寸统一由 AppIcon.vue `@layer components` 的 `.app-icon { width/height: var(--_icon-size, 1em) }` 托管，
-        // 避免在 39 条图标规则中重复输出宽高并确保外部 scoped 类或 utilities 类可无痛覆写。
+        // 尺寸统一由 AppIcon.vue `@layer components` 的 `.app-icon { width/height: var(--_icon-size, 1em) }` 托管；
+        // 同时移除多余的 `color: inherit`（`<span>` 原生继承 `color`），避免同在 `@layer components` 且加载晚于
+        // `main.css` 的 `.i-ph-*` 静默覆写 `main.css` 共享图标类（如 `.fold-badge-icon` / `.sentinel-icon`）的着色。
         delete cssObject.width
         delete cssObject.height
+        delete cssObject.color
       },
     }),
   ],
@@ -402,6 +407,13 @@ export default defineConfig<PresetWind4Theme>({
       {
         message:
           '严禁绕过 tokens.css 编写纯字面 px/rem 间距、字号或圆角魔法值（允许 clamp()/calc()/var() 公式）',
+      },
+    ],
+    [
+      (selector) => RAW_UNO_ICON_RE.test(selector) && !ICON_SAFELIST_SET.has(selector),
+      {
+        message:
+          '严禁绕过 src/components/icons/index.ts 单源注册表编写未登记或带变体/模式的 i-* 图标类名',
       },
     ],
   ],

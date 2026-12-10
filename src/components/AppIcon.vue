@@ -49,11 +49,12 @@ const iconStyle = computed(() => ({ '--_icon-size': resolveIconSize(props.size) 
     width: var(--_icon-size, 1em);
     height: var(--_icon-size, 1em);
   }
+}
 
-  @media (forced-colors: active) {
-    .app-icon {
-      forced-color-adjust: none;
-    }
+@media (forced-colors: active) {
+  .app-icon.app-icon {
+    forced-color-adjust: preserve-parent-color;
+    color: inherit;
   }
 }
 </style>

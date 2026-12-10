@@ -84,6 +84,7 @@ export const ICON_SAFELIST: readonly string[] = Object.values(ICON_REGISTRY)
  * @returns 已登记的 `i-ph-*` 类名；未登记时返回 `undefined`
  */
 export function resolveIconClass(name: string): string | undefined {
+  if (typeof name !== 'string') return undefined
   return Object.hasOwn(ICON_REGISTRY, name) ? ICON_REGISTRY[name as IconName] : undefined
 }
 
@@ -96,5 +97,5 @@ export function resolveIconClass(name: string): string | undefined {
 export function resolveIconSize(size: IconSize): string {
   if (typeof size === 'number') return `${size}px`
   if (Object.hasOwn(ICON_SIZE_MAP, size)) return ICON_SIZE_MAP[size as IconPresetSize]
-  return /^\d+$/.test(size) ? `${size}px` : size
+  return /^\d+(?:\.\d+)?$/.test(size) ? `${size}px` : size
 }

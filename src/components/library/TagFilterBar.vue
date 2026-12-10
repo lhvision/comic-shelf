@@ -176,7 +176,7 @@ function clearAllFilters() {
     <div class="filter-cluster cluster" role="group" aria-label="书库筛选与标签">
       <AppChip class="favorite-filter" :pressed="favoritesOnly" @click="emit('toggleFavorites')">
         <template #prefix>
-          <AppIcon class="heart-icon" :name="favoritesOnly ? 'heart-filled' : 'heart'" size="xs" />
+          <AppIcon :name="favoritesOnly ? 'heart-filled' : 'heart'" size="0.85rem" />
         </template>
         <span>只看喜欢</span>
       </AppChip>
@@ -336,11 +336,6 @@ function clearAllFilters() {
 
 .reading-status-tabs {
   margin-inline: 0;
-}
-
-.favorite-filter .heart-icon {
-  width: 0.85rem;
-  height: 0.85rem;
 }
 
 .filter-divider {

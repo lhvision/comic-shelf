@@ -304,7 +304,7 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     await page.waitForTimeout(1500)
 
     // 验证当前页码稳定停留在第 10 页，绝无因离屏图片注水或锚点残留自激弹回第 13 页
-    const indicator = page.locator('.reader-page-indicator span')
+    const indicator = page.locator('.reader-page-indicator > span')
     await expect(indicator).toHaveText('10 / 917')
 
     // 验证物理视口精确停留在第 10 页（group index 9）
