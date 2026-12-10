@@ -48,20 +48,24 @@ export const useOfflineSync = createGlobalState(() => {
 
   /**
    * 记录离线操作事务至 IndexedDB 队列
+   *
+   * @returns 是否成功落盘至离线队列（未认证或 IndexedDB 不可用/写入失败时返回 false）
    */
   async function recordOfflineAction(
     type: OfflineActionType,
     payload: Record<string, unknown>,
-  ): Promise<void> {
-    if (authRequired.value && !authenticated.value) return
-    await enqueueOfflineAction({
+  ): Promise<boolean> {
+    if (authRequired.value && !authenticated.value) return false
+    const id = await enqueueOfflineAction({
       type,
       payload,
       userId: getNormalizedUid(),
     })
+    if (id === null) return false
     if (isOnline.value) {
       void flushPendingActions()
     }
+    return true
   }
 
   /**

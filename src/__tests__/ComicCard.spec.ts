@@ -221,7 +221,8 @@ describe('ComicCard component', () => {
             RouterLink: { template: '<a><slot /></a>' },
             AppTextClamp: true,
             FavoriteButton: {
-              template: '<button class="favorite-button" type="button" />',
+              template:
+                '<button class="favorite-button" type="button"><svg class="fav-icon" /></button>',
             },
           },
         },
@@ -229,9 +230,10 @@ describe('ComicCard component', () => {
 
       const card = wrapper.find('.comic-card')
       const fav = wrapper.find('.cover-favorite')
-      // 模拟真实触屏事件序：先向宿主派发非冒泡的 pointerenter(touch)，再冒泡 pointerdown(touch)
+      const favIcon = wrapper.find('.fav-icon')
+      // 模拟真实触屏事件序：先向宿主派发非冒泡的 pointerenter(touch)，再由按钮内部 SVG 子节点冒泡 pointerdown(touch)
       await card.trigger('pointerenter', { pointerType: 'touch' })
-      await fav.trigger('pointerdown', { pointerType: 'touch' })
+      await favIcon.trigger('pointerdown', { pointerType: 'touch' })
       await fav.trigger('focusin')
       vi.advanceTimersByTime(150)
 

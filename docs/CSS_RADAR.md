@@ -1719,7 +1719,7 @@ text-fit: <fit-type> <fit-target>;
    - 传统方案通过 `@container anchored(fallback: flip-block)`，只需通过 CSS 重置伪元素 `::before` 的 `top/bottom` 方向即可反转小尖角；
    - 若使用 `shape()`，在发生 `flip-block`（向上翻转）或 `flip-inline`（向左翻转）时，必须为每一种方位分别逆向计算一套全新的 `shape()` 路径字符串，维护成本与认知负荷极高；
 3. **纸间的最佳落地场景与降级细节**：
-   - **已落地生产场景**：`src/components/ComicCard.vue` 顶层封面 `.cover-front`（纯图片视觉层，不包裹动态折行文本）使用双引擎 `clip-path: shape(...)`（变量推导固定半径同心圆弧 + 两端 `--radius-2` 外圆角肩部，随 `@container` 断点响应缩放、零比例畸变），并在 Chrome 147+ 经 `@supports (border-shape: shape(from 0px 0px, close))` 渐进升级为原生 `border-shape`；Safari 27.3 降级侧以退让左上切口的 `::before` 复用原生 `box-shadow: var(--shadow-2)`（零 `filter` 离屏开销），并给 `.cover-front` 设置不透明暖纸底色 `background: var(--paper-2)` 防止图片加载瞬间透出 `::before` 内截断边；
+   - **已落地生产场景**：`src/components/ComicCard.vue` 顶层封面 `.cover-front`（纯图片视觉层，不包裹动态折行文本）使用双引擎 `clip-path: shape(...)`（变量推导固定半径同心圆弧 + 两端 `--radius-2` 外圆角肩部，随 `@container` 断点响应缩放、零比例畸变），并在 Chrome 147+ 经 `@supports (border-shape: shape(from 0px 0px, close))` 渐进升级为原生 `border-shape`（恢复 `border-width: 1px`）；Safari 27.3 降级侧清零 `border-width: 0`（避免 `border-color: transparent` 叠加不透明底色露出 1px 边缝），以退让左上切口的 `::before` 复用原生 `box-shadow: var(--shadow-2)`（零 `filter` 离屏开销），并给 `.cover-front` 设置不透明暖纸底色 `background: var(--paper-2)` 防止图片加载瞬间透出 `::before` 内截断边；
    - **保留边界**：通用复杂浮层（`<AppTooltip>` / `<AppPopover>`）继续坚定采用黄金组合拳（HTML Popover API + CSS Anchor Positioning + `@container anchored(fallback)` + 伪元素小三角），禁止套用百分比 `shape()`。
 
 ---

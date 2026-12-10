@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 
@@ -19,7 +20,7 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 const mockRecordOfflineAction =
-  vi.fn<(type: string, payload: Record<string, unknown>) => Promise<void>>()
+  vi.fn<(type: string, payload: Record<string, unknown>) => Promise<boolean>>()
 vi.mock('@/composables/useOfflineSync', () => ({
   useOfflineSync: () => ({
     recordOfflineAction: mockRecordOfflineAction,
@@ -30,6 +31,7 @@ describe('FavoriteButton component', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSetFavorite.mockResolvedValue({ ok: true })
+    mockRecordOfflineAction.mockResolvedValue(true)
   })
 
   it('renders correct state and aria-pressed with optional comicTitle context', () => {
@@ -47,6 +49,43 @@ describe('FavoriteButton component', () => {
     expect(btn.attributes('aria-pressed')).toBe('false')
     expect(btn.attributes('aria-label')).toBe('标记喜欢《纸间测试卷》')
     expect(btn.attributes('aria-busy')).toBeUndefined()
+
+    const whitespaceTitleWrapper = mount(FavoriteButton, {
+      props: {
+        source: 'jm',
+        sourceId: '123456',
+        favorite: false,
+        comicTitle: '   ',
+      },
+    })
+    expect(whitespaceTitleWrapper.find('.favorite-button').attributes('aria-label')).toBe(
+      '标记喜欢',
+    )
+  })
+
+  it('sets aria-busy while request is pending and clears it on settle', async () => {
+    const deferred = Promise.withResolvers<{ ok: boolean }>()
+    mockSetFavorite.mockReturnValueOnce(deferred.promise)
+
+    const wrapper = mount(FavoriteButton, {
+      props: {
+        source: 'jm',
+        sourceId: '123456',
+        favorite: false,
+      },
+    })
+
+    const btn = wrapper.find('.favorite-button')
+    const clickPromise = btn.trigger('click')
+    await nextTick()
+    expect(btn.attributes('aria-busy')).toBe('true')
+    expect(btn.attributes('disabled')).toBeDefined()
+
+    deferred.resolve({ ok: true })
+    await clickPromise
+    await nextTick()
+    expect(btn.attributes('aria-busy')).toBeUndefined()
+    expect(btn.attributes('disabled')).toBeUndefined()
   })
 
   it('emits toggled and calls api.setFavorite on click', async () => {
@@ -117,6 +156,34 @@ describe('FavoriteButton component', () => {
     }
   })
 
+  it('rolls back optimistic state when offline enqueue fails', async () => {
+    mockSetFavorite.mockRejectedValue(new TypeError('Failed to fetch'))
+    mockRecordOfflineAction.mockResolvedValueOnce(false)
+    const originalOnLine = navigator.onLine
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+
+    try {
+      const wrapper = mount(FavoriteButton, {
+        props: {
+          source: 'jm',
+          sourceId: '123456',
+          favorite: false,
+        },
+      })
+
+      await wrapper.find('.favorite-button').trigger('click')
+
+      const emitted = wrapper.emitted('toggled')
+      expect(emitted).toHaveLength(2)
+      expect(emitted?.[0]).toEqual([true])
+      expect(emitted?.[1]).toEqual([false])
+      expect(wrapper.find('.favorite-button').attributes('aria-pressed')).toBe('false')
+      expect(mockToast).toHaveBeenCalledWith('离线记录失败，请检查浏览器存储权限后重试', 'error')
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true })
+    }
+  })
+
   it('does not render button when interactive is false and omits badge when not favorited', () => {
     const favoritedReadOnly = mount(FavoriteButton, {
       props: {
@@ -124,11 +191,14 @@ describe('FavoriteButton component', () => {
         sourceId: '123456',
         favorite: true,
         interactive: false,
+        comicTitle: '纸间测试卷',
       },
     })
 
     expect(favoritedReadOnly.find('.favorite-button').exists()).toBe(false)
-    expect(favoritedReadOnly.find('.favorite-badge').exists()).toBe(true)
+    const badge = favoritedReadOnly.find('.favorite-badge')
+    expect(badge.exists()).toBe(true)
+    expect(badge.attributes('aria-label')).toBe('已标记喜欢《纸间测试卷》')
 
     const unfavoritedReadOnly = mount(FavoriteButton, {
       props: {

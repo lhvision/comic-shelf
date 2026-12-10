@@ -368,7 +368,7 @@ function handleClose() {
         <!-- 已生成：典雅借阅票笺与一键复制 -->
         <div v-else key="result" class="result-panel flex flex-col gap-3">
           <div
-            class="direct-pass-voucher relative flex flex-col gap-3 p-fluid-5 rounded-3 bg-paper-0 border border-dashed border-line-strong shadow-1"
+            class="direct-pass-voucher flex flex-col gap-3 p-fluid-5 rounded-3 bg-paper-0 border border-dashed border-line-strong shadow-1"
           >
             <div class="flex-between flex-wrap gap-2 border-b border-line pb-2">
               <div

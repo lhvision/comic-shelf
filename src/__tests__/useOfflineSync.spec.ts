@@ -18,16 +18,31 @@ describe('useOfflineSync', () => {
     vi.restoreAllMocks()
   })
 
-  it('records offline action into indexeddb queue', async () => {
-    const enqueueSpy = vi.spyOn(offlineDb, 'enqueueOfflineAction').mockResolvedValue(1)
+  it('records offline action into indexeddb queue and reports persistence status', async () => {
+    const enqueueSpy = vi
+      .spyOn(offlineDb, 'enqueueOfflineAction')
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(null)
     const { recordOfflineAction } = useOfflineSync()
 
-    await recordOfflineAction('favorite', { source: 'jm', sourceId: '123', favorite: true })
+    const persisted = await recordOfflineAction('favorite', {
+      source: 'jm',
+      sourceId: '123',
+      favorite: true,
+    })
+    expect(persisted).toBe(true)
     expect(enqueueSpy).toHaveBeenCalledWith({
       type: 'favorite',
       payload: { source: 'jm', sourceId: '123', favorite: true },
       userId: 'default',
     })
+
+    const failed = await recordOfflineAction('favorite', {
+      source: 'jm',
+      sourceId: '124',
+      favorite: true,
+    })
+    expect(failed).toBe(false)
   })
 
   it('flushes pending reading_progress and favorite actions when online', async () => {

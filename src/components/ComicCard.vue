@@ -366,24 +366,25 @@ const effectiveCover = computed(() => {
   --_fav-size: 1.875rem;
   --_fav-gap: var(--space-1);
   --_cov-r: var(--radius-2);
-  --_fn: calc(var(--_fav-size) + var(--_fav-gap));
-  --_fi: calc(var(--_fav-size) / 2 + var(--_fav-gap));
-  --_fh: calc(var(--_fav-size) / 2);
-  --_fe: calc(var(--_fn) + var(--_cov-r));
+  /* 同心 S 形切口推导几何：半钮圆心 / 切口内边 / 同心凹弧半径 / 含外圆角肩部总跨度 */
+  --_fav-half: calc(var(--_fav-size) / 2);
+  --_notch-edge: calc(var(--_fav-size) + var(--_fav-gap));
+  --_notch-arc-r: calc(var(--_fav-half) + var(--_fav-gap));
+  --_notch-extent: calc(var(--_notch-edge) + var(--_cov-r));
   --_cover-shape: shape(
-    from var(--_fe) 0px,
+    from var(--_notch-extent) 0px,
     hline to calc(100% - var(--_cov-r)),
     arc to 100% var(--_cov-r) of var(--_cov-r) small cw,
     vline to calc(100% - var(--_cov-r)),
     arc to calc(100% - var(--_cov-r)) 100% of var(--_cov-r) small cw,
     hline to var(--_cov-r),
     arc to 0px calc(100% - var(--_cov-r)) of var(--_cov-r) small cw,
-    vline to var(--_fe),
-    arc to var(--_cov-r) var(--_fn) of var(--_cov-r) small cw,
-    hline to var(--_fh),
-    arc to var(--_fn) var(--_fh) of var(--_fi) small ccw,
+    vline to var(--_notch-extent),
+    arc to var(--_cov-r) var(--_notch-edge) of var(--_cov-r) small cw,
+    hline to var(--_fav-half),
+    arc to var(--_notch-edge) var(--_fav-half) of var(--_notch-arc-r) small ccw,
     vline to var(--_cov-r),
-    arc to var(--_fe) 0px of var(--_cov-r) small cw,
+    arc to var(--_notch-extent) 0px of var(--_cov-r) small cw,
     close
   );
   position: absolute;
@@ -409,15 +410,15 @@ const effectiveCover = computed(() => {
   box-shadow: var(--shadow-2);
 }
 
-/* 仅当顶层封面渲染喜欢印章宿主时，以 Baseline 2026 clip-path: shape() 切出与按钮同心的 S 形平滑内凹槽 */
+/* 仅当顶层封面渲染喜欢印章宿主时，以 Baseline 2026 clip-path: shape() 切出与按钮同心的 S 形平滑内凹槽；清零 border-width 避免降级侧透出 1px --paper-2 边缝 */
 .cover-front-stage:has(> .cover-favorite) .cover-front {
-  border-color: transparent;
+  border-width: 0;
   box-shadow: none;
   clip-path: var(--_cover-shape);
 }
 
 .cover-front-stage:has(> .cover-favorite) .reading-stamp {
-  max-width: min(65%, calc(100% - var(--_fe) - var(--space-3)));
+  max-width: min(65%, calc(100% - var(--_notch-extent) - var(--space-3)));
 }
 
 /* Safari 27.3 / Chrome 139–146：以退让左上切口的原生 box-shadow 伪元素复用 --shadow-2，与 PC 视觉几乎一致且零 filter 离屏 GPU 开销 */
@@ -425,7 +426,7 @@ const effectiveCover = computed(() => {
   .cover-front-stage:has(> .cover-favorite)::before {
     content: '';
     position: absolute;
-    inset: calc(var(--_fe) + var(--space-4)) var(--space-1) 0;
+    inset: calc(var(--_notch-extent) + var(--space-4)) var(--space-1) 0;
     border-radius: 0 0 var(--radius-2) var(--radius-2);
     box-shadow: var(--shadow-2);
     pointer-events: none;
@@ -435,7 +436,7 @@ const effectiveCover = computed(() => {
 /* Chrome 147+ 渐进增强：升级为原生 border-shape，让 1px 封面描边与 box-shadow 沿同心 S 形曲线无缝贴合 */
 @supports (border-shape: shape(from 0px 0px, close)) {
   .cover-front-stage:has(> .cover-favorite) .cover-front {
-    border-color: --mix(var(--ink-0), 14%);
+    border-width: 1px;
     box-shadow: var(--shadow-2);
     clip-path: none;
     border-shape: var(--_cover-shape);
@@ -477,11 +478,11 @@ const effectiveCover = computed(() => {
   }
 }
 
-/* 粗指针设备：将 44×44px 触控热区改为圆形并向封面外留白偏移，100% 包裹按钮且 0px 侵入封面画面 */
+/* 粗指针设备：按切口内边与 44×44px 热区动态推导圆形外偏位置（扣除 1px 按钮边框），适配容器断点与根字号缩放，100% 包裹按钮且精确 0px 侵入封面画面 */
 @media (pointer: coarse) {
   .cover-front-stage > .cover-favorite::before {
-    top: -10px;
-    left: -10px;
+    top: min(-1px, var(--_notch-edge) - var(--target-size) - 1px);
+    left: min(-1px, var(--_notch-edge) - var(--target-size) - 1px);
     transform: none;
     border-radius: 50%;
   }
@@ -507,22 +508,8 @@ const effectiveCover = computed(() => {
     translate: none;
   }
 
-  .comic-card:hover .deck-leaf[data-deck-index='0'],
-  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='0'] {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.96);
-  }
-
-  .comic-card:hover .deck-leaf[data-deck-index='1'],
-  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='1'] {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.92);
-  }
-
-  .comic-card:hover .deck-leaf[data-deck-index='2'],
-  .comic-card:has(.card-link:focus-visible) .deck-leaf[data-deck-index='2'] {
-    opacity: 0;
-    transform: translateY(0) scale(0.9);
+  .deck-leaf {
+    display: none;
   }
 
   .comic-card:hover .cover-front-stage,
@@ -653,13 +640,6 @@ const effectiveCover = computed(() => {
 @container (width <= 250px) {
   .cover-front-stage {
     --_fav-size: 1.75rem;
-  }
-
-  @media (pointer: coarse) {
-    .cover-front-stage > .cover-favorite::before {
-      top: -12px;
-      left: -12px;
-    }
   }
 }
 
