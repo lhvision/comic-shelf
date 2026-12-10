@@ -144,7 +144,7 @@ async function handleResetAll() {
         command="toggle-popover"
         aria-haspopup="dialog"
       >
-        <AppIcon name="archive" size="xs" :stroke-width="1.8" />
+        <AppIcon name="archive" size="xs" />
         <span class="header-badge-btn__label storage-label">{{ badgeText }}</span>
         <span
           v-if="needRefresh"

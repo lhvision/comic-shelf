@@ -96,7 +96,7 @@ async function handleConfirmReturn() {
         command="toggle-popover"
         aria-haspopup="dialog"
       >
-        <AppIcon name="book-open" size="xs" :stroke-width="1.8" />
+        <AppIcon name="book-open" size="xs" />
         <span class="header-badge-btn__label reader-label truncate tracking-[0.02em] max-w-35">{{
           badgeLabel
         }}</span>

@@ -183,7 +183,7 @@ onBeforeUnmount(stopAuthSuccess)
         aria-label="打开访客簿"
         @click="handleOpenGuestModal"
       >
-        <AppIcon name="users" size="xs" :stroke-width="1.8" />
+        <AppIcon name="users" size="xs" />
         <span class="header-badge-btn__label guest-roster-label">访客簿</span>
       </button>
 
@@ -213,7 +213,7 @@ onBeforeUnmount(stopAuthSuccess)
             command="toggle-popover"
             aria-haspopup="dialog"
           >
-            <AppIcon name="unlock" size="xs" :stroke-width="2" />
+            <AppIcon name="unlock" size="xs" />
             <span class="header-badge-btn__label auth-label">馆长已入座</span>
           </button>
         </template>

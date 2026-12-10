@@ -596,7 +596,7 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     const buttons = clarityGroup.findAll('[role="group"] button')
     expect(buttons.map((b) => b.text())).toEqual(['关', '柔和', '清晰'])
     expect(buttons[0]!.attributes('aria-pressed')).toBe('true')
-    expect(clarityGroup.findComponent({ name: 'IconUpscale' }).exists()).toBe(false)
+    expect(clarityGroup.find('.app-icon--upscale').exists()).toBe(false)
 
     // Selecting '柔和' updates useZoomClarity but leaves layout inheritance 100% untouched
     await buttons[1]!.trigger('click')
@@ -662,7 +662,7 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     expect(aiBtn.attributes('data-level')).toBe('ai')
     expect(aiBtn.attributes('aria-label')).toBe('画页高清修复')
     expect(aiBtn.attributes('aria-pressed')).toBe('false')
-    expect(aiBtn.findComponent({ name: 'IconUpscale' }).exists()).toBe(true)
+    expect(aiBtn.find('.app-icon--upscale').exists()).toBe(true)
 
     await aiBtn.trigger('click')
     expect(clarityLevel.value).toBe('ai')
@@ -731,7 +731,7 @@ describe('ReaderChapterBanners', () => {
     (c: Chapter) => c.title || `第 ${c.index} 話`,
   )
 
-  it('renders prev banner with IconArrowLeft when at chapter start and prevChapter exists', async () => {
+  it('renders prev banner with arrow-left icon when at chapter start and prevChapter exists', async () => {
     const wrapper = mount(ReaderChapterBanners, {
       props: {
         prevChapter,
@@ -747,7 +747,7 @@ describe('ReaderChapterBanners', () => {
     expect(prevBtn.exists()).toBe(true)
     expect(prevBtn.text()).toContain('上一话：第 1 话：起点')
     expect(prevBtn.text()).toContain('本话首')
-    expect(wrapper.findComponent({ name: 'IconArrowLeft' }).exists()).toBe(true)
+    expect(wrapper.find('.app-icon--arrow-left').exists()).toBe(true)
 
     expect(wrapper.find('.reader-chapter-next').exists()).toBe(false)
 
@@ -755,7 +755,7 @@ describe('ReaderChapterBanners', () => {
     expect(wrapper.emitted('prevChapter')).toBeTruthy()
   })
 
-  it('renders next banner with IconArrowRight when at chapter end and nextChapter exists in paged mode', async () => {
+  it('renders next banner with arrow-right icon when at chapter end and nextChapter exists in paged mode', async () => {
     const wrapper = mount(ReaderChapterBanners, {
       props: {
         prevChapter: null,
@@ -771,7 +771,7 @@ describe('ReaderChapterBanners', () => {
     expect(nextBtn.exists()).toBe(true)
     expect(nextBtn.text()).toContain('本话完')
     expect(nextBtn.text()).toContain('下一话：第 2 话：进发')
-    expect(wrapper.findComponent({ name: 'IconArrowRight' }).exists()).toBe(true)
+    expect(wrapper.find('.app-icon--arrow-right').exists()).toBe(true)
 
     expect(wrapper.find('.reader-chapter-prev').exists()).toBe(false)
 

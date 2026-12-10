@@ -753,6 +753,7 @@ class TestAuthProxyAndLimits(unittest.TestCase):
             self.assertEqual(hdrs.get("cache-control"), "no-store")
             csp = hdrs.get("content-security-policy", "")
             self.assertIn("'wasm-unsafe-eval'", csp)
+            self.assertIn("img-src 'self' blob: data:", csp)
             self.assertIn("worker-src 'self' blob:", csp)
             self.assertIn("frame-ancestors 'none'", csp)
 

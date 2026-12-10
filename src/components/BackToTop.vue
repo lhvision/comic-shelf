@@ -49,7 +49,7 @@ function scrollToTop() {
           aria-label="回到顶部"
           @click="scrollToTop"
         >
-          <AppIcon name="arrow-up" size="lg" :stroke-width="2.2" />
+          <AppIcon name="arrow-up" size="lg" />
         </AppButton>
       </AppTooltip>
     </div>

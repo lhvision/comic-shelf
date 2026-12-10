@@ -105,13 +105,13 @@ defineProps<{
       v-if="environmentStatus === 'insecure_http'"
       class="storage-notice flex items-center gap-1.5 py-1.5 px-2 mb-2.5 border rounded-1 text-ink-1 text-caption leading-snug font-mono"
     >
-      <AppIcon name="info" size="xs" :stroke-width="1.8" />
+      <AppIcon name="info" size="xs" />
       <span>当前为局域网 HTTP 模式，离线持久化需在 HTTPS 域名下生效</span>
     </div>
 
     <!-- 安全边界提示 -->
     <div class="storage-boundary flex items-center gap-1.5 text-ink-2 text-caption leading-[1.35]">
-      <AppIcon name="info" size="xs" :stroke-width="1.8" />
+      <AppIcon name="info" size="xs" />
       <p class="m-0">仅释放本设备浏览器缓存，绝不影响服务器书库。</p>
     </div>
   </div>

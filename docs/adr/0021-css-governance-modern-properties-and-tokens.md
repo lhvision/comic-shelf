@@ -80,7 +80,7 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 
 ## 后续演进：UnoCSS 方案 B（S1-fluid 混合方案，2026-12）
 
-在保留上述 Token 单源化、`@property` 与现代 CSS 治理基线的前提下，团队正式落地受控的 **UnoCSS 方案 B（S1-fluid 混合方案）**（`uno.config.ts`，基于 `presetWind4` 且关闭内置 reset 与 `presetIcons`），取代早期“纯手写布局样板”与“无约束原子类”的二元对立，确立以下架构契约：
+在保留上述 Token 单源化、`@property` 与现代 CSS 治理基线的前提下，团队正式落地受控的 **UnoCSS 方案 B（S1-fluid 混合方案）**（`uno.config.ts`，基于 `presetWind4` 且关闭内置 reset；图标预设后经 [ADR 0046](0046-unocss-preset-icons-single-entry.md) 收口接入 `presetIcons` + `@iconify-json/ph` 单源注册表），取代早期“纯手写布局样板”与“无约束原子类”的二元对立，确立以下架构契约：
 
 ### 1. 三轨分工
 
@@ -102,5 +102,5 @@ MDN 数据显示 `@property` 在 Chrome 85+、Firefox 128+、Safari 16.4+ 均已
 
 ### 3. 治理门禁
 
-- **Vue `<template>` `class`-only 提取器**：`uno.config.ts` 限定 `.vue` 流水线、关闭默认提取器（`extractorDefault: false`），改用 `vue-template-class-only` 仅提取 `<template>` 静态 `class` 与内联 `:class` 静态字面量（跳过 `<script>`、`<style>`、注释与非 `class` 属性），从根源消除盲扫产生的幽灵 CSS；**契约红线**：UnoCSS 原子类必须写在 `<template>` `class` 或内联 `:class` 字面量中，禁止放入 `<script setup>` `computed()` 变量透传（否则既不生成样式也不会触发单测扫描）；组件迁入 UnoCSS 后须同步清除 `<template>` 中零引用的历史空壳类名（仅保留单测/E2E/`querySelector` 活跃语义钩子），且固定像素宽高 SVG 的 `<AppIcon>` 尺寸统一走 `size` Prop 而非 `text-*` 字号类；
-- **引擎 `blocklist` + 单测守门（`src/__tests__/UnoGovernance.spec.ts`）**：纳入前端单测流水线，持续守卫四项红线——全仓 `.vue` 防 Slop（0 `blocklist`、0 `!`/`important:`、0 魔法任意值、0 未映射 Tailwind 默认色板）、`uno.config.ts` ↔ `src/styles/tokens.css` 令牌单源一致、核心规则与提取器生成回归（含桌面优先断点顺序、复合 `@media` 嵌套、默认过渡令牌与 0 循环自定义属性），以及正反向拦截用例自检。
+- **Vue `<template>` `class`-only 提取器**：`uno.config.ts` 限定 `.vue` 流水线、关闭默认提取器（`extractorDefault: false`），改用 `vue-template-class-only` 仅提取 `<template>` 静态 `class` 与内联 `:class` 静态字面量（跳过 `<script>`、`<style>`、注释与非 `class` 属性），从根源消除盲扫产生的幽灵 CSS；**契约红线**：UnoCSS 原子类必须写在 `<template>` `class` 或内联 `:class` 字面量中，禁止放入 `<script setup>` `computed()` 变量透传（否则既不生成样式也不会触发单测扫描）；组件迁入 UnoCSS 后须同步清除 `<template>` 中零引用的历史空壳类名（仅保留单测/E2E/`querySelector` 活跃语义钩子），且 `<AppIcon>` 尺寸统一走 `size` Prop 而非 `text-*` 字号类（底层纯 CSS 遮罩图标契约见 [ADR 0046](0046-unocss-preset-icons-single-entry.md)）；
+- **引擎 `blocklist` + 单测守门（`src/__tests__/UnoGovernance.spec.ts`）**：纳入前端单测流水线，持续守卫五项红线——全仓 `.vue` 防 Slop（0 `blocklist`、0 `!`/`important:`、0 魔法任意值、0 未映射 Tailwind 默认色板、0 模板裸写 `i-*`）、`uno.config.ts` ↔ `src/styles/tokens.css` 令牌单源一致、核心规则与提取器生成回归（含桌面优先断点顺序、复合 `@media` 嵌套、默认过渡令牌与 0 循环自定义属性）、`src/components/icons/index.ts` 单源图标注册表 `presetIcons` 生成回归，以及正反向拦截用例自检。

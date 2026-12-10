@@ -23,7 +23,7 @@ describe('ReaderZoomBar', () => {
     const resetBtn = wrapper.find('.reader-zoom-reset-btn')
     expect(resetBtn.exists()).toBe(true)
     expect(resetBtn.text()).toContain('还原视图')
-    expect(wrapper.findComponent({ name: 'IconRefresh' }).exists()).toBe(true)
+    expect(wrapper.find('.app-icon--refresh').exists()).toBe(true)
 
     await resetBtn.trigger('click')
     expect(wrapper.emitted('reset')).toHaveLength(1)
@@ -97,7 +97,7 @@ describe('ReaderZoomBar', () => {
     expect(badge.attributes('title')).toContain('可开启画页清晰度增强')
     expect(badge.text()).toContain('低清原图')
     expect(badge.text()).toContain('720px')
-    expect(wrapper.findComponent({ name: 'IconInfo' }).exists()).toBe(true)
+    expect(wrapper.find('.app-icon--info').exists()).toBe(true)
 
     // When clarity is already enabled, tooltip reflects active state truthfully
     await wrapper.setProps({ clarityLevel: 'soft' } as Record<string, unknown>)
@@ -143,7 +143,7 @@ describe('ReaderZoomBar', () => {
     expect(buttons[1]!.attributes('aria-pressed')).toBe('true')
     expect(buttons[2]!.attributes('aria-pressed')).toBe('false')
 
-    expect(wrapper.findComponent({ name: 'IconUpscale' }).exists()).toBe(false)
+    expect(wrapper.find('.app-icon--upscale').exists()).toBe(false)
     expect(wrapper.find('.zoom-ai-status').exists()).toBe(false)
     expect(wrapper.find('.zoom-ai-live').exists()).toBe(false)
 
@@ -158,7 +158,7 @@ describe('ReaderZoomBar', () => {
     expect(lowResTitle).not.toContain('AI')
   })
 
-  it('appends unified 高清修复 option with IconUpscale when supported and emits update:clarityLevel', async () => {
+  it('appends unified 高清修复 option with upscale icon when supported and emits update:clarityLevel', async () => {
     const wrapper = mount(ReaderZoomBar, {
       props: {
         clarityLevel: 'off',
@@ -182,7 +182,7 @@ describe('ReaderZoomBar', () => {
     expect(aiBtn.attributes('title')).toContain('本机离线 2× 细节重建')
     expect(aiBtn.attributes('title')).toContain('不联网')
     expect(aiBtn.attributes('title')).toContain('不改动书库数据')
-    expect(aiBtn.findComponent({ name: 'IconUpscale' }).exists()).toBe(true)
+    expect(aiBtn.find('.app-icon--upscale').exists()).toBe(true)
 
     // Legacy split cluster / divider must not exist
     expect(wrapper.find('.zoom-ai-cluster').exists()).toBe(false)

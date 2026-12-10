@@ -10,11 +10,7 @@ const { toasts, dismiss } = useToast()
     <TransitionGroup name="toast">
       <div v-for="toast in toasts" :key="toast.id" class="toast-item" :data-tone="toast.tone">
         <span class="toast-stamp" aria-hidden="true">
-          <AppIcon
-            :name="toast.tone === 'error' ? 'close' : 'check'"
-            size="xs"
-            :stroke-width="2.2"
-          />
+          <AppIcon :name="toast.tone === 'error' ? 'close' : 'check'" size="xs" />
         </span>
         <div class="toast-content">
           <p class="toast-text">{{ toast.text }}</p>

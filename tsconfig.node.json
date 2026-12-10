@@ -6,7 +6,8 @@
     "vitest.config.*",
     "vitest.e2e.config.*",
     "uno.config.*",
-    "plugins/**/*"
+    "plugins/**/*",
+    "src/components/icons/index.ts"
   ],
   "compilerOptions": {
     // Most tools use transpilation instead of Node.js's native type-stripping.

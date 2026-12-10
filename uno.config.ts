@@ -16,10 +16,19 @@
  * - 通过 `preprocess` 排除 `main.css` 单源管理的共享类名，杜绝重复生成；
  * - Spacing 采用 S1-fluid 策略：`0..4` 线性 4pt（`0.5..4` 等价 `--space-0-5..4`）；`w-/h-/size-/min-* /max-*` 线性尺寸放行；
  *   大号盒模型间距强制使用流体令牌 `fluid-5..16`（经 `blocklist` 拦截 `p/m/gap/space` ≥5 的正负整数、小数与逻辑/别名形式）；
+ * - 通过 `presetIcons` + `@iconify-json/ph`（Phosphor）为 `<AppIcon>` 提供单源纯 CSS 遮罩图标，
+ *   经 `safelist` 仅从 `src/components/icons/index.ts` 生成已登记图标并落入 `@layer components`（业务模板禁裸写 `i-*`）；
  * - 通过 `outputToCssLayers` 对接 `main.css` 的 `@layer reset, base, components, utilities;` 四层级联。
  */
 
-import { defineConfig, presetWind4, type Extractor, type PresetWind4Theme } from 'unocss'
+import {
+  defineConfig,
+  presetIcons,
+  presetWind4,
+  type Extractor,
+  type PresetWind4Theme,
+} from 'unocss'
+import { ICON_SAFELIST } from './src/components/icons/index'
 
 /** 单遍交替匹配 HTML 注释与 `<script>`/`<style>` 块，避免注释中的 `<script>` 误吞 `<template>` 或脚本串内 `<!--` 越界 */
 const NON_TEMPLATE_BLOCK_RE = /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi
@@ -177,14 +186,27 @@ export default defineConfig<PresetWind4Theme>({
         },
       },
     }),
+    presetIcons({
+      scale: 1,
+      mode: 'mask',
+      warn: true,
+      processor: (cssObject) => {
+        // 尺寸统一由 AppIcon.vue `@layer components` 的 `.app-icon { width/height: var(--_icon-size, 1em) }` 托管，
+        // 避免在 39 条图标规则中重复输出宽高并确保外部 scoped 类或 utilities 类可无痛覆写。
+        delete cssObject.width
+        delete cssObject.height
+      },
+    }),
   ],
+
+  safelist: [...ICON_SAFELIST],
 
   preprocess: [(matcher) => (RESERVED_NON_UNO_TOKENS.has(matcher) ? '' : matcher)],
 
   outputToCssLayers: {
     cssLayerName: (layer) => {
       if (layer === 'properties' || layer === 'theme') return null
-      if (layer === 'shortcuts') return 'components'
+      if (layer === 'shortcuts' || layer === 'icons') return 'components'
       return 'utilities'
     },
   },

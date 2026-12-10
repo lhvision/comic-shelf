@@ -152,7 +152,7 @@ function handleRemove(event: MouseEvent) {
       @keydown.stop
     >
       <slot name="remove-icon">
-        <AppIcon name="close" size="xs" :stroke-width="2.2" />
+        <AppIcon name="close" size="xs" />
       </slot>
     </button>
   </component>

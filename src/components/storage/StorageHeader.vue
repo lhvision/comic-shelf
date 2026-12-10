@@ -50,7 +50,7 @@ const emit = defineEmits<{
         class="pwa-ios-guide-pill inline-flex items-center gap-1 py-badge-y px-badge-x border border-dashed rounded-1 bg-paper-1 text-ink-1 font-mono text-caption select-none"
         title="在 iOS Safari 点击底栏分享按钮，选择「添加到主屏幕」即可作为独立应用全屏运行"
       >
-        <AppIcon name="upload" size="xs" :stroke-width="1.8" />
+        <AppIcon name="upload" size="xs" />
         <span>Safari 分享</span>
         <AppIcon name="arrow-right" size="xs" />
         <span>加到主屏幕</span>

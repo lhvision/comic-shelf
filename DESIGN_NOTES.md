@@ -25,7 +25,7 @@
 
 - ❌ **严禁紫色渐变 / 霓虹极光**：杜绝紫蓝渐变背景与发光描边。
 - ❌ **严禁玻璃拟态堆叠**：严禁在长列表卡片或大面积位移角标上使用 `backdrop-filter: blur(...)`；仅允许顶栏、弹窗遮罩与阅读器悬浮控制台采用克制的单层磨砂。
-- ❌ **严禁 Unicode 伪字符与散落内联 SVG**：禁用 `'✕'`, `'✓'`, `'×'`, `'⋯'`, `'←'`, `'→'` 或手写 `<svg>`，全站统一基于 `src/components/icons/` 扩展。
+- ❌ **严禁 Unicode 伪字符、散落内联 SVG 与模板裸写 `i-*`**：禁用 `'✕'`, `'✓'`, `'×'`, `'⋯'`, `'←'`, `'→'`、手写 `<svg>` 或在模板直写 `i-*`，全站图标统一登记于 `src/components/icons/index.ts` 并经 `<AppIcon>` / `<AppButton icon>` 消费（ADR 0046）。
 - ❌ **严禁无节制巨型圆角与装饰性英文 Eyebrow**：圆角收敛至 `--radius-1..4` / `--radius-pill`，不堆砌无意义英文眉标。
 - ❌ **严禁第三方轮播库**：封面轮播统一采用原生 CSS `scroll-snap` + `scrollend`。
 
@@ -79,7 +79,7 @@
 ### 2.6 现代 CSS 架构与浏览器基线
 
 - **目标基线（`AGENTS.md` 不变量 6）**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+（显式不考虑 Firefox）**。双引擎原生特性（`@function --mix()`、单属性内联 `if()`、`progress()`、`@property`、Anchor Positioning、`scroll-timeline`、`corner-shape`、`clip-path: shape()`、`:has()`、`@layer`）可直接使用；Safari 27.3 仍未跟进特性（`text-fit`、`row-rule`、`interpolate-size`、`@container anchored`、`border-shape`、`popover="hint"`；`::scroll-marker` 实践已归档）及基线内低版本仅部分支持特性（`popover="hint"` 在 Chrome/Android 139–150 仅部分支持、151+ 完整支持）保留渐进增强兜底（详查 [`docs/CSS_RADAR.md`](docs/CSS_RADAR.md)）。
-- **级联与 UnoCSS 混合契约（ADR 0021）**：`src/main.ts` 按 `main.css` → `virtual:uno.css` 顺序锁定 `@layer reset, base, components, utilities;` 四层级联，其中 `@layer reset` 提供 `border: 0 solid;` 承接 `presetWind4` 原生边框（同步重置 UA `border-color`），`main.css` 保持零死类并经 `preprocess` 单源保留共享类（`.text-caption` 已交由 UnoCSS 按纯 `font-size: var(--text-caption)` 生成，不再隐式附带 `font-size-adjust` 二次缩字）；新建/重构布局与基础排版可按 `uno.config.ts` 方案 B（`S1-fluid`：`0..4` 线性、`fluid-5..16` 流体，`w-/h-` 线性放行，`separators: [':']`；仅提取 `.vue` `<template>` 静态 `class` 与内联 `:class` 字面量，勿将原子类写进 `<script>` `computed`；禁默认 Tailwind 色板/魔法值/`!`/`important:`/`presetIcons`，由 `blocklist` 与 `src/__tests__/UnoGovernance.spec.ts` 双重守门）使用 UnoCSS，其余存量组件按需渐进迁移、不强制全量重写；现代 CSS 与复杂交互态留 `<style scoped>`（普通组件无需包 `@layer components`，仅允许外部透传 `class` 覆写自身 scoped 样式的公共基础组件按需包裹）。
+- **级联与 UnoCSS 混合契约（ADR 0021 / ADR 0046）**：`src/main.ts` 按 `main.css` → `virtual:uno.css` 顺序锁定 `@layer reset, base, components, utilities;` 四层级联，其中 `@layer reset` 提供 `border: 0 solid;` 承接 `presetWind4` 原生边框（同步重置 UA `border-color`），`main.css` 保持零死类并经 `preprocess` 单源保留共享类（`.text-caption` 已交由 UnoCSS 按纯 `font-size: var(--text-caption)` 生成，不再隐式附带 `font-size-adjust` 二次缩字）；新建/重构布局与基础排版可按 `uno.config.ts` 方案 B（`S1-fluid`：`0..4` 线性、`fluid-5..16` 流体，`w-/h-` 线性放行，`separators: [':']`；仅提取 `.vue` `<template>` 静态 `class` 与内联 `:class` 字面量，勿将原子类写进 `<script>` `computed`；禁默认 Tailwind 色板/魔法值/`!`/`important:`/模板裸写 `i-*`，`presetIcons` 仅服务 `src/components/icons/index.ts` 单源注册表，由 `blocklist` 与 `src/__tests__/UnoGovernance.spec.ts` 双重守门）使用 UnoCSS，其余存量组件按需渐进迁移、不强制全量重写；现代 CSS 与复杂交互态留 `<style scoped>`（普通组件无需包 `@layer components`，仅允许外部透传 `class` 覆写自身 scoped 样式的公共基础组件按需包裹）。
 - **样式洁净红线（ADR 0021）**：除 `tokens.css` 外全站 0 Hex、0 `var(--x, #fallback)` 虚假兜底；SFC 嵌套 ≤3 层；严禁 `<style scoped>` 同名覆写 `main.css` `@layer components` 共享类名；纯色用 `transition: background-color`、渐变用 `@property` 插值（禁 `transition: all/background`）；通用 `@keyframes` 收敛至 `main.css`。
 
 ---
@@ -93,9 +93,9 @@
 - **系统门禁（`GateView.vue`）**：未鉴权时根级 Zero-DOM 物理隔离，三态表单复用 `GatePasswordInput.vue`。
 - **顶层浮层 vs Combobox Listbox 正交防线**：按钮触发的独立面板（`AppPopover` / `AppTooltip` / `AppDropdown`）基于 Popover API + CSS Anchor Positioning（`AppPopover` 通过 `commandfor` / `showPopover({ source })` 建立隐式锚点、纯 `:popover-open` + `allow-discrete` 进退场，`position-try-fallbacks` 含 `flip-block`/`flip-inline` 与 `@position-try --popover-fit-comfort` / `--popover-fit-block` 高度封顶兜底 + 悬停安全桥）；其中 `AppDropdown` 透传 `AppPopover` 的 `commandProps`（`commandfor`/`command="toggle-popover"`）消除展开态点击 Light Dismiss 重入竞态，展开期于 `window` capture 阶段拦截 `Escape` 并在关闭/选定后归还焦点至触发器，并通过 `ariaLabelledby`（拼接外部标签与内部当前值 id）与 `triggerId` 关联表单标签（避免与 `<label for>` 联用引发二次切换与读屏遮蔽）；搜索输入框附属候选列表（`SearchCommandMenu` / `SearchHistoryMenu`）必须保持普通 DOM 内联 Combobox Listbox，**不复用 `popover="auto"`**，避免打字/IME 触发 Light Dismiss 闪退或劫持三阶 `Escape` 退场。
 
-### 3.2 矢量图标单源契约
+### 3.2 矢量图标单源契约（ADR 0046）
 
-全站图标收敛至 `src/components/icons/`（基于 `BaseIcon.vue`，`size="1em"`、`viewBox="0 0 24 24"`）；静态直接 `import { IconXxx }`，动态使用 `<AppIcon :name="..." />`，严禁内联 `<svg>` 或 Unicode 伪字符。
+全站图标单源登记于 `src/components/icons/index.ts`（底层由 UnoCSS `presetIcons` + `@iconify-json/ph` 在构建期按需生成 `@layer components` 纯 CSS 遮罩：器物图标用 `duotone`、实心喜欢用 `fill`、开放几何符号及 `info`/`logout`/`heart` 用同套 `regular`），业务层统一经 `<AppIcon name="..." size="..." />` 或 `<AppButton icon="..." />` 消费（保留 `.app-icon` 与 `.app-icon--<name>` 语义类名，尺寸经 `--_icon-size` 托管并内置 `@media (forced-colors: active)` 防隐身保护），严禁内联 `<svg>`、Unicode 伪字符或在业务模板直接散写 `i-*`。
 
 ### 3.3 书架、卡片与封面预算
 

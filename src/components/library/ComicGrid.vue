@@ -874,7 +874,6 @@ watch(
 }
 
 .empty-mark-icon {
-  font-size: 3rem;
   color: var(--ink-2);
 }
 

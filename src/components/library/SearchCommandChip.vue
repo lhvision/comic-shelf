@@ -81,7 +81,6 @@ const commandIcons: Record<SearchCommandType, string> = {
 .chip-icon {
   width: 1.2rem;
   height: 1.2rem;
-  stroke-width: 2.2;
 }
 
 .chip-label {

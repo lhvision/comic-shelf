@@ -552,6 +552,5 @@ const autoUpdateLabel = computed(() => {
 
 .mirror-arrow {
   color: var(--ink-2);
-  font-size: var(--text-xs);
 }
 </style>

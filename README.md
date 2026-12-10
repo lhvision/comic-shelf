@@ -142,7 +142,7 @@
   - **60 本安全刹车（Safety Brake）**：达到 60 本阈值后自动暂停无感滚动，在网格末尾露出折叠卡，提供「继续向下探索 24 本」与「展开全部」（240 本安全上限），兼顾探索自由度并彻底杜绝万级图片导致移动端标签页 OOM 闪退，确保底部的卷末归档专匣平滑可达；
   - 卡片使用 `contain: layout style` + `container-type: inline-size` 严格隔离，杜绝浮动裁切瑕疵。
 - **统一矢量图标集、通用胶囊与现代浮层基建**：
-  - 全站图标收敛到 `src/components/icons/`（1.8px 细线条描边 / 朱砂质感），零 Unicode 伪字符（`✕`/`✓`）；
+  - 全站图标经 UnoCSS `presetIcons` + `@iconify-json/ph`（Phosphor）单源登记于 `src/components/icons/index.ts`（水墨双阶 `duotone` / `regular` 纯 CSS 遮罩，经 `<AppIcon>` / `<AppButton icon>` 统一消费，ADR 0046），零手写内联 `<svg>` 与 Unicode 伪字符（`✕`/`✓`）；
   - **通用微件胶囊体系（`AppChip`）**：单一真相源收敛全站分类标签、筛选切换器（“只看喜欢”/“只看已读”）、计数值与可移除标记，原生支持多态语义（`<span>` ⇄ `<button aria-pressed>`）；
   - **多标签复合筛选与交集（AND）淘书**：全站标签筛选全面支持复合多选，点选时溢出抽屉保持常驻并动态呈现已选项数；纯内存响应式状态驱动，解耦路由 URL 干扰，保障跨页面导航原生流畅；
   - 基于 HTML Popover API 与 CSS Anchor Positioning 规范构建现代浮层，包含 `Modal`、`AppPopover`、`AppDropdown` 与带悬停安全桥的 `AppTooltip`。

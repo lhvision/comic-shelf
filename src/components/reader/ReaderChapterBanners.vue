@@ -11,8 +11,7 @@
  * 5. 统一物理定位（`left: 50%; translate: -50% 0;`），杜绝 transform 叠加导致的偏位。
  */
 
-import IconArrowLeft from '@/components/icons/IconArrowLeft.vue'
-import IconArrowRight from '@/components/icons/IconArrowRight.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import type { Chapter } from '@/types'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 
@@ -54,7 +53,7 @@ defineEmits<{
     :disabled="disabled"
     @click="$emit('prevChapter')"
   >
-    <IconArrowLeft :size="14" class="reader-chapter-icon" />
+    <AppIcon name="arrow-left" :size="14" />
     <span class="reader-chapter-title truncate">上一话：{{ chapterShortLabel(prevChapter) }}</span>
     <span class="reader-chapter-badge">本话首</span>
   </button>
@@ -68,7 +67,7 @@ defineEmits<{
   >
     <span class="reader-chapter-badge">本话完</span>
     <span class="reader-chapter-title truncate">下一话：{{ chapterShortLabel(nextChapter) }}</span>
-    <IconArrowRight :size="14" class="reader-chapter-icon" />
+    <AppIcon name="arrow-right" :size="14" />
   </button>
 </template>
 
@@ -112,10 +111,6 @@ defineEmits<{
   opacity: 0.6;
   cursor: not-allowed;
   pointer-events: none;
-}
-
-.reader-chapter-icon {
-  flex-shrink: 0;
 }
 
 .reader-chapter-badge {

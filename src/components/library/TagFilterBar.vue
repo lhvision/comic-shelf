@@ -341,14 +341,6 @@ function clearAllFilters() {
 .favorite-filter .heart-icon {
   width: 0.85rem;
   height: 0.85rem;
-  fill: transparent;
-  stroke: currentColor;
-  stroke-width: 2;
-  transition: fill var(--duration-1) var(--ease-out);
-}
-
-.favorite-filter[aria-pressed='true'] .heart-icon {
-  fill: currentColor;
 }
 
 .filter-divider {

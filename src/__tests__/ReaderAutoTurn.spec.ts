@@ -155,7 +155,7 @@ describe('Reader AutoTurn Custom Seconds and Paused Icon', () => {
     expect(prevBtn.attributes('disabled')).toBeDefined()
     expect(nextBtn.attributes('disabled')).toBeUndefined()
 
-    const indicatorSpans = wrapper.findAll('.reader-page-indicator span')
+    const indicatorSpans = wrapper.findAll('.reader-page-indicator > span')
     expect(indicatorSpans).toHaveLength(1)
     expect(indicatorSpans[0]?.text()).toBe('10 / 917')
 

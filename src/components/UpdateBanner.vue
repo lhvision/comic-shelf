@@ -29,7 +29,7 @@ const isVisible = computed(() => showPrompt.value && !isReaderView.value)
           class="grid place-items-center size-8 flex-none rounded-full border border-line bg-paper-1 text-accent-strong"
           aria-hidden="true"
         >
-          <AppIcon name="archive" size="xs" :stroke-width="1.8" />
+          <AppIcon name="archive" size="xs" />
         </span>
 
         <div class="min-w-0 flex-1 flex flex-col gap-0.5">
@@ -46,7 +46,7 @@ const isVisible = computed(() => showPrompt.value && !isReaderView.value)
             @click="applyUpdate"
           >
             <template #prefix>
-              <AppIcon v-if="!isUpdating" name="refresh" size="xs" :stroke-width="1.8" />
+              <AppIcon v-if="!isUpdating" name="refresh" size="xs" />
             </template>
             <span>{{ isUpdating ? '装订中…' : '立即装订' }}</span>
           </AppButton>

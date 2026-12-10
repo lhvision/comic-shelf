@@ -88,10 +88,10 @@ async function toggle() {
     :disabled="busy"
     @click.stop.prevent="toggle"
   >
-    <AppIcon :name="localFavorite ? 'heart-filled' : 'heart'" size="md" :stroke-width="1.85" />
+    <AppIcon :name="localFavorite ? 'heart-filled' : 'heart'" size="md" />
   </button>
   <div v-else-if="localFavorite" class="favorite-badge" :aria-label="badgeAriaLabel" role="img">
-    <AppIcon name="heart-filled" size="sm" :stroke-width="1.5" />
+    <AppIcon name="heart-filled" size="sm" />
   </div>
 </template>
 

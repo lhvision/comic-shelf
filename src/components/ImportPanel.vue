@@ -226,7 +226,7 @@ function incConcurrency() {
       @click="isMobileExpanded = !isMobileExpanded"
     >
       <span class="mobile-collapse-lead">
-        <AppIcon name="plus" size="xs" :stroke-width="2" />
+        <AppIcon name="plus" size="xs" />
         <span>{{ mobileCollapseTitle }}</span>
       </span>
       <span class="mobile-collapse-action font-mono">

@@ -2,17 +2,19 @@
  * @file UnoGovernance.spec.ts
  * @description 纸间 · Paper Room UnoCSS 方案 B（S1-fluid）架构治理守卫单测。
  *
- * 四项核心守卫：
- * 1. 全仓 `src/**\/*.vue` `<template>` 静态 `class` / `:class` 防 Slop 扫描（0 blocklist、0 `!` important、0 魔法任意值、0 未生成默认色板）；
+ * 五项核心守卫：
+ * 1. 全仓 `src/**\/*.vue` `<template>` 静态 `class` / `:class` 防 Slop 扫描（0 blocklist、0 `!` important、0 魔法任意值、0 未生成默认色板、0 模板裸写 `i-*`）；
  * 2. Token 单源一致性守卫（`uno.config.ts` 中全部 `var(--*)` 均真实定义于 `src/styles/tokens.css`）；
  * 3. 核心生成与提取器回归断言（原生 Wind4 border、字阶无 IACVT、流体间距、响应式与交互变体、`duration-1`、0 循环变量、跳过非 class 内容）；
- * 4. 反向/正向用例守卫，确保门禁规则自身无静默失灵。
+ * 4. 图标单源注册表守卫（`src/components/icons/index.ts` 全量登记图标均归属 `ph` 短横线命名、且经 `presetIcons` 真实生成 `@layer components` 纯 CSS 遮罩）；
+ * 5. 反向/正向用例守卫，确保门禁规则自身无静默失灵。
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { createGenerator, type UnoGenerator } from 'unocss'
 import { beforeAll, describe, expect, it } from 'vite-plus/test'
+import { ICON_REGISTRY, ICON_SAFELIST } from '@/components/icons'
 import unoConfig, {
   DURATION_TOKENS,
   extractVueTemplateClasses,
@@ -23,6 +25,9 @@ import unoConfig, {
 /** 已被 `uno.config.ts` 清空的 Tailwind 默认色板（含 `b-` / 方向边框别名与任意透明度，用于检出未生成样式的 AI 惯性色阶） */
 const DEFAULT_TAILWIND_COLOR_RE =
   /^(?:bg|text|(?:border|b)(?:-(?:[xytrblse]|block|inline|[bi][se]))?|outline|ring|fill|stroke|from|via|to|decoration|accent|caret)-(?:black|white|(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|light|dark)(?:-\d{2,3})?)(?:\/(?:\d+|\[[^\]]+\]))?$/
+
+/** 禁止业务 `.vue` `<template>` 直接散写裸 `i-*` 图标类名（须统一经 `<AppIcon>` / `<AppButton icon>` 与单源注册表消费） */
+const RAW_UNO_ICON_RE = /(?:^|:)i-[a-z0-9-]+(?::[a-z0-9-]+)?(?:\?(?:mask|bg|auto))?$/i
 
 /** 检测循环自定义属性声明（如 `--font-mono: var(--font-mono)`） */
 const CIRCULAR_CSS_VAR_RE = /(--[a-z0-9-]+)\s*:\s*var\(\s*\1\s*\)/i
@@ -85,6 +90,10 @@ async function checkUnoToken(uno: UnoGenerator, token: string): Promise<string |
         ? meta.message(token)
         : (meta?.message ?? '命中 uno.config.ts blocklist')
     return `[blocklist] ${msg}`
+  }
+
+  if (RAW_UNO_ICON_RE.test(token)) {
+    return '[raw-icon] 严禁在 `.vue` `<template>` 直接编写裸 `i-*` 图标类名，请统一通过 `<AppIcon>` 或 `<AppButton icon>` 消费单源图标注册表'
   }
 
   if (DEFAULT_TAILWIND_COLOR_RE.test(bare)) {
@@ -165,7 +174,10 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       ...DURATION_TOKENS.map((n) => `duration-${n}`),
       ...Z_INDEX_TOKENS.map((k) => `z-${k}`),
     ]
-    const { css } = await sharedUno.generate(dynamicRuleTokens, { preflights: false })
+    const { css } = await sharedUno.generate(dynamicRuleTokens, {
+      preflights: false,
+      safelist: false,
+    })
     for (const m of css.matchAll(/var\(\s*(--[a-z0-9-]+)\s*\)/g)) {
       const name = m[1]
       if (name && !name.startsWith('--un-') && !name.startsWith('--default-')) {
@@ -186,38 +198,41 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(uno.config.extractors.map((e) => e.name)).toEqual(['vue-template-class-only'])
     expect(uno.config.separators).toEqual([':'])
 
-    const { css, matched } = await uno.generate([
-      'border',
-      'border-t',
-      'border-dashed',
-      'border-0',
-      'paper-card',
-      'text-caption',
-      'max-sm:text-caption',
-      'text-xl',
-      'text-xl/tight',
-      'leading-none',
-      'p-fluid-5',
-      'w-6',
-      'max-h-70',
-      'hover-only:hover:text-accent',
-      'max-md:p-4',
-      'max-sm:p-2',
-      'max-xs:p-1',
-      'max-sm:flex-col',
-      'dark:text-ink-0',
-      'dark:max-sm:bg-paper-1',
-      'max-sm:hover-only:hover:text-accent',
-      'max-sm:pointer-coarse:min-h-control-sm',
-      'transition-colors',
-      'duration-1',
-      'font-mono',
-      'leading-tight',
-      'rounded-2',
-      'shadow-1',
-      'ease-out',
-      'is-active-filter',
-    ])
+    const { css, matched } = await uno.generate(
+      [
+        'border',
+        'border-t',
+        'border-dashed',
+        'border-0',
+        'paper-card',
+        'text-caption',
+        'max-sm:text-caption',
+        'text-xl',
+        'text-xl/tight',
+        'leading-none',
+        'p-fluid-5',
+        'w-6',
+        'max-h-70',
+        'hover-only:hover:text-accent',
+        'max-md:p-4',
+        'max-sm:p-2',
+        'max-xs:p-1',
+        'max-sm:flex-col',
+        'dark:text-ink-0',
+        'dark:max-sm:bg-paper-1',
+        'max-sm:hover-only:hover:text-accent',
+        'max-sm:pointer-coarse:min-h-control-sm',
+        'transition-colors',
+        'duration-1',
+        'font-mono',
+        'leading-tight',
+        'rounded-2',
+        'shadow-1',
+        'ease-out',
+        'is-active-filter',
+      ],
+      { safelist: false },
+    )
 
     // 1. 原生 Wind4 border 规则与 paper-card shortcut
     expect(css).toMatch(/\.border\{border-width:1px;\}/)
@@ -319,7 +334,11 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       '<style scoped>.foo { content: "mt-4"; }</style>',
     ].join('\n')
 
-    const extracted = await uno.generate(syntheticSfc, { id: 'Synthetic.vue', preflights: false })
+    const extracted = await uno.generate(syntheticSfc, {
+      id: 'Synthetic.vue',
+      preflights: false,
+      safelist: false,
+    })
     expect(extracted.matched).toContain('border')
     expect(extracted.matched).toContain('border-line')
     expect(extracted.matched).toContain('gap-2')
@@ -346,19 +365,25 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     // 7. Vite Vue 子请求边界：?vue&type=script / style / raw 严格跳过，?vue&type=template 片段正常提取
     const scriptSub = await uno.generate(
       `const s = '<template><div class="bg-danger"></div></template>'`,
-      { id: 'Synthetic.vue?vue&type=script&setup=true&lang.ts', preflights: false },
+      {
+        id: 'Synthetic.vue?vue&type=script&setup=true&lang.ts',
+        preflights: false,
+        safelist: false,
+      },
     )
     expect([...scriptSub.matched]).toEqual([])
 
     const styleSub = await uno.generate('.a { content: "class=\\"bg-danger\\""; }', {
       id: 'Synthetic.vue?vue&type=style&index=0&scoped=abc&lang.css',
       preflights: false,
+      safelist: false,
     })
     expect([...styleSub.matched]).toEqual([])
 
     const templateSub = await uno.generate('<div class="px-2 mt-1" :class="[\'flex\']" />', {
       id: 'Synthetic.vue?vue&type=template&lang.js',
       preflights: false,
+      safelist: false,
     })
     expect(templateSub.matched).toContain('px-2')
     expect(templateSub.matched).toContain('mt-1')
@@ -370,6 +395,7 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
       {
         id: 'PageTile.vue',
         preflights: false,
+        safelist: false,
       },
     )
     expect(vaporRes.matched).toContain('flex')
@@ -438,9 +464,25 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     // 引擎级双保险：即使脱离单测在 dev/build 中使用，上述违规词元及旧 `-` 变体也均生成 0 条规则
     const engineBlocked = await sharedUno.generate(
       [...shouldBlock, 'hover-p-6', 'important-p-2', 'hover-p-[13px]'],
-      { preflights: false },
+      { preflights: false, safelist: false },
     )
     expect([...engineBlocked.matched]).toEqual([])
+
+    // 模板级图标门禁：禁止业务模板直接编写裸 `i-*` 图标类名（须走 <AppIcon> 单源注册表）
+    const rawIconTokens = [
+      'i-ph-heart-duotone',
+      'i-lucide-search',
+      'hover:i-ph-x',
+      'i-mdi:home',
+      'max-sm:i-ph-heart-fill?mask',
+    ]
+    const rawIconResults = await Promise.all(
+      rawIconTokens.map(async (token) => ({
+        token,
+        reason: await checkUnoToken(sharedUno, token),
+      })),
+    )
+    expect(rawIconResults.every((item) => item.reason?.startsWith('[raw-icon]'))).toBe(true)
 
     const allowedArbitraryTokens = [
       'border-[1.5px]',
@@ -476,7 +518,10 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(allowedResults.filter((item) => item.reason !== null)).toEqual([])
 
     // 放行的边框宽度与合法 CSS 函数公式须在引擎层生成有效 CSS（无静默吞掉）
-    const allowedGenerated = await sharedUno.generate(allowedArbitraryTokens, { preflights: false })
+    const allowedGenerated = await sharedUno.generate(allowedArbitraryTokens, {
+      preflights: false,
+      safelist: false,
+    })
     for (const token of allowedArbitraryTokens) {
       expect(allowedGenerated.matched).toContain(token)
     }
@@ -487,6 +532,32 @@ describe('UnoCSS 方案 B 架构治理守卫', () => {
     expect(allowedGenerated.css).toContain('padding-bottom:clamp(6rem,25dvh,16rem);')
     expect(allowedGenerated.css).toContain('padding-top:calc(var(--header-h) + 1rem);')
     expect(allowedGenerated.css).toContain('gap:clamp(1rem,3vw,2rem);')
+  })
+
+  it('图标单源注册表全量归属 Phosphor 短横线命名，且经 presetIcons 均生成 @layer components 遮罩规则', async () => {
+    const entries = Object.entries(ICON_REGISTRY)
+    expect(entries.length).toBeGreaterThanOrEqual(39)
+
+    // 1. 严格锁定单一图标集（ph）与短横线命名（契合 separators: [':']），杜绝混用图标集
+    for (const [, className] of entries) {
+      expect(className).toMatch(/^i-ph-[a-z0-9-]+$/)
+    }
+
+    // 2. safelist 生成验证：每个已登记图标必须真实解析出非空 CSS 遮罩，防止拼写错误静默空白
+    const { css, matched } = await sharedUno.generate('', {
+      preflights: false,
+      safelist: true,
+    })
+    for (const className of ICON_SAFELIST) {
+      expect(matched).toContain(className)
+      expect(css).toContain(`.${className}{`)
+    }
+    expect(css).toMatch(/@layer components\{[\s\S]*\.i-ph-book-open-duotone\{/)
+    expect(css).toContain('mask:var(--un-icon) no-repeat')
+    expect(css).toContain('background-color:currentColor')
+    // 宽高统一由 AppIcon.vue `.app-icon` 托管，图标原子规则中不重复输出 width/height
+    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*\bwidth:/)
+    expect(css).not.toMatch(/\.i-ph-[a-z0-9-]+\{[^}]*\bheight:/)
   })
 
   it('Dockerfile 前端构建阶段须复制 uno.config.ts 且不被 .dockerignore 忽略', () => {
