@@ -189,7 +189,7 @@ function prefetchReader() {
     <div class="surface flex flex-wrap items-center gap-3 py-3 px-4 max-sm:gap-2 max-sm:p-3">
       <AppButton
         variant="primary"
-        class="btn-read min-w-36 tracking-[0.04em] shadow-1 max-sm:flex-[1_1_100%]"
+        class="btn-read min-w-36 max-sm:min-w-0 tracking-[0.04em] shadow-1 max-sm:flex-[1_1_100%]"
         type="button"
         :title="
           lastReadLabel && lastRead
@@ -339,7 +339,9 @@ function prefetchReader() {
         :label="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
         :value-text="`已存档 ${cachedPages} / ${pageCount} 页（${cachePercent}%）`"
       />
-      <p class="shrink-0 text-xs tabular-nums text-ink-2 whitespace-nowrap max-sm:text-right">
+      <p
+        class="shrink-0 text-xs tabular-nums text-ink-2 whitespace-nowrap max-sm:whitespace-normal max-sm:text-right"
+      >
         已存档 {{ cachedPages }} / {{ pageCount }} 页 · {{ cachePercent }}%
       </p>
     </div>
@@ -347,6 +349,12 @@ function prefetchReader() {
 </template>
 
 <style scoped>
+.detail-actions :deep(.btn) {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
 .restart-copy strong {
   font-weight: 600;
   color: var(--accent-strong);

@@ -36,6 +36,7 @@
    - [3.9 WebMCP (`document.modelContext`) — 浏览器原生模型上下文协议与 Agent 意图直达（Origin Trial 2026）](#39-webmcpdocumentmodelcontextregistertool--浏览器原生模型上下文协议与-agent-意图直达origin-trial-2026)
    - [3.10 `Document Picture-in-Picture API` — 桌面悬浮阅览窗（Desktop Progressive Enhancement）](#310-document-picture-in-picture-api--桌面悬浮阅览窗desktop-progressive-enhancement)
    - [3.11 `Prioritized Task Scheduling (scheduler.postTask)` 与 `IDBTransactionOptions.durability` — 低优先级后台调度与松弛事务落盘](#311-prioritized-task-scheduling-schedulerposttask-与-idbtransactionoptionsdurability--低优先级后台调度与松弛事务落盘)
+   - [3.12 `CSS.supports()` 探测契约与 CSS Wrapped 2026 DOM/JS API 筛选归档](#312-csssupports-探测契约与-css-wrapped-2026-domjs-api-筛选归档)
 4. [实验草案特性（Experimental / Stage 1-2 Proposals）](#4-实验草案特性experimental--stage-1-2-proposals)
    - [4.1 模式匹配（Pattern Matching: `match / when`）](#41-模式匹配pattern-matching-match--when)
    - [4.2 管道运算符（Pipeline Operator: `\|>` 与 Topic `%`）](#42-管道运算符pipeline-operator--与-topic-)
@@ -85,6 +86,9 @@
 | **Vue `useTemplateRef()` 模板引用**                                     |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.5+ GA           |                                          ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）                                          |
 | **Vue `defineModel()` 声明式双向绑定**                                  |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.4+ GA           |                                         ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）                                         |
 | **HTML-in-Canvas (`content="drawable"`)**                               |                    157+<br>_(含 Android；139–156 ❌)_                     |                ❌                |         ❌          |      🔶 Limited (2026-10/11)      |                        ⚠️ 前瞻雷达（基线内 139–156 及 Safari 27.3+ 不支持；严禁用于长列表；仅作 157+ 零 polyfill 按需导出储备）                         |
+| **`CSS.supports()` 静态方法**                                           |                         28+<br>_(单参免括号 61+)_                         |          22+<br>_(55+)_          |    9+<br>_(11+)_    |   ✅ Baseline Widely Available    |               📋 探测契约（`src/` 零调用：优先 CSS `@supports` / `if(supports(...))`，不迁移既有原型探测，禁用于行为差异判定，见 §3.12）                |
+| **`AnimationEvent.animation`**                                          |                          151+<br>_(Samsung ❌)_                           |               152+               |         27+         |    ✅ Baseline Newly Available    |                                   ⏳ 雷达观测（`src/` 0 处 `animationend` / `getAnimations()` 手写监听，维持纯 CSS）                                    |
+| **`[focusgroup]`（HTML 全局属性）**                                     |                          150+<br>_(Samsung ❌)_                           |                ❌                |         ❌          |          🧪 Experimental          |                                       ⏳ 雷达观测（非标准草案；工具栏与快捷键导航已有完备实现，详见 `CSS_RADAR`）                                       |
 | **模式匹配 (`match / when`)**                                           |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
 | **管道运算符 (`\|>`)**                                                  |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
 | **`Record & Tuple` (`#{} / #[]`)**                                      |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
@@ -500,6 +504,7 @@ function getSearchText(item: LibrarySummary): string {
    - `requestIdleCallback`（Safari iOS 不支持，保留 `setTimeout` 回退）；
    - `crypto.randomUUID`（强制安全上下文，纸间须支持纯内网 HTTP，保留非安全上下文回退）；
    - `e.keyCode === 229` 联合 `e.isComposing`（规避 Safari WebKit bug #165004 IME `compositionend` 时序问题）。
+9. **`CSS.supports()` 与 JS 特性探测边界**：不人为改造既有 CSS `@supports` / `if(supports(...))` 或 JS 原型检测（如 `CSSFunctionRule`）；`CSS.supports()` 仅在 JS 确有分支需求且目标属**可解析语法**时按需调用，禁用于非语法行为判定（详查 §3.12）。
 
 ---
 
@@ -803,6 +808,17 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 
 ---
 
+### 3.12 `CSS.supports()` 探测契约与 CSS Wrapped 2026 DOM/JS API 筛选归档
+
+- **`CSS.supports()` 静态方法（MDN BCD：Chrome / Android 28+、Safari / iOS 9+；单参条件字符串 61+ / 11+，✅ Baseline Widely Available）**：
+  - **定位约定**：`src/` 当前 **0 处直接调用**（样式侧由原生 `@supports` / `if(supports(...))` 承担，仅 E2E 用例 [modern-css-engine.spec.ts](../e2e/tests/modern-css-engine.spec.ts) 用于引擎真渲染断言）；
+  - **防误用红线**：不重构既有 CSS 级 `@supports` 与 JS 原型探测（如 `typeof globalThis.CSSFunctionRule === 'function'`、`'startViewTransition' in Element.prototype`）；仅在 JS 运行时确实需要分支判定 **CSS 语法可解析性** 时才按需使用 `CSS.supports(prop, value)` / `CSS.supports(conditionText)`，**严禁用它误判非语法级浏览器行为差异**（例如 Chrome 144 无溢出容器 `overscroll-behavior` 生效与 Safari WebKit #243452、`sizes="auto"` DPR 拉取策略、以及 `CSS.supports('color: attr(x color)')` 解析期返回 `true` 但计算期 IACVT 的陷阱）。
+- **CSS Wrapped 2026 DOM/JS API 筛选与排除**：
+  - **`AnimationEvent.animation`**（Chrome/Android 151+、Safari/iOS 27+、Firefox 152+，✅ Baseline Newly Available）与 **`CSSPseudoElement` objects**（Chrome 147+/152+）：`src/` 与 `extension/` 当前 **0 处** `animationend`/`transitionend`/`getAnimations()` 手工动画监听，继续以纯 CSS 动效与 Vue `<Transition>` 为主，保持观测；
+  - **`OpaqueRange` / `Out-of-order Streaming` / `Renewed HTML insertion & streaming methods`（Chrome 157+）**：纸间为 Vue 3 SPA 客户端渲染且无 Shadow DOM 富文本编辑器或服务端乱序 HTML 流式补丁场景，且工程安全基线禁止危险 HTML 字符串直插，明确排除不接入。
+
+---
+
 ## 4. 实验草案特性（Experimental / Stage 1-2 Proposals）
 
 > ⚠️ **纸间工程铁律**：严禁在生产构建工具链中安装 Babel 实验性插件或 Babel Macro 来提前使用 Stage 1-2 草案语法。此类特性仅作前瞻记录，等待 TC39 推进至 Stage 4 及主流引擎支持。
@@ -868,6 +884,10 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 - [张鑫旭 — JS拖拽交互必用setPointerCapture方法 (2026-11)](https://www.zhangxinxu.com/wordpress/2026/11/js-drag-set-pointer-capture/)
 - [MDN Web Docs — Document Picture-in-Picture API](https://developer.mozilla.org/en-US/docs/Web/API/Document_Picture-in-Picture_API)
 - [MDN Web Docs — Element.setPointerCapture()](https://developer.mozilla.org/en-US/docs/Web/API/Element/setPointerCapture)
+- [MDN Web Docs — CSS.supports()](https://developer.mozilla.org/en-US/docs/Web/API/CSS/supports_static)
+- [MDN Web Docs — AnimationEvent.animation](https://developer.mozilla.org/en-US/docs/Web/API/AnimationEvent/animation)
+- [CSS Wrapped 2026 交互式总览](https://chrome.dev/css-wrapped-2026/)
+- [Chrome Developers: CSS Wrapped 2026](https://developer.chrome.com/blog/css-wrapped-2026)
 - [大知闲闲 — JavaScript还能这样写？！ES2025新语法让代码优雅到极致](https://juejin.cn/post/7566929798098944015)
 - [MDN Web Docs — Promise.withResolvers()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers)
 - [MDN Web Docs — Promise.try()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try)

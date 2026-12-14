@@ -74,17 +74,20 @@ defineEmits<{
 }
 
 .reader-topbar {
-  display: grid;
-  grid-template-columns: if(media(width <= 680px): auto minmax(0, 1fr) auto; else: auto 1fr auto);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: if(media(width <= 680px): var(--space-2); else: var(--space-4));
+  gap: if(
+    media(width <= 680px): var(--space-1) var(--space-2); else: var(--space-2) var(--space-4)
+  );
   min-height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px)
-    if(media(width <= 680px): var(--space-2); else: var(--page-pad)) 0;
+  padding: calc(env(safe-area-inset-top, 0px) + var(--space-1))
+    if(media(width <= 680px): var(--space-2); else: var(--page-pad)) var(--space-1);
 }
 
 .reader-title {
-  min-width: 0;
+  flex: 1 1 5rem;
+  min-width: min(5rem, 100%);
   display: grid;
 }
 
@@ -104,6 +107,9 @@ defineEmits<{
 
 .reader-tools {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-left: auto;
   gap: if(media(width <= 680px): var(--space-1); else: var(--space-2));
 }
 

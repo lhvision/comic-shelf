@@ -64,11 +64,13 @@ const label = computed(() => {
 .cache-progress {
   display: grid;
   gap: var(--space-1);
-  min-width: 6.5rem;
+  min-width: min(6.5rem, 100%);
+  max-width: 100%;
 }
 
 .cache-progress__label {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
@@ -76,7 +78,6 @@ const label = computed(() => {
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--ink-2);
-  white-space: nowrap;
 }
 
 .cache-progress__dot {
