@@ -372,7 +372,7 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
         transitionProperty: style.transitionProperty,
       }
     })
-    expect(['hint', 'auto']).toContain(tipMeta.popover)
+    expect(tipMeta.popover).toBe('hint')
     expect(tipMeta.transitionProperty).toContain('opacity')
     expect(tipMeta.transitionProperty).toContain('overlay')
     expect(tipMeta.transitionProperty).toContain('display')

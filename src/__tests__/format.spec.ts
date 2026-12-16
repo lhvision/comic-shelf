@@ -97,9 +97,15 @@ describe('format utility module', () => {
 
     it('parses offset ISO strings, pure dates, Date objects, and rejects calendar overflow', () => {
       expect(parseDateToMs('2026-10-17T16:48:31+08:00')).toBe(Date.parse('2026-10-17T08:48:31Z'))
+      expect(parseDateToMs('2026-10-17 16:48:31+08:00')).toBe(Date.parse('2026-10-17T08:48:31Z'))
       expect(parseDateToMs('2026-10-17')).toBe(Date.parse('2026-10-17T00:00:00Z'))
       expect(parseDateToMs('2026-02-30')).toBe(0)
+      expect(parseDateToMs('2026-02-30T08:48:31Z')).toBe(0)
+      expect(parseDateToMs('2026-02-30 08:48:31+08:00')).toBe(0)
+      expect(parseDateToMs('2026-02-30T08:48:31+08')).toBe(0)
+      expect(parseDateToMs('2026-02-30 08:48:31Z')).toBe(0)
       expect(formatDateTime('2026-02-30')).toBe('')
+      expect(formatDateTime('2026-02-30 08:48:31+08:00')).toBe('')
       expect(parseDateToMs(1e17)).toBe(0)
       expect(parseDateToMs('99999999999999999999')).toBe(0)
       expect(formatDateTime(1e17)).toBe('')

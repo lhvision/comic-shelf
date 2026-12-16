@@ -76,17 +76,19 @@ export type UseShelfWebMCPReturn = WebMCPComposableReturn<
 
 const DEFAULT_THROTTLE_DELAY_MS = 5000
 const MAX_BATCH_IMPORT_ITEMS = 50
+/** 与后端 `/api/search/image` 对齐的上传体积上限（15 MiB） */
+const MAX_SEARCH_IMAGE_BYTES = 15 * 1024 * 1024
 
-/** 校验并规范化以图搜图上传图像的 MIME 类型，拒绝脚本或矢量类型 */
+/** 校验并规范化以图搜图 data: URI 的 MIME 类型；依 RFC 2397 省略媒体类型时视为 text/plain 并拒绝矢量或脚本 */
 function normalizeSearchImageMime(rawMime: string): string {
-  const mime = rawMime.trim().toLowerCase() || 'image/jpeg'
+  const baseMime = (rawMime.split(';', 1)[0] ?? '').trim().toLowerCase() || 'text/plain'
   if (
-    (!mime.startsWith('image/') && mime !== 'application/octet-stream') ||
-    mime === 'image/svg+xml'
+    (!baseMime.startsWith('image/') && baseMime !== 'application/octet-stream') ||
+    baseMime.startsWith('image/svg')
   ) {
-    throw new Error(`不支持的图像 MIME 类型: ${mime}`)
+    throw new Error(`不支持的图像 MIME 类型: ${baseMime}`)
   }
-  return mime
+  return baseMime
 }
 
 /**
@@ -98,25 +100,44 @@ function normalizeSearchImageMime(rawMime: string): string {
  */
 async function decodeSearchImageFile(input: string): Promise<File> {
   const trimmed = input.trim()
+  if (trimmed.length > MAX_SEARCH_IMAGE_BYTES * 2) {
+    throw new Error('图片体积超过 15MB 限制。')
+  }
   let base64Payload = trimmed
   let mime = 'image/jpeg'
 
   if (/^data:/i.test(trimmed)) {
     const commaIdx = trimmed.indexOf(',')
-    const header = commaIdx >= 0 ? trimmed.slice(5, commaIdx) : ''
+    if (commaIdx < 0) {
+      throw new Error('无效的 data: URI（缺少逗号分隔符）。')
+    }
+    const header = trimmed.slice(5, commaIdx)
     if (!/;\s*base64$/i.test(header)) {
+      // 依 RFC 2397 先于 fetch 校验已声明的媒体类型，阻断非 Base64 SVG/脚本或空媒体类型 data URI 进入读取阶段
+      normalizeSearchImageMime(header)
       const res = await fetch(trimmed)
       const blob = await res.blob()
       if (blob.size === 0) throw new Error('图片数据为空。')
-      return new File([blob], 'search.jpg', { type: normalizeSearchImageMime(blob.type) })
+      if (blob.size > MAX_SEARCH_IMAGE_BYTES) throw new Error('图片体积超过 15MB 限制。')
+      return new File([blob], 'search.jpg', {
+        type: normalizeSearchImageMime(blob.type || header),
+      })
     }
-    mime = normalizeSearchImageMime(header.slice(0, header.indexOf(';')))
+    mime = normalizeSearchImageMime(header)
     base64Payload = trimmed.slice(commaIdx + 1)
   }
 
-  const bytes = Uint8Array.fromBase64(base64Payload)
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = Uint8Array.fromBase64(base64Payload)
+  } catch (err) {
+    throw new Error('图片 Base64 编码格式无效。', { cause: err })
+  }
   if (bytes.byteLength === 0) {
     throw new Error('图片 Base64 数据为空。')
+  }
+  if (bytes.byteLength > MAX_SEARCH_IMAGE_BYTES) {
+    throw new Error('图片体积超过 15MB 限制。')
   }
   return new File([bytes], 'search.jpg', { type: mime })
 }

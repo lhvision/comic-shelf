@@ -40,4 +40,4 @@
   - 弹窗与微交互仍严格遵守 `AGENTS.md` Rule 8，使用 Vue 原生 `<Transition>`，杜绝根容器快照导致的模糊；
   - Popover ID 与 Anchor Name 在组件内必须使用 `useId()` 保证全局唯一防冲突。
 
-> **2026-12 演进注记**：在目标基线升级至 Chromium 139+ & Safari/iOS 27.3+ 后，生产代码已移除 `onClickOutside` 与 `@supports not (anchor-name)` 绝对定位回退；`AppPopover.vue` 通过 `commandfor` / `showPopover({ source })` 使用隐式锚点与纯 `:popover-open` 进退场过渡（免写 `anchor-name` / `position-anchor`）；`AppTooltip.vue` 新增 `toggletip` 点击/触摸模式（不支持 `popover="hint"` 的引擎自动降级 `popover="auto"`）与作用域插槽 `triggerAttrs`。
+> **2026-12 演进注记**：在目标基线演进至 Chromium 148+ / Samsung 31.0+ & Safari/iOS 27.3+ 后，生产代码已移除 `onClickOutside`、`@supports not (anchor-name)` 绝对定位回退以及 `AppTooltip.vue` 中的 `detectPopoverHintSupport()` / `popover="auto"` 运行时降级；`AppPopover.vue` 通过 `commandfor` / `showPopover({ source })` 使用隐式锚点与纯 `:popover-open` 进退场过渡（免写 `anchor-name` / `position-anchor`）；`AppTooltip.vue` 统一使用 `popover="hint"`，新增 `toggletip` 点击/触摸模式与作用域插槽 `triggerAttrs`，仅保留展开期 `Escape` 监听兜底 `Chrome/Android 148–150` 与 `Samsung 31.0` 部分实现及 jsdom 环境。

@@ -237,7 +237,7 @@ watch(
   },
 )
 
-/* WCAG 1.4.13：仅在气泡展开时挂载 Escape 监听，兜底 Chrome/Android 148–150 与 Samsung 31.0 等 popover="hint" 部分实现场景（crbug 499019927），休眠期 0 监听 */
+/* WCAG 1.4.13：仅在气泡展开时挂载 Escape 监听，作为 Chrome/Android 148–150 与 Samsung 31.0 等 popover="hint" 旧版部分实现（Chrome 151 前 crbug 499019927）及 jsdom 环境的纵深关闭兜底，休眠期 0 监听 */
 watch(isVisible, (visible) => {
   if (!visible) return
   const stopEscape = useEventListener(document, 'keydown', (event: KeyboardEvent) => {

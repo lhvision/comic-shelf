@@ -12,6 +12,7 @@
 ## 运行机制与环境变量
 
 - **开发服务器自动托管**（`e2e/global-setup.ts`）：若 `E2E_BASE_URL` 指向的服务已在运行（默认 `https://localhost:5173`），直接复用且测试结束不关闭；否则自动拉起 `vp dev` 并在结束后整组回收。
+- 若依赖升级后报错找不到对应 Playwright Chromium revision，可执行 `vp exec playwright install chromium` 同步本地测试浏览器缓存。
 - 涉及真实书库接口的回归用例需先确保后端已启动（`vpr api` 或 `vpr dev:all`）。
 - 常用环境变量：
   - `E2E_BASE_URL`：目标前端地址（默认 `https://localhost:5173`）

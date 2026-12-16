@@ -19,6 +19,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import { api } from '@/api/client'
 import { MAX_DIRECT_PASS_TTL_SECONDS } from '@/api/modules/auth'
 import { useToast } from '@/composables/useToast'
+import { MAX_TEMPORAL_EPOCH_MS } from '@/utils/format'
 import type { DirectPassResponse } from '@/types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -113,7 +114,7 @@ const fullDirectUrl = computed(() => {
 const formattedExpiry = computed(() => {
   if (!generatedPass.value) return ''
   const epochMs = Math.trunc(generatedPass.value.expires_at * 1000)
-  if (!Number.isFinite(epochMs) || Math.abs(epochMs) > 8.64e15) return ''
+  if (!Number.isFinite(epochMs) || epochMs <= 0 || epochMs > MAX_TEMPORAL_EPOCH_MS) return ''
   try {
     return Temporal.Instant.fromEpochMilliseconds(epochMs).toLocaleString(undefined, {
       month: '2-digit',

@@ -46,9 +46,12 @@ export function formatBytes(bytes: number): string {
   return `${val < 10 && i > 0 ? val.toFixed(1) : Math.round(val)} ${units[i]}`
 }
 
-const MAX_TEMPORAL_EPOCH_MS = 8.64e15
+/** Temporal.Instant 可表示的最大 Unix 毫秒时间戳绝对值（±10^8 天） */
+export const MAX_TEMPORAL_EPOCH_MS = 8.64e15
 const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 const LEGACY_SPACE_UTC_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/
+const ISO_OFFSET_DATETIME_RE =
+  /^\d{4}-\d{2}-\d{2}[ T]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)(?:\[[^\]]+\])*$/i
 const ISO_NAIVE_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
 
 /**
@@ -90,11 +93,13 @@ export function parseDateToMs(val: string | number | null | undefined): number {
     }
   }
 
-  // 带 Z 或显式时区偏移的 ISO Instant
-  try {
-    return Temporal.Instant.from(rawStr).epochMilliseconds
-  } catch {
-    // 非 Instant 形态继续尝试无时区 PlainDateTime 或非 ISO 回退
+  // 带 Z 或显式时区偏移的 ISO Instant：解析失败直接返回 0，防止滑落至 Date.parse 触发历法溢出
+  if (ISO_OFFSET_DATETIME_RE.test(rawStr)) {
+    try {
+      return Temporal.Instant.from(rawStr).epochMilliseconds
+    } catch {
+      return 0
+    }
   }
 
   // 无偏移本地 ISO 日期时间按客户端当前时区解释

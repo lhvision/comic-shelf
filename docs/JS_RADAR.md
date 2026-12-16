@@ -501,7 +501,7 @@ function getSearchText(item: LibrarySummary): string {
 7. **生产构建目标对齐（`vite.config.ts`）**：
    - 锁定 `build.target: ['chrome148', 'edge148', 'safari27.3', 'ios27.3']` 并关闭 `build.modulePreload.polyfill`（双引擎原生支持 `<link rel="modulepreload">`，详查 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
 8. **`Uint8Array.fromBase64()` 原生 Base64 解码（`src/composables/useShelfWebMCP.ts`）**：
-   - Chrome/Android 140+、Safari/iOS 18.2+、Samsung 30.0+、Node 25.0+ 原生就绪；`shelf_search_image` 直接同步解析 `;base64,` / 裸 Base64 为 `Uint8Array`（取代 `fetch(dataUri)` + `atob`/`charCodeAt` 字节循环），仅非 Base64 `data:` URI 回退 `fetch`。
+   - Chrome/Android 140+、Safari/iOS 18.2+、Samsung 30.0+、Node 25.0+ 原生就绪；`shelf_search_image` 直接同步解析 `;base64,` / 裸 Base64 为 `Uint8Array`（取代 `fetch(dataUri)` + `atob`/`charCodeAt` 字节循环），仅非 Base64 `data:` URI 回退 `fetch`，并在读取前统一校验 MIME（拒绝 `image/svg*`、非图像媒体及 RFC 2397 省略媒体类型的 `data:` 头）与 15 MiB 体积上限。
 9. **必须保留的兼容性护栏（不得误删）**：
    - `Math.sumPrecise`（浏览器端 148+ / Safari 27.3+ / Samsung 31.0+ 已全通，仅因 Node.js 尚无原生实现保留轻量累加兜底供 Vitest 单测使用）；
    - `requestIdleCallback`（Safari iOS 不支持，保留 `setTimeout` 回退）；
@@ -588,7 +588,7 @@ Temporal.Instant.fromEpochMilliseconds(epochMs)
   .replace('T', ' ')
 ```
 
-**纸间落地状态**：✅ **已收敛落地（2026-12 基线抬升至 Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 后直接原生启用，零 Polyfill）**——在 `src/utils/format.ts`（`parseDateToMs` / `formatDateTime` 严格区分纯日期 `PlainDate`、服务端空格 UTC 时间串与本地化 `ZonedDateTime`）与 `src/components/detail/DirectPassModal.vue`（`Temporal.Instant.fromEpochMilliseconds(...).toLocaleString`）正式落地；同时保持 `libraryFilterCore.ts` 热点排序 `WeakMap<Comic, number>` 与所有内部 TTL/Toast `Date.now()` 数值时间戳不变，避免无效对象分配。
+**纸间落地状态**：✅ **已收敛落地（2026-12 基线抬升至 Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 后直接原生启用，零 Polyfill）**——在 `src/utils/format.ts`（导出 `MAX_TEMPORAL_EPOCH_MS` 单源边界，`parseDateToMs` / `formatDateTime` 严格区分纯日期 `PlainDate`、服务端空格 UTC 时间串、显式偏移/Z `Instant` 与本地化 `ZonedDateTime`，阻止非法历法偏移 ISO 串滑落至 `Date.parse`）与 `src/components/detail/DirectPassModal.vue`（复用 `MAX_TEMPORAL_EPOCH_MS` 并拦截非正数时间戳后以 `Temporal.Instant.fromEpochMilliseconds(...).toLocaleString` 格式化）正式落地；同时保持 `libraryFilterCore.ts` 热点排序 `WeakMap<Comic, number>` 与所有内部 TTL/Toast `Date.now()` 数值时间戳不变，避免无效对象分配。
 
 ---
 
@@ -859,6 +859,8 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 
 ## 5. 升级路线图（Roadmap）
 
+### 已落地
+
 - [x] **Phase 1: 异步基建安全闭环（2026-09 已完成）**
   - 在 `src/api/client.ts` 落地原生 `AbortSignal.any` + `AbortSignal.timeout`；
   - 在 `router/index.ts`、`http.ts`、`useOfflineStorage.ts` 及单元测试插桩中全面实装 `Promise.withResolvers` 与 `Promise.try`（早期独立封装的零调用 `useViewTransition.ts` 已于 2026-12 清理退役）；
@@ -877,8 +879,11 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
   - `useLastRead.ts` 迁移至 `pagehide` + `visibilitychange` 保护 bfcache。
 - [x] **Phase 4c: Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 基线抬升与 Temporal 收敛（2026-12 已完成）**
   - 将 `vite.config.ts` `build.target`、扩展 `minimum_chrome_version` 与文档基线统一抬升至 Chromium 148+ / Samsung 31.0+ / Safari 27.3+；
-  - 在 `src/utils/format.ts` 与 `src/components/detail/DirectPassModal.vue` 直接采用原生 `Temporal` 严格校验与格式化，保留热点排序 `WeakMap` 数值缓存与 `Date.now()`；
-  - 在 `src/composables/useShelfWebMCP.ts` 用原生 `Uint8Array.fromBase64()` 取代 `fetch`/`atob` 字节循环；将 `Document.ariaNotify()` 与 WebMCP 154+/159+ 元数据纳入雷达观察。
+  - 在 `src/utils/format.ts` 与 `src/components/detail/DirectPassModal.vue` 直接采用原生 `Temporal`（共享 `MAX_TEMPORAL_EPOCH_MS` 边界）严格校验与格式化，阻止带偏移的历法溢出 ISO 串滑落 `Date.parse`，保留热点排序 `WeakMap` 数值缓存与 `Date.now()`；
+  - 在 `src/composables/useShelfWebMCP.ts` 用原生 `Uint8Array.fromBase64()` 取代 `fetch`/`atob` 字节循环并补齐 SVG/MIME/RFC 2397 与 15 MiB 上传前防线；将 `Document.ariaNotify()` 与 WebMCP 154+/159+ 元数据纳入雷达观察。
+
+### 待演进
+
 - [ ] **Phase 4b: 聚合运算按需演进**
   - 按需评估将目录树和书架分组进一步重构为 `Map.groupBy`。
 - [ ] **Phase 5: 流式管道与资源作用域（2027 展望）**

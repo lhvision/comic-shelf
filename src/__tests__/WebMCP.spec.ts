@@ -463,6 +463,56 @@ describe('WebMCP Composables', () => {
         expect(rawUploadedFile).toBeInstanceOf(File)
         expect(rawUploadedFile?.type).toBe('image/jpeg')
         expect(rawUploadedFile?.size).toBe(5)
+
+        await imageSearchExecute!({
+          image_base64: 'data:image/png;charset=utf-8;base64,aGVsbG8=',
+        })
+        const pngUploadedFile = vi.mocked(api.imageSearch).mock.calls[2]?.[0]
+        expect(pngUploadedFile).toBeInstanceOf(File)
+        expect(pngUploadedFile?.type).toBe('image/png')
+        expect(pngUploadedFile?.size).toBe(5)
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+          blob: async () => new Blob(['hello'], { type: 'image/png;charset=utf-8' }),
+        } as Response)
+        const plainRes = (await imageSearchExecute!({
+          image_base64: 'data:image/png,hello',
+        })) as { isError?: boolean }
+        expect(plainRes.isError).toBeUndefined()
+        const plainDataUriFile = vi.mocked(api.imageSearch).mock.calls[3]?.[0]
+        expect(plainDataUriFile).toBeInstanceOf(File)
+        expect(plainDataUriFile?.type).toBe('image/png')
+        expect(plainDataUriFile?.size).toBe(5)
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+        fetchSpy.mockClear()
+        const invalidImageInputs: Array<[string, string]> = [
+          ['data:image/svg+xml;base64,PHN2Zy8+', '不支持的图像 MIME 类型: image/svg+xml'],
+          [
+            'data:image/svg+xml;charset=utf-8,%3Csvg%20onload%3Dalert(1)%2F%3E',
+            '不支持的图像 MIME 类型: image/svg+xml',
+          ],
+          ['data:image/svg,foo', '不支持的图像 MIME 类型: image/svg'],
+          ['data:,%3Cscript%3E', '不支持的图像 MIME 类型: text/plain'],
+          ['data:;charset=utf-8,hello', '不支持的图像 MIME 类型: text/plain'],
+          ['data:;base64,aGVsbG8=', '不支持的图像 MIME 类型: text/plain'],
+          ['data:text/html,%3Cscript%3E', '不支持的图像 MIME 类型: text/html'],
+          ['data:image/jpeg;base64', '无效的 data: URI'],
+          ['data:image/jpeg;base64,', '图片 Base64 数据为空'],
+          ['not@base64!', '图片 Base64 编码格式无效'],
+          ['AAAA'.repeat(5_250_000), '图片体积超过 15MB 限制'],
+        ]
+        for (const [payload, expectedMsg] of invalidImageInputs) {
+          const errRes = (await imageSearchExecute!({ image_base64: payload })) as {
+            content: Array<{ text: string }>
+            isError?: boolean
+          }
+          expect(errRes.isError).toBe(true)
+          expect(errRes.content[0]?.text).toContain(expectedMsg)
+        }
+        expect(fetchSpy).not.toHaveBeenCalled()
+        expect(api.imageSearch).toHaveBeenCalledTimes(4)
+        fetchSpy.mockRestore()
         expect(imgRes).toEqual(
           expect.objectContaining({
             content: expect.arrayContaining([

@@ -135,6 +135,16 @@ describe('DirectPassModal Component', () => {
 
     expect(mockToast).toHaveBeenCalledWith('已成功签发单本沙箱直达链接', 'success')
     expect(wrapper.text()).toContain('纸间 · 借阅笺已立')
+    const expectedExpiry = Temporal.Instant.fromEpochMilliseconds(1800000000 * 1000).toLocaleString(
+      undefined,
+      {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      },
+    )
+    expect(wrapper.text()).toContain(`（至 ${expectedExpiry}）`)
     const linkInput = wrapper.find<HTMLInputElement>('.link-input')
     expect(linkInput.element.value).toContain(
       '/read/jm/123456/1?temp_token=mock-direct-token-1234567890',
@@ -147,6 +157,27 @@ describe('DirectPassModal Component', () => {
     expect(reconfigBtn).toBeDefined()
     await reconfigBtn!.trigger('click')
     expect(wrapper.text()).toContain('有效借阅时长 (到期自动作废)')
+  })
+
+  it('gracefully renders empty expiry for non-positive or out-of-range timestamps', async () => {
+    for (const badExpiresAt of [0, -100, 1e16]) {
+      vi.mocked(api.createDirectPass).mockResolvedValueOnce({
+        token: 'mock-direct-token-1234567890',
+        direct_url: '/read/jm/123456/1?temp_token=mock-direct-token-1234567890',
+        source: 'jm',
+        source_id: '123456',
+        page_index: 1,
+        expires_at: badExpiresAt,
+        expires_in: 7200,
+      })
+      const wrapper = createWrapper()
+      const generateBtn = wrapper
+        .findAll('.modal-footer-actions button')
+        .find((b) => b.text().includes('立即签发'))
+      await generateBtn!.trigger('click')
+      expect(wrapper.text()).toContain('（至 ）')
+      wrapper.unmount()
+    }
   })
 
   it('supports Enter key to generate pass directly from input', async () => {
