@@ -361,7 +361,7 @@ const effectiveCover = computed(() => {
   transform: translateX(14%) rotate(-5deg) scale(0.96);
 }
 
-/* 顶层封面与左上喜欢印章共用 3D 舞台，保持修长书本比例（左右 10%）与原 2% 叠牌顶差（顶 7% / 叠牌 5%） */
+/* 顶层封面与左上喜欢印章共用 3D 舞台：桌面端保持书本装裱比例（7% / 10%）与叠牌顶差；移动端（<=680px）收敛为稳固 24px（--space-5 与 --space-6 中位值），既避免百分比随单列宽幅暴涨至 35px+，又保留充足装裱呼吸感 */
 .cover-front-stage {
   --_fav-size: 1.875rem;
   --_fav-gap: var(--space-1);
@@ -387,8 +387,10 @@ const effectiveCover = computed(() => {
     arc to var(--_notch-extent) 0px of var(--_cov-r) small cw,
     close
   );
+  --_cov-inset-y: if(media(width <= 680px): calc((var(--space-5) + var(--space-6)) / 2); else: 7%);
+  --_cov-inset-x: if(media(width <= 680px): calc((var(--space-5) + var(--space-6)) / 2); else: 10%);
   position: absolute;
-  inset: 7% 10% 0;
+  inset: var(--_cov-inset-y) var(--_cov-inset-x) 0;
   transform-origin: center bottom;
   transition: transform var(--duration-3) var(--ease-out);
 }
@@ -603,12 +605,14 @@ const effectiveCover = computed(() => {
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: var(--space-4);
+  padding: if(
+    media(width <= 680px): var(--space-4) var(--space-5) var(--space-5); else: var(--space-4)
+  );
 }
 
 .card-title {
   font-size: var(--text-md);
-  min-height: 2.4em;
+  min-height: if(media(width <= 520px): 0; else: 2.4em);
 }
 
 .card-meta {
