@@ -434,7 +434,9 @@ describe('WebMCP Composables', () => {
         })
 
         // 6. Test image search
-        vi.spyOn(api, 'imageSearch').mockResolvedValue([
+        const imageSearchSpy = vi.spyOn(api, 'imageSearch')
+        imageSearchSpy.mockClear()
+        imageSearchSpy.mockResolvedValue([
           {
             source: 'jm',
             source_id: '123456',
@@ -449,6 +451,18 @@ describe('WebMCP Composables', () => {
           image_base64: 'data:image/jpeg;base64,aGVsbG8=',
         })
         expect(api.imageSearch).toHaveBeenCalled()
+        const firstUploadedFile = vi.mocked(api.imageSearch).mock.calls[0]?.[0]
+        expect(firstUploadedFile).toBeInstanceOf(File)
+        expect(firstUploadedFile?.type).toBe('image/jpeg')
+        expect(firstUploadedFile?.size).toBe(5)
+
+        await imageSearchExecute!({
+          image_base64: 'aGVsbG8=',
+        })
+        const rawUploadedFile = vi.mocked(api.imageSearch).mock.calls[1]?.[0]
+        expect(rawUploadedFile).toBeInstanceOf(File)
+        expect(rawUploadedFile?.type).toBe('image/jpeg')
+        expect(rawUploadedFile?.size).toBe(5)
         expect(imgRes).toEqual(
           expect.objectContaining({
             content: expect.arrayContaining([

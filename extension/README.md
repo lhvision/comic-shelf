@@ -22,7 +22,7 @@
   - **在漫画页面点击图标**：经域名白名单核验图源（严格排除纸间自身路由与无关网页），直接在新标签页打开纸间该本子详情页（`${serverUrl}/comic/{source}/{id}`），后台静默确保就绪入库；纯跳转交互下正常入库不弹窗、不闪烁「已在」或「✓」角标，若发生连接失败或认证异常依然保留轻量错误反馈；
   - **在其他网页点击图标**：直接打开纸间书架主站；
   - **右键外链白名单防护**：在图源页面右键超链接时自动校验目标域名，阻断误点页脚外链广告或第三方外链的假阳性收录；
-  - **最小权限与隐私合规**：纯原生 Manifest V3 规范（要求 **Chrome / Edge 139+**），剔除高危的 `tabs` 全局浏览历史权限，仅依赖上下文感知的 `activeTab`；默认静态主机权限收敛至本机 `http://localhost/*` 与 `http://127.0.0.1/*`，仅在配置局域网或远程公网纸间服务时通过 `optional_host_permissions` 按需弹窗申请对应单站点授权（更换服务源后自动回收旧远程权限）；零复杂 Popup 弹窗，打包体积约 67 KB。
+  - **最小权限与隐私合规**：纯原生 Manifest V3 规范（要求 **Chrome / Edge 148+**），剔除高危的 `tabs` 全局浏览历史权限，仅依赖上下文感知的 `activeTab`；默认静态主机权限收敛至本机 `http://localhost/*` 与 `http://127.0.0.1/*`，仅在配置局域网或远程公网纸间服务时通过 `optional_host_permissions` 按需弹窗申请对应单站点授权（更换服务源后自动回收旧远程权限）；零复杂 Popup 弹窗，打包体积约 67 KB。
 
 ---
 
@@ -34,8 +34,8 @@
    - **方式 A（点击下载）**：从 GitHub Releases 下载最新版 [**`paper-room-extension.zip`**](https://github.com/lhvision/comic-shelf/releases/latest/download/paper-room-extension.zip) 并解压到本地文件夹；
    - **方式 B（本地生成）**：在 `comic-shelf` 项目根目录下运行 `vpr build:ext` 生成；
    - **方式 C（免打包）**：直接在浏览器加载本项目现成的 `extension/` 源码文件夹。
-2. **加载到浏览器（要求 Chrome / Edge 139+）**：
-   - 打开 **Chrome / Edge 139+**（或其他 Chromium 139+ 内核浏览器），在地址栏输入：
+2. **加载到浏览器（要求 Chrome / Edge 148+）**：
+   - 打开 **Chrome / Edge 148+**（或其他 Chromium 148+ 内核浏览器），在地址栏输入：
      `chrome://extensions/`
    - 打开右上角的 **「开发者模式 (Developer mode)」** 开关。
    - 点击左上角 **「加载已解压的扩展程序 (Load unpacked)」** 按钮。

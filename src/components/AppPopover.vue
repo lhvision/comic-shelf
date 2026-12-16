@@ -222,7 +222,7 @@ function onTriggerClick(event: MouseEvent) {
   if (props.trigger !== 'click' || props.disabled) return
   const target = event.target as HTMLElement | null
   const invokerBtn = target?.closest?.('button[commandfor], [commandfor]')
-  // Chrome 139+ / Safari 27.3+ 均原生支持 Invoker Commands；保留 commandForElement 探测仅用于无原生 commandfor 的 jsdom 单测环境
+  // Chrome 148+ / Safari 27.3+ 均原生支持 Invoker Commands；保留 commandForElement 探测仅用于无原生 commandfor 的 jsdom 单测环境
   if (invokerBtn && 'commandForElement' in HTMLButtonElement.prototype) {
     return
   }

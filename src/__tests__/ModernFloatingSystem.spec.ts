@@ -321,7 +321,7 @@ describe('Modern Floating System', () => {
       expect(tip.classes()).toContain('is-visible')
       expect(showPopoverMock).toHaveBeenCalledTimes(1)
 
-      // 模拟 Chrome/Android 139–150 popover="hint" 降级场景下按 Escape 关闭
+      // 模拟 Chrome/Android 148–150 / Samsung 31.0 等 popover="hint" 部分实现场景下按 Escape 关闭
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       await nextTick()
       expect(tip.classes()).not.toContain('is-visible')

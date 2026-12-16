@@ -118,7 +118,7 @@ async function ensureParallaxReady(): Promise<boolean> {
       if (!apiAvailable) return false
 
       // img-auto-parallax 的 hasWebGpu() 仅做同步特性存在性检测；若浏览器暴露 navigator.gpu 但
-      // requestAdapter() 返回 null（如 Chrome 139-143 / 受限 Android GPU / 无硬件加速 VM），
+      // requestAdapter() 返回 null（如受限 Android GPU / 无硬件加速 VM），
       // 在此提前识别并平滑回落静态封面，同时复用同一次 adapter 探测 shader-f16 决定本地模型
       const probe = await probeWebGpuAdapter()
       if (probe && !probe.hasAdapter) {

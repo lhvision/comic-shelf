@@ -601,8 +601,8 @@ describe('extension service-worker', () => {
     })
   })
 
-  describe('manifest.json & Chrome 139+ static hygiene', () => {
-    it('declares minimum_chrome_version 139, localhost-only host_permissions, and optional_host_permissions', () => {
+  describe('manifest.json & Chrome 148+ static hygiene', () => {
+    it('declares minimum_chrome_version 148, localhost-only host_permissions, and optional_host_permissions', () => {
       const manifest = JSON.parse(
         fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf-8'),
       ) as {
@@ -614,7 +614,7 @@ describe('extension service-worker', () => {
       }
 
       expect(manifest.manifest_version).toBe(3)
-      expect(manifest.minimum_chrome_version).toBe('139')
+      expect(manifest.minimum_chrome_version).toBe('148')
       expect(manifest.host_permissions).toEqual(['http://localhost/*', 'http://127.0.0.1/*'])
       expect(manifest.optional_host_permissions).toEqual(['http://*/*', 'https://*/*'])
       expect(manifest.permissions).not.toContain('tabs')

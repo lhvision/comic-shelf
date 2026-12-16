@@ -47,10 +47,10 @@ const vueRequire = createRequire(rootRequire.resolve('vue/package.json'))
 const lightningcss = viteRequire('lightningcss') as LightningCssModule
 const compilerSfc = vueRequire('@vue/compiler-sfc') as VueCompilerSfcModule
 
-/** 与 vite.config.ts build.target (chrome139 / edge139 / safari27.3 / ios27.3) 对齐 */
+/** 与 vite.config.ts build.target (chrome148 / edge148 / safari27.3 / ios27.3) 对齐 */
 const LIGHTNINGCSS_TARGETS: Record<string, number> = {
-  chrome: 139 << 16,
-  edge: 139 << 16,
+  chrome: 148 << 16,
+  edge: 148 << 16,
   safari: (27 << 16) | (3 << 8),
   ios_saf: (27 << 16) | (3 << 8),
 }

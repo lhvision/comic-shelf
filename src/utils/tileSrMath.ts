@@ -774,7 +774,7 @@ export function accumulateTileOutput(
     )
   }
 
-  // 主热路径（Chromium 139+ / Safari 27.3+ 原生 Float16Array 或 Float32Array）：
+  // 主热路径（Chromium 148+ / Safari 27.3+ 原生 Float16Array 或 Float32Array）：
   // 生产路径中纯黑白页走 isMonoAcc 单通道累加、彩色页走 !forceGray 三通道累加，消除 1800 万像素级内层循环分支
   const hasFullOutput = outputData.length >= planeSize * 3
   if (!isRawU16 && hasFullOutput && (isMonoAcc || !forceGray)) {

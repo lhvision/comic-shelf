@@ -4,7 +4,7 @@ import { useEventListener, useTimeoutFn } from '@vueuse/core'
 
 /**
  * 现代轻量气泡提示组件（Modern AppTooltip）。
- * - 结合 HTML Popover API (`popover="hint"`；Toggletip 在不支持 `hint` 的引擎降级为 `popover="auto"`) 与逻辑关键字 CSS Anchor Positioning
+ * - 结合 HTML Popover API (`popover="hint"`) 与逻辑关键字 CSS Anchor Positioning
  * - 纯 CSS `@container anchored(fallback: ...)` 驱动视口碰撞翻转与小三角/悬停安全桥自适应（零 JS 滚动重排）
  * - 纯 `:popover-open` + `@starting-style` + `allow-discrete` 驱动 Top Layer 进退场过渡
  * - 支持 top / right / bottom / left 与 start / center / end 对齐
@@ -55,16 +55,6 @@ type PopoverElement = Omit<HTMLElement, 'showPopover' | 'hidePopover'> & {
   hidePopover?: () => void
 }
 
-function detectPopoverHintSupport(): boolean {
-  if (typeof document === 'undefined') return true
-  const probe = document.createElement('div') as unknown as { popover?: string | null }
-  if (typeof probe.popover !== 'string' && probe.popover !== null) return true
-  probe.popover = 'hint'
-  return probe.popover === 'hint'
-}
-
-const SUPPORTS_POPOVER_HINT = detectPopoverHintSupport()
-
 const AREA_MAP: Record<string, string> = {
   'top start': 'block-start span-inline-end',
   'top center': 'block-start',
@@ -95,11 +85,6 @@ const tipElement = useTemplateRef<HTMLElement>('tipElement')
  */
 const isTipMounted = computed(
   () => !props.lazy || props.toggletip || hasOpenedOnce.value || isVisible.value,
-)
-
-/** Toggletip 在不支持 popover="hint" 的引擎（Safari/iOS 27.3、Chrome 139–150）降级为 popover="auto"，确保触摸/点击外部原生 Light Dismiss */
-const popoverMode = computed<'hint' | 'auto'>(() =>
-  props.toggletip && !SUPPORTS_POPOVER_HINT ? 'auto' : 'hint',
 )
 
 const triggerAttrs = computed<Record<string, string | undefined>>(() => {
@@ -252,7 +237,7 @@ watch(
   },
 )
 
-/* WCAG 1.4.13：仅在气泡展开时挂载 Escape 监听，兜底 Safari/iOS 27.3 与 Chrome/Android 139–150 popover="hint" 降级为 manual 无法原生 Esc 退出，休眠期 0 监听 */
+/* WCAG 1.4.13：仅在气泡展开时挂载 Escape 监听，兜底 Chrome/Android 148–150 与 Samsung 31.0 等 popover="hint" 部分实现场景（crbug 499019927），休眠期 0 监听 */
 watch(isVisible, (visible) => {
   if (!visible) return
   const stopEscape = useEventListener(document, 'keydown', (event: KeyboardEvent) => {
@@ -289,7 +274,7 @@ defineExpose({
       v-if="isTipMounted"
       :id="tipId"
       ref="tipElement"
-      :popover="popoverMode"
+      popover="hint"
       role="tooltip"
       class="tooltip__tip anchored-arrow"
       :class="{
@@ -488,7 +473,7 @@ defineExpose({
   }
 }
 
-/* 不支持 @container anchored 的引擎（Safari 27.3 / Chrome 139–142）：对称双向扩展安全桥（置于内容下层不拦截点击选字） */
+/* 不支持 @container anchored 的引擎（Safari/iOS 27.3+）：对称双向扩展安全桥（置于内容下层不拦截点击选字） */
 @supports not (container-type: anchored) {
   .tooltip__tip[data-side='top']::after,
   .tooltip__tip[data-side='bottom']::after {

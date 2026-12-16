@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "minimum_chrome_version": "139",
+  "minimum_chrome_version": "148",
   "name": "纸间 · 一键收录",
   "version": "1.0.0",
   "description": "在禁漫天堂、哔咔漫画、拷贝漫画等网页右键一键收录作品至纸间书库。",

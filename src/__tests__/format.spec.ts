@@ -94,6 +94,22 @@ describe('format utility module', () => {
       const msWithFrac = parseDateToMs(legacyWithMs)
       expect(msWithFrac).toBe(Date.parse('2026-10-17T08:48:31.456Z'))
     })
+
+    it('parses offset ISO strings, pure dates, Date objects, and rejects calendar overflow', () => {
+      expect(parseDateToMs('2026-10-17T16:48:31+08:00')).toBe(Date.parse('2026-10-17T08:48:31Z'))
+      expect(parseDateToMs('2026-10-17')).toBe(Date.parse('2026-10-17T00:00:00Z'))
+      expect(parseDateToMs('2026-02-30')).toBe(0)
+      expect(formatDateTime('2026-02-30')).toBe('')
+      expect(parseDateToMs(1e17)).toBe(0)
+      expect(parseDateToMs('99999999999999999999')).toBe(0)
+      expect(formatDateTime(1e17)).toBe('')
+      expect(formatDateTime('1969-12-31T23:59:59Z')).toMatch(
+        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+      )
+      expect(formatDateTime(new Date('2026-10-17T08:48:31.999Z'))).toMatch(
+        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+      )
+    })
   })
 
   describe('formatRelativeTime', () => {

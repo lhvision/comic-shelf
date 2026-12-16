@@ -510,7 +510,7 @@ onUnmounted(() => {
 }
 
 /* ---------------- 进度条（原生 scroll-timeline 驱动） ----------------
-   双引擎（Chromium 139+ & Safari/iOS 27.3+）原生支持 scroll-timeline，直接由合成线程驱动进度条；
+   双引擎（Chromium 148+ & Safari/iOS 27.3+）原生支持 scroll-timeline，直接由合成线程驱动进度条；
    ReaderProgress 组件同步维护 ARIA 语义与无滚动区回退值。 */
 .reader-view {
   timeline-scope: --reader-scroll;

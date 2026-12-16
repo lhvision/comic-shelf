@@ -423,7 +423,7 @@ function stateByIndex(idx: number): 'past' | 'active' | 'upcoming' {
   background: --mix(var(--accent), 10%, var(--paper-1));
 }
 
-/* 双引擎原生 CSS 滚动驱动边缘渐隐提示（Chromium 139+ & Safari/iOS 27.3+，零 JS / 零哨兵） */
+/* 双引擎原生 CSS 滚动驱动边缘渐隐提示（Chromium 148+ & Safari/iOS 27.3+，零 JS / 零哨兵） */
 @keyframes chapter-fade-start {
   to {
     --mask-left: var(--fade-size);

@@ -303,7 +303,7 @@ function onSlideClick(index: number) {
   color: var(--ink-0);
 }
 
-/* Scroll-driven cover-flow (natively supported in Chromium 139+ & Safari/iOS 27.3+). */
+/* Scroll-driven cover-flow (natively supported in Chromium 148+ & Safari/iOS 27.3+). */
 @media (prefers-reduced-motion: no-preference) {
   .cover-slide {
     view-timeline-name: --cover-slide;

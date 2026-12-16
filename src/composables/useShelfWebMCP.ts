@@ -77,6 +77,50 @@ export type UseShelfWebMCPReturn = WebMCPComposableReturn<
 const DEFAULT_THROTTLE_DELAY_MS = 5000
 const MAX_BATCH_IMPORT_ITEMS = 50
 
+/** 校验并规范化以图搜图上传图像的 MIME 类型，拒绝脚本或矢量类型 */
+function normalizeSearchImageMime(rawMime: string): string {
+  const mime = rawMime.trim().toLowerCase() || 'image/jpeg'
+  if (
+    (!mime.startsWith('image/') && mime !== 'application/octet-stream') ||
+    mime === 'image/svg+xml'
+  ) {
+    throw new Error(`不支持的图像 MIME 类型: ${mime}`)
+  }
+  return mime
+}
+
+/**
+ * 将 Base64 字符串或 Data URI 解码为用于以图搜图上传的 File 对象。
+ * 对 Base64 载荷直接使用原生 Uint8Array.fromBase64 同步解码，免除 fetch/atob 循环。
+ *
+ * @param input 裸 Base64 或 data: URI 字符串
+ * @returns 解码后的图像 File 实例
+ */
+async function decodeSearchImageFile(input: string): Promise<File> {
+  const trimmed = input.trim()
+  let base64Payload = trimmed
+  let mime = 'image/jpeg'
+
+  if (/^data:/i.test(trimmed)) {
+    const commaIdx = trimmed.indexOf(',')
+    const header = commaIdx >= 0 ? trimmed.slice(5, commaIdx) : ''
+    if (!/;\s*base64$/i.test(header)) {
+      const res = await fetch(trimmed)
+      const blob = await res.blob()
+      if (blob.size === 0) throw new Error('图片数据为空。')
+      return new File([blob], 'search.jpg', { type: normalizeSearchImageMime(blob.type) })
+    }
+    mime = normalizeSearchImageMime(header.slice(0, header.indexOf(';')))
+    base64Payload = trimmed.slice(commaIdx + 1)
+  }
+
+  const bytes = Uint8Array.fromBase64(base64Payload)
+  if (bytes.byteLength === 0) {
+    throw new Error('图片 Base64 数据为空。')
+  }
+  return new File([bytes], 'search.jpg', { type: mime })
+}
+
 /**
  * 在书架视图生命周期内注册 WebMCP 淘书、检索与直达全功能工具集
  */
@@ -491,25 +535,7 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
         throw new Error('参数 "image_base64" 为必填项。')
       }
 
-      let file: File
-      try {
-        const dataUri = image_base64.startsWith('data:')
-          ? image_base64
-          : `data:image/jpeg;base64,${image_base64.trim()}`
-        const res = await fetch(dataUri)
-        const blob = await res.blob()
-        file = new File([blob], 'search.jpg', { type: blob.type || 'image/jpeg' })
-      } catch {
-        const commaIdx = image_base64.indexOf(',')
-        const rawBase64 = commaIdx >= 0 ? image_base64.slice(commaIdx + 1) : image_base64
-        const byteCharacters = atob(rawBase64.trim())
-        const byteNumbers = new Uint8Array(byteCharacters.length)
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i)
-        }
-        file = new File([byteNumbers], 'search.jpg', { type: 'image/jpeg' })
-      }
-
+      const file = await decodeSearchImageFile(image_base64)
       const results = await api.imageSearch(file)
       return {
         success: true,

@@ -241,7 +241,7 @@ function onCommand(event: Event) {
   }
 }
 
-// 点击遮罩关闭兜底（兼顾内部 .modal-scrim 同步退场、Chrome 139-153 触控穿透 bug 425579196 与 jsdom 单测环境）
+// 点击遮罩关闭兜底（兼顾内部 .modal-scrim 同步退场、Chrome 148-153 触控穿透 bug 425579196 与 jsdom 单测环境）
 function onDialogClick(event: MouseEvent) {
   if (event.target === dialogEl.value) {
     handleBackdropAction()
@@ -393,7 +393,7 @@ dialog:not([open]) {
 }
 
 /* 原生 ::backdrop 在 Top Layer 维持透明，确保全屏遮罩动画与 Vue Transition 绝对同频，彻底消除黑屏闪退；
-   同步声明 overflow: hidden + overscroll-behavior: contain 作为 Chrome 144+ 阻断底层滚动穿透渐进增强 */
+   同步声明 overflow: hidden + overscroll-behavior: contain，由 Chromium 148+ / Samsung 31.0+ 原生阻断底层滚动穿透 */
 .modal-root::backdrop {
   background: transparent;
   overflow: hidden;

@@ -309,7 +309,7 @@ export default defineConfig({
   },
   build: {
     // 对齐 AGENTS.md 不变量 6；Vite 8 中 build.cssTarget 默认继承 build.target（同时驱动 OXC/Rolldown 与 LightningCSS）
-    target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3'],
+    target: ['chrome148', 'edge148', 'safari27.3', 'ios27.3'],
     modulePreload: {
       polyfill: false,
     },

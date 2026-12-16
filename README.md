@@ -11,7 +11,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-c74c35?style=flat-square" alt="AGPL-3.0 License" /></a>
     <img src="https://img.shields.io/badge/Frontend-Vue%203%20%C2%B7%20Vite%2B%20%C2%B7%20TS-2d2a26?style=flat-square" alt="Vue 3 + Vite+ + TypeScript" />
     <img src="https://img.shields.io/badge/Backend-FastAPI%20%C2%B7%20SQLite%20FTS5-2d2a26?style=flat-square" alt="FastAPI + SQLite FTS5" />
-    <img src="https://img.shields.io/badge/Browsers-Chromium%20139%2B%20%C2%B7%20Safari%2027.3%2B-57534e?style=flat-square" alt="Chromium 139+ & Safari 27.3+" />
+    <img src="https://img.shields.io/badge/Browsers-Chromium%20148%2B%20%C2%B7%20Safari%2027.3%2B-57534e?style=flat-square" alt="Chromium 148+ & Safari 27.3+" />
     <a href="https://github.com/lhvision/comic-shelf/releases/latest/download/paper-room-extension.zip"><img src="https://img.shields.io/badge/Chrome_%E6%89%A9%E5%B1%95-%E4%B8%8B%E8%BD%BD%E7%A6%BB%E7%BA%BF%E5%8C%85-c74c35?style=flat-square&logo=googlechrome&logoColor=white" alt="下载 Chrome 扩展离线包" /></a>
   </p>
 
@@ -53,7 +53,7 @@
 - **禁漫天堂（JMComic）**：支持输入 `JM523607` 或纯数字（3~10 位各时期车号）秒级收录；完整映射作品元数据，并采用 Scramble 向量切片还原算法本地无损解码与缓存。
 - **哔咔漫画（PicAcg）**：内置官方移动端 HMAC-SHA256 动态签名与自动 JWT 续期保活；支持 24 位 16 进制 ID 或镜像站分享链接；`waka / waifu / heaven` 3-CDN 容灾自动轮换。
 - **拷贝漫画（CopyManga）**：支持主页/分享链接或 Slug 秒级收录；双阶动态密钥提取与 AES-128-CBC 解密（免除前端沙箱与反调试干扰）；自动归整 `default` / `tankobon` / 番外多分组；CDN 二进制魔数防伪防污染。
-- **浏览器扩展一键收录（ADR 0033）**：纯原生 Manifest V3（约 64 KB，要求 Chrome/Edge 139+），支持列表封面超链接与详情/阅读页双模右键提取；`documentUrlPatterns` 域名严格隔离，零日常网页污染；源码位于 [`extension/`](extension/)（[扩展指南](extension/README.md) · [下载离线包](https://github.com/lhvision/comic-shelf/releases/latest/download/paper-room-extension.zip)）。
+- **浏览器扩展一键收录（ADR 0033）**：纯原生 Manifest V3（约 64 KB，要求 Chrome/Edge 148+），支持列表封面超链接与详情/阅读页双模右键提取；`documentUrlPatterns` 域名严格隔离，零日常网页污染；源码位于 [`extension/`](extension/)（[扩展指南](extension/README.md) · [下载离线包](https://github.com/lhvision/comic-shelf/releases/latest/download/paper-room-extension.zip)）。
 - **来源导航 SSOT 与典藏首屏**：顶栏来源导航与收录工作台解耦，「全部」视图呈现单栏留白典藏首屏与朱砂统计，单源视图专精展示对应收录面板；详情页按需开启「封面立体鉴赏」（`img-auto-parallax` 端侧 WebGPU 景深视差，支持陀螺仪并优雅回退）。
 - **本地自建工坊（`/create`）**：支持网页 3 路受限并发上传与服务器白名单目录直扫（`COMIC_SHELF_ALLOWED_DIRS`）；双轨本地标识（ADR 0027）；单话/多章节增量追加；支持在 `EditMetadataModal` 中编辑元数据与自定义 4 张展示封面页码（`cover_indices`）。
 - **PDF 无损解包与多卷合订（ADR 0024）**：优先 1:1 提取 PDF 底层 Image XObject 原始图像流，复合矢量版面降级 300 DPI 光栅化；大纲书签 + 轻量 OCR 双轨智能切分目录与正文话数；支持多卷 PDF 目录一键串联成章。
@@ -167,12 +167,12 @@ vp dev        # 仅启动前端 Vite+（:5173）
 
 纸间面向现代浏览器双引擎标准构建（详见 [CSS 技术雷达](docs/CSS_RADAR.md) 与 [JS 技术雷达](docs/JS_RADAR.md)）：
 
-| 浏览器 / 平台                          | 最低版本要求                    | 特性支持说明                                                                                                                |
-| :------------------------------------- | :------------------------------ | :-------------------------------------------------------------------------------------------------------------------------- |
-| **Chrome / Edge（桌面端）**            | **139+**                        | 完整体验（含核心现代 CSS、Document PiP 桌面悬浮窗、WebMCP 实验特性与 WebGPU 立体鉴赏 / 清晰度增强）                         |
-| **Android（Chrome / Edge / WebView）** | **Android 10+** 且内核 **139+** | 完整支持核心排版、阅读器与 PWA；兼容 **Samsung Internet 30+**（Chromium 143，29 及以下不可用）；WebGPU 另需 **Android 12+** |
-| **Safari / iOS / iPadOS**              | **27.3+**                       | 完整支持双引擎核心 CSS、阅读器排版与 WebGPU；部分 Chrome 专属能力自动优雅降级                                               |
-| **Firefox（桌面端 / Android）**        | **暂不支持**                    | 显式不考虑 Firefox 兼容，部分未就绪 CSS 特性（如 `@function` / `if()`）会导致配色与布局异常                                 |
+| 浏览器 / 平台                          | 最低版本要求                    | 特性支持说明                                                                                                    |
+| :------------------------------------- | :------------------------------ | :-------------------------------------------------------------------------------------------------------------- |
+| **Chrome / Edge（桌面端）**            | **148+**                        | 完整体验（含核心现代 CSS、Document PiP 桌面悬浮窗、WebMCP 实验特性与 WebGPU 立体鉴赏 / 清晰度增强）             |
+| **Android（Chrome / Edge / WebView）** | **Android 10+** 且内核 **148+** | 完整支持核心排版、阅读器与 PWA；兼容 **Samsung Internet 31.0+**（30 及以下不可用）；WebGPU 另需 **Android 12+** |
+| **Safari / iOS / iPadOS**              | **27.3+**                       | 完整支持双引擎核心 CSS、阅读器排版与 WebGPU；部分 Chrome 专属能力自动优雅降级                                   |
+| **Firefox（桌面端 / Android）**        | **暂不支持**                    | 显式不考虑 Firefox 兼容，部分未就绪 CSS 特性（如 `@function` / `if()`）会导致配色与布局异常                     |
 
 <details>
 <summary><strong>🔒 安全上下文（HTTPS / localhost）与端侧能力降级说明</strong></summary>

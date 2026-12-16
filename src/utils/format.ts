@@ -46,36 +46,70 @@ export function formatBytes(bytes: number): string {
   return `${val < 10 && i > 0 ? val.toFixed(1) : Math.round(val)} ${units[i]}`
 }
 
+const MAX_TEMPORAL_EPOCH_MS = 8.64e15
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+const LEGACY_SPACE_UTC_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/
+const ISO_NAIVE_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+
 /**
  * 将各类日期输入（ISO 8601 字符串、秒/毫秒时间戳、带空格服务端历史时间串）解析为 UTC 毫秒时间戳。
+ * 基于基线原生的 Temporal API 严格解析，避免 Date.parse 的隐式时区与历法溢出陷阱。
  *
  * @param val 日期字符串、数字时间戳或 null/undefined
  * @returns 毫秒时间戳，解析失败返回 0
  */
 export function parseDateToMs(val: string | number | null | undefined): number {
   if (!val) return 0
-  if (typeof val === 'number') {
-    if (!Number.isFinite(val) || val <= 0) return 0
-    return val < SECONDS_TIMESTAMP_CUTOFF ? val * MS_PER_SECOND : val
-  }
-  const trimmed = val.trim()
-  if (!trimmed) return 0
+  const rawStr = typeof val === 'string' ? val.trim() : ''
+  if (typeof val === 'string' && !rawStr) return 0
 
-  if (/^\d+$/.test(trimmed)) {
-    const num = Number.parseInt(trimmed, 10)
-    return num < SECONDS_TIMESTAMP_CUTOFF ? num * MS_PER_SECOND : num
+  const numericVal =
+    typeof val === 'number' ? val : /^\d+$/.test(rawStr) ? Number.parseInt(rawStr, 10) : null
+  if (numericVal !== null) {
+    if (!Number.isFinite(numericVal) || numericVal <= 0) return 0
+    const ms = numericVal < SECONDS_TIMESTAMP_CUTOFF ? numericVal * MS_PER_SECOND : numericVal
+    return ms <= MAX_TEMPORAL_EPOCH_MS ? ms : 0
   }
 
-  let ms = Date.parse(trimmed)
-  if (Number.isNaN(ms) || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(trimmed)) {
-    const isoCandidate = trimmed.replace(' ', 'T') + 'Z'
-    const parsed = Date.parse(isoCandidate)
-    if (!Number.isNaN(parsed)) {
-      ms = parsed
+  // 纯日期 YYYY-MM-DD 按 UTC 零点对齐并严格校验历法合法性（拒绝 2026-02-30 类溢出）
+  if (ISO_DATE_ONLY_RE.test(rawStr)) {
+    try {
+      return Temporal.PlainDate.from(rawStr, { overflow: 'reject' }).toZonedDateTime('UTC')
+        .epochMilliseconds
+    } catch {
+      return 0
     }
   }
 
-  return Number.isNaN(ms) ? 0 : ms
+  // 服务端历史空格时间串（"YYYY-MM-DD HH:MM:SS(.sss)"）明确按 UTC 解析
+  if (LEGACY_SPACE_UTC_RE.test(rawStr)) {
+    try {
+      return Temporal.Instant.from(`${rawStr.replace(' ', 'T')}Z`).epochMilliseconds
+    } catch {
+      return 0
+    }
+  }
+
+  // 带 Z 或显式时区偏移的 ISO Instant
+  try {
+    return Temporal.Instant.from(rawStr).epochMilliseconds
+  } catch {
+    // 非 Instant 形态继续尝试无时区 PlainDateTime 或非 ISO 回退
+  }
+
+  // 无偏移本地 ISO 日期时间按客户端当前时区解释
+  if (ISO_NAIVE_DATETIME_RE.test(rawStr)) {
+    try {
+      return Temporal.PlainDateTime.from(rawStr.replace(' ', 'T'), {
+        overflow: 'reject',
+      }).toZonedDateTime(Temporal.Now.timeZoneId()).epochMilliseconds
+    } catch {
+      return 0
+    }
+  }
+
+  const fallbackMs = Date.parse(rawStr)
+  return Number.isNaN(fallbackMs) ? 0 : fallbackMs
 }
 
 /**
@@ -87,15 +121,16 @@ export function parseDateToMs(val: string | number | null | undefined): number {
 export function formatDateTime(val: string | number | Date | null | undefined): string {
   if (!val) return ''
   const ms = val instanceof Date ? val.getTime() : parseDateToMs(val)
-  if (!ms) return ''
-  const date = new Date(ms)
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  return `${y}-${m}-${d} ${hh}:${mm}:${ss}`
+  if (!ms || !Number.isFinite(ms) || Math.abs(ms) > MAX_TEMPORAL_EPOCH_MS) return ''
+  try {
+    return Temporal.Instant.fromEpochMilliseconds(Math.trunc(ms))
+      .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+      .toPlainDateTime()
+      .toString({ smallestUnit: 'second', roundingMode: 'trunc' })
+      .replace('T', ' ')
+  } catch {
+    return ''
+  }
 }
 
 /**

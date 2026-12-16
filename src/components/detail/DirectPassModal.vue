@@ -109,16 +109,21 @@ const fullDirectUrl = computed(() => {
   return `${origin}${generatedPass.value.direct_url}`
 })
 
-/** 格式化到期时间 */
+/** 格式化到期时间（基线原生 Temporal.Instant） */
 const formattedExpiry = computed(() => {
   if (!generatedPass.value) return ''
-  const expDate = new Date(generatedPass.value.expires_at * 1000)
-  return expDate.toLocaleString(undefined, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  const epochMs = Math.trunc(generatedPass.value.expires_at * 1000)
+  if (!Number.isFinite(epochMs) || Math.abs(epochMs) > 8.64e15) return ''
+  try {
+    return Temporal.Instant.fromEpochMilliseconds(epochMs).toLocaleString(undefined, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
 })
 
 /** 快速将起始页码设为第 1 页 */
@@ -466,7 +471,7 @@ function handleClose() {
   --_slide-y: 4px;
 }
 
-/* 古籍借阅笺四角内凹弧（Chromium 139+ & Safari/iOS 27.3+ 双引擎原生） */
+/* 古籍借阅笺四角内凹弧（Chromium 148+ & Safari/iOS 27.3+ 双引擎原生） */
 .direct-pass-voucher {
   corner-shape: scoop;
 }

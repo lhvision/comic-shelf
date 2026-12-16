@@ -2,7 +2,7 @@
 
 > **用途**：纸间（Paper Room）项目的 JavaScript / Web API 现代特性追踪文档。记录已落地用法、降级方案与尚在草案中的特性，供下一次迭代直接查阅，无需重复阅读 MDN、Can I Use 或频繁翻阅技术博客与 TC39 规范草案。
 >
-> **目标浏览器基线**：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）与 Safari / iOS / iPadOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；桌面端专属、安全上下文与 Android 12+ Vulkan WebGPU 等受限能力统一保留特性探测与优雅降级）。
+> **目标浏览器基线**：**Chromium 148+（桌面端及 Android 10+ Chrome / Edge / WebView 148+、Samsung Internet 31.0+）与 Safari / iOS / iPadOS 27.3+**（显式不考虑 Firefox 兼容，见 `AGENTS.md` 不变量 6；桌面端专属、安全上下文与 Android 12+ Vulkan WebGPU 等受限能力统一保留特性探测与优雅降级）。
 >
 > **维护约定**：每次引入新 JS 特性或发现规范升级时，更新对应条目的 **状态** 与 **用法片段**。坚守零外部侵入性 Polyfill、零实验性 Babel 宏插件的工程底线。
 
@@ -50,50 +50,52 @@
 
 ## 1. 兼容性快查表
 
-> 数据来源：MDN BCD (Browser Compatibility Data) + Can I Use，更新于 2026-12。本项目目标基线：**Chromium 139+（桌面端及 Android 10+ Chrome / Edge / WebView 139+、Samsung Internet 30+）& Safari / iOS / iPadOS 27.3+**（不考虑 Firefox）。表中 `Chrome / Android` 列版本号默认同时对应桌面端与 Chrome for Android / Android System WebView；存在桌面独占或移动端硬件门槛差异的条目均显式标注。
+> 数据来源：MDN BCD (Browser Compatibility Data) + Can I Use，更新于 2026-12。本项目目标基线：**Chromium 148+（桌面端及 Android 10+ Chrome / Edge / WebView 148+、Samsung Internet 31.0+）& Safari / iOS / iPadOS 27.3+**（不考虑 Firefox）。表中 `Chrome / Android` 列版本号默认同时对应桌面端与 Chrome for Android / Android System WebView；存在桌面独占或移动端硬件门槛差异的条目均显式标注。
 
-| 特性 / API                                                              |                             Chrome / Android                              |             Firefox              |       Safari        |        规范状态 / Baseline        |                                                                     本项目落地状态                                                                      |
-| :---------------------------------------------------------------------- | :-----------------------------------------------------------------------: | :------------------------------: | :-----------------: | :-------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------: |
-| **`Promise.withResolvers()`**                                           |                                   119+                                    |               121+               |        17.4+        |         ✅ Baseline 2024          |                     ✅ 已落地（原生直调，已移除历史 `utils/promise.ts` 垫片：`router` / `offlineDb` / `useOfflineStorage` / 单测）                      |
-| **`Promise.try()`**                                                     |                                   128+                                    |               134+               |        18.2+        |         ✅ Baseline 2025          |                    ✅ 已落地（原生直调，已移除垫片：`src/api/core/http.ts` `notifyUnauthorized` / `notifyAuthSuccess` 鉴权回调隔离）                    |
-| **`AbortSignal.any()`**                                                 |                                   116+                                    |               124+               |        17.4+        |         ✅ Baseline 2024          |                                  ✅ 已落地（`src/api/core/http.ts` 原生复合取消，已移除旧版 `addEventListener` 回退）                                   |
-| **`AbortSignal.timeout()`**                                             |                                   124+                                    |               100+               |         16+         |         ✅ Baseline 2024          |                                        ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）                                        |
-| **`Set` 集合运算 (`isSubsetOf` 等)**                                    |                                   122+                                    |               127+               |         17+         |         ✅ Baseline 2024          |                           ✅ 已落地（`src/utils/libraryFilterCore.ts`：`WeakMap` 标签集缓存 + `Set.prototype.isSubsetOf()`）                            |
-| **`Map.groupBy` / `Object.groupBy`**                                    |                                   117+                                    |               119+               |        17.4+        |         ✅ Baseline 2024          |                                             📋 基线已就绪（待按需落地，当前 `src/` 0 处调用，见 Phase 4b）                                              |
-| **`Array` 不可变与索引方法 (`toSorted` / `with` / `toSpliced` / `at`)** |                            110+<br>_(at 92+)_                             |        115+<br>_(at 90+)_        | 16+<br>_(at 15.4+)_ |         ✅ Baseline 2023          |                                ✅ 已落地（`useUploadQueue` / `useFileStaging` / `stores/library` / `useSearchHistory`）                                 |
-| **`URL.parse()`**                                                       |                                   126+                                    |               126+               |         18+         |         ✅ Baseline 2024          |                                               ✅ 已落地（`src/api/core/urls.ts` `withWidth` 零异常解析）                                                |
-| **`Element` `scrollend` 事件**                                          |                                   114+                                    |               109+               |        26.2+        |       ✅ Baseline 2025/2026       |                  ✅ 已落地（`useReaderNavigation.ts` 原生直调 + `AbortSignal` 托管生命周期，已移除 `onscrollend` 探测与每帧进度回退）                   |
-| **`Fetch Priority` (`fetch(..., { priority })`)**                       |                                   101+                                    |               132+               |        17.2+        |         ✅ Baseline 2024          | ✅ 已落地（`src/api/core/http.ts` `RequestOptions.priority`，后台探测 `memoizedProviders`/`cacheJobs`/`imageSearchStatus` 与卡片悬停预取传入 `'low'`）  |
-| **`pagehide` + `visibilitychange` (bfcache 落盘)**                      |                                  全支持                                   |              全支持              |       全支持        |   ✅ Baseline Widely Available    |                                     ✅ 已落地（`useLastRead.ts` 以 VueUse `useEventListener` 取代 `beforeunload`）                                      |
-| **`crypto.randomUUID()`**                                               |                                    92+                                    |               95+                |        15.4+        |         ✅ Baseline 2021          |                                                 ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）                                                 |
-| **`HTMLImageElement.decode()`**                                         |                                    65+                                    |               68+                |         11+         |         ✅ Baseline 2020          |                  ✅ 已落地（`ComicPageImage` 解码门控揭示 + `useReaderNavigation` 有界 LRU 预解码池，已移除过时 `typeof decode` 守卫）                  |
-| **`Element.setPointerCapture()`**                                       |                                    55+                                    |               59+                |         13+         |         ✅ Baseline 2020          |                                     ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`）                                      |
-| **`Document Picture-in-Picture API`**                                   |                         116+💻<br>_(Android ❌)_                          |     151+💻<br>_(Android ❌)_     |         ❌          |       🔶 Limited (仅桌面端)       |                                         ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）                                          |
-| **`scheduler.postTask()` (Prioritized Task Scheduling)**                |                                    94+                                    |               142+               |         ❌          |      🔶 Limited Availability      | ✅ 已落地（`useIdlePrefetch.ts` 与 `scheduleBackgroundTask` 合并收敛，复用至路由预热/阅读器/识图/存储，Safari 降级 `requestIdleCallback`/`setTimeout`） |
-| **`IDBTransactionOptions.durability: 'relaxed'`**                       |                                    83+                                    |               126+               |        17.2+        |         ✅ Baseline 2024          |                   ✅ 已落地（`src/utils/offlineDb.ts` 缓存快照与详情写事务直接调用 Baseline 松弛落盘；`offline_actions` 保持 strict）                   |
-| **WebGPU API (`navigator.gpu`)**                                        | 144+💻 _(113+ Win/macOS)_<br>121+📱 _(Android 12+ Vulkan；146+ 兼容模式)_ | 141+💻 _(Win/macOS; Android ❌)_ |         26+         | 🔶 Limited (需 HTTPS / GPU 驱动)  |           ✅ 已落地（`CoverParallaxModal` / `rcasRuntime` WebGL2 兜底 / `useTileUpscaler` + `tileSrWorker` `wasmBinary` 按需 Cache API 缓存）           |
-| **`Intl.Collator`**                                                     |                                    24+                                    |               29+                |         10+         |         ✅ Baseline 2020          |                                                 ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）                                                 |
-| **`WeakMap` 弱引用缓存模式**                                            |                                    36+                                    |                6+                |         8+          |            ✅ Baseline            |                                             ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）                                             |
-| **Module Web Workers (`type: 'module'`)**                               |                                    80+                                    |               114+               |         15+         |         ✅ Baseline 2023          |                                       ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）                                       |
-| **`Math.sumPrecise()` 高精求和**                                        |                                   147+                                    |               137+               |        26.2+        |         ✅ Baseline 2026          |                              ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计；因 Chrome/Android 139–146 缺席保留兜底）                               |
-| **WebMCP (`document.modelContext`)**                                    |                        149+OT💻<br>_(Android ⏳)_                         |                ❌                |         ❌          |    🔶 Origin Trial 2026 (桌面)    |                      ✅ 已落地（`useLazyWebMCP` 按需加载 + `waitForToolsUntil` 覆盖鉴权与加载全链路，VueUse 15 生命周期安全降级）                       |
-| **Import Attributes (`with { type }`)**                                 |                                   123+                                    |               138+               |        17.2+        |         ✅ Baseline 2025          |                                                       📋 路线图（模块化 JSON 元数据与多语言字典）                                                       |
-| **OPFS (`getDirectory()`)**                                             |                                    86+                                    |               111+               |        15.2+        |         ✅ Baseline 2023          |                                       📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）                                        |
-| **Iterator Helpers (`.map()/.take()`)**                                 |                                   122+                                    |               131+               |        18.4+        |         ✅ Baseline 2025          |                                                       📋 路线图（IndexedDB 游标与分批上传流水线）                                                       |
-| **`using` (Explicit Resource Mgmt)**                                    |                                   134+                                    |               141+               |        27.3+        | ✅ Baseline 2026 _(Safari 27.3+)_ |                                                     📋 路线图（Canvas Context / ObjectURL 作用域）                                                      |
-| **`Temporal API`**                                                      |                                   144+                                    |               139+               |        27.3+        | ✅ Baseline 2026 _(Safari 27.3+)_ |                                         ⚠️ 审慎评估（Chrome / Android 139–143 尚不支持，暂不引入重型 polyfill）                                         |
-| **Vue 3.6 Vapor Mode (`<template vapor>`)**                             |                                  全支持                                   |              全支持              |       全支持        |           🔶 Vue 3.6 RC           |                                                           ✅ 局部探针已落地（`PageTile.vue`）                                                           |
-| **Vue `useTemplateRef()` 模板引用**                                     |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.5+ GA           |                                          ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）                                          |
-| **Vue `defineModel()` 声明式双向绑定**                                  |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.4+ GA           |                                         ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）                                         |
-| **HTML-in-Canvas (`content="drawable"`)**                               |                    157+<br>_(含 Android；139–156 ❌)_                     |                ❌                |         ❌          |      🔶 Limited (2026-10/11)      |                        ⚠️ 前瞻雷达（基线内 139–156 及 Safari 27.3+ 不支持；严禁用于长列表；仅作 157+ 零 polyfill 按需导出储备）                         |
-| **`CSS.supports()` 静态方法**                                           |                         28+<br>_(单参免括号 61+)_                         |          22+<br>_(55+)_          |    9+<br>_(11+)_    |   ✅ Baseline Widely Available    |               📋 探测契约（`src/` 零调用：优先 CSS `@supports` / `if(supports(...))`，不迁移既有原型探测，禁用于行为差异判定，见 §3.12）                |
-| **`AnimationEvent.animation`**                                          |                          151+<br>_(Samsung ❌)_                           |               152+               |         27+         |    ✅ Baseline Newly Available    |                                   ⏳ 雷达观测（`src/` 0 处 `animationend` / `getAnimations()` 手写监听，维持纯 CSS）                                    |
-| **`[focusgroup]`（HTML 全局属性）**                                     |                          150+<br>_(Samsung ❌)_                           |                ❌                |         ❌          |          🧪 Experimental          |                                       ⏳ 雷达观测（非标准草案；工具栏与快捷键导航已有完备实现，详见 `CSS_RADAR`）                                       |
-| **模式匹配 (`match / when`)**                                           |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
-| **管道运算符 (`\|>`)**                                                  |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
-| **`Record & Tuple` (`#{} / #[]`)**                                      |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                             🚫 严禁引入转译插件，纯草案观测                                                             |
-| **`Decimal` (`0.1m`)**                                                  |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                            🚫 纸间无浮点货币场景，纯草案观测                                                            |
-| **安全赋值 (`?=`) / Try 表达式**                                        |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                                🚫 语法尚未定稿，暂不采用                                                                |
+| 特性 / API                                                              |                             Chrome / Android                              |             Firefox              |       Safari        |        规范状态 / Baseline        |                                                                         本项目落地状态                                                                         |
+| :---------------------------------------------------------------------- | :-----------------------------------------------------------------------: | :------------------------------: | :-----------------: | :-------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| **`Promise.withResolvers()`**                                           |                                   119+                                    |               121+               |        17.4+        |         ✅ Baseline 2024          |                         ✅ 已落地（原生直调，已移除历史 `utils/promise.ts` 垫片：`router` / `offlineDb` / `useOfflineStorage` / 单测）                         |
+| **`Promise.try()`**                                                     |                                   128+                                    |               134+               |        18.2+        |         ✅ Baseline 2025          |                       ✅ 已落地（原生直调，已移除垫片：`src/api/core/http.ts` `notifyUnauthorized` / `notifyAuthSuccess` 鉴权回调隔离）                        |
+| **`AbortSignal.any()`**                                                 |                                   116+                                    |               124+               |        17.4+        |         ✅ Baseline 2024          |                                      ✅ 已落地（`src/api/core/http.ts` 原生复合取消，已移除旧版 `addEventListener` 回退）                                      |
+| **`AbortSignal.timeout()`**                                             |                                   124+                                    |               100+               |         16+         |         ✅ Baseline 2024          |                                           ⚠️ 架构决策（因无法提前取消定时器，短命 RPC 采用受控定时器 + 原生 `any`）                                            |
+| **`Set` 集合运算 (`isSubsetOf` 等)**                                    |                                   122+                                    |               127+               |         17+         |         ✅ Baseline 2024          |                               ✅ 已落地（`src/utils/libraryFilterCore.ts`：`WeakMap` 标签集缓存 + `Set.prototype.isSubsetOf()`）                               |
+| **`Map.groupBy` / `Object.groupBy`**                                    |                                   117+                                    |               119+               |        17.4+        |         ✅ Baseline 2024          |                                                 📋 基线已就绪（待按需落地，当前 `src/` 0 处调用，见 Phase 4b）                                                 |
+| **`Array` 不可变与索引方法 (`toSorted` / `with` / `toSpliced` / `at`)** |                            110+<br>_(at 92+)_                             |        115+<br>_(at 90+)_        | 16+<br>_(at 15.4+)_ |         ✅ Baseline 2023          |                                    ✅ 已落地（`useUploadQueue` / `useFileStaging` / `stores/library` / `useSearchHistory`）                                    |
+| **`URL.parse()`**                                                       |                                   126+                                    |               126+               |         18+         |         ✅ Baseline 2024          |                                                   ✅ 已落地（`src/api/core/urls.ts` `withWidth` 零异常解析）                                                   |
+| **`Element` `scrollend` 事件**                                          |                                   114+                                    |               109+               |        26.2+        |       ✅ Baseline 2025/2026       |                      ✅ 已落地（`useReaderNavigation.ts` 原生直调 + `AbortSignal` 托管生命周期，已移除 `onscrollend` 探测与每帧进度回退）                      |
+| **`Fetch Priority` (`fetch(..., { priority })`)**                       |                                   101+                                    |               132+               |        17.2+        |         ✅ Baseline 2024          |     ✅ 已落地（`src/api/core/http.ts` `RequestOptions.priority`，后台探测 `memoizedProviders`/`cacheJobs`/`imageSearchStatus` 与卡片悬停预取传入 `'low'`）     |
+| **`pagehide` + `visibilitychange` (bfcache 落盘)**                      |                                  全支持                                   |              全支持              |       全支持        |   ✅ Baseline Widely Available    |                                         ✅ 已落地（`useLastRead.ts` 以 VueUse `useEventListener` 取代 `beforeunload`）                                         |
+| **`crypto.randomUUID()`**                                               |                                    92+                                    |               95+                |        15.4+        |         ✅ Baseline 2021          |                                                    ✅ 已落地（`useSearchHistory.ts` 原生随机唯一标识生成）                                                     |
+| **`HTMLImageElement.decode()`**                                         |                                    65+                                    |               68+                |         11+         |         ✅ Baseline 2020          |                     ✅ 已落地（`ComicPageImage` 解码门控揭示 + `useReaderNavigation` 有界 LRU 预解码池，已移除过时 `typeof decode` 守卫）                      |
+| **`Element.setPointerCapture()`**                                       |                                    55+                                    |               59+                |         13+         |         ✅ Baseline 2020          |                                         ✅ 已落地（`usePageZoom` / `ReaderFilmstrip` 延迟接管与 `lostpointercapture`）                                         |
+| **`Document Picture-in-Picture API`**                                   |                         116+💻<br>_(Android ❌)_                          |     151+💻<br>_(Android ❌)_     |         ❌          |       🔶 Limited (仅桌面端)       |                                             ✅ 桌面端渐进落地（`useReaderPip`，HTTPS 安全上下文 + 移动端静默隐藏）                                             |
+| **`scheduler.postTask()` (Prioritized Task Scheduling)**                |                                    94+                                    |               142+               |         ❌          |      🔶 Limited Availability      |    ✅ 已落地（`useIdlePrefetch.ts` 与 `scheduleBackgroundTask` 合并收敛，复用至路由预热/阅读器/识图/存储，Safari 降级 `requestIdleCallback`/`setTimeout`）     |
+| **`IDBTransactionOptions.durability: 'relaxed'`**                       |                                    83+                                    |               126+               |        17.2+        |         ✅ Baseline 2024          |                      ✅ 已落地（`src/utils/offlineDb.ts` 缓存快照与详情写事务直接调用 Baseline 松弛落盘；`offline_actions` 保持 strict）                       |
+| **WebGPU API (`navigator.gpu`)**                                        | 144+💻 _(113+ Win/macOS)_<br>121+📱 _(Android 12+ Vulkan；146+ 兼容模式)_ | 141+💻 _(Win/macOS; Android ❌)_ |         26+         | 🔶 Limited (需 HTTPS / GPU 驱动)  |              ✅ 已落地（`CoverParallaxModal` / `rcasRuntime` WebGL2 兜底 / `useTileUpscaler` + `tileSrWorker` `wasmBinary` 按需 Cache API 缓存）               |
+| **`Intl.Collator`**                                                     |                                    24+                                    |               29+                |         10+         |         ✅ Baseline 2020          |                                                    ✅ 已落地（`useLibraryFilter.ts` 中文拼音极速排序引擎）                                                     |
+| **`WeakMap` 弱引用缓存模式**                                            |                                    36+                                    |                6+                |         8+          |            ✅ Baseline            |                                                ✅ 已落地（`useLibraryFilter.ts` 藏书全文字段小写搜索索引缓存）                                                 |
+| **Module Web Workers (`type: 'module'`)**                               |                                    80+                                    |               114+               |         15+         |         ✅ Baseline 2023          |                                          ✅ 已落地（`useLibraryFilter.ts` / `libraryFilter.worker.ts` 万级检索卸载）                                           |
+| **`Math.sumPrecise()` 高精求和**                                        |                                   147+                                    |               137+               |        26.2+        |         ✅ Baseline 2026          |                       ✅ 已落地（`src/utils/math.ts` 门面 + 离线容量统计；浏览器端 148+/27.3+ 全通，仅因 Node.js 尚无原生实现保留兜底）                        |
+| **WebMCP (`document.modelContext`)**                                    |                        149+OT💻<br>_(Android ⏳)_                         |                ❌                |         ❌          |    🔶 Origin Trial 2026 (桌面)    | ✅ 已落地（`useLazyWebMCP` 按需加载 + `waitForToolsUntil` 覆盖鉴权与加载全链路；Chrome 154+ `consequentialHint` / 159+ `outputSchema` 待 `@vueuse/core` 跟进） |
+| **Import Attributes (`with { type }`)**                                 |                                   123+                                    |               138+               |        17.2+        |         ✅ Baseline 2025          |                                                          📋 路线图（模块化 JSON 元数据与多语言字典）                                                           |
+| **OPFS (`getDirectory()`)**                                             |                                    86+                                    |               111+               |        15.2+        |         ✅ Baseline 2023          |                                           📋 储备特性（单体大文件流式落盘/整本离线包/字体；网络图片走 CacheStorage）                                           |
+| **Iterator Helpers (`.map()/.take()`)**                                 |                                   122+                                    |               131+               |        18.4+        |         ✅ Baseline 2025          |                                                          📋 路线图（IndexedDB 游标与分批上传流水线）                                                           |
+| **`using` (Explicit Resource Mgmt)**                                    |                                   134+                                    |               141+               |        27.3+        | ✅ Baseline 2026 _(Safari 27.3+)_ |                                                         📋 路线图（Canvas Context / ObjectURL 作用域）                                                         |
+| **`Temporal API`**                                                      |                                   144+                                    |               139+               |        27.3+        | ✅ Baseline 2026 _(Safari 27.3+)_ |                    ✅ 已落地（`src/utils/format.ts` / `DirectPassModal.vue` 原生解析与本地化格式化；热点数值排序与内部 `Date.now()` 不变）                     |
+| **`Uint8Array.fromBase64()`**                                           |                                   140+                                    |               133+               |        18.2+        |       ✅ Baseline 2025/2026       |                         ✅ 已落地（`useShelfWebMCP.ts` 同步解码以图搜图 Base64 图像数据，取代 `fetch(dataUri)` / `atob` 手工字节循环）                         |
+| **`Document.ariaNotify()`**                                             |                                   141+                                    |               150+               |         27+         |         ✅ Baseline 2026          |                             ⏳ 雷达观测（Toast 已具完整 `aria-live`；ChromeOS 空实现与 macOS VoiceOver 并发播报 caveat 暂不叠加）                              |
+| **Vue 3.6 Vapor Mode (`<template vapor>`)**                             |                                  全支持                                   |              全支持              |       全支持        |           🔶 Vue 3.6 RC           |                                                              ✅ 局部探针已落地（`PageTile.vue`）                                                               |
+| **Vue `useTemplateRef()` 模板引用**                                     |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.5+ GA           |                                             ✅ 已落地（全站 20+ 组件模板引用强类型化，彻底消灭 `ref(null)` 样板）                                              |
+| **Vue `defineModel()` 声明式双向绑定**                                  |                                  全支持                                   |              全支持              |       全支持        |          ✅ Vue 3.4+ GA           |                                            ✅ 已落地（`Modal` / `AppPopover` / `TagFilterBar` 等双向绑定胶水清零）                                             |
+| **HTML-in-Canvas (`content="drawable"`)**                               |            157+<br>_(含 Android；148–156 与 Samsung 31.0 ❌)_             |                ❌                |         ❌          |      🔶 Limited (2026-10/11)      |                     ⚠️ 前瞻雷达（基线内 148–156、Samsung 31.0 及 Safari 27.3+ 不支持；严禁用于长列表；仅作 157+ 零 polyfill 按需导出储备）                     |
+| **`CSS.supports()` 静态方法**                                           |                         28+<br>_(单参免括号 61+)_                         |          22+<br>_(55+)_          |    9+<br>_(11+)_    |   ✅ Baseline Widely Available    |                   📋 探测契约（`src/` 零调用：优先 CSS `@supports` / `if(supports(...))`，不迁移既有原型探测，禁用于行为差异判定，见 §3.12）                   |
+| **`AnimationEvent.animation`**                                          |                          151+<br>_(Samsung ❌)_                           |               152+               |         27+         |    ✅ Baseline Newly Available    |                                       ⏳ 雷达观测（`src/` 0 处 `animationend` / `getAnimations()` 手写监听，维持纯 CSS）                                       |
+| **`[focusgroup]`（HTML 全局属性）**                                     |                          150+<br>_(Samsung ❌)_                           |                ❌                |         ❌          |          🧪 Experimental          |                                          ⏳ 雷达观测（非标准草案；工具栏与快捷键导航已有完备实现，详见 `CSS_RADAR`）                                           |
+| **模式匹配 (`match / when`)**                                           |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                                🚫 严禁引入转译插件，纯草案观测                                                                 |
+| **管道运算符 (`\|>`)**                                                  |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                                🚫 严禁引入转译插件，纯草案观测                                                                 |
+| **`Record & Tuple` (`#{} / #[]`)**                                      |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 2             |                                                                🚫 严禁引入转译插件，纯草案观测                                                                 |
+| **`Decimal` (`0.1m`)**                                                  |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                               🚫 纸间无浮点货币场景，纯草案观测                                                                |
+| **安全赋值 (`?=`) / Try 表达式**                                        |                                    ❌                                     |                ❌                |         ❌          |            🧪 Stage 1             |                                                                   🚫 语法尚未定稿，暂不采用                                                                    |
 
 **图例**：✅ 已落地 · 🔶 部分/最新可用 · 🧪 实验草案 · ❌ 未原生支持 · 🚫 本项目不采用
 
@@ -124,7 +126,7 @@ const pendingPromise = new Promise<Response>((resolve) => {
 })
 ```
 
-在 Chromium 139+ & Safari/iOS 27.3+ 基线下直接调用原生 `Promise.withResolvers()`，Promise 实例与其控制函数以单源元组形式一次性返回：
+在 Chromium 148+ / Samsung 31.0+ & Safari/iOS 27.3+ 基线下直接调用原生 `Promise.withResolvers()`，Promise 实例与其控制函数以单源元组形式一次性返回：
 
 ```ts
 // ✅ 纸间标准范式：原生直调，一行解构即用，零垫片、不可变且具备单次落地保障
@@ -199,7 +201,7 @@ openReq.onsuccess = () => {
 
 #### 纸间原生直调范式（`src/api/core/http.ts`）
 
-在 Chromium 139+ & Safari/iOS 27.3+ 基线下无需包装垫片，直接在广播器等公共入口原生调用 `Promise.try(handler)` 隔离同步/异步异常（注意：热路径如 `useReaderNavigation.ts` LRU 图片预解码池保持 `try { Promise.resolve(item.image.decode()) }` 零额外微任务跳数快路径）：
+在 Chromium 148+ / Samsung 31.0+ & Safari/iOS 27.3+ 基线下无需包装垫片，直接在广播器等公共入口原生调用 `Promise.try(handler)` 隔离同步/异步异常（注意：热路径如 `useReaderNavigation.ts` LRU 图片预解码池保持 `try { Promise.resolve(item.image.decode()) }` 零额外微任务跳数快路径）：
 
 ```ts
 export function notifyUnauthorized(): void {
@@ -232,7 +234,7 @@ MDN 官方文档与 W3C DOM 规范明确警示：
 1. **可控超时生命周期**：采用 `AbortController` + `setTimeout`，并在请求 `finally` 阶段立即执行 `clearTimeout(timer)`，杜绝无意义定时器空转；
 2. **零胶水复合信号合成**：当调用方传入 `callerSignal` 时，直接通过原生 `AbortSignal.any([controller.signal, callerSignal])` 交由引擎底层合成，**彻底消除手写 `addEventListener('abort')` 与 `removeEventListener` 的样板胶水与闭包泄漏风险**；
 3. **一致的异常模型与已中止短路**：超时发生时保持统一的人性化 `TimeoutError: 请求超时，请重试` 提示；若 `callerSignal` 已提前中止，在分配定时器前直接短路返回；
-4. **移除过时回退**：Chromium 139+ & Safari/iOS 27.3+ 双引擎已全面内置 `AbortSignal.any()`，`src/api/core/http.ts` 已彻底删除历史 `addEventListener('abort')` / `removeEventListener` 降级分支。
+4. **移除过时回退**：Chromium 148+ / Samsung 31.0+ & Safari/iOS 27.3+ 双引擎已全面内置 `AbortSignal.any()`，`src/api/core/http.ts` 已彻底删除历史 `addEventListener('abort')` / `removeEventListener` 降级分支。
 
 ```ts
 // ✅ 纸间现代复合信号标准（src/api/core/http.ts）
@@ -480,7 +482,7 @@ function getSearchText(item: LibrarySummary): string {
 
 ### 2.12 原生基线 API 收敛（`URL.parse` / `Array` 不可变方法 / `scrollend` / View Transitions Level 2 / bfcache 安全落盘）
 
-在 **Chromium 139+（桌面与 Android）与 Safari / iOS / iPadOS 27.3+** 双引擎基线下，纸间于 2026-12 完成一轮 JS / Web API 现代基线收敛，消除过时特性探测与手写胶水：
+在 **Chromium 148+（桌面与 Android，含 Samsung Internet 31.0+）与 Safari / iOS / iPadOS 27.3+** 双引擎基线下，纸间于 2026-12 完成两轮 JS / Web API 现代基线收敛，消除过时特性探测与手写胶水：
 
 1. **`URL.parse()` 零异常解析（`src/api/core/urls.ts` / `src/utils/srResultCache.ts`）**：
    - Chrome / Android 126+、Firefox 126+、Safari / iOS 18+（✅ Baseline 2024）；`withWidth()` 与 `normalizeSrImageUrl()` 统一使用 `URL.parse(url, 'http://localhost')` 取代 `try { new URL(...) } catch`。
@@ -497,14 +499,15 @@ function getSearchText(item: LibrarySummary): string {
 6. **bfcache 安全进度落盘（`src/composables/useLastRead.ts`）**：
    - 以 VueUse `useEventListener` 监听 `window` `pagehide` 与 `document` `visibilitychange`（`hidden`）取代无条件 `window` `beforeunload`，保护浏览器往返缓存（bfcache），并保留 `tryOnScopeDispose(flushProgress)`。
 7. **生产构建目标对齐（`vite.config.ts`）**：
-   - 锁定 `build.target: ['chrome139', 'edge139', 'safari27.3', 'ios27.3']` 并关闭 `build.modulePreload.polyfill`（双引擎原生支持 `<link rel="modulepreload">`，详查 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
-8. **必须保留的兼容性护栏（不得误删）**：
-   - `Math.sumPrecise`（Chrome / Android 147+，基线内 139–146 与 Node 缺席）；
-   - `Uint8Array.fromBase64`（Chrome / Android 140+，139 缺席，保留 `fetch`/`atob`）；
+   - 锁定 `build.target: ['chrome148', 'edge148', 'safari27.3', 'ios27.3']` 并关闭 `build.modulePreload.polyfill`（双引擎原生支持 `<link rel="modulepreload">`，详查 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
+8. **`Uint8Array.fromBase64()` 原生 Base64 解码（`src/composables/useShelfWebMCP.ts`）**：
+   - Chrome/Android 140+、Safari/iOS 18.2+、Samsung 30.0+、Node 25.0+ 原生就绪；`shelf_search_image` 直接同步解析 `;base64,` / 裸 Base64 为 `Uint8Array`（取代 `fetch(dataUri)` + `atob`/`charCodeAt` 字节循环），仅非 Base64 `data:` URI 回退 `fetch`。
+9. **必须保留的兼容性护栏（不得误删）**：
+   - `Math.sumPrecise`（浏览器端 148+ / Safari 27.3+ / Samsung 31.0+ 已全通，仅因 Node.js 尚无原生实现保留轻量累加兜底供 Vitest 单测使用）；
    - `requestIdleCallback`（Safari iOS 不支持，保留 `setTimeout` 回退）；
    - `crypto.randomUUID`（强制安全上下文，纸间须支持纯内网 HTTP，保留非安全上下文回退）；
    - `e.keyCode === 229` 联合 `e.isComposing`（规避 Safari WebKit bug #165004 IME `compositionend` 时序问题）。
-9. **`CSS.supports()` 与 JS 特性探测边界**：不人为改造既有 CSS `@supports` / `if(supports(...))` 或 JS 原型检测（如 `CSSFunctionRule`）；`CSS.supports()` 仅在 JS 确有分支需求且目标属**可解析语法**时按需调用，禁用于非语法行为判定（详查 §3.12）。
+10. **`CSS.supports()` 与 JS 特性探测边界**：不人为改造既有 CSS `@supports` / `if(supports(...))` 或 JS 原型检测（如 `CSSFunctionRule`）；`CSS.supports()` 仅在 JS 确有分支需求且目标属**可解析语法**时按需调用，禁用于非语法行为判定（详查 §3.12）。
 
 ---
 
@@ -563,7 +566,7 @@ class TempBlobUrl implements Disposable {
 ### 3.3 `Temporal API` — 新一代不可变高精度时间与时区系统（Stage 3-4）
 
 **MDN**：[Temporal](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal)  
-**支持**：Firefox 139+ · Chrome / Chrome Android 144+ · Safari / iOS 27.3+ · Node.js 26+
+**支持**：Firefox 139+ · Chrome / Chrome Android 144+ · Samsung Internet 31.0+ · Safari / iOS 27.3+ · Node.js 26+
 
 #### 为什么是现代基建的未来
 
@@ -573,15 +576,19 @@ class TempBlobUrl implements Disposable {
 2. **时区地狱**：计算跨时区（如漫画源所在服务器时区）极其繁琐；
 3. **月份 0-indexed 诡异设计**：`getMonth() === 0` 代表一月。
 
-`Temporal` 全量不可变，支持高精度微秒运算：
+`Temporal` 全量不可变，清晰区隔纯日历日期（`PlainDate`）与瞬时时间戳（`Instant` / `ZonedDateTime`）：
 
 ```ts
-const lastReadTime = Temporal.Now.instant()
-const elapsed = lastReadTime.since(comic.updatedAt)
-console.log(elapsed.total({ unit: 'hours' })) // 精确计算时差
+// 纯日期严格校历 + 瞬时本地化格式化（src/utils/format.ts）
+Temporal.PlainDate.from('2026-10-17', { overflow: 'reject' })
+Temporal.Instant.fromEpochMilliseconds(epochMs)
+  .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+  .toPlainDateTime()
+  .toString({ smallestUnit: 'second', roundingMode: 'trunc' })
+  .replace('T', ' ')
 ```
 
-**纸间落地决策**：Safari 27.3+ 已补齐原生支持，但项目目标基线涵盖 **Chrome / Android 139–143**（未内置 `Temporal`），现阶段继续保持观望，避免在包体积中捆绑庞大的 polyfill。
+**纸间落地状态**：✅ **已收敛落地（2026-12 基线抬升至 Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 后直接原生启用，零 Polyfill）**——在 `src/utils/format.ts`（`parseDateToMs` / `formatDateTime` 严格区分纯日期 `PlainDate`、服务端空格 UTC 时间串与本地化 `ZonedDateTime`）与 `src/components/detail/DirectPassModal.vue`（`Temporal.Instant.fromEpochMilliseconds(...).toLocaleString`）正式落地；同时保持 `libraryFilterCore.ts` 热点排序 `WeakMap<Comic, number>` 与所有内部 TTL/Toast `Date.now()` 数值时间戳不变，避免无效对象分配。
 
 ---
 
@@ -659,9 +666,9 @@ const file = await handle.getFile()
 ### 3.6 HTML-in-Canvas（`<canvas content="drawable">`）— DOM 子树 Canvas 栅格化（Chrome / Android / Edge 157+）
 
 **规范**：[WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas)  
-**支持状态**：🔶 Limited Availability · **Chrome 157+（含 Chrome for Android 157+ / Android WebView 157+，2026-10-26 发布并于 11 月推至稳定通道）/ Edge 157+（2026-11 同步）**（此前 M147–156 为 `#canvas-draw-element` 实验旗、M148–160 为 Origin Trial，并已取代 `<canvas layoutsubtree>` 早期草案）；**基线内 Chromium 139–156（桌面/Android）默认不可用** · **Safari / iOS（含 27.3+）❌**（`WebKit/standards-positions#630` 评估中）· **Firefox ❌**（`mozilla/standards-positions#1076` 未定稿）  
+**支持状态**：🔶 Limited Availability · **Chrome 157+（含 Chrome for Android 157+ / Android WebView 157+，2026-10-26 发布并于 11 月推至稳定通道）/ Edge 157+（2026-11 同步）**（此前 M147–156 为 `#canvas-draw-element` 实验旗、M148–160 为 Origin Trial，并已取代 `<canvas layoutsubtree>` 早期草案）；**基线内 Chromium 148–156（桌面/Android）与 Samsung Internet 31.0 默认不可用** · **Safari / iOS（含 27.3+）❌**（`WebKit/standards-positions#630` 评估中）· **Firefox ❌**（`mozilla/standards-positions#1076` 未定稿）  
 **参考**：`modern-web-guidance`（`expose-canvas-content-to-browser-features` / `export-html-media-from-canvas` / `apply-webgl-shaders` / `interactive-content-in-3d-scenes`）  
-**本项目落地状态**：因基线内 Chromium 139–156 与 Safari / iOS 27.3+ 均不支持且 ADR 0042 已显式否决该方案，仓内已移除无生产调用的 `src/utils/canvasProbe.ts` 探测模块；绝不引入 `html2canvas` / `three-html-render` 等 Polyfill，仅可在未来按需作为 Chrome / Android / Edge 157+ 零负担渐进增强（探测通过时显露，其余环境零痕迹降级）。
+**本项目落地状态**：因基线内 Chromium 148–156、Samsung 31.0 与 Safari / iOS 27.3+ 均不支持且 ADR 0042 已显式否决该方案，仓内已移除无生产调用的 `src/utils/canvasProbe.ts` 探测模块；绝不引入 `html2canvas` / `three-html-render` 等 Polyfill，仅可在未来按需作为 Chrome / Android / Edge 157+ 零负担渐进增强（探测通过时显露，其余环境零痕迹降级）。
 
 #### 核心机制与正式 API 原语
 
@@ -679,7 +686,7 @@ HTML-in-Canvas 允许 Web 开发者将真实 HTML DOM 子树直接作为可绘�
 #### 纸间架构约束与避坑红线
 
 - **🚫 严禁用于文档流长列表 / 卡片网格（PITFALLS §78）**：
-  即便正式版 `content="drawable"` + `updateElementGeometry()` 已补齐真实 DOM 与无障碍支持，长列表/多卡片画布化仍维持彻底否决：① **基线内 Chromium 139–156 与 Safari / iOS 27.3+ 均不支持**，违背纸间双引擎基线，强行引入必须全量双轨维护 DOM 回退；② **HiDPI 显存与 Context Loss 风险未消**，50+ 独立 Canvas Backing Store 在 2×–3× Retina 屏下仍吞噬 70–120MB+ 显存；③ `<canvas>` 作为可替换元素在 CSS Grid 弹性轨道中回写 `canvas.height` 仍存在 `ResizeObserver` 自激震荡风险。
+  即便正式版 `content="drawable"` + `updateElementGeometry()` 已补齐真实 DOM 与无障碍支持，长列表/多卡片画布化仍维持彻底否决：① **基线内 Chromium 148–156、Samsung 31.0 与 Safari / iOS 27.3+ 均不支持**，违背纸间双引擎基线，强行引入必须全量双轨维护 DOM 回退；② **HiDPI 显存与 Context Loss 风险未消**，50+ 独立 Canvas Backing Store 在 2×–3× Retina 屏下仍吞噬 70–120MB+ 显存；③ `<canvas>` 作为可替换元素在 CSS Grid 弹性轨道中回写 `canvas.height` 仍存在 `ResizeObserver` 自激震荡风险。
 - **🚫 不用于阅读器清晰度增强与对白点读（ADR 0042）**：
   放大态画页清晰度增强与端侧 AI 超分直接消费已解码 `<img>` 纹理上传 WebGPU/WebGL2（双引擎原生直通，无需经 HTML-in-Canvas）；对白点读浮层坚守原生 DOM（`ReaderBubbleOverlay` + `AppPopover`），避免单引擎栅格化劣化矢量字形。
 - **✅ 适用场景前瞻储备（Chrome / Android / Edge 157+ 零 Polyfill 渐进增强，不满足时零痕迹降级）**：
@@ -712,7 +719,7 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
 ### 3.8 `Math.sumPrecise()` — 浮点无损精确求和与多维数值规约（TC39 Stage 4 / Baseline 2026）
 
 **TC39 规范**：[proposal-math-sum](https://github.com/tc39/proposal-math-sum)  
-**Baseline / 支持**：Baseline 2026（2026-04）· Chrome / Chrome Android / WebView 147+ · Firefox 137+ · Safari / iOS 26.2+（Node.js 尚无原生支持；且 Chrome / Android 139–146 缺席，须保留运行时兜底）  
+**Baseline / 支持**：Baseline 2026（2026-04）· Chrome / Chrome Android / WebView 147+ · Samsung Internet 31.0+ · Firefox 137+ · Safari / iOS 26.2+（浏览器侧已纳入基线，仅因 Node.js 单元测试运行时尚无原生实现，保留累加兜底）  
 **参考**：[张鑫旭《还在reduce求和吗？该使用Math.sumPrecise()方法啦》(2026-08)](https://www.zhangxinxu.com/wordpress/2026/08/js-math-sumprecise/)  
 **本项目落地位置**：
 
@@ -868,6 +875,10 @@ Vue 3.6 Vapor Mode 汲取了 SolidJS 的编译期优化思想，将 SFC 单文�
   - 移除历史 `src/utils/promise.ts` 垫片与 `AbortSignal.any` 旧版事件监听回退，全面原生直调 `Promise.withResolvers` / `Promise.try` / `AbortSignal.any` / `URL.parse` / `Array.with` / `toSpliced` / `at` / `scrollend` / View Transitions Level 2 `{ update, types }`；
   - 在 `src/utils/libraryFilterCore.ts` 落地 `WeakMap<LibrarySummary, Set<string>>` + `Set.prototype.isSubsetOf()` 多标签 AND 筛选；
   - `useLastRead.ts` 迁移至 `pagehide` + `visibilitychange` 保护 bfcache。
+- [x] **Phase 4c: Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 基线抬升与 Temporal 收敛（2026-12 已完成）**
+  - 将 `vite.config.ts` `build.target`、扩展 `minimum_chrome_version` 与文档基线统一抬升至 Chromium 148+ / Samsung 31.0+ / Safari 27.3+；
+  - 在 `src/utils/format.ts` 与 `src/components/detail/DirectPassModal.vue` 直接采用原生 `Temporal` 严格校验与格式化，保留热点排序 `WeakMap` 数值缓存与 `Date.now()`；
+  - 在 `src/composables/useShelfWebMCP.ts` 用原生 `Uint8Array.fromBase64()` 取代 `fetch`/`atob` 字节循环；将 `Document.ariaNotify()` 与 WebMCP 154+/159+ 元数据纳入雷达观察。
 - [ ] **Phase 4b: 聚合运算按需演进**
   - 按需评估将目录树和书架分组进一步重构为 `Map.groupBy`。
 - [ ] **Phase 5: 流式管道与资源作用域（2027 展望）**

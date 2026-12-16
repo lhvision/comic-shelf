@@ -49,7 +49,7 @@ function isAbortError(err: unknown): boolean {
 /**
  * 将非关键后台任务调度至低优先级队列（MWG `schedule-tasks-by-priority`）。
  *
- * - Chromium 139+：优先使用 `scheduler.postTask({ priority: 'background' })`；
+ * - Chromium 148+ / Samsung 31.0+：优先使用 `scheduler.postTask({ priority: 'background' })`；
  * - Safari 27.3+ / 无 Scheduler API 环境：回退至 `requestIdleCallback` 或 `setTimeout`。
  * 返回取消句柄以便在组件卸载或用户手动触发时中止未执行的后台任务。
  */

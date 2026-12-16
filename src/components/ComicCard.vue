@@ -423,7 +423,7 @@ const effectiveCover = computed(() => {
   max-width: min(65%, calc(100% - var(--_notch-extent) - var(--space-3)));
 }
 
-/* Safari 27.3 / Chrome 139–146：以退让左上切口的原生 box-shadow 伪元素复用 --shadow-2，与 PC 视觉几乎一致且零 filter 离屏 GPU 开销 */
+/* Safari 27.3（不支持 border-shape）：以退让左上切口的原生 box-shadow 伪元素复用 --shadow-2，与 Chromium/Samsung 视觉几乎一致且零 filter 离屏 GPU 开销 */
 @supports not (border-shape: shape(from 0px 0px, close)) {
   .cover-front-stage:has(> .cover-favorite)::before {
     content: '';
@@ -435,7 +435,7 @@ const effectiveCover = computed(() => {
   }
 }
 
-/* Chrome 147+ 渐进增强：升级为原生 border-shape，让 1px 封面描边与 box-shadow 沿同心 S 形曲线无缝贴合 */
+/* Chromium 148+ / Samsung 31.0+ 已纳入基线支持：原生 border-shape 让 1px 封面描边与 box-shadow 沿同心 S 形曲线无缝贴合 */
 @supports (border-shape: shape(from 0px 0px, close)) {
   .cover-front-stage:has(> .cover-favorite) .cover-front {
     border-width: 1px;

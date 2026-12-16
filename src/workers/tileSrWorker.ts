@@ -756,7 +756,7 @@ async function executeUpscaleJob(job: {
 
         // 传 releaseData=true 在回读至 CPU 后立即释放 ORT 底层 GPU 输出缓冲，缩短 VRAM 驻留窗口
         const rawOutput = (await primaryOut.getData(true)) as ArrayLike<number>
-        // 运行时关键分支：Chromium 139+ / Safari 27.3+ 原生支持 Float16Array 时 ORT 返回 Float16Array
+        // 运行时关键分支：Chromium 148+ / Safari 27.3+ 原生支持 Float16Array 时 ORT 返回 Float16Array
         // 浮点值，严禁对其误做 Uint16 位模式解码；仅当无原生 Float16Array 返回 Uint16Array 时才位解码
         const isRawUint16Float16 =
           primaryOut.type === 'float16' &&

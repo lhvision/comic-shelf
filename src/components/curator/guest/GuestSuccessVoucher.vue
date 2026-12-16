@@ -70,7 +70,7 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-/* 双色 --mix 边框与古籍藏书票四角内凹弧（Chromium 139+ & Safari/iOS 27.3+ 双引擎原生） */
+/* 双色 --mix 边框与古籍藏书票四角内凹弧（Chromium 148+ & Safari/iOS 27.3+ 双引擎原生） */
 .issued-voucher-card {
   border: 1px solid --mix(var(--accent), 35%, var(--line));
   corner-shape: scoop;

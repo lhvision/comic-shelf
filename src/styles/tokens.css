@@ -1,7 +1,7 @@
 /* ============================================================
    Design tokens — “私人阅览室 / 卡片目录”
    禁紫渐变、禁廉价玻璃拟态。纸张暖灰 + 墨色 + 朱砂强调。
-   Target baseline: Chromium 139+ (desktop & Android) & Safari/iOS 27.3+ (no Firefox).
+   Target baseline: Chromium 148+ (desktop & Android, Samsung Internet 31.0+) & Safari/iOS 27.3+ (no Firefox).
    Native CSS features used: @function (--mix), if(), calc(), clamp(),
    min(), max(), color-mix(), oklch().
    ============================================================ */

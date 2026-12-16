@@ -662,7 +662,7 @@ defineExpose({
 }
 
 /* ---------------- 连续模式页面进场（原生 view-timeline 驱动） ----------------
-   双引擎（Chromium 139+ & Safari/iOS 27.3+）原生支持 view()，提供微位移与淡入（≤6px）提升翻阅物理质感；
+   双引擎（Chromium 148+ & Safari/iOS 27.3+）原生支持 view()，提供微位移与淡入（≤6px）提升翻阅物理质感；
    采用 entry 0% entry 100% 覆盖区间，确保超高条漫切页也能稳定过渡；
    并在 prefers-reduced-motion: reduce 下静默禁用。 */
 @media (prefers-reduced-motion: no-preference) {

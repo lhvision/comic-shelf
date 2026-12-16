@@ -71,6 +71,7 @@
     font-family: var(--font-body);
     font-size: var(--text-md);
     line-height: var(--leading-body);
+    text-decoration-skip-ink: all;
     color: var(--ink-0);
     background:
       linear-gradient(--mix(var(--paper-0), 62%), --mix(var(--paper-0), 62%)),
@@ -851,8 +852,8 @@
   }
 
   /* 锚点浮层指示小三角与 @container anchored 自适应翻转（AppPopover / AppTooltip）
-     仅在支持 container-type: anchored（Chrome/Android 143+）时渲染并由纯 CSS 自动翻转小三角，
-     Safari 27.3 / Chrome 139–142 静默省略小三角，杜绝错向箭头与 JS 滚动重排 */
+     在支持 container-type: anchored（Chromium 148+ / Samsung 31.0+）时渲染并由纯 CSS 自动翻转小三角，
+     Safari 27.3 尚不支持时静默省略小三角，杜绝错向箭头与 JS 滚动重排 */
   @supports (container-type: anchored) {
     .anchored-arrow.has-arrow::before {
       content: '';
