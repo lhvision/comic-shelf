@@ -70,7 +70,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     route,
     settings: { settings, clearActiveComic, applyComicPreferences },
     bubble: { targetBubble, targetPage, dismissBubble },
-    data: { detail, loading, source, sourceId, scopeId, backToDetail, lastRead },
+    data: { detail, loading, aligningResume, source, sourceId, scopeId, backToDetail, lastRead },
     paging: {
       scopedPages,
       total,
@@ -306,12 +306,14 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     { immediate: false },
   )
 
-  async function initReaderView() {
+  async function initReaderView(initialPageOverride?: number) {
     userInteracted.value = false
     const initial =
-      targetPage.value && targetPage.value > 0
-        ? targetPage.value
-        : lastRead.value || scopedPages.value[0] || 1
+      initialPageOverride && initialPageOverride > 0
+        ? initialPageOverride
+        : targetPage.value && targetPage.value > 0
+          ? targetPage.value
+          : lastRead.value || scopedPages.value[0] || 1
     currentPage.value = clampToScope(initial)
     currentGroupIndex.value = groupIndexForPage(currentPage.value)
     targetAnchorPage.value = currentPage.value
@@ -488,6 +490,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     clearActiveComic,
     applyComicPreferences,
     preloadAround,
+    suspendSync: aligningResume,
   })
 
   const { toggleFullscreen } = useReaderKeyboard({

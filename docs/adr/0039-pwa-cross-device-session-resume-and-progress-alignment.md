@@ -48,3 +48,10 @@
 1. **消除多设备使用裂痕**：读者在手机和平板间随意换端阅读、直接划掉退出，下次打开均能 100% 精准接续最新阅读进度；
 2. **零后端改动与零额外存储负担**：无需数据库迁移，复用既有微秒级 SQLite 查询接口；
 3. **本地优先坚挺**：弱网与离线环境维持无缝秒开，杜绝阻塞白屏。
+
+## 2026-12-17 修订补遗（路由层前置冷启动拦截 + 并发进度校准）
+
+早期将 `tryResumeSession()` 放在 `LibraryView` `onMounted()` 中执行，导致冷启动进入 `/` 时在 600ms 探针与异步组件加载窗口内会先渲染出「书架还是空的」空首页、再自动跳入阅读器；且站内导航回到无参 `/` 时也可能意外触发恢复。本次修订调整为：
+
+1. **路由前置 0ms 拦截**：移除旧版挂载期 `tryResumeSession()`，在 `router.beforeEach` 仅针对真正冷启动直达无参 `/`（`from.matched.length === 0 && to.path === '/' && Object.keys(to.query).length === 0`）同步校验 `useReadingSession` 活跃会话与鉴权/沙箱边界，命中后直接重定向 `/comic/:source/:sourceId/read/:page`，彻底跳过挂载 `LibraryView`，站内主动点击返回书架或「全部」绝不劫持；
+2. **入馆并行多端校准**：跳转进入 `ReaderView` 的同时登记一次性待校准会话令牌，`useReaderData.loadDetail()` 在 `ReaderLoadingState` 暗室加载阶段并行拉取 `api.getReadingProgress(..., { timeoutMs: 600 })` 与 `api.detail()`——若他端进度更新则在首屏画页显现前直接切入最新页与所属章节并弹出提示；若他端已读完或作品 404/403 则失活/清理会话并平稳退回 `/` 书架；后台 `reauthenticating` 静默续登期间遇到瞬态 `401` 保留本地会话并交由 `useReaderData` 原地重载；离线、超时或 `direct:` 单本沙箱按端侧页码零延迟开卷。

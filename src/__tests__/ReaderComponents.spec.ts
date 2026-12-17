@@ -575,7 +575,7 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     setAiUpscaleStatus('idle')
   })
 
-  it('toggles per-comic clarity in comic scope without detaching layout global inheritance and hides it in global tab', async () => {
+  it('toggles per-comic clarity in comic scope without detaching layout inheritance and hides it in global tab', async () => {
     const { applyComicPreferences, hasActiveOverride, isInheritingGlobal, clearActiveComic } =
       useReaderSettings()
     const { clarityLevel, setActiveComic, setClarityLevel } = useZoomClarity()
@@ -587,6 +587,15 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
       props: { open: true },
       global: { stubs: { Teleport: true } },
     })
+
+    // Status pill badges render leaf span inside .reader-pill-badge for vertical trim centering
+    const scopeBadge = wrapper.find('.scope-status-tag.reader-pill-badge > span')
+    expect(scopeBadge.exists()).toBe(true)
+    const clarityBadge = wrapper.find('.clarity-setting-group .reader-pill-badge > span')
+    expect(clarityBadge.exists()).toBe(true)
+    expect(clarityBadge.text()).toContain('仅本作独立 · 不脱离全局排版')
+    const pillTexts = wrapper.findAll('.reader-pill-badge > span').map((s) => s.text())
+    expect(pillTexts.some((t) => t.includes('翻页已锁定整页入目'))).toBe(true)
 
     const clarityGroup = wrapper.find('.clarity-setting-group')
     expect(clarityGroup.exists()).toBe(true)
@@ -619,7 +628,7 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     expect(clarityGroup.find('.clarity-setting-desc').text()).toContain('柔和增强')
     expect(clarityGroup.find('.clarity-setting-desc').text()).not.toContain('AI')
 
-    // Switching to global scope tab hides the per-comic clarity control
+    // Switching to global scope tab hides per-comic clarity
     const scopeTabs = wrapper.findAll('[role="tab"]')
     await scopeTabs[1]!.trigger('click')
     expect(wrapper.find('.clarity-setting-group').exists()).toBe(false)
@@ -698,7 +707,7 @@ describe('ReaderSettingsPanel - per-comic Page Clarity Enhancement', () => {
     expect(desc.text()).toContain('当前已静默回退至柔和增强')
     setAiUpscaleStatus('idle')
 
-    // Switching to global default tab hides the per-comic clarity section
+    // Switching to global default tab hides per-comic clarity
     const scopeTabs = wrapper.findAll('[role="tab"]')
     await scopeTabs[1]!.trigger('click')
     expect(wrapper.find('.clarity-setting-group').exists()).toBe(false)

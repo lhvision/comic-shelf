@@ -5,6 +5,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useReaderData, type UseReaderDataReturn } from '@/composables/useReaderData'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
+import {
+  resetPendingResumeAlignmentForTest,
+  SESSION_KEY,
+  useReadingSession,
+} from '@/composables/useReadingSession'
 import { api, ApiError, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
@@ -46,6 +51,8 @@ describe('useReaderData', () => {
     mockRouteParams.source = 'jm'
     mockRouteParams.sourceId = '123'
     mockRouteQuery.chapter = undefined
+    localStorage.clear()
+    resetPendingResumeAlignmentForTest()
   })
 
   it('loads detail on mount and triggers onLoaded callback', async () => {
@@ -596,6 +603,163 @@ describe('useReaderData', () => {
     await reloadTask
     expect(hookResult.detail.value).toBeNull()
     expect(setDetailSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('aligns cold-start resume page and chapter in parallel with detail load without flashing stale page', async () => {
+    const readingSession = useReadingSession()
+    readingSession.recordSession({
+      source: 'jm',
+      sourceId: '123',
+      page: 2,
+      totalPages: 20,
+    })
+    expect(readingSession.resolveColdStartResumeTarget()).toBe('/comic/jm/123/read/2')
+
+    const multiChapterDetail: ComicDetail = {
+      meta: {
+        source: 'jm',
+        source_id: '123',
+        display_id: '123',
+        title: 'Multi Chapter Resume',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 20,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: Array.from({ length: 20 }, (_, i) => ({
+          index: i + 1,
+          file: `${i + 1}.webp`,
+          ext: 'webp',
+          chapter: i < 10 ? 'ch1' : 'ch2',
+          cached: true,
+        })),
+        chapters: [
+          { id: 'ch1', index: 1, title: '第1话', page_count: 10, start: 1 },
+          { id: 'ch2', index: 2, title: '第2话', page_count: 10, start: 11 },
+        ],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 20,
+      cache_complete: true,
+      cover_paths: [],
+    }
+
+    mockRouteParams.page = '2'
+    vi.spyOn(api, 'detail').mockResolvedValueOnce(multiChapterDetail)
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 16,
+      total_pages: 20,
+      updated_at: 5000,
+    })
+
+    const onLoadedSpy = vi.fn<(_data: ComicDetail, _initialPage?: number) => void>()
+    let hookResult!: UseReaderDataReturn
+
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData({ onLoaded: onLoadedSpy })
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    expect(hookResult.aligningResume.value).toBe(true)
+    await flushPromises()
+
+    expect(hookResult.aligningResume.value).toBe(false)
+    expect(hookResult.loading.value).toBe(false)
+    expect(hookResult.scopeId.value).toBe('ch2')
+    expect(mockReplace).toHaveBeenCalledWith({
+      path: '/comic/jm/123/read/16',
+      query: { chapter: 'ch2' },
+    })
+    expect(onLoadedSpy).toHaveBeenCalledWith(multiChapterDetail, 16)
+    expect(mockToast).toHaveBeenCalledWith('已为您恢复上次在读：第 16 页', 'info')
+
+    delete mockRouteParams.page
+    wrapper.unmount()
+  })
+
+  it('redirects back to shelf without invoking onLoaded when cold-start alignment sees comic finished elsewhere', async () => {
+    const readingSession = useReadingSession()
+    readingSession.recordSession({
+      source: 'jm',
+      sourceId: '123',
+      page: 5,
+      totalPages: 20,
+    })
+    readingSession.resolveColdStartResumeTarget()
+
+    vi.spyOn(api, 'detail').mockResolvedValueOnce({
+      meta: {
+        source: 'jm',
+        source_id: '123',
+        display_id: '123',
+        title: 'Finished Book',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 20,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 20,
+      cache_complete: true,
+      cover_paths: [],
+    })
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 20,
+      total_pages: 20,
+      updated_at: 6000,
+    })
+
+    const onLoadedSpy = vi.fn<() => void>()
+    let hookResult!: UseReaderDataReturn
+
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData({ onLoaded: onLoadedSpy })
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+
+    expect(onLoadedSpy).not.toHaveBeenCalled()
+    expect(hookResult.detail.value).toBeNull()
+    expect(hookResult.aligningResume.value).toBe(true)
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(JSON.parse(localStorage.getItem(SESSION_KEY) || '{}').active).toBe(false)
 
     wrapper.unmount()
   })

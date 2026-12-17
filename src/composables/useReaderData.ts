@@ -33,6 +33,7 @@ import {
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
+import { useReadingSession } from '@/composables/useReadingSession'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
 import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 import { deleteCachedComicDetail } from '@/utils/offlineDb'
@@ -43,7 +44,7 @@ import type { ComicDetail } from '@/types'
  */
 export interface UseReaderDataOptions {
   /** 详情数据成功加载并就绪时的回调函数 */
-  onLoaded?: (detail: ComicDetail) => void | Promise<void>
+  onLoaded?: (detail: ComicDetail, initialPageOverride?: number) => void | Promise<void>
 }
 
 /**
@@ -54,6 +55,8 @@ export interface UseReaderDataReturn {
   detail: ShallowRef<ComicDetail | null>
   /** 全局初次加载状态指示 */
   loading: Ref<boolean>
+  /** 冷启动会话恢复正在并发对齐服务端进度 */
+  aligningResume: Ref<boolean>
   /** 随机看板插画变体序号或路径 */
   loadingVariant: Ref<string>
   /** 漫画数据源 Provider 名称（如 'jm' / 'local'） */
@@ -83,6 +86,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   const route = useRoute()
   const router = useRouter()
   const { toast } = useToast()
+  const { consumePendingResumeAlignment, clearSession } = useReadingSession()
 
   const source = computed(() => String(route.params.source ?? ''))
   const sourceId = computed(() => String(route.params.sourceId ?? ''))
@@ -94,6 +98,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   const detail = shallowRef<ComicDetail | null>(null)
   const loading = ref(true)
+  const aligningResume = ref(false)
 
   const { getRandomIllustration } = useIllustrationPool()
   const loadingVariant = ref(getRandomIllustration())
@@ -171,27 +176,46 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   /**
    * 多章节作品开卷单话作用域规范化（Scoped Chapter Canonicalization）。
-   * 若作品包含多章节且未指定 `?chapter=` 作用域，根据当前阅读进度自动对齐并补齐 URL，消除全本拍平混拼。
+   * 若作品包含多章节且未指定 `?chapter=` 作用域，根据当前阅读进度自动对齐并补齐 URL，消除全本拍平混拼；
+   * 若冷启动跨端校准变更了目标页码，则原子更新路由路径与章节参数。
    *
    * @param comicData 漫画详情数据
+   * @param alignedPage 冷启动校准后的目标页码（如有）
    */
-  function canonicalizeChapterScope(comicData: ComicDetail) {
+  function canonicalizeChapterScope(comicData: ComicDetail, alignedPage?: number) {
+    const routePage = Number.parseInt(String(route.params.page || route.query.page), 10)
+    const pageChanged = alignedPage !== undefined && alignedPage > 0 && alignedPage !== routePage
     const chapters = comicData.meta?.chapters
-    if (!chapters || chapters.length <= 1) return
-    if (scopeId.value) return
+    let matchedChapterId: string | undefined
 
-    const p = Number.parseInt(String(route.params.page || route.query.page), 10)
-    const targetPage = p > 0 ? p : lastRead.value > 0 ? lastRead.value : 1
-    const matched =
-      chapters.find((c) => targetPage >= c.start && targetPage < c.start + c.page_count) ??
-      chapters[0]
+    if (chapters && chapters.length > 1 && !scopeId.value) {
+      const targetPage =
+        alignedPage && alignedPage > 0
+          ? alignedPage
+          : routePage > 0
+            ? routePage
+            : lastRead.value > 0
+              ? lastRead.value
+              : 1
+      const matched =
+        chapters.find((c) => targetPage >= c.start && targetPage < c.start + c.page_count) ??
+        chapters[0]
+      if (matched) {
+        scopeId.value = matched.id
+        matchedChapterId = matched.id
+      }
+    }
 
-    if (matched) {
-      scopeId.value = matched.id
+    if (pageChanged && alignedPage !== undefined) {
+      void router.replace({
+        path: `/comic/${encodeURIComponent(source.value)}/${encodeURIComponent(sourceId.value)}/read/${alignedPage}`,
+        query: matchedChapterId ? { ...route.query, chapter: matchedChapterId } : route.query,
+      })
+    } else if (matchedChapterId) {
       void router.replace({
         query: {
           ...route.query,
-          chapter: matched.id,
+          chapter: matchedChapterId,
         },
       })
     }
@@ -211,11 +235,15 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     const controller = new AbortController()
     readerAbortController = controller
 
+    const resumeAlignPromise = consumePendingResumeAlignment(reqSource, reqSourceId, toast)
+    aligningResume.value = Boolean(resumeAlignPromise)
+
     // 内存缓存秒级直出：同时覆盖 Pinia Store 与 HTTP 层 peekCachedDetail 缓存（PITFALLS #192），
-    // 在 onMounted 同帧内与 onLoaded(initReaderView) 原子落地，避免多章节/续读首帧误挂错误页码
+    // 在 onMounted 同帧内与 onLoaded(initReaderView) 原子落地，避免多章节/续读首帧误挂错误页码；
+    // 冷启动恢复携带并发进度校准期间保持 loading=true，待校准页码落定后再一次性揭晓画卷。
     const cached =
       store.getDetail(reqSource, reqSourceId) ?? peekCachedDetail(reqSource, reqSourceId)
-    if (cached) {
+    if (cached && !resumeAlignPromise) {
       detail.value = cached
       canonicalizeChapterScope(cached)
       loading.value = false
@@ -224,20 +252,51 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       }
     } else {
       // 切至未缓存作品时先清空旧作品 detail，避免请求失败误命中旧作品 SWR 保活分支导致 loading 永久卡死
-      detail.value = null
+      if (!cached) {
+        detail.value = null
+      }
       loading.value = true
     }
 
+    let alignedPage: number | undefined
     try {
-      const data = await api.detail(reqSource, reqSourceId, { signal: controller.signal })
+      const detailPromise = api.detail(reqSource, reqSourceId, { signal: controller.signal })
+      let data: ComicDetail
+      if (resumeAlignPromise) {
+        const [detailRes, alignRes] = await Promise.allSettled([detailPromise, resumeAlignPromise])
+        if (controller.signal.aborted || epoch !== sessionEpoch) return
+        if (alignRes.status === 'fulfilled') {
+          if (alignRes.value.status === 'abort') {
+            loading.value = false
+            return
+          }
+          if (alignRes.value.status === 'redirect_home') {
+            // 保持 aligningResume = true 至卸载，防止 useReaderSync 卸载刷盘复活已完结/已清除的会话
+            detail.value = null
+            loading.value = false
+            controller.abort()
+            void router.replace('/')
+            return
+          }
+          alignedPage = alignRes.value.page
+        }
+        if (detailRes.status === 'rejected') {
+          throw detailRes.reason
+        }
+        data = detailRes.value
+      } else {
+        data = await detailPromise
+      }
+
       if (controller.signal.aborted || epoch !== sessionEpoch) return
       detail.value = data
       store.setDetail(data, reqUserId)
-      canonicalizeChapterScope(data)
+      canonicalizeChapterScope(data, alignedPage)
+      aligningResume.value = false
       if (loading.value) {
         loading.value = false
         if (onLoaded) {
-          await onLoaded(data)
+          await (alignedPage !== undefined ? onLoaded(data, alignedPage) : onLoaded(data))
         }
       }
     } catch (e) {
@@ -249,6 +308,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       if (isAuthOrMissingError) {
         if (e.status === 401 && reauthenticating.value) {
           // 瞬态 401 正在后台静默续登：原地等待 onAuthSuccess 重载，避免误把读者踢回详情页
+          aligningResume.value = false
           pendingReauthReload = true
           detail.value = null
           loading.value = true
@@ -258,20 +318,28 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
           store.removeDetail(reqSource, reqSourceId)
           clearApiDetailCache(reqSource, reqSourceId)
           void deleteCachedComicDetail(reqSource, reqSourceId, reqUserId)
+          if (resumeAlignPromise) {
+            clearSession()
+          }
+        }
+        if (!resumeAlignPromise) {
+          aligningResume.value = false
         }
         detail.value = null
         loading.value = false
         toast(e.message, 'error')
-        void router.replace(`/comic/${reqSource}/${reqSourceId}`)
+        void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
         return
       }
 
       // 若已有匹配当前作品的缓存内容在正常渲染，后台静默保活，绝不中断正在进行的阅读会话
       if (
+        !resumeAlignPromise &&
         detail.value &&
         detail.value.meta.source === reqSource &&
         detail.value.meta.source_id === reqSourceId
       ) {
+        aligningResume.value = false
         if (import.meta.env.DEV) {
           console.debug('[useReaderData] SWR refresh bypassed with active session cache:', e)
         }
@@ -287,22 +355,27 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         summary && !(summary.chapter_titles && summary.chapter_titles.length > 1),
       )
       const fallback =
+        (resumeAlignPromise && cached ? cached : null) ||
         offlineDetail ||
         (canUseSummaryPlaceholder && summary ? createPlaceholderDetail(summary) : null)
 
       if (fallback) {
         detail.value = fallback
-        canonicalizeChapterScope(fallback)
+        canonicalizeChapterScope(fallback, alignedPage)
+        aligningResume.value = false
         loading.value = false
         if (onLoaded) {
-          await onLoaded(fallback)
+          await (alignedPage !== undefined ? onLoaded(fallback, alignedPage) : onLoaded(fallback))
         }
         return
       }
 
+      if (!resumeAlignPromise) {
+        aligningResume.value = false
+      }
       loading.value = false
       toast(e instanceof Error ? e.message : String(e), 'error')
-      void router.replace(`/comic/${reqSource}/${reqSourceId}`)
+      void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
     } finally {
       if (readerAbortController === controller) {
         readerAbortController = null
@@ -337,6 +410,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   return {
     detail,
     loading,
+    aligningResume,
     loadingVariant,
     source,
     sourceId,

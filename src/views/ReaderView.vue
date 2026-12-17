@@ -54,7 +54,9 @@ const scrollEl = computed(() => viewportRef.value?.scrollEl ?? null)
 const isBodyLocked = useScrollLock(typeof document !== 'undefined' ? document.body : null)
 isBodyLocked.value = true
 
-const readerData = useReaderData({ onLoaded: () => initReaderView() })
+const readerData = useReaderData({
+  onLoaded: (_detail, initialPage) => initReaderView(initialPage),
+})
 const { detail, loading, loadingVariant, source, sourceId, scopeId, backToDetail, lastRead } =
   readerData
 

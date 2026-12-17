@@ -95,4 +95,38 @@ describe('router View Transition guard timeout', () => {
     const nextScroll = scrollBehavior(toLoc, fromLoc, null)
     expect(nextScroll).toEqual({ top: 0 })
   })
+
+  it('intercepts cold-start navigation to queryless / for active reading session, but leaves in-app and query navigation untouched', async () => {
+    localStorage.clear()
+    vi.resetModules()
+    const { useReadingSession, resetPendingResumeAlignmentForTest } =
+      await import('@/composables/useReadingSession')
+    resetPendingResumeAlignmentForTest()
+    useReadingSession().recordSession({
+      source: 'jm',
+      sourceId: '12345',
+      page: 10,
+      totalPages: 30,
+    })
+
+    const { default: coldRouter } = await import('@/router/index')
+    await coldRouter.push('/')
+    await coldRouter.isReady()
+    expect(coldRouter.currentRoute.value.fullPath).toBe('/comic/jm/12345/read/10')
+
+    // In-app navigation back to / must NOT be hijacked even if session is still active
+    await coldRouter.push('/discovery')
+    await coldRouter.push('/')
+    expect(coldRouter.currentRoute.value.fullPath).toBe('/')
+
+    // Cold start with explicit query parameters must NOT be hijacked
+    vi.resetModules()
+    resetPendingResumeAlignmentForTest()
+    const { default: queryColdRouter } = await import('@/router/index')
+    await queryColdRouter.push('/?source=jm')
+    await queryColdRouter.isReady()
+    expect(queryColdRouter.currentRoute.value.fullPath).toBe('/?source=jm')
+
+    localStorage.clear()
+  })
 })

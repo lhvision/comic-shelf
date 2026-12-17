@@ -992,7 +992,7 @@ overflow: hidden;
 6. **构建目标与 LightningCSS 对齐（`vite.config.ts`）**：`build.target` 显式锁定 `['chrome148', 'edge148', 'safari27.3', 'ios27.3']`（Vite 8 自动将该值继承给 `build.cssTarget`），生产产物零 `-webkit-backdrop-filter` / `-webkit-mask*` 冗余前缀，同时自动保留 `ios27.3` 所需的 `-webkit-user-select`（详见 [`docs/agents/frontend.md`](agents/frontend.md#150-构建目标与零冗余产物契约vite-8--rolldown--lightningcss)）。
 7. **精准单行文字垂直对齐 `text-box: trim-both cap alphabetic`（`src/styles/main.css` 与表单/标题图标行）**：
    - **兼容性**：Chrome / Edge / Chrome Android / WebView 133+、Safari / iOS 18.2+（双引擎已就绪，Firefox 尚未支持时自动忽略无副作用）；
-   - `text-box` 不可继承，需直接作用于包含文本的叶子 `<span>`，用于消除中文字体（尤其是 Windows 微软雅黑等）上下不对称幽灵留白，使单行复选框（同步 `margin: 0`）、标签文字与相邻 `AppButton` 图标（如 `.cache-check > span`、`.download-settings__title`、`.guest-modal-title > span`）精确居中对齐；正文长段落不启用。
+   - `text-box` 不可继承，需直接作用于包含文本的叶子 `<span>`，用于消除中文字体（尤其是 Windows 微软雅黑等）上下不对称幽灵留白，使单行复选框（同步 `margin: 0`）、设置提示胶囊（`ReaderSettingsPanel.vue` `.reader-pill-badge > span`）、标签文字与相邻 `AppButton` 图标（如 `.cache-check > span`、`.download-settings__title`、`.guest-modal-title > span`）精确居中对齐；正文长段落不启用。
 8. **避让笔画下划线 `text-decoration-skip-ink: all`（`src/styles/main.css`）**：
    - **兼容性**：Chrome / Edge / Chrome Android / WebView 148+、Samsung Internet 31.0+、Safari / iOS 15.4+（✅ Baseline 2026，已在 Chromium 148+ 与 Safari 27.3+ 双引擎完全就绪）；
    - 利用该属性在 CSS Text Decor 4 中可继承（`Inherited: yes`）的特性，在 `@layer base` `body` 单源声明 `text-decoration-skip-ink: all`，全站链接与下划线动作按钮（如 `MetadataPanel` 来源链接、`ToastStack` 关闭、`StorageActionsSection` 重置按钮）自动避让 CJK 字形笔画与西文下延部，无需在组件 `scoped` 中重复书写。

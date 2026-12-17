@@ -1,14 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { nextTick } from 'vue'
-import { useReadingSession } from '@/composables/useReadingSession'
+import {
+  resetPendingResumeAlignmentForTest,
+  useReadingSession,
+} from '@/composables/useReadingSession'
 import { useAuth } from '@/composables/useAuth'
 import { api } from '@/api/client'
 import { ApiError } from '@/api/core/http'
-import type { Router } from 'vue-router'
 
 describe('useReadingSession', () => {
   beforeEach(() => {
     localStorage.clear()
+    resetPendingResumeAlignmentForTest()
     vi.restoreAllMocks()
   })
 
@@ -60,8 +63,9 @@ describe('useReadingSession', () => {
     expect(session.value?.page).toBe(15)
   })
 
-  it('resumes session on launch with valid active session', async () => {
-    const { recordSession, tryResumeSession } = useReadingSession()
+  it('resumes session on cold launch with valid active session', async () => {
+    const { recordSession, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: '12345',
@@ -69,13 +73,10 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(true)
-    expect(replaceSpy).toHaveBeenCalledWith('/comic/jm/12345/read/10')
+    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    expect(aligned).toEqual({ status: 'resume', page: 10 })
     expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 10 页', 'info')
   })
 
@@ -87,7 +88,8 @@ describe('useReadingSession', () => {
       updated_at: 2000,
     })
 
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: '12345',
@@ -95,18 +97,15 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(true)
-    expect(replaceSpy).toHaveBeenCalledWith('/comic/jm/12345/read/25')
+    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    expect(aligned).toEqual({ status: 'resume', page: 25 })
     expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 25 页', 'info')
     expect(session.value?.page).toBe(25)
   })
 
-  it('deactivates session and stays on shelf when comic was finished on another device', async () => {
+  it('deactivates session and redirects home when comic was finished on another device', async () => {
     vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
       ok: true,
       last_page: 30,
@@ -114,7 +113,8 @@ describe('useReadingSession', () => {
       updated_at: 2500,
     })
 
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: '12345',
@@ -122,20 +122,19 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    expect(aligned).toEqual({ status: 'redirect_home' })
+    expect(toastSpy).not.toHaveBeenCalled()
     expect(session.value?.active).toBe(false)
   })
 
   it('gracefully falls back to local session when server progress fetch fails or times out', async () => {
     vi.spyOn(api, 'getReadingProgress').mockRejectedValue(new Error('Network offline'))
 
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: '12345',
@@ -143,13 +142,10 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(true)
-    expect(replaceSpy).toHaveBeenCalledWith('/comic/jm/12345/read/10')
+    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    expect(aligned).toEqual({ status: 'resume', page: 10 })
     expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 10 页', 'info')
     expect(session.value?.page).toBe(10)
   })
@@ -157,7 +153,8 @@ describe('useReadingSession', () => {
   it('clears ghost session and cancels resume if comic was deleted (404) or forbidden (403)', async () => {
     vi.spyOn(api, 'getReadingProgress').mockRejectedValue(new ApiError(404, 'Comic not found'))
 
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: 'deleted_book',
@@ -165,18 +162,22 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/deleted_book/read/10')
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    const aligned = await consumePendingResumeAlignment('jm', 'deleted_book', toastSpy)
+    expect(aligned).toEqual({ status: 'redirect_home' })
+    expect(toastSpy).not.toHaveBeenCalled()
     expect(session.value).toBeNull()
   })
 
   it('defends against TOCTOU resurrection if session is cleared during async progress fetch', async () => {
-    const { recordSession, session, clearSession, tryResumeSession } = useReadingSession()
+    const {
+      recordSession,
+      session,
+      clearSession,
+      resolveColdStartResumeTarget,
+      consumePendingResumeAlignment,
+    } = useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: 'race_book',
@@ -184,25 +185,24 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/race_book/read/10')
+
     // Simulate concurrent logout or clearSession while HTTP request is in-flight
     vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
       clearSession()
       return { ok: true, last_page: 25, total_pages: 30, updated_at: 2000 }
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
     const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    const aligned = await consumePendingResumeAlignment('jm', 'race_book', toastSpy)
+    expect(aligned).toEqual({ status: 'redirect_home' })
+    expect(toastSpy).not.toHaveBeenCalled()
     // Session MUST NOT be resurrected with the in-flight data
     expect(session.value).toBeNull()
   })
 
-  it('refuses to resume if resumeOnLaunch is toggled off', async () => {
-    const { recordSession, resumeOnLaunch, tryResumeSession } = useReadingSession()
+  it('refuses to resume if resumeOnLaunch is toggled off', () => {
+    const { recordSession, resumeOnLaunch, resolveColdStartResumeTarget } = useReadingSession()
     resumeOnLaunch.value = false
 
     recordSession({
@@ -212,17 +212,11 @@ describe('useReadingSession', () => {
       totalPages: 24,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    expect(resolveColdStartResumeTarget()).toBeNull()
   })
 
   it('isolates reading sessions across user identities', async () => {
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget } = useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: 'curator_secret',
@@ -244,18 +238,12 @@ describe('useReadingSession', () => {
       session.value.userId = 'guest_different_account'
     }
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    expect(resolveColdStartResumeTarget()).toBeNull()
 
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
-
-    // Now if userId of auth profile is different (e.g. curator_admin), it still rejects
+    // Now if userId of auth profile is different (e.g. guest:pass_1), it still rejects
     const { userId } = useAuth()
     userId.value = 'guest:pass_1'
-    expect(await tryResumeSession(router, toastSpy)).toBe(false)
+    expect(resolveColdStartResumeTarget()).toBeNull()
     userId.value = ''
   })
 
@@ -298,12 +286,12 @@ describe('useReadingSession', () => {
     expect(session.value).toBeNull()
   })
 
-  it('refuses to resume session if auth is required and user is unauthenticated', async () => {
+  it('refuses to resume session if auth is required and user is unauthenticated', () => {
     const { authRequired, authenticated } = useAuth()
     authRequired.value = true
     authenticated.value = false
 
-    const { recordSession, tryResumeSession } = useReadingSession()
+    const { recordSession, resolveColdStartResumeTarget } = useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: 'secret_book',
@@ -311,12 +299,7 @@ describe('useReadingSession', () => {
       totalPages: 30,
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
-    const toastSpy = vi.fn<() => void>()
-
-    expect(await tryResumeSession(router, toastSpy)).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    expect(resolveColdStartResumeTarget()).toBeNull()
 
     authRequired.value = false
     authenticated.value = true
@@ -328,12 +311,13 @@ describe('useReadingSession', () => {
     role.value = 'guest'
     userId.value = 'direct:local:book_allowed'
 
-    // Backend returns 403 on GET /progress for direct: passes; tryResumeSession must skip it and preserve local session
+    // Backend returns 403 on GET /progress for direct: passes; cold-start alignment must skip it and preserve local session
     const progressSpy = vi
       .spyOn(api, 'getReadingProgress')
       .mockRejectedValue(new ApiError(403, '单本直达链接为只读模式'))
 
-    const { recordSession, session, tryResumeSession } = useReadingSession()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
 
     // 1. Session for a DIFFERENT comic must be rejected
     recordSession({
@@ -347,12 +331,7 @@ describe('useReadingSession', () => {
       session.value.userId = 'direct:local:book_allowed'
     }
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
-    const toastSpy = vi.fn<() => void>()
-
-    expect(await tryResumeSession(router, toastSpy)).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    expect(resolveColdStartResumeTarget()).toBeNull()
     expect(progressSpy).not.toHaveBeenCalled()
 
     // 2. Session for the ALLOWED comic succeeds from local page without hitting GET /progress
@@ -366,10 +345,13 @@ describe('useReadingSession', () => {
       session.value.userId = 'direct:local:book_allowed'
     }
 
-    expect(await tryResumeSession(router, toastSpy)).toBe(true)
+    expect(resolveColdStartResumeTarget()).toBe('/comic/local/book_allowed/read/7')
+    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    const aligned = await consumePendingResumeAlignment('local', 'book_allowed', toastSpy)
+    expect(aligned).toEqual({ status: 'resume', page: 7 })
     expect(progressSpy).not.toHaveBeenCalled()
     expect(session.value?.page).toBe(7)
-    expect(replaceSpy).toHaveBeenCalledWith('/comic/local/book_allowed/read/7')
+    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 7 页', 'info')
 
     role.value = 'admin'
     userId.value = ''
@@ -468,12 +450,13 @@ describe('useReadingSession', () => {
     expect(session.value?.active).toBe(true)
   })
 
-  it('does not redirect a newly switched user if progress fetch times out during account switch', async () => {
+  it('ignores switched user identity if progress fetch times out during async alignment', async () => {
     const { userId, authenticated } = useAuth()
     authenticated.value = true
     userId.value = 'curator'
 
-    const { recordSession, tryResumeSession } = useReadingSession()
+    const { recordSession, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
     recordSession({
       source: 'jm',
       sourceId: 'curator_private_book',
@@ -481,21 +464,133 @@ describe('useReadingSession', () => {
       totalPages: 40,
     })
 
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/curator_private_book/read/12')
+
     vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
       // Simulate user switching to guest while the 600ms timeout request is in flight, then timing out
       userId.value = 'guest:42'
       throw new DOMException('请求超时，请重试', 'TimeoutError')
     })
 
-    const replaceSpy = vi.fn<() => Promise<void>>()
-    const router = { replace: replaceSpy } as unknown as Router
-    const toastSpy = vi.fn<() => void>()
-
-    const resumed = await tryResumeSession(router, toastSpy)
-    expect(resumed).toBe(false)
-    expect(replaceSpy).not.toHaveBeenCalled()
+    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    const aligned = await consumePendingResumeAlignment('jm', 'curator_private_book', toastSpy)
+    expect(aligned).toEqual({ status: 'redirect_home' })
     expect(toastSpy).not.toHaveBeenCalled()
 
     userId.value = ''
+  })
+
+  it('resolves cold-start resume target synchronously for router pre-interception and aligns server progress via one-shot token', async () => {
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 28,
+      total_pages: 40,
+      updated_at: 3000,
+    })
+
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
+    recordSession({
+      source: 'jm',
+      sourceId: 'fast_resume',
+      page: 12,
+      totalPages: 40,
+    })
+
+    const target = resolveColdStartResumeTarget()
+    expect(target).toBe('/comic/jm/fast_resume/read/12')
+
+    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    const alignmentPromise = consumePendingResumeAlignment('jm', 'fast_resume', toastSpy)
+    expect(alignmentPromise).not.toBeNull()
+    // One-shot token is consumed immediately
+    expect(consumePendingResumeAlignment('jm', 'fast_resume', toastSpy)).toBeNull()
+
+    const aligned = await alignmentPromise
+    expect(aligned).toEqual({ status: 'resume', page: 28 })
+    expect(session.value?.page).toBe(28)
+    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 28 页', 'info')
+  })
+
+  it('returns redirect_home from pending cold-start alignment when comic was completed on another device', async () => {
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 40,
+      total_pages: 40,
+      updated_at: 3500,
+    })
+
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
+    recordSession({
+      source: 'jm',
+      sourceId: 'done_elsewhere',
+      page: 12,
+      totalPages: 40,
+    })
+
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/done_elsewhere/read/12')
+    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    const aligned = await consumePendingResumeAlignment('jm', 'done_elsewhere', toastSpy)
+
+    expect(aligned).toEqual({ status: 'redirect_home' })
+    expect(session.value?.active).toBe(false)
+    expect(toastSpy).not.toHaveBeenCalled()
+  })
+
+  it('ignores corrupted or non-positive page sessions in resolveColdStartResumeTarget', () => {
+    const { session, resolveColdStartResumeTarget } = useReadingSession()
+    session.value = {
+      userId: '',
+      source: 'jm',
+      sourceId: 'corrupt_page',
+      page: 0,
+      totalPages: 20,
+      updatedAt: Date.now(),
+      active: true,
+    }
+    expect(resolveColdStartResumeTarget()).toBeNull()
+    expect(useReadingSession().consumePendingResumeAlignment('jm', 'corrupt_page')).toBeNull()
+
+    session.value = {
+      userId: '',
+      source: 'jm',
+      sourceId: 'corrupt_nan',
+      page: Number.NaN,
+      totalPages: 20,
+      updatedAt: Date.now(),
+      active: true,
+    }
+    expect(resolveColdStartResumeTarget()).toBeNull()
+  })
+
+  it('preserves session without false redirect or toast when 401 occurs during background reauthentication', async () => {
+    const { reauthenticating } = useAuth()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
+
+    recordSession({
+      source: 'jm',
+      sourceId: 'reauth_book',
+      page: 9,
+      totalPages: 40,
+    })
+
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/reauth_book/read/9')
+
+    vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
+      reauthenticating.value = true
+      throw new ApiError(401, 'Unauthorized')
+    })
+
+    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
+    try {
+      const aligned = await consumePendingResumeAlignment('jm', 'reauth_book', toastSpy)
+      expect(aligned).toEqual({ status: 'resume', page: 9 })
+      expect(session.value?.active).toBe(true)
+      expect(toastSpy).not.toHaveBeenCalled()
+    } finally {
+      reauthenticating.value = false
+    }
   })
 })

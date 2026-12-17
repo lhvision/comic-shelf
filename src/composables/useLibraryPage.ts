@@ -19,7 +19,6 @@ import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useOfflineSync } from '@/composables/useOfflineSync'
-import { useReadingSession } from '@/composables/useReadingSession'
 import { isComicSource } from '@/utils/is'
 import { ALL_LIBRARY_SOURCES } from '@/utils/source'
 import { api, DEFAULT_PROVIDERS } from '@/api/client'
@@ -136,8 +135,6 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     searchInputRef: options.searchInputRef,
   })
 
-  const { tryResumeSession } = useReadingSession()
-
   async function onCopyShareLink() {
     const shareUrl = shelf.buildShareUrl(undefined, activeSource.value)
     try {
@@ -208,12 +205,6 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
   })
 
   onMounted(async () => {
-    // PWA 独立窗口启动接续上次未读完的藏书
-    if (Object.keys(route.query).length === 0) {
-      const resumed = await tryResumeSession(router, toast)
-      if (resumed || isUnmounted) return
-    }
-
     // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）
     const hasHydrated = shelf.hydrateFromQuery(route.query)
     let triggeredSourceSync = false

@@ -36,6 +36,8 @@ export interface UseReaderSyncOptions {
   applyComicPreferences: (source: string, sourceId: string, tags?: string[]) => void
   /** 前后画页按需预加载回调 */
   preloadAround: (page: number) => void
+  /** 冷启动会话跨端进度对齐期间暂挂同步写回，防旧页码踩踏服务端更新进度 */
+  suspendSync?: Ref<boolean>
 }
 
 export function useReaderSync(options: UseReaderSyncOptions) {
@@ -48,6 +50,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
     clearActiveComic,
     applyComicPreferences,
     preloadAround,
+    suspendSync,
   } = options
 
   const libraryStore = useLibraryStore()
@@ -68,7 +71,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   let sessionReset = false
 
   function flushReadingProgressSync() {
-    if (sessionReset || !pendingProgress) return
+    if (sessionReset || suspendSync?.value || !pendingProgress) return
     const target = pendingProgress
     pendingProgress = null
     if (target.page > 0 && target.source && target.sourceId) {
@@ -89,7 +92,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   }
 
   function flushSessionSync() {
-    if (sessionReset || sessionDeactivated || !pendingSession) return
+    if (sessionReset || sessionDeactivated || suspendSync?.value || !pendingSession) return
     const target = pendingSession
     pendingSession = null
     recordSession(target)
@@ -134,9 +137,9 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   })
 
   watch(
-    currentPage,
-    (page) => {
-      if (sessionReset) return
+    [currentPage, () => Boolean(suspendSync?.value)],
+    ([page, suspended]) => {
+      if (sessionReset || suspended) return
       lastRead.value = page
       if (page > 0 && source.value && sourceId.value) {
         if (
@@ -154,9 +157,15 @@ export function useReaderSync(options: UseReaderSyncOptions) {
   )
 
   watch(
-    [source, sourceId, currentPage, () => detail.value?.meta.page_count],
-    ([s, sid, p, fullPages]) => {
-      if (!s || !sid || p <= 0 || sessionDeactivated || sessionReset) return
+    [
+      source,
+      sourceId,
+      currentPage,
+      () => detail.value?.meta.page_count,
+      () => Boolean(suspendSync?.value),
+    ],
+    ([s, sid, p, fullPages, suspended]) => {
+      if (!s || !sid || p <= 0 || sessionDeactivated || sessionReset || suspended) return
       const comicKey = `${s}/${sid}`
       pendingSession = {
         source: s,
@@ -206,7 +215,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
     debouncedSyncReadingProgress.cancel?.()
     debouncedSyncSession.cancel?.()
     clearActiveComic()
-    if (sessionReset) return
+    if (sessionReset || suspendSync?.value) return
     lastRead.value = currentPage.value
     if (currentPage.value > 0 && source.value && sourceId.value) {
       pendingProgress = {

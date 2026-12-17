@@ -179,7 +179,7 @@ function onCustomBlur() {
           <AppIcon name="book-open" size="xs" />
           <span>本作偏好</span>
           <span
-            class="scope-status-tag font-mono text-caption py-badge-y px-badge-x rounded-1 leading-[1.2] border"
+            class="scope-status-tag reader-pill-badge font-body text-caption rounded-1 border"
             :class="
               activeComicIsStrip
                 ? 'is-strip'
@@ -188,7 +188,9 @@ function onCustomBlur() {
                   : 'bg-reader-surface text-reader-muted border-reader-line-soft'
             "
           >
-            {{ activeComicIsStrip ? '条漫' : hasActiveOverride ? '已自定义' : '跟随全局' }}
+            <span>{{
+              activeComicIsStrip ? '条漫' : hasActiveOverride ? '已自定义' : '跟随全局'
+            }}</span>
           </span>
         </button>
 
@@ -311,9 +313,9 @@ function onCustomBlur() {
           <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">每屏页数</h3>
           <span
             v-if="isCurrentSeamlessStrip"
-            class="font-mono text-caption text-reader-accent bg-accent-soft py-badge-y px-badge-x rounded-1 tracking-[0.04em]"
+            class="reader-pill-badge font-body text-xs text-reader-accent bg-accent-soft rounded-1 tracking-[0.04em]"
           >
-            条漫已锁定单页
+            <span>条漫已锁定单页</span>
           </span>
         </div>
         <div class="segmented flex flex-wrap gap-2">
@@ -460,9 +462,9 @@ function onCustomBlur() {
           <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">图片适配</h3>
           <span
             v-if="isFitDisabled"
-            class="font-mono text-caption text-reader-accent bg-accent-soft py-badge-y px-badge-x rounded-1 tracking-[0.04em]"
+            class="reader-pill-badge font-body text-xs text-reader-accent bg-accent-soft rounded-1 tracking-[0.04em]"
           >
-            {{ isPagedMode ? '翻页已锁定整页入目' : '条漫已锁定适应宽度' }}
+            <span>{{ isPagedMode ? '翻页已锁定整页入目' : '条漫已锁定适应宽度' }}</span>
           </span>
         </div>
         <p v-if="isFitDisabled" class="text-reader-muted text-xs leading-normal mb-2">
@@ -499,9 +501,9 @@ function onCustomBlur() {
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 class="font-body text-xs tracking-[0.08em] text-reader-muted">画页清晰度增强</h3>
           <span
-            class="clarity-scope-badge font-body text-caption text-reader-muted bg-reader-surface-strong border border-reader-line-strong py-badge-y px-badge-x rounded-1 tracking-[0.03em]"
+            class="reader-pill-badge font-body text-xs text-reader-muted bg-reader-surface-strong border border-reader-line-strong rounded-1 tracking-[0.03em]"
           >
-            仅本作独立 · 不脱离全局排版
+            <span>仅本作独立 · 不脱离全局排版</span>
           </span>
         </div>
         <div class="segmented flex flex-wrap gap-2" role="group" aria-label="画页清晰度增强">
@@ -578,11 +580,20 @@ function onCustomBlur() {
 <style scoped>
 /* 作用域切换按钮：含 --mix() 悬停底色、阴影激活态与精确过渡属性 */
 .scope-tab-btn {
+  white-space: nowrap;
   transition:
     color var(--duration-1) var(--ease-out),
     background-color var(--duration-1) var(--ease-out),
     border-color var(--duration-1) var(--ease-out),
     box-shadow var(--duration-1) var(--ease-out);
+}
+
+@media (width <= 480px) {
+  .scope-tab-btn {
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    font-size: var(--text-xs);
+  }
 }
 
 @media (hover: hover) {
@@ -622,8 +633,22 @@ function onCustomBlur() {
   border-color: --mix(var(--accent), 30%);
 }
 
-.clarity-scope-badge {
-  font-size-adjust: ch-width 0.48;
+.reader-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  line-height: 1;
+  padding: var(--space-1-5) var(--space-2-5);
+}
+
+.scope-status-tag.reader-pill-badge {
+  padding: var(--space-1) var(--space-2);
+}
+
+.reader-pill-badge > span {
+  text-box: trim-both cap alphabetic;
 }
 
 /* 暗室开关控件（含 ::before / ::after 轨道滑块与减弱动效回退） */

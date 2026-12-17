@@ -10,7 +10,6 @@
 
 import { watch } from 'vue'
 import { StorageSerializers, tryOnScopeDispose, useLocalStorage } from '@vueuse/core'
-import type { Router } from 'vue-router'
 import { api, onSessionReset } from '@/api/client'
 import { ApiError } from '@/api/core/http'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
@@ -26,11 +25,29 @@ export interface ActiveReadingSession {
   active: boolean
 }
 
+export interface PendingResumeAlignment {
+  source: string
+  sourceId: string
+  userId: string
+}
+
+export type ColdStartAlignResult =
+  | { status: 'resume'; page: number }
+  | { status: 'redirect_home' }
+  | { status: 'abort' }
+
 export const SESSION_KEY = 'comic-shelf:active-reading-session:v1'
 export const RESUME_ON_LAUNCH_KEY = 'comic-shelf:resume-on-launch:v1'
 
+let pendingResumeAlignment: PendingResumeAlignment | null = null
+
+export function resetPendingResumeAlignmentForTest(): void {
+  pendingResumeAlignment = null
+}
+
 // 登出、401 或同标签页身份切换时无条件清除端侧在读会话（即便当前路由未挂载 useReadingSession）
 onSessionReset(() => {
+  pendingResumeAlignment = null
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(SESSION_KEY)
@@ -56,11 +73,21 @@ export function normalizeSessionUid(uid?: string | null): string {
  * @returns 会话状态与恢复动作
  */
 export function useReadingSession() {
-  const { userId, authRequired, authenticated, role, isDirectPass, directPassComic } = useAuth()
+  const {
+    userId,
+    authRequired,
+    authenticated,
+    role,
+    reauthenticating,
+    isDirectPass,
+    directPassComic,
+  } = useAuth()
   const session = useLocalStorage<ActiveReadingSession | null>(SESSION_KEY, null, {
     serializer: StorageSerializers.object,
-    // 同步落盘：确保 onBeforeUnmount / pagehide 触发的 flushSessionSync 在组件作用域销毁或杀后台前真实写入 localStorage
+    // 同步落盘：确保 onBeforeUnmount / pagehide 触发的 flushSessionSync 在组件作用域销毁或杀后台前真实写入 localStorage；
+    // 关闭 listenToStorageChanges 避免 VueUse update() 在 nextTick(resumeWatch) 前暂停同期连续二次写入（如对齐后紧接失活）。
     flush: 'sync',
+    listenToStorageChanges: false,
   })
   const resumeOnLaunch = useLocalStorage<boolean>(RESUME_ON_LAUNCH_KEY, true)
 
@@ -134,46 +161,56 @@ export function useReadingSession() {
   }
 
   /**
-   * 尝试在冷启动时恢复在读会话。
-   *
-   * 结合多端协同进度对齐：优先拉取服务端最新阅读进度（带 600ms 超时防阻塞），
-   * 消除跨设备直接退出时本地 LocalStorage 残留陈旧页码的问题；若已在其他设备读完则自然完结。
-   * 离线、超时或网络异常时平滑降级使用端侧 LocalStorage 记录。
-   *
-   * @param router 路由实例
-   * @param showToast 可选的消息提示回调
-   * @returns 是否成功触发了恢复导航
+   * 校验当前身份、沙箱与开关是否允许基于端侧活跃会话发起恢复。
    */
-  async function tryResumeSession(
-    router: Router,
-    showToast?: (message: string, tone?: 'info' | 'error' | 'success') => void | number,
-  ): Promise<boolean> {
-    if (!resumeOnLaunch.value) return false
+  function getEligibleLocalSession(): ActiveReadingSession | null {
+    if (!resumeOnLaunch.value) return null
 
     // 1. 全局鉴权守卫：若开启了全站认证且当前尚未登录或已失效，严禁向未授权访客恢复任何在读会话
-    if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) return false
+    if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
+      return null
+    }
 
     const s = session.value
-    if (!s || !s.active) return false
-    if (!s.source || !s.sourceId) return false
+    if (
+      !s ||
+      !s.active ||
+      typeof s.source !== 'string' ||
+      !s.source ||
+      typeof s.sourceId !== 'string' ||
+      !s.sourceId ||
+      !Number.isFinite(s.page) ||
+      s.page < 1
+    ) {
+      return null
+    }
 
     // 2. 单本沙箱守卫：若持有单本限定通行证，严禁恢复非该限定本的任何外部会话
     if (isDirectPass.value) {
-      if (!directPassComic.value) return false
+      if (!directPassComic.value) return null
       if (
         s.source !== directPassComic.value.source ||
         s.sourceId !== directPassComic.value.sourceId
       ) {
-        return false
+        return null
       }
     }
 
     // 3. 租户/访客隔离：跨账号或访客登录时，禁止恢复前一用户的会话
     const currentUid = normalizeSessionUid(userId.value)
     const sessionUid = normalizeSessionUid(s.userId)
-    if (sessionUid !== currentUid) return false
+    if (sessionUid !== currentUid) return null
 
-    // 4. 多端进度协同：尝试拉取服务端最新真实进度（带 600ms 超时），消除跨设备阅读的页码差
+    return s
+  }
+
+  /**
+   * 多端进度协同：拉取服务端最新真实进度（600ms 超时兜底），裁决最终页码或完结/清理状态。
+   */
+  async function alignActiveSession(
+    s: ActiveReadingSession,
+  ): Promise<{ status: 'resume'; page: number } | { status: 'completed' } | { status: 'invalid' }> {
+    const currentUid = normalizeSessionUid(userId.value)
     const isResumeStillValid = (): boolean => {
       if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
         return false
@@ -189,35 +226,39 @@ export function useReadingSession() {
     }
 
     let resumePage = s.page
+    let effectiveTotal = s.totalPages
+    let serverUpdatedAtMs = s.updatedAt
+    let hasServerAlignment = false
+
     // 单本直达沙箱（direct:）为纯端侧只读模式，不访问服务端进度端点（避免触发 403 误清本地会话）
     if (!isDirectPass.value && !currentUid.startsWith('direct:')) {
       try {
         const prog = await api.getReadingProgress(s.source, s.sourceId, { timeoutMs: 600 })
         // 防御 TOCTOU：在异步网络等待期间，若账号切换、注销或会话被外部清空/失活，放弃恢复
         if (!isResumeStillValid()) {
-          return false
+          return { status: 'invalid' }
         }
         if (prog && prog.last_page > 0) {
           resumePage = prog.last_page
-          const total = prog.total_pages || s.totalPages
-          // 对齐端侧会话缓存与时间戳
-          session.value = {
-            ...s,
-            page: resumePage,
-            totalPages: total > 0 ? total : s.totalPages,
-            updatedAt: prog.updated_at ? prog.updated_at * 1000 : Date.now(),
+          if (prog.total_pages > 0) {
+            effectiveTotal = prog.total_pages
           }
+          serverUpdatedAtMs = prog.updated_at ? prog.updated_at * 1000 : Date.now()
+          hasServerAlignment = true
         }
       } catch (err: unknown) {
-        // 靶向安全防护：若作品在远端已被删除 (404) 或失去了访问权限 (401/403)，彻底清理幽灵会话并停留在书架
+        // 靶向安全防护：若作品在远端已被删除 (404) 或失去了访问权限 (403 / 非静默续登 401)，清理幽灵会话并停留在书架；
+        // 若正在后台静默续登（reauthenticating=true），保留本地会话并避免误触发退回首页，交由阅读器重载承接。
         if (
           err instanceof ApiError &&
-          (err.status === 404 || err.status === 401 || err.status === 403)
+          (err.status === 404 ||
+            err.status === 403 ||
+            (err.status === 401 && !reauthenticating.value))
         ) {
           if (isResumeStillValid()) {
             clearSession()
           }
-          return false
+          return { status: 'invalid' }
         }
         // 离线、超时或普通网络波动时，平滑降级使用端侧 LocalStorage 记录
       }
@@ -225,19 +266,91 @@ export function useReadingSession() {
 
     // 完整 TOCTOU 复核：即使网络请求超时/异常落入 catch，跳转前仍须确认身份与目标会话未在等待窗口内切换
     if (!isResumeStillValid()) {
-      return false
+      return { status: 'invalid' }
     }
 
-    const effectiveTotal = session.value!.totalPages || s.totalPages
-    if (effectiveTotal > 0 && resumePage >= effectiveTotal) {
+    const latestTotal = session.value!.totalPages || effectiveTotal
+    const isCompleted = latestTotal > 0 && resumePage >= latestTotal
+    if (hasServerAlignment || isCompleted) {
+      // 原子单次写入落盘，避免同期两次更新触发状态覆盖
+      session.value = {
+        ...s,
+        page: resumePage,
+        totalPages: latestTotal,
+        updatedAt: serverUpdatedAtMs,
+        active: !isCompleted,
+      }
+    }
+
+    if (isCompleted) {
+      return { status: 'completed' }
+    }
+
+    return { status: 'resume', page: resumePage }
+  }
+
+  /**
+   * 在路由进入首页 `/` 前同步判定冷启动恢复目标。
+   * 命中合法未完结会话时直接返回目标阅读器路径并登记一次性跨端校准令牌，彻底消除首页空态闪烁。
+   */
+  function resolveColdStartResumeTarget(): string | null {
+    const s = getEligibleLocalSession()
+    if (!s) return null
+    const safePage = Math.max(1, Math.floor(s.page))
+    if (s.totalPages > 0 && safePage >= s.totalPages) {
       deactivateSession()
-      return false
+      return null
     }
+    pendingResumeAlignment = {
+      source: s.source,
+      sourceId: s.sourceId,
+      userId: normalizeSessionUid(userId.value),
+    }
+    return `/comic/${encodeURIComponent(s.source)}/${encodeURIComponent(s.sourceId)}/read/${safePage}`
+  }
 
-    const targetUrl = `/comic/${encodeURIComponent(s.source)}/${encodeURIComponent(s.sourceId)}/read/${resumePage}`
-    void router.replace(targetUrl)
-    showToast?.(`已为您恢复上次在读：第 ${resumePage} 页`, 'info')
-    return true
+  /**
+   * 消费一次性冷启动校准令牌并在阅读器加载期间并发完成多端进度对齐。
+   * 非冷启动恢复入口调用时返回 `null`。
+   */
+  function consumePendingResumeAlignment(
+    targetSource: string,
+    targetSourceId: string,
+    showToast?: (message: string, tone?: 'info' | 'error' | 'success') => void | number,
+  ): Promise<ColdStartAlignResult> | null {
+    const pending = pendingResumeAlignment
+    if (!pending) return null
+    const currentUid = normalizeSessionUid(userId.value)
+    if (
+      pending.source !== targetSource ||
+      pending.sourceId !== targetSourceId ||
+      pending.userId !== currentUid
+    ) {
+      return null
+    }
+    pendingResumeAlignment = null
+
+    return (async (): Promise<ColdStartAlignResult> => {
+      const s = getEligibleLocalSession()
+      if (!s || s.source !== targetSource || s.sourceId !== targetSourceId) {
+        if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
+          return { status: 'abort' }
+        }
+        return { status: 'redirect_home' }
+      }
+
+      const aligned = await alignActiveSession(s)
+      if (aligned.status === 'resume') {
+        if (!reauthenticating.value) {
+          showToast?.(`已为您恢复上次在读：第 ${aligned.page} 页`, 'info')
+        }
+        return aligned
+      }
+      if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
+        return { status: 'abort' }
+      }
+      return { status: 'redirect_home' }
+    })()
   }
 
   return {
@@ -246,6 +359,7 @@ export function useReadingSession() {
     recordSession,
     deactivateSession,
     clearSession,
-    tryResumeSession,
+    resolveColdStartResumeTarget,
+    consumePendingResumeAlignment,
   }
 }

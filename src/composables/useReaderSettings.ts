@@ -43,7 +43,7 @@ export const AUTO_TURN_INTERVALS = [5, 10, 15, 30] as const
 export const MIN_AUTO_TURN_INTERVAL_SECONDS = 1
 export const MAX_AUTO_TURN_INTERVAL_SECONDS = 300
 export const DEFAULT_SETTINGS: Readonly<ReaderSettings> = {
-  mode: 'vertical-continuous',
+  mode: 'vertical-paged',
   fit: 'height',
   pagesPerView: 1,
   direction: 'ltr',
@@ -236,7 +236,8 @@ export const useReaderSettings = createGlobalState(() => {
     Boolean(
       activeComicKey.value &&
       Object.hasOwn(overrides.value, activeComicKey.value) &&
-      overrides.value[activeComicKey.value]?.seamless === true,
+      settings.mode === 'vertical-continuous' &&
+      settings.seamless,
     ),
   )
 
@@ -398,9 +399,12 @@ export const useReaderSettings = createGlobalState(() => {
       if (isStrip) {
         Object.assign(
           settings,
-          clampSettings({ ...baseline, seamless: true }, isWideViewport.value),
+          clampSettings(
+            { ...baseline, mode: 'vertical-continuous', seamless: true },
+            isWideViewport.value,
+          ),
         )
-        setOverride(key, { seamless: true })
+        setOverride(key, { mode: 'vertical-continuous', seamless: true })
       } else {
         Object.assign(settings, baseline)
       }

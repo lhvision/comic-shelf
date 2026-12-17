@@ -221,12 +221,12 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
       expect(horizontalMetrics.activeCount).toBeLessThanOrEqual(50)
       expect(horizontalMetrics.hasRtlEndCard).toBe(true)
     } finally {
-      // 清理测试设置，恢复默认纵向连续
+      // 清理测试设置，恢复默认竖向翻页
       await page
         .evaluate(() => {
           const raw = localStorage.getItem('comic-shelf:reader-settings:v1')
           const current = raw ? JSON.parse(raw) : {}
-          current.mode = 'vertical-continuous'
+          current.mode = 'vertical-paged'
           current.seamless = false
           current.direction = 'ltr'
           localStorage.setItem('comic-shelf:reader-settings:v1', JSON.stringify(current))
@@ -278,45 +278,63 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     // 模拟移动端视口（iPhone 12/13/14 390x844）
     await page.setViewportSize({ width: 390, height: 844 })
 
-    // 直达第 13 页
+    // 显式设为竖向连续模式后再直达第 13 页
     await gotoRoute('/comic/local/tiya-frames/read/13')
+    try {
+      await page.evaluate(() => {
+        const raw = localStorage.getItem('comic-shelf:reader-settings:v1')
+        const current = raw ? JSON.parse(raw) : {}
+        current.mode = 'vertical-continuous'
+        current.seamless = false
+        localStorage.setItem('comic-shelf:reader-settings:v1', JSON.stringify(current))
+        localStorage.removeItem('comic-shelf:reader-overrides:v1')
+      })
+      await page.reload()
 
-    const readerView = page.locator('.reader-view')
-    await expect(readerView).toBeVisible({ timeout: 15000 })
+      const readerView = page.locator('.reader-view')
+      await expect(readerView).toBeVisible({ timeout: 15000 })
 
-    // 等待第 13 页图片装载并稳定
-    const page13Img = page.locator('#page-13 .comic-page-img')
-    await expect(page13Img).toBeVisible({ timeout: 15000 })
-    await page.waitForTimeout(1000)
+      // 等待第 13 页图片装载并稳定
+      const page13Img = page.locator('#page-13 .comic-page-img')
+      await expect(page13Img).toBeVisible({ timeout: 15000 })
+      await page.waitForTimeout(1000)
 
-    // 轻触画面唤醒 HUD
-    await page.mouse.click(200, 300)
+      // 轻触画面唤醒 HUD
+      await page.mouse.click(200, 300)
 
-    const prevBtn = page.locator('.reader-page-indicator button[aria-label="上一屏"]')
-    await expect(prevBtn).toBeVisible({ timeout: 5000 })
+      const prevBtn = page.locator('.reader-page-indicator button[aria-label="上一屏"]')
+      await expect(prevBtn).toBeVisible({ timeout: 5000 })
 
-    // 连续向上翻 3 屏：从 13 -> 12 -> 11 -> 10
-    await prevBtn.dispatchEvent('click')
-    await page.waitForTimeout(400)
-    await prevBtn.dispatchEvent('click')
-    await page.waitForTimeout(400)
-    await prevBtn.dispatchEvent('click')
-    await page.waitForTimeout(1500)
+      // 连续向上翻 3 屏：从 13 -> 12 -> 11 -> 10
+      await prevBtn.dispatchEvent('click')
+      await page.waitForTimeout(400)
+      await prevBtn.dispatchEvent('click')
+      await page.waitForTimeout(400)
+      await prevBtn.dispatchEvent('click')
+      await page.waitForTimeout(1500)
 
-    // 验证当前页码稳定停留在第 10 页，绝无因离屏图片注水或锚点残留自激弹回第 13 页
-    const indicator = page.locator('.reader-page-indicator > span')
-    await expect(indicator).toHaveText('10 / 917')
+      // 验证当前页码稳定停留在第 10 页，绝无因离屏图片注水或锚点残留自激弹回第 13 页
+      const indicator = page.locator('.reader-page-indicator > span')
+      await expect(indicator).toHaveText('10 / 917')
 
-    // 验证物理视口精确停留在第 10 页（group index 9）
-    const state = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      const target = document.querySelector('[data-group-index="9"]') as HTMLElement | null
-      return {
-        scrollTop: el ? el.scrollTop : 0,
-        targetTop: target ? target.offsetTop : 0,
-        diff: target && el ? Math.abs(el.scrollTop - target.offsetTop) : 9999,
-      }
-    })
-    expect(state.diff).toBeLessThanOrEqual(8)
+      // 验证物理视口精确停留在第 10 页（group index 9）
+      const state = await page.evaluate(() => {
+        const el = document.querySelector('.reader-scroll')
+        const target = document.querySelector('[data-group-index="9"]') as HTMLElement | null
+        return {
+          scrollTop: el ? el.scrollTop : 0,
+          targetTop: target ? target.offsetTop : 0,
+          diff: target && el ? Math.abs(el.scrollTop - target.offsetTop) : 9999,
+        }
+      })
+      expect(state.diff).toBeLessThanOrEqual(8)
+    } finally {
+      await page
+        .evaluate(() => {
+          localStorage.removeItem('comic-shelf:reader-settings:v1')
+          localStorage.removeItem('comic-shelf:reader-overrides:v1')
+        })
+        .catch(() => {})
+    }
   })
 })

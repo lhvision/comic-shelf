@@ -25,10 +25,11 @@ describe('useReaderSettings composable', () => {
     reset()
   })
 
-  it('initializes with default settings', () => {
+  it('initializes with vertical-paged default settings', () => {
     const { settings, reset } = useReaderSettings()
     reset()
-    expect(settings.mode).toBe(DEFAULT_SETTINGS.mode)
+    expect(DEFAULT_SETTINGS.mode).toBe('vertical-paged')
+    expect(settings.mode).toBe('vertical-paged')
     expect(settings.fit).toBe(DEFAULT_SETTINGS.fit)
     expect(settings.pagesPerView).toBe(DEFAULT_SETTINGS.pagesPerView)
     expect(settings.direction).toBe(DEFAULT_SETTINGS.direction)
@@ -97,13 +98,15 @@ describe('useReaderSettings composable', () => {
     const { settings, reset, applyComicPreferences, clearActiveComic } = useReaderSettings()
     reset()
 
-    // 普通日漫：无条漫标签，遵循全局默认 seamless = false
+    // 普通日漫：无条漫标签，遵循全局默认 vertical-paged 与 seamless = false
     applyComicPreferences('jm', '10001', ['同人志', '全彩'])
+    expect(settings.mode).toBe('vertical-paged')
     expect(settings.seamless).toBe(false)
     clearActiveComic()
 
-    // 韩漫/条漫：命中条漫标签，自动赋初值 seamless = true
+    // 韩漫/条漫：命中条漫标签，自动赋初值 mode = vertical-continuous 与 seamless = true
     applyComicPreferences('jm', '518074', ['韩漫', '条漫', '全彩'])
+    expect(settings.mode).toBe('vertical-continuous')
     expect(settings.seamless).toBe(true)
     expect(settings.fit).toBe('width')
 
@@ -114,11 +117,13 @@ describe('useReaderSettings composable', () => {
 
     // 重新打开该条漫时能够读取记忆的单本偏好
     applyComicPreferences('jm', '518074', [])
+    expect(settings.mode).toBe('vertical-continuous')
     expect(settings.seamless).toBe(true)
     clearActiveComic()
 
     // 严密回归：退出条漫后再打开普通日漫，绝不应受到条漫 seamless=true 污染
     applyComicPreferences('jm', '10002', ['同人志'])
+    expect(settings.mode).toBe('vertical-paged')
     expect(settings.seamless).toBe(false)
     expect(settings.fit).toBe(DEFAULT_SETTINGS.fit)
     expect(settings.pagesPerView).toBe(DEFAULT_SETTINGS.pagesPerView)
@@ -205,13 +210,18 @@ describe('useReaderSettings composable', () => {
 
     const sanitized = clampSettings(malformed, false)
 
-    // 非法模式回退到默认
+    // 非法模式回退到默认（竖向翻页），非法 fit 回退默认 height
     expect(sanitized.mode).toBe(DEFAULT_SETTINGS.mode)
-    // seamless 强制锁定 fit='width', ppv=1
-    expect(sanitized.fit).toBe('width')
+    expect(sanitized.fit).toBe(DEFAULT_SETTINGS.fit)
     expect(sanitized.pagesPerView).toBe(1)
     // 异常翻页间隔自动收敛到默认值
     expect(sanitized.autoTurnInterval).toBe(DEFAULT_SETTINGS.autoTurnInterval)
+
+    // 竖向连续 + seamless 强制锁定 fit='width', ppv=1
+    const sanitizedSeamless = clampSettings({ ...malformed, mode: 'vertical-continuous' }, false)
+    expect(sanitizedSeamless.mode).toBe('vertical-continuous')
+    expect(sanitizedSeamless.fit).toBe('width')
+    expect(sanitizedSeamless.pagesPerView).toBe(1)
 
     // 在窄屏视口下，即使传入 4 连页也会被收敛为 1 页
     const clampedNarrow = clampSettings({ pagesPerView: 4 }, false)
@@ -351,7 +361,7 @@ describe('useReaderSettings composable', () => {
     expect(hasActiveOverride.value).toBe(true)
     expect(localStorage.getItem(OVERRIDES_KEY)).toBeNull()
     expect(JSON.parse(localStorage.getItem(`${OVERRIDES_KEY}:curator`) || '{}')).toEqual({
-      'jm:hidden-strip-1': { seamless: true },
+      'jm:hidden-strip-1': { mode: 'vertical-continuous', seamless: true },
     })
 
     // 2. Session reset wipes in-memory overrides and active comic without erasing curator's disk bucket
@@ -377,7 +387,7 @@ describe('useReaderSettings composable', () => {
       'jm:hidden-strip-1': expect.objectContaining({ direction: 'rtl' }),
     })
     expect(JSON.parse(localStorage.getItem(`${OVERRIDES_KEY}:curator`) || '{}')).toEqual({
-      'jm:hidden-strip-1': { seamless: true },
+      'jm:hidden-strip-1': { mode: 'vertical-continuous', seamless: true },
     })
 
     // 4. direct: sandbox works in memory for strip detection but NEVER persists to localStorage
