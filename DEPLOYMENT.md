@@ -144,7 +144,7 @@ docker run -d \
 >   0 4 1 * * docker image prune -f >/dev/null 2>&1
 >   ```
 
-> 📦 **生产镜像体积参考**：当前 `paper-room:latest` 约 **308 MiB**（~254 MiB `python:3.14-slim` 运行时与基础应用 + ~54 MiB 前端自托管端侧 WebGPU 静态资产：共享 `onnxruntime-web` WASM 27.4 MiB、封面立体鉴赏双景深模型 23.4 MiB、画页高清修复 2× 模型 1.4 MiB 及配套分包）。这些 `.wasm`/`.onnx` 资产已排除出 PWA 预缓存，**首屏与日常读图零下载开销**，仅用户主动触发对应功能时按需同源加载，换取零外部 CDN 依赖与完整离线可用。
+> 📦 **生产镜像体积参考**：当前 `paper-room:latest` 解压体积约 **331 MiB**（实测 `330.79 MiB` / 十进制约 `347 MB`：含 ~275 MiB `python:3.14-slim` 运行时、Python 原生依赖与后端应用 + ~55 MiB 前端自托管端侧 WebGPU 静态资产，其中共享 `onnxruntime-web` WASM `27.4 MiB`、**封面立体鉴赏**双景深模型 `23.4 MiB`、画页高清修复 2× 模型 `1.4 MiB` 及配套分包/页面资产 `~3.2 MiB`）。注：此前 `~307–308 MiB` 为上游 `python:3.14.10-slim` 时期构建，随浮动标签自动更新至 `3.14.11-slim` 后基础层净增约 `23.7 MiB`。这些 `.wasm`/`.onnx` 资产已排除出 PWA 预缓存，**首屏与日常读图零下载开销**，仅用户主动触发对应功能时按需同源加载，换取零外部 CDN 依赖与完整离线可用。
 
 ---
 
@@ -600,8 +600,8 @@ docker compose exec -T paper-room python -m app.ocr.sync --source jm --id 105952
 （`[project].dependencies`）里，只在点名才装的 `ocr` 依赖组里，别顺手挪进运行时依赖——它只服务"无书签 PDF 要自动切话"
 这一件事。代价要按整条依赖链估算：Linux x86-64 下 OCR 组额外安装的包解包后约 450 MiB，
 大头是 `opencv-python`、`onnxruntime`、`numpy`，`rapidocr` 自身约 33 MB（含模型）。
-约 277 MiB 的基础镜像因此可能超过 700 MiB，还要计入系统库；这是解包体积估算，
-不是 Docker 实测，不适用于所有平台。该可选定制会超出默认镜像 300 MiB 的预算。
+约 331 MiB 的默认镜像因此可能超过 780 MiB，还要计入系统库；这是解包体积估算，
+不是 Docker 实测，不适用于所有平台。该可选定制会超出默认镜像 350 MiB 的预算。
 
 缺它时的行为：该 PDF 平铺成单章，导入照常完成，日志打一行 **WARNING**「跳过 PDF 扉页自动分话」。
 （这里必须是 warning：uvicorn 默认不给 root logger 设级别，info 会被整条丢掉，就变成"没人知道为什么没有话目录"。）
@@ -815,11 +815,11 @@ docker compose exec -T paper-room python -m app.ocr.sync --status
 
 ## 6. 镜像构建与发布指南（Docker Hub / 镜像仓库）
 
-纸间采用 **多阶段构建（Multi-stage Build）** 控制生产镜像体积（**生产镜像体积预算 SLO ≤ 300 MiB**；历史构建约 276 MiB，当前大小以实际构建结果为准）：
+纸间采用 **多阶段构建（Multi-stage Build）** 控制生产镜像体积（**生产镜像体积预算 SLO ≤ 350 MiB**；当前实测约 `331 MiB`，含 `~275 MiB` `python:3.14-slim` 运行时与后端 + `~55 MiB` 前端端侧 WebGPU 静态资产；早期未含端侧模型与 `3.14.11` 基座的构建分别约 `276 MiB` 与 `307 MiB`，且因 `python:3.14-slim` 为浮动标签，上游补丁更新亦会带来小幅波动，实际大小以构建结果为准）：
 
 - **前端编译阶段（构建后完全丢弃）**：使用 VoidZero 官方 Vite+ 工具链镜像 `ghcr.io/voidzero-dev/vite-plus:latest` 执行前端编译（`vp install` + `vp build`），预置 `vp` 统一调度 pnpm 与 Node.js，**工具链与庞大的 `node_modules` 均不会打包进最终镜像**；
 - **最终生产镜像**：基于 `python:3.14-slim`，按 `uv.lock` 安装默认运行时依赖（uv 以构建期挂载方式借用，不进镜像；装入系统解释器），并复制后端源码和前端静态成品。台词 OCR 与语义召回的推理依赖按需安装（§5.1、§5.1.2）；
-- **依赖防膨胀锁顶原则**：为防范底层 C/二进制包升级突变（如 `pymupdf 2.0` 默认绑入 `onnxruntime` 与 `numpy` 导致镜像暴涨 200MB+），`pyproject.toml` 的直接依赖实施精准版本锁定（`==`），传递依赖由 `uv.lock` 全量锁死、构建以 `uv sync --locked` 复现；并通过 BuildKit 宿主机独立缓存挂载（`--mount=type=cache,target=/root/.cache/uv`）实现 wheel 缓存物理隔离，既杜绝 wheel 归档固化进最终镜像，又保障改动依赖时的极速装配（见 `docs/PITFALLS.md` #168）。
+- **依赖防膨胀锁顶原则**：为防范底层 C/二进制包升级突变（如 `pymupdf 2.0` 默认绑入 `onnxruntime` 与 `numpy` 导致镜像暴涨 200 MiB+），`pyproject.toml` 的直接依赖实施精准版本锁定（`==`），传递依赖由 `uv.lock` 全量锁死、构建以 `uv sync --locked` 复现；并通过 BuildKit 宿主机独立缓存挂载（`--mount=type=cache,target=/root/.cache/uv`）实现 wheel 缓存物理隔离，既杜绝 wheel 归档固化进最终镜像，又保障改动依赖时的极速装配（见 `docs/PITFALLS.md` #168）。
 
 **OCR 可靠性加固对镜像的影响**：文件锁、模型状态和签名校验使用 Python 标准库，未新增默认运行时依赖。
 Dockerfile 的 `uv sync --locked --no-dev --inexact` 不安装测试依赖或 `ocr` / `ocr-gpu` 组，

@@ -861,7 +861,7 @@
 
 - **症状**：未改代码重建 Docker 镜像，体积从 276 MiB 暴涨至 481 MiB（+204 MiB）。
 - **根因**：无上限声明（如 `pymupdf>=1.24.0`）拉取了 `pymupdf 2.0`，无条件绑入 `onnxruntime`/`numpy`/`networkx` 等 AI 依赖，击穿轻量 NAS 算存分离原则。
-- **红线**：生产核心镜像严守 **SLO ≤ 300 MiB**；`pyproject.toml` 运行时直接依赖一律 `==` 精准锁定，传递依赖由 `uv.lock` 全量锁死，Docker 构建走 `uv sync --locked` 并配合 BuildKit 缓存挂载隔离（`--mount=type=cache,target=/root/.cache/uv`），离线 OCR 组不入生产镜像。
+- **红线**：生产核心镜像严守 **SLO ≤ 350 MiB**（自纳入 ~52 MiB 端侧自托管 WebGPU `.wasm`/`.onnx` 静态资产并随 `python:3.14.11-slim` 基座更新后，实测基线约 `331 MiB`；使用浮动 `python:3.14-slim` 标签时上游补丁也会引起约 `20–25 MiB` 量级正常波动）；`pyproject.toml` 运行时直接依赖一律 `==` 精准锁定，传递依赖由 `uv.lock` 全量锁死，Docker 构建走 `uv sync --locked` 并配合 BuildKit 缓存挂载隔离（`--mount=type=cache,target=/root/.cache/uv`），离线 OCR 组不入生产镜像。
 
 ### 169. 变动类 Modal 异步处理中未锁定防逃逸致使操作被截断或心智失步
 
