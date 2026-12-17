@@ -254,4 +254,69 @@ describe('AppPopover component', () => {
 
     expect(events).toEqual(['showPopover', 'emit:open'])
   })
+
+  it('closes synchronously via closeImmediately() before reactive watch flush and uses progressive @supports (overlay: auto)', async () => {
+    const events: string[] = []
+    let nativeOpen = false
+
+    const wrapper = mount(AppPopover, {
+      attachTo: document.body,
+      props: {
+        open: false,
+        'onUpdate:open': (val: boolean) => {
+          void wrapper.setProps({ open: val } as Record<string, unknown>)
+        },
+        onClose: () => {
+          events.push('emit:close')
+        },
+      },
+      slots: {
+        default: '<button class="test-btn">Trigger</button>',
+        content: '<div>Content</div>',
+      },
+    })
+
+    const panel = wrapper.find('.app-popover-panel')
+    try {
+      const origMatches = panel.element.matches.bind(panel.element)
+      vi.spyOn(panel.element, 'matches').mockImplementation((selector: string) =>
+        selector === ':popover-open' ? nativeOpen : origMatches(selector),
+      )
+      Object.defineProperty(panel.element, 'showPopover', {
+        configurable: true,
+        value: vi.fn<() => void>(() => {
+          events.push('showPopover')
+          nativeOpen = true
+        }),
+      })
+      Object.defineProperty(panel.element, 'hidePopover', {
+        configurable: true,
+        value: vi.fn<() => void>(() => {
+          events.push('hidePopover')
+          nativeOpen = false
+        }),
+      })
+
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await nextTick()
+      expect(nativeOpen).toBe(true)
+
+      const vm = wrapper.vm as unknown as { closeImmediately: () => void }
+      vm.closeImmediately()
+
+      // hidePopover 必须在同步调用栈立即退出 Top Layer，先于后续异步弹窗挂载
+      expect(nativeOpen).toBe(false)
+      expect(wrapper.emitted('update:open')).toContainEqual([false])
+
+      await nextTick()
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await nextTick()
+      expect(events).toEqual(['showPopover', 'hidePopover', 'emit:close', 'showPopover'])
+      expect(appPopoverSource).toContain('@supports (overlay: auto)')
+      expect(appPopoverSource).toContain('transition-behavior: allow-discrete;')
+      expect(appPopoverSource).toContain('pointer-events: none;')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

@@ -64,7 +64,8 @@ const label = computed(() => {
 .cache-progress {
   display: grid;
   gap: var(--space-1);
-  min-width: min(6.5rem, 100%);
+  width: 6.5rem;
+  min-width: 0;
   max-width: 100%;
 }
 

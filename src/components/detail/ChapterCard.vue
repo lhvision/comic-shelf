@@ -111,8 +111,8 @@ function onCoverError() {
   container-type: inline-size;
   display: grid;
   grid-template-columns: if(
-    media(width <= 480px): minmax(4.2rem, 0.7fr) minmax(0, 1fr); else: minmax(4.6rem, 0.62fr)
-      minmax(0, 1fr)
+    media(width <= 480px): minmax(min(4.2rem, 36%), 0.7fr) minmax(0, 1fr);
+      else: minmax(4.6rem, 0.62fr) minmax(0, 1fr)
   );
   gap: var(--space-3);
   align-items: center;
@@ -174,6 +174,7 @@ function onCoverError() {
 .chapter-info {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 
@@ -188,52 +189,34 @@ function onCoverError() {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--ink-2);
+  white-space: nowrap;
 }
 
 .chapter-meta-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
   margin-top: var(--space-0-5);
 }
 
 .chapter-cache-action {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-1-5);
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 
+/* 尺寸交由 AppButton --btn-size 统一控制，保证正圆比例且保留外延触控热区 */
 .chapter-cache-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.35rem;
-  height: 1.35rem;
-  padding: 0;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--paper-1);
-  color: var(--ink-2);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-1) var(--ease-out),
-    color var(--duration-1) var(--ease-out),
-    background-color var(--duration-1) var(--ease-out),
-    transform var(--duration-1) var(--ease-out);
-}
-
-.chapter-cache-btn:hover:not(:disabled) {
-  border-color: var(--ink-1);
-  color: var(--ink-0);
-  background: var(--paper-2);
-  transform: scale(1.08);
-}
-
-.chapter-cache-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  --btn-size: 1.5rem;
 }
 
 @container (width <= 300px) {
@@ -241,6 +224,11 @@ function onCoverError() {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--space-1);
+  }
+
+  .chapter-cache-action {
+    margin-left: 0;
+    justify-content: flex-start;
   }
 }
 </style>

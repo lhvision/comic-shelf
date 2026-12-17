@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import CacheProgress from '@/components/CacheProgress.vue'
+import cacheProgressSource from '@/components/CacheProgress.vue?raw'
+import chapterCardSource from '@/components/detail/ChapterCard.vue?raw'
 
 describe('CacheProgress component', () => {
   it('renders progressbar with accessible name and correct aria values', () => {
@@ -81,5 +83,13 @@ describe('CacheProgress component', () => {
     expect(track.attributes('aria-valuenow')).toBe('99')
     expect(track.attributes('aria-label')).toBe('已存档 99%')
     expect(wrapper.classes()).not.toContain('is-complete')
+  })
+
+  it('guards against flex intrinsic sizing collapse inside ChapterCard actions and keeps circular button sizing', () => {
+    expect(cacheProgressSource).toContain('width: 6.5rem;')
+    expect(cacheProgressSource).toContain('min-width: 0;')
+    expect(cacheProgressSource).not.toContain('min-width: min(6.5rem, 100%);')
+    expect(chapterCardSource).toContain('--btn-size: 1.5rem;')
+    expect(chapterCardSource).toContain('grid-template-columns: minmax(0, 1fr);')
   })
 })

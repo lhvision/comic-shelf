@@ -137,6 +137,16 @@ function showDomPopover(): void {
   }
 }
 
+function hideDomPopover(): void {
+  const panel: PopoverElement | null = popoverEl.value
+  if (!panel || !isNativePopoverOpen(panel)) return
+  try {
+    panel.hidePopover?.()
+  } catch {
+    // 忽略已收起或非 Top Layer 环境（如 jsdom）异常
+  }
+}
+
 function syncDomPopover(isOpen: boolean) {
   if (isOpen) {
     // 面板已挂载并接入文档时同步调用 showPopover，保证 @open 回调（如 focus / scrollIntoView）
@@ -153,13 +163,7 @@ function syncDomPopover(isOpen: boolean) {
     })
   } else {
     emit('close')
-    const panel: PopoverElement | null = popoverEl.value
-    if (!panel || !isNativePopoverOpen(panel)) return
-    try {
-      panel.hidePopover?.()
-    } catch {
-      // 忽略已收起或非 Top Layer 环境（如 jsdom）异常
-    }
+    hideDomPopover()
   }
 }
 
@@ -171,6 +175,14 @@ function openPopover() {
 function closePopover() {
   if (!open.value) return
   open.value = false
+}
+
+/** 选定菜单动作等需要立即让出 Top Layer 的场景：同步调用原生退场后再同步响应式状态 */
+function closeImmediately() {
+  hideDomPopover()
+  if (open.value) {
+    open.value = false
+  }
 }
 
 function toggle() {
@@ -232,6 +244,7 @@ function onTriggerClick(event: MouseEvent) {
 defineExpose({
   open: openPopover,
   close: closePopover,
+  closeImmediately,
   toggle,
   isOpen: open,
 })
@@ -325,14 +338,20 @@ defineExpose({
     --popover-fit-block flip-block flip-inline;
   container-type: anchored;
 
-  /* 进退场与微动效 */
+  /* 进退场与微动效：非展开态禁用指针命中防残留拦截；支持 overlay 的内核再渐进增强 Top Layer 离散退场 */
+  pointer-events: none;
   opacity: 0;
   scale: 0.98;
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    scale var(--duration-1) var(--ease-out),
-    overlay var(--duration-1) var(--ease-out) allow-discrete,
-    display var(--duration-1) var(--ease-out) allow-discrete;
+  transition-property: opacity, scale;
+  transition-duration: var(--duration-1);
+  transition-timing-function: var(--ease-out);
+}
+
+@supports (overlay: auto) {
+  .app-popover-panel {
+    transition-property: opacity, scale, display, overlay;
+    transition-behavior: allow-discrete;
+  }
 }
 
 .app-popover-body {
@@ -352,6 +371,7 @@ defineExpose({
 .app-popover-panel:popover-open {
   display: flex;
   flex-direction: column;
+  pointer-events: auto;
   opacity: 1;
   scale: 1;
 }

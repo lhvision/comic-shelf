@@ -124,6 +124,7 @@
 | **`attr()`（Values Level 5 类型解析）**                |                 133+                  |               155+               |                 27.3+                 |               🔶 Newly Available 2026                |                           🚫 不作 UnoCSS 全局预设（动态样式走 Vue `:style` 变量 + `progress()`；仅纯声明式 `data-*` 特例直写）                           |
 | **`forced-color-adjust: preserve-parent-color`**       |                 106+                  |                ❌                |                  ❌                   |               🔶 Limited Availability                |   ✅ 已落地（`AppIcon.vue` `@media (forced-colors: active)` 纯 CSS 遮罩图标高对比度防隐身并精确继承父系统色；Safari 未实现 `forced-colors`，ADR 0046）   |
 | **`<meta name="text-scale" content="scale">`**         |       146+<br>_(Samsung 31.0+)_       |                ❌                |                  ❌                   |               🔶 Limited Availability                |                       ✅ 渐进增强落地（`index.html`；实测修复 `ReaderTopBar` / `CacheProgress` / `DetailActionBar` 200% 缩放溢出）                       |
+| **`interactive-widget=resizes-content`**               |    Android 108+<br>_(Samsung 21+)_    |           Android 133+           |                 27.3+                 |               🔶 Mobile Viewport Meta                |        ✅ 渐进增强落地（已合入 `index.html` `<meta name="viewport">`；软键盘弹起时收缩布局视口，桌面端无软键盘静默，待真机复核底栏固定浮层位移）         |
 | **`text-decoration-skip-ink: all`**                    |       148+<br>_(Samsung 31.0+)_       |               75+                |                 15.4+                 |                   ✅ Baseline 2026                   |                                    ✅ 已落地（`main.css` `@layer base` `body` 全局继承，避免 CJK/混排下划线压穿字形）                                    |
 | **`@supports at-rule()` / `named-feature()`**          |              148+ / 150+              |            157+ / ❌             |                 27.3+                 |               🔶 Limited Availability                |      📋 探测契约（`at-rule()` 已于 Chrome 148+/Samsung 31.0+/Safari 27.3+ 就绪，`named-feature()` 缺 Samsung 31.0；探测 `@function` 沿用值表达式）       |
 
@@ -402,20 +403,27 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
   position: fixed;
   box-sizing: border-box;
 
-  /* 进退场与离散动画 */
+  /* 进退场与离散动画：基础层保留入场与安全即时收起，仅在支持 overlay 的内核渐进增强离散退场 */
+  pointer-events: none;
   opacity: 0;
   scale: 0.98;
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    scale var(--duration-1) var(--ease-out),
-    overlay var(--duration-1) var(--ease-out) allow-discrete,
-    display var(--duration-1) var(--ease-out) allow-discrete;
+  transition-property: opacity, scale;
+  transition-duration: var(--duration-1);
+  transition-timing-function: var(--ease-out);
 }
 
-/* 激活态（纯 :popover-open 驱动，避免 .is-open 干扰 Top Layer overlay + allow-discrete 退场过渡） */
+@supports (overlay: auto) {
+  .app-popover-panel {
+    transition-property: opacity, scale, display, overlay;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* 展开态（纯 :popover-open 驱动，避免 .is-open 干扰 Top Layer overlay + allow-discrete 退场过渡） */
 .app-popover-panel:popover-open {
   display: flex;
   flex-direction: column;
+  pointer-events: auto;
   opacity: 1;
   scale: 1;
 }
@@ -429,7 +437,7 @@ background: color-mix(in oklab, var(--paper-1) 50%, transparent);
 }
 ```
 
-> 同步调用护栏：`AppPopover.vue` 在面板已接入文档（`isConnected`）时同步调用 `panel.showPopover({ source })` 后再触发 `emit('open')`，确保父组件 `@open` 回调中的 `focus()` / `scrollIntoView()` 执行时面板已处于 `:popover-open`（脱离 UA `display: none`）。`AppTooltip.vue` 同样采用纯 `:popover-open` 进退场过渡，并在 `lazy: true` 模式下通过 `hasOpenedOnce` 首次打开后保留 DOM，确保 `allow-discrete` 退场过渡完整播放。
+> 同步调用护栏：`AppPopover.vue` 在面板已接入文档（`isConnected`）时同步调用 `panel.showPopover({ source })` 后再触发 `emit('open')`，确保父组件 `@open` 回调中的 `focus()` / `scrollIntoView()` 执行时面板已处于 `:popover-open`（脱离 UA `display: none`）。另因 Safari/iOS（含 27.3）尚不支持对 `overlay` 执行 `allow-discrete` 过渡，`display, overlay` 与 `transition-behavior: allow-discrete` 收口于 `@supports (overlay: auto)` 渐进增强，不支持内核退场即时归零 `display`（入场 `@starting-style` 仍照常播放）；同时 `AppPopover.vue` 暴露 `closeImmediately()` 供 `AppDropdown.vue` 在 `!CSS.supports('overlay', 'auto')` 时先同步让出 Top Layer 再派发可能异步挂载 `defineLazyModal`（`<dialog>.showModal()`）的菜单动作，支持内核继续享受平滑离散退场（详见 [PITFALLS.md #203](./PITFALLS.md#203-ios-273-appdropdownapppopover-离散退场与异步-definelazymodal-top-layer-点击冻结陷阱)）。`AppTooltip.vue` 同样采用纯 `:popover-open` 进退场过渡，并在 `lazy: true` 模式下通过 `hasOpenedOnce` 首次打开后保留 DOM，确保 `allow-discrete` 退场过渡完整播放。
 
 ---
 
@@ -1039,8 +1047,10 @@ overflow: hidden;
 2. **断点策略（保持全局 `px` 断点，局部弹性自洽）**：全站响应断点（`480 / 680 / 960 / 1800`）同时对齐 `DESIGN_NOTES.md` §2.4、JS `WIDE_VIEWPORT_QUERY`、封面 `sizes` 与 E2E 用例，维持 `px` 不改写；`ComicGrid.vue` 已通过 `minmax(min(15rem, 100%), 1fr)` 在 `1rem` 放大时自动减列（`1440px` 从 4 列退为 2 列），局部紧凑区优先借助 `flex-wrap` 与 `min(..., 100%)` 保证容器内不溢出。
 3. **Chromium 159（200% 根字号 `32px`）多视口实测修复清单**：
    - `ReaderTopBar.vue`：原单行 `grid-template-columns: auto minmax(0, 1fr) auto` 在 `390×844 @ 200%` 下 4 枚按钮占满 `521px`，将 `.reader-title` 挤至 `0px` 并截断右侧「设置/全屏」。改为 `flex-wrap: wrap` + `.reader-title { flex: 1 1 5rem; min-width: min(5rem, 100%); }` + `.reader-tools { flex-wrap: wrap; max-width: 100%; margin-left: auto; }` 后，桌面端与 `390×844 @ 100%` 保持单行 `60px`，`200%` 下自动折行、标题完整可见且零横向裁切；
-   - `ComicCard.vue` / `CacheProgress.vue`：`320×844 @ 200%` 下 `.card-foot` 原无 `flex-wrap` 且 `.cache-progress` 硬设 `min-width: 6.5rem`（`208px`），导致进度条超出 `240px` 卡片右界。已补齐 `.card-foot { flex-wrap: wrap }` 与 `min-width: min(6.5rem, 100%); max-width: 100%`；
+   - `ComicCard.vue` / `CacheProgress.vue` / `ChapterCard.vue`：`320×844 @ 200%` 下 `.card-foot` 原无 `flex-wrap` 且 `.cache-progress` 硬设 `min-width: 6.5rem`（`208px`）导致超出卡片右界；后改写为 `min-width: min(6.5rem, 100%)` 时又因在 `ChapterCard` 自适应宽度容器 `.chapter-cache-action` 内触发百分比循环解析，导致 `.cache-progress` 强占整行宽度并将 `.chapter-cache-btn` 挤出卡片边界。现收敛为 `.cache-progress { width: 6.5rem; min-width: 0; max-width: 100%; }` 搭配 `.card-foot { flex-wrap: wrap }` 与 `ChapterCard` `.chapter-info { grid-template-columns: minmax(0, 1fr); }` / `.chapter-meta-row` 折行保护及 `.chapter-cache-btn { --btn-size: 1.5rem; }`（消除旧样式与 `AppButton` `min-height` 冲突造成的椭圆畸变）。
    - `DetailActionBar.vue`：`390×844` / `320×844 @ 200%` 下主按钮 `min-w-36`（`288px`）冲出卡片 `.surface` 右缘且长标签按钮不换行。已追加 `max-sm:min-w-0`、`.detail-actions :deep(.btn) { max-width: 100%; white-space: normal; text-align: center; }` 与进度摘要 `max-sm:whitespace-normal`。
+
+> **关联视口特性（`interactive-widget=resizes-content`）**：MDN BCD（`html.elements.meta.name.viewport.interactive-widget`，2026-12）记录该属性已在 Chrome Android 108+、Samsung Internet 21.0+、Firefox Android 133+ 及 **Safari / iOS / WebView iOS 27.3+** 支持（桌面端无软键盘不生效）。现已直接合并写入 [index.html](../index.html) 的唯一 `<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />` 标签（避免声明重复 `viewport` 标签相互覆盖）；真机验证时需重点观察软键盘弹出收缩布局视口后 `ToastStack`、`UpdateBanner`、`BackToTop` 等底栏固定悬浮层以及表单弹窗的自适应表现。
 
 ---
 
@@ -1877,6 +1887,7 @@ text-fit: <fit-type> <fit-target>;
 - [x] **OS 文本缩放 `<meta name="text-scale" content="scale">` 与 200% 紧凑区适配（2026-12）**：在 `index.html` 注入 `<meta name="text-scale" content="scale" />` 渐进拥抱 Android / Chrome 146+ 系统字体缩放，并经 Chromium 159 实测修复 `ReaderTopBar.vue`、`ComicCard.vue` / `CacheProgress.vue` 与 `DetailActionBar.vue` 在 `390×844` / `320×844 @ 200%` 下的紧凑溢出。
 - [x] **`ComicCard.vue` 移动端装裱留白 `if()` 解耦（2026-12）**：桌面端保持 `.cover-front-stage` `7% 10% 0` 书本装裱比例与 3D 叠牌展开空间；移动端（`<= 680px`）以 CSS `if(media(...))` 将封面留白收敛为 `calc((var(--space-5) + var(--space-6)) / 2)`（稳固 `24px`）、`.card-body` 调整为 `var(--space-4) var(--space-5) var(--space-5)`，单列窄屏（`<= 520px`）消除 `.card-title` `min-height` 空行。
 - [x] **Chromium 148+ / Samsung 31.0+ / Safari 27.3+ 双引擎基线抬升（2026-12）**：将 `vite.config.ts` `build.target`（`['chrome148', 'edge148', 'safari27.3', 'ios27.3']`）、`LightningCssGuard.spec.ts`、扩展 `minimum_chrome_version` 与文档雷达对齐至 148+；在 `main.css` `@layer base` `body` 落地全局继承的 `text-decoration-skip-ink: all`；删除 `AppTooltip.vue` 已失效的 `detectPopoverHintSupport()` / `popover="auto"` 降级分支（保留展开期 `Escape` 兜底 Chrome 148–150 / Samsung 31.0 部分实现），并同步更新 `@container anchored` 与 `border-shape` 在 Chrome/Samsung 侧的基线状态（仅因 Safari 27.3 尚不支持保留渐进增强回退）。
+- [x] **Safari/iOS Top Layer 渐进退场与移动端键盘/卡片微修（2026-12）**：针对 Safari/iOS 27.3 尚不支持 CSS `overlay` 过渡，在 `AppPopover.vue` 以 `@supports (overlay: auto)` 收口离散退场并由 `AppDropdown.vue` 在 `!CSS.supports('overlay', 'auto')` 时先同步调用 `closeImmediately()` 退出 Top Layer（保留支持内核完整离散动效与非触摸焦点归还）；于 `index.html` 合入 `interactive-widget=resizes-content`；修复 `CacheProgress.vue` 百分比 `min-width` 在 `ChapterCard.vue` `inline-flex` 内的循环坍塌与 `--btn-size` 正圆尺寸统一。
 
 ### 短期（预计 2026 Q4，等 Safari / 双引擎对齐）
 

@@ -144,6 +144,7 @@ watch(modelValue, () => syncActiveIndex(), { immediate: true })
 
 function scrollActiveIntoView() {
   nextTick(() => {
+    if (!isOpen.value) return
     const activeEl = panelRef.value?.querySelector<HTMLElement>('[data-active="true"]')
     activeEl?.scrollIntoView?.({ block: 'nearest' })
   })
@@ -205,19 +206,51 @@ function moveToLast() {
   }
 }
 
+function supportsTopLayerDiscreteExit(): boolean {
+  return (
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('overlay', 'auto')
+  )
+}
+
+function closePopoverImmediately() {
+  if (typeof popoverRef.value?.closeImmediately === 'function') {
+    popoverRef.value.closeImmediately()
+  } else {
+    isOpen.value = false
+  }
+}
+
 function selectOption(option: DropdownOption<T>) {
   if (props.disabled || option.disabled || option.separator) return
   const activeBeforeEmit = typeof document !== 'undefined' ? document.activeElement : null
+  const triggerEl = getTriggerElement()
+  const shouldRestoreTriggerFocus = Boolean(
+    activeBeforeEmit &&
+    (panelRef.value?.contains(activeBeforeEmit) || triggerEl?.contains(activeBeforeEmit)),
+  )
+  // 渐进增强：仅当内核不支持 overlay 离散退场（如 Safari/iOS）时先瞬时清场退出 Top Layer，
+  // 支持内核继续走平滑的离散退场动画
+  const shouldPreDismissTopLayer = props.closeOnSelect && !supportsTopLayerDiscreteExit()
+  if (shouldPreDismissTopLayer) {
+    closePopoverImmediately()
+  }
+  const activeAfterClose = typeof document !== 'undefined' ? document.activeElement : null
   emit('select', option)
   if (isSelectMode.value) {
     modelValue.value = option.key
   }
   emit('change', option.key)
   if (props.closeOnSelect) {
-    isOpen.value = false
-    const activeAfterEmit = typeof document !== 'undefined' ? document.activeElement : null
-    if (activeAfterEmit === activeBeforeEmit) {
-      focusTrigger()
+    if (!shouldPreDismissTopLayer) {
+      isOpen.value = false
+    }
+    if (shouldRestoreTriggerFocus) {
+      const activeAfterEmit = typeof document !== 'undefined' ? document.activeElement : null
+      if (activeAfterEmit === activeAfterClose || activeAfterEmit === activeBeforeEmit) {
+        focusTrigger()
+      }
     }
   }
 }

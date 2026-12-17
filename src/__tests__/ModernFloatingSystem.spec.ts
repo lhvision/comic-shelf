@@ -887,6 +887,140 @@ describe('Modern Floating System', () => {
       expect(panel.attributes('aria-labelledby')).toBe('select-chap-label')
       expect(panel.attributes('aria-label')).toBeUndefined()
     })
+
+    it('dismisses popover synchronously BEFORE emitting select and skips trigger focus when overlay transition is unsupported (iOS Safari fallback)', async () => {
+      const events: string[] = []
+      let nativeOpen = false
+
+      vi.stubGlobal('CSS', {
+        supports: vi.fn<(prop: string, val?: string) => boolean>(
+          (prop, val) => !(prop === 'overlay' && val === 'auto'),
+        ),
+      })
+
+      const wrapper = mount(AppDropdown, {
+        attachTo: document.body,
+        props: {
+          options,
+        },
+        slots: {
+          trigger:
+            '<template #trigger="{ triggerAttrs }"><button class="more-trigger" v-bind="triggerAttrs">更多</button></template>',
+        },
+        attrs: {
+          onSelect: () => {
+            events.push(`emit:select:popoverOpen=${nativeOpen}`)
+          },
+        },
+      })
+
+      const panelEl = wrapper.find('.app-popover-panel').element
+      try {
+        const origMatches = panelEl.matches.bind(panelEl)
+        vi.spyOn(panelEl, 'matches').mockImplementation((selector: string) =>
+          selector === ':popover-open' ? nativeOpen : origMatches(selector),
+        )
+        Object.defineProperty(panelEl, 'showPopover', {
+          configurable: true,
+          value: vi.fn<() => void>(() => {
+            nativeOpen = true
+            events.push('showPopover')
+          }),
+        })
+        Object.defineProperty(panelEl, 'hidePopover', {
+          configurable: true,
+          value: vi.fn<() => void>(() => {
+            nativeOpen = false
+            events.push('hidePopover')
+          }),
+        })
+
+        const trigger = wrapper.find('.more-trigger')
+        await trigger.trigger('click')
+        expect(nativeOpen).toBe(true)
+
+        // 模拟 iOS 触屏点击菜单项：document.activeElement 停留在 body（非下拉内部）
+        ;(document.activeElement as HTMLElement | null)?.blur?.()
+        expect(document.activeElement).toBe(document.body)
+
+        const firstItem = wrapper.find('.dropdown-item')
+        await firstItem.trigger('click')
+        await nextTick()
+
+        expect(nativeOpen).toBe(false)
+        expect(events).toEqual(['showPopover', 'hidePopover', 'emit:select:popoverOpen=false'])
+        expect(document.activeElement).toBe(document.body)
+      } finally {
+        wrapper.unmount()
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('preserves smooth discrete exit animation and trigger focus restoration when CSS overlay transition is supported', async () => {
+      const events: string[] = []
+      let nativeOpen = false
+
+      vi.stubGlobal('CSS', {
+        supports: vi.fn<(prop: string, val?: string) => boolean>(
+          (prop, val) => prop === 'overlay' && val === 'auto',
+        ),
+      })
+
+      const wrapper = mount(AppDropdown, {
+        attachTo: document.body,
+        props: {
+          options,
+        },
+        slots: {
+          trigger:
+            '<template #trigger="{ triggerAttrs }"><button class="more-trigger" v-bind="triggerAttrs">更多</button></template>',
+        },
+        attrs: {
+          onSelect: () => {
+            events.push(`emit:select:popoverOpen=${nativeOpen}`)
+          },
+        },
+      })
+
+      const panelEl = wrapper.find('.app-popover-panel').element as HTMLElement
+      try {
+        const origMatches = panelEl.matches.bind(panelEl)
+        vi.spyOn(panelEl, 'matches').mockImplementation((selector: string) =>
+          selector === ':popover-open' ? nativeOpen : origMatches(selector),
+        )
+        Object.defineProperty(panelEl, 'showPopover', {
+          configurable: true,
+          value: vi.fn<() => void>(() => {
+            nativeOpen = true
+            events.push('showPopover')
+          }),
+        })
+        Object.defineProperty(panelEl, 'hidePopover', {
+          configurable: true,
+          value: vi.fn<() => void>(() => {
+            nativeOpen = false
+            events.push('hidePopover')
+          }),
+        })
+
+        const trigger = wrapper.find('.more-trigger')
+        await trigger.trigger('click')
+        expect(nativeOpen).toBe(true)
+
+        const firstItem = wrapper.find('.dropdown-item')
+        ;(firstItem.element as HTMLElement).focus()
+        await firstItem.trigger('click')
+        await nextTick()
+
+        expect(nativeOpen).toBe(false)
+        // 支持 overlay 过渡的内核：保留原有先派发再平滑收起的顺序
+        expect(events).toEqual(['showPopover', 'emit:select:popoverOpen=true', 'hidePopover'])
+        expect(document.activeElement).toBe(trigger.element)
+      } finally {
+        wrapper.unmount()
+        vi.unstubAllGlobals()
+      }
+    })
   })
 
   describe('SegmentedTabs with Anchor Indicator', () => {
