@@ -92,7 +92,7 @@ function onCoverError() {
             variant="ghost"
             size="xs"
             icon="download"
-            class="chapter-cache-btn touch-target"
+            class="chapter-cache-btn"
             :disabled="running || busy"
             :title="running ? '本话正在存档中…' : busy ? '已有后台存档任务在进行中' : '存档本话'"
             :aria-label="

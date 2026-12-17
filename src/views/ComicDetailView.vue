@@ -515,8 +515,8 @@ onMounted(async () => {
 .detail-chapter-skeleton-card {
   display: grid;
   grid-template-columns: if(
-    media(width <= 480px): minmax(4.2rem, 0.7fr) minmax(0, 1fr); else: minmax(4.6rem, 0.62fr)
-      minmax(0, 1fr)
+    media(width <= 480px): minmax(min(4.2rem, 36%), 0.7fr) minmax(0, 1fr);
+      else: minmax(4.6rem, 0.62fr) minmax(0, 1fr)
   );
   gap: var(--space-3);
   align-items: center;

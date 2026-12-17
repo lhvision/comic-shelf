@@ -260,6 +260,9 @@ describe('Modern Floating System', () => {
         '@container anchored((fallback: flip-inline) or (fallback: flip-block flip-inline))',
       )
       expect(appTooltipSource).toContain('@supports not (container-type: anchored)')
+      expect(appTooltipSource).toContain('@supports (overlay: auto)')
+      expect(appTooltipSource).toContain('transition-behavior: allow-discrete;')
+      expect(appTooltipSource).toContain('pointer-events: none;')
 
       expect(mainCssSource).not.toContain('@container anchored (')
       expect(mainCssSource).not.toContain('or anchored(')

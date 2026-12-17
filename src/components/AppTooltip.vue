@@ -334,7 +334,7 @@ defineExpose({
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  pointer-events: auto;
+  pointer-events: none;
   user-select: text;
   cursor: default;
   width: max-content;
@@ -352,14 +352,19 @@ defineExpose({
     flip-block flip-inline;
   container-type: anchored;
 
-  /* 进退场与离散动画（纯 :popover-open + Top Layer allow-discrete 驱动） */
+  /* 进退场与离散动画：基础层保留入场与安全即时收起，仅在支持 overlay 的内核渐进增强 Top Layer 离散退场 */
   opacity: 0;
   translate: 0 4px;
-  transition:
-    opacity var(--duration-1) var(--ease-out),
-    translate var(--duration-1) var(--ease-out),
-    overlay var(--duration-1) var(--ease-out) allow-discrete,
-    display var(--duration-1) var(--ease-out) allow-discrete;
+  transition-property: opacity, translate;
+  transition-duration: var(--duration-1);
+  transition-timing-function: var(--ease-out);
+}
+
+@supports (overlay: auto) {
+  .tooltip__tip {
+    transition-property: opacity, translate, display, overlay;
+    transition-behavior: allow-discrete;
+  }
 }
 
 .tooltip__content {
@@ -393,6 +398,7 @@ defineExpose({
 
 /* 激活态（纯 :popover-open 驱动，避免 .is-visible 覆盖 Top Layer allow-discrete 退场过渡） */
 .tooltip__tip:popover-open {
+  pointer-events: auto;
   opacity: 1;
   translate: 0 0;
 }
@@ -421,7 +427,7 @@ defineExpose({
   content: '';
   position: absolute;
   z-index: -1;
-  pointer-events: auto;
+  pointer-events: inherit;
 }
 
 .tooltip__tip[data-side='top']::after {
