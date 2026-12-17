@@ -99,9 +99,8 @@ describe('router View Transition guard timeout', () => {
   it('intercepts cold-start navigation to queryless / for active reading session, but leaves in-app and query navigation untouched', async () => {
     localStorage.clear()
     vi.resetModules()
-    const { useReadingSession, resetPendingResumeAlignmentForTest } =
-      await import('@/composables/useReadingSession')
-    resetPendingResumeAlignmentForTest()
+    const { useReadingSession } = await import('@/composables/useReadingSession')
+    useReadingSession().clearSession()
     useReadingSession().recordSession({
       source: 'jm',
       sourceId: '12345',
@@ -121,7 +120,8 @@ describe('router View Transition guard timeout', () => {
 
     // Cold start with explicit query parameters must NOT be hijacked
     vi.resetModules()
-    resetPendingResumeAlignmentForTest()
+    const { useReadingSession: useFreshSession } = await import('@/composables/useReadingSession')
+    useFreshSession().clearSession()
     const { default: queryColdRouter } = await import('@/router/index')
     await queryColdRouter.push('/?source=jm')
     await queryColdRouter.isReady()

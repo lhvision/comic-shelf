@@ -86,11 +86,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   const route = useRoute()
   const router = useRouter()
   const { toast } = useToast()
-  const { consumePendingResumeAlignment, clearSession } = useReadingSession()
+  const { hasPendingResumeAlignment, consumePendingResumeAlignment, clearSession } =
+    useReadingSession()
 
   const source = computed(() => String(route.params.source ?? ''))
   const sourceId = computed(() => String(route.params.sourceId ?? ''))
-  const lastRead = useLastRead(source, sourceId)
 
   const store = useLibraryStore()
   const { userId, authenticated, role, reauthenticating } = useAuth()
@@ -98,7 +98,8 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   const detail = shallowRef<ComicDetail | null>(null)
   const loading = ref(true)
-  const aligningResume = ref(false)
+  const aligningResume = ref(hasPendingResumeAlignment(source.value, sourceId.value))
+  const lastRead = useLastRead(source, sourceId, { skipInitialFetch: aligningResume.value })
 
   const { getRandomIllustration } = useIllustrationPool()
   const loadingVariant = ref(getRandomIllustration())
@@ -221,6 +222,34 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     }
   }
 
+  function enterReauthReload() {
+    aligningResume.value = false
+    pendingReauthReload = true
+    detail.value = null
+    loading.value = true
+  }
+
+  async function finishReaderLoad(
+    comicData: ComicDetail,
+    signal: AbortSignal,
+    epoch: number,
+    alignedPage?: number,
+  ) {
+    detail.value = comicData
+    canonicalizeChapterScope(comicData, alignedPage)
+    if (alignedPage !== undefined && !reauthenticating.value) {
+      toast(`已为您恢复上次在读：第 ${alignedPage} 页`, 'info')
+    }
+    if (loading.value) {
+      loading.value = false
+      if (onLoaded) {
+        await (alignedPage !== undefined ? onLoaded(comicData, alignedPage) : onLoaded(comicData))
+      }
+    }
+    if (signal.aborted || epoch !== sessionEpoch) return
+    aligningResume.value = false
+  }
+
   async function loadDetail() {
     const reqSource = source.value
     const reqSourceId = sourceId.value
@@ -235,7 +264,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     const controller = new AbortController()
     readerAbortController = controller
 
-    const resumeAlignPromise = consumePendingResumeAlignment(reqSource, reqSourceId, toast)
+    const resumeAlignPromise = consumePendingResumeAlignment(reqSource, reqSourceId)
     aligningResume.value = Boolean(resumeAlignPromise)
 
     // 内存缓存秒级直出：同时覆盖 Pinia Store 与 HTTP 层 peekCachedDetail 缓存（PITFALLS #192），
@@ -267,13 +296,15 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         if (controller.signal.aborted || epoch !== sessionEpoch) return
         if (alignRes.status === 'fulfilled') {
           if (alignRes.value.status === 'abort') {
-            loading.value = false
+            controller.abort()
+            if (reauthenticating.value) {
+              enterReauthReload()
+            }
             return
           }
           if (alignRes.value.status === 'redirect_home') {
-            // 保持 aligningResume = true 至卸载，防止 useReaderSync 卸载刷盘复活已完结/已清除的会话
+            // 保持 aligningResume = true 与 loading = true 至卸载，既防 useReaderSync 刷盘复活已完结/已清除会话，也避免跳回首页前闪出空视口
             detail.value = null
-            loading.value = false
             controller.abort()
             void router.replace('/')
             return
@@ -289,16 +320,8 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       }
 
       if (controller.signal.aborted || epoch !== sessionEpoch) return
-      detail.value = data
       store.setDetail(data, reqUserId)
-      canonicalizeChapterScope(data, alignedPage)
-      aligningResume.value = false
-      if (loading.value) {
-        loading.value = false
-        if (onLoaded) {
-          await (alignedPage !== undefined ? onLoaded(data, alignedPage) : onLoaded(data))
-        }
-      }
+      await finishReaderLoad(data, controller.signal, epoch, alignedPage)
     } catch (e) {
       if (controller.signal.aborted || epoch !== sessionEpoch) return
 
@@ -308,10 +331,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       if (isAuthOrMissingError) {
         if (e.status === 401 && reauthenticating.value) {
           // 瞬态 401 正在后台静默续登：原地等待 onAuthSuccess 重载，避免误把读者踢回详情页
-          aligningResume.value = false
-          pendingReauthReload = true
-          detail.value = null
-          loading.value = true
+          enterReauthReload()
           return
         }
         if (e.status === 403 || e.status === 404) {
@@ -324,9 +344,9 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         }
         if (!resumeAlignPromise) {
           aligningResume.value = false
+          loading.value = false
         }
         detail.value = null
-        loading.value = false
         toast(e.message, 'error')
         void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
         return
@@ -360,20 +380,14 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         (canUseSummaryPlaceholder && summary ? createPlaceholderDetail(summary) : null)
 
       if (fallback) {
-        detail.value = fallback
-        canonicalizeChapterScope(fallback, alignedPage)
-        aligningResume.value = false
-        loading.value = false
-        if (onLoaded) {
-          await (alignedPage !== undefined ? onLoaded(fallback, alignedPage) : onLoaded(fallback))
-        }
+        await finishReaderLoad(fallback, controller.signal, epoch, alignedPage)
         return
       }
 
       if (!resumeAlignPromise) {
         aligningResume.value = false
+        loading.value = false
       }
-      loading.value = false
       toast(e instanceof Error ? e.message : String(e), 'error')
       void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
     } finally {

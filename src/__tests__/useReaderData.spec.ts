@@ -1,15 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { defineComponent, reactive } from 'vue'
+import { defineComponent, reactive, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useReaderData, type UseReaderDataReturn } from '@/composables/useReaderData'
+import { useReaderSync } from '@/composables/useReaderSync'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
-import {
-  resetPendingResumeAlignmentForTest,
-  SESSION_KEY,
-  useReadingSession,
-} from '@/composables/useReadingSession'
+import { SESSION_KEY, useReadingSession } from '@/composables/useReadingSession'
 import { api, ApiError, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import * as offlineDb from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
@@ -52,7 +49,9 @@ describe('useReaderData', () => {
     mockRouteParams.sourceId = '123'
     mockRouteQuery.chapter = undefined
     localStorage.clear()
-    resetPendingResumeAlignmentForTest()
+    const { clearSession, resumeOnLaunch } = useReadingSession()
+    clearSession()
+    resumeOnLaunch.value = true
   })
 
   it('loads detail on mount and triggers onLoaded callback', async () => {
@@ -660,7 +659,7 @@ describe('useReaderData', () => {
 
     mockRouteParams.page = '2'
     vi.spyOn(api, 'detail').mockResolvedValueOnce(multiChapterDetail)
-    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+    const progressSpy = vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
       ok: true,
       last_page: 16,
       total_pages: 20,
@@ -681,6 +680,8 @@ describe('useReaderData', () => {
     expect(hookResult.aligningResume.value).toBe(true)
     await flushPromises()
 
+    // useLastRead skips its duplicate initial fetch when cold-start alignment owns progress probe
+    expect(progressSpy).toHaveBeenCalledTimes(1)
     expect(hookResult.aligningResume.value).toBe(false)
     expect(hookResult.loading.value).toBe(false)
     expect(hookResult.scopeId.value).toBe('ch2')
@@ -695,7 +696,7 @@ describe('useReaderData', () => {
     wrapper.unmount()
   })
 
-  it('redirects back to shelf without invoking onLoaded when cold-start alignment sees comic finished elsewhere', async () => {
+  it('redirects back to shelf without invoking onLoaded or flashing empty viewport when cold-start alignment sees comic finished elsewhere', async () => {
     const readingSession = useReadingSession()
     readingSession.recordSession({
       source: 'jm',
@@ -757,10 +758,202 @@ describe('useReaderData', () => {
 
     expect(onLoadedSpy).not.toHaveBeenCalled()
     expect(hookResult.detail.value).toBeNull()
+    expect(hookResult.loading.value).toBe(true)
     expect(hookResult.aligningResume.value).toBe(true)
     expect(mockReplace).toHaveBeenCalledWith('/')
     expect(JSON.parse(localStorage.getItem(SESSION_KEY) || '{}').active).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('suppresses premature resume toast and prevents session resurrection via useReaderSync on 403/404 cold-start detail failure', async () => {
+    const readingSession = useReadingSession()
+    readingSession.recordSession({
+      source: 'jm',
+      sourceId: '123',
+      page: 5,
+      totalPages: 20,
+    })
+    readingSession.resolveColdStartResumeTarget()
+
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 14,
+      total_pages: 20,
+      updated_at: 4000,
+    })
+    vi.spyOn(api, 'detail').mockRejectedValueOnce(new ApiError(404, 'Comic not found'))
+    vi.spyOn(offlineDb, 'deleteCachedComicDetail').mockResolvedValue()
+
+    let hookResult!: UseReaderDataReturn
+    let deactivateSession!: () => void
+    const currentPage = ref(5)
+
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        const sync = useReaderSync({
+          source: hookResult.source,
+          sourceId: hookResult.sourceId,
+          detail: hookResult.detail,
+          currentPage,
+          lastRead: hookResult.lastRead,
+          clearActiveComic: vi.fn<() => void>(),
+          applyComicPreferences: vi.fn<() => void>(),
+          preloadAround: vi.fn<() => void>(),
+          suspendSync: hookResult.aligningResume,
+        })
+        deactivateSession = sync.deactivateSession
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+
+    expect(mockToast).not.toHaveBeenCalledWith('已为您恢复上次在读：第 14 页', 'info')
+    expect(mockToast).toHaveBeenCalledWith('Comic not found', 'error')
+    expect(hookResult.loading.value).toBe(true)
+    expect(hookResult.aligningResume.value).toBe(true)
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+
+    // Simulate ReaderView onBeforeRouteLeave -> deactivateSession() and unmount
+    deactivateSession()
+    wrapper.unmount()
+
+    expect(readingSession.session.value).toBeNull()
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
+  it('deactivates active cold-start session when reader explicitly leaves before alignment settles', async () => {
+    const readingSession = useReadingSession()
+    readingSession.recordSession({
+      source: 'jm',
+      sourceId: '123',
+      page: 5,
+      totalPages: 20,
+    })
+    readingSession.resolveColdStartResumeTarget()
+
+    const detailDeferred = Promise.withResolvers<ComicDetail>()
+    const progressDeferred = Promise.withResolvers<{
+      ok: boolean
+      last_page: number
+      total_pages: number
+      updated_at: number
+    }>()
+    vi.spyOn(api, 'detail').mockReturnValueOnce(detailDeferred.promise)
+    vi.spyOn(api, 'getReadingProgress').mockReturnValueOnce(progressDeferred.promise)
+
+    let deactivateSession!: () => void
+    let hookResult!: UseReaderDataReturn
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        const sync = useReaderSync({
+          source: hookResult.source,
+          sourceId: hookResult.sourceId,
+          detail: hookResult.detail,
+          currentPage: ref(5),
+          lastRead: hookResult.lastRead,
+          clearActiveComic: vi.fn<() => void>(),
+          applyComicPreferences: vi.fn<() => void>(),
+          preloadAround: vi.fn<() => void>(),
+          suspendSync: hookResult.aligningResume,
+        })
+        deactivateSession = sync.deactivateSession
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    expect(hookResult.aligningResume.value).toBe(true)
+
+    // Reader clicks Back while alignment is still in-flight: must mark session inactive
+    deactivateSession()
+    wrapper.unmount()
+    expect(readingSession.session.value?.active).toBe(false)
+
+    // Late alignment completion must NOT reactivate the deactivated session
+    progressDeferred.resolve({ ok: true, last_page: 12, total_pages: 20, updated_at: 5000 })
+    await flushPromises()
+    expect(readingSession.session.value?.active).toBe(false)
+  })
+
+  it('reloads detail in place when cold-start alignment aborts due to in-flight silent reauthentication', async () => {
+    const { authRequired, authenticated, role, userId, reauthenticating } = useAuth()
+    authRequired.value = true
+    authenticated.value = true
+    role.value = 'guest'
+    userId.value = 'guest:1'
+
+    const readingSession = useReadingSession()
+    readingSession.recordSession({
+      source: 'jm',
+      sourceId: '123',
+      page: 5,
+      totalPages: 20,
+    })
+    readingSession.resolveColdStartResumeTarget()
+
+    // Simulate background silent re-auth already active when ReaderView mounts
+    reauthenticating.value = true
+    const detailSpy = vi.spyOn(api, 'detail').mockResolvedValue({
+      meta: {
+        source: 'jm',
+        source_id: '123',
+        display_id: '123',
+        title: 'Reauthenticated Book',
+        authors: [],
+        works: [],
+        actors: [],
+        tags: [],
+        description: '',
+        uploader: null,
+        page_count: 20,
+        published_at: '',
+        updated_at: '',
+        views: '',
+        likes: '',
+        comment_count: 0,
+        favorite: false,
+        cover_count: 1,
+        source_url: '',
+        pages: [],
+        imported_at: '',
+        last_checked_at: '',
+        raw: {},
+      },
+      cached_pages: 20,
+      cache_complete: true,
+      cover_paths: [],
+    })
+
+    let hookResult!: UseReaderDataReturn
+    const TestComponent = defineComponent({
+      setup() {
+        hookResult = useReaderData()
+        return () => null
+      },
+    })
+
+    const wrapper = mount(TestComponent)
+    await flushPromises()
+    expect(hookResult.loading.value).toBe(true)
+    expect(mockReplace).not.toHaveBeenCalled()
+
+    reauthenticating.value = false
+    notifyAuthSuccess()
+    await flushPromises()
+
+    expect(detailSpy).toHaveBeenCalledTimes(2)
+    expect(hookResult.loading.value).toBe(false)
+    expect(hookResult.detail.value?.meta.title).toBe('Reauthenticated Book')
+
+    authRequired.value = false
+    role.value = 'admin'
+    userId.value = ''
     wrapper.unmount()
   })
 })

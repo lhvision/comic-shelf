@@ -409,4 +409,35 @@ describe('useReaderSettings composable', () => {
 
     clearActiveComic()
   })
+
+  it('migrates legacy { seamless: true } strip overrides lacking mode into vertical-continuous under vertical-paged default', () => {
+    const { authRequired, authenticated, role, userId } = useAuth()
+    authRequired.value = false
+    authenticated.value = true
+    role.value = 'admin'
+    userId.value = ''
+
+    // Persist legacy pre-263cbfe override format that omitted `mode`
+    localStorage.setItem(
+      OVERRIDES_KEY,
+      JSON.stringify({
+        'jm:legacy-strip-1': { seamless: true },
+      }),
+    )
+
+    // Trigger rehydration from storage as on fresh app launch
+    notifyAuthSuccess()
+
+    const { settings, activeComicIsStrip, applyComicPreferences, clearActiveComic } =
+      useReaderSettings()
+    applyComicPreferences('jm', 'legacy-strip-1', [])
+
+    expect(settings.mode).toBe('vertical-continuous')
+    expect(settings.seamless).toBe(true)
+    expect(settings.fit).toBe('width')
+    expect(settings.pagesPerView).toBe(1)
+    expect(activeComicIsStrip.value).toBe(true)
+
+    clearActiveComic()
+  })
 })

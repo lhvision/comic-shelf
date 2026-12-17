@@ -1,17 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { nextTick } from 'vue'
-import {
-  resetPendingResumeAlignmentForTest,
-  useReadingSession,
-} from '@/composables/useReadingSession'
+import { useReadingSession } from '@/composables/useReadingSession'
 import { useAuth } from '@/composables/useAuth'
 import { api } from '@/api/client'
-import { ApiError } from '@/api/core/http'
+import { ApiError, notifyUnauthorized } from '@/api/core/http'
 
 describe('useReadingSession', () => {
   beforeEach(() => {
     localStorage.clear()
-    resetPendingResumeAlignmentForTest()
+    const { clearSession, resumeOnLaunch } = useReadingSession()
+    clearSession()
+    resumeOnLaunch.value = true
     vi.restoreAllMocks()
   })
 
@@ -74,10 +73,8 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', '12345')
     expect(aligned).toEqual({ status: 'resume', page: 10 })
-    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 10 页', 'info')
   })
 
   it('synchronizes with newer server reading progress during cold launch resume', async () => {
@@ -98,10 +95,8 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', '12345')
     expect(aligned).toEqual({ status: 'resume', page: 25 })
-    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 25 页', 'info')
     expect(session.value?.page).toBe(25)
   })
 
@@ -123,10 +118,8 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', '12345')
     expect(aligned).toEqual({ status: 'redirect_home' })
-    expect(toastSpy).not.toHaveBeenCalled()
     expect(session.value?.active).toBe(false)
   })
 
@@ -143,10 +136,8 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/12345/read/10')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', '12345', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', '12345')
     expect(aligned).toEqual({ status: 'resume', page: 10 })
-    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 10 页', 'info')
     expect(session.value?.page).toBe(10)
   })
 
@@ -163,10 +154,8 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/deleted_book/read/10')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', 'deleted_book', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', 'deleted_book')
     expect(aligned).toEqual({ status: 'redirect_home' })
-    expect(toastSpy).not.toHaveBeenCalled()
     expect(session.value).toBeNull()
   })
 
@@ -193,10 +182,8 @@ describe('useReadingSession', () => {
       return { ok: true, last_page: 25, total_pages: 30, updated_at: 2000 }
     })
 
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', 'race_book', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', 'race_book')
     expect(aligned).toEqual({ status: 'redirect_home' })
-    expect(toastSpy).not.toHaveBeenCalled()
     // Session MUST NOT be resurrected with the in-flight data
     expect(session.value).toBeNull()
   })
@@ -346,12 +333,10 @@ describe('useReadingSession', () => {
     }
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/local/book_allowed/read/7')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('local', 'book_allowed', toastSpy)
+    const aligned = await consumePendingResumeAlignment('local', 'book_allowed')
     expect(aligned).toEqual({ status: 'resume', page: 7 })
     expect(progressSpy).not.toHaveBeenCalled()
     expect(session.value?.page).toBe(7)
-    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 7 页', 'info')
 
     role.value = 'admin'
     userId.value = ''
@@ -472,10 +457,8 @@ describe('useReadingSession', () => {
       throw new DOMException('请求超时，请重试', 'TimeoutError')
     })
 
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', 'curator_private_book', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', 'curator_private_book')
     expect(aligned).toEqual({ status: 'redirect_home' })
-    expect(toastSpy).not.toHaveBeenCalled()
 
     userId.value = ''
   })
@@ -500,16 +483,36 @@ describe('useReadingSession', () => {
     const target = resolveColdStartResumeTarget()
     expect(target).toBe('/comic/jm/fast_resume/read/12')
 
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const alignmentPromise = consumePendingResumeAlignment('jm', 'fast_resume', toastSpy)
+    const alignmentPromise = consumePendingResumeAlignment('jm', 'fast_resume')
     expect(alignmentPromise).not.toBeNull()
     // One-shot token is consumed immediately
-    expect(consumePendingResumeAlignment('jm', 'fast_resume', toastSpy)).toBeNull()
+    expect(consumePendingResumeAlignment('jm', 'fast_resume')).toBeNull()
 
     const aligned = await alignmentPromise
     expect(aligned).toEqual({ status: 'resume', page: 28 })
     expect(session.value?.page).toBe(28)
-    expect(toastSpy).toHaveBeenCalledWith('已为您恢复上次在读：第 28 页', 'info')
+  })
+
+  it('discards stale one-shot alignment token when consumed for a different comic', () => {
+    const {
+      recordSession,
+      resolveColdStartResumeTarget,
+      hasPendingResumeAlignment,
+      consumePendingResumeAlignment,
+    } = useReadingSession()
+    recordSession({
+      source: 'jm',
+      sourceId: 'comic_a',
+      page: 12,
+      totalPages: 40,
+    })
+
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/comic_a/read/12')
+    expect(hasPendingResumeAlignment('jm', 'comic_a')).toBe(true)
+    expect(consumePendingResumeAlignment('jm', 'comic_b')).toBeNull()
+    // Token must not survive after mismatch so later manual visits to comic_a are unaffected
+    expect(hasPendingResumeAlignment('jm', 'comic_a')).toBe(false)
+    expect(consumePendingResumeAlignment('jm', 'comic_a')).toBeNull()
   })
 
   it('returns redirect_home from pending cold-start alignment when comic was completed on another device', async () => {
@@ -530,12 +533,10 @@ describe('useReadingSession', () => {
     })
 
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/done_elsewhere/read/12')
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
-    const aligned = await consumePendingResumeAlignment('jm', 'done_elsewhere', toastSpy)
+    const aligned = await consumePendingResumeAlignment('jm', 'done_elsewhere')
 
     expect(aligned).toEqual({ status: 'redirect_home' })
     expect(session.value?.active).toBe(false)
-    expect(toastSpy).not.toHaveBeenCalled()
   })
 
   it('ignores corrupted or non-positive page sessions in resolveColdStartResumeTarget', () => {
@@ -564,7 +565,7 @@ describe('useReadingSession', () => {
     expect(resolveColdStartResumeTarget()).toBeNull()
   })
 
-  it('preserves session without false redirect or toast when 401 occurs during background reauthentication', async () => {
+  it('returns abort instead of false redirect_home when real HTTP 401 triggers session reset during reauthentication', async () => {
     const { reauthenticating } = useAuth()
     const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
       useReadingSession()
@@ -579,18 +580,89 @@ describe('useReadingSession', () => {
     expect(resolveColdStartResumeTarget()).toBe('/comic/jm/reauth_book/read/9')
 
     vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
+      // Simulate real http.ts 401 sequence: notifyUnauthorized -> notifySessionReset -> reauthenticating=true
+      notifyUnauthorized()
       reauthenticating.value = true
       throw new ApiError(401, 'Unauthorized')
     })
 
-    const toastSpy = vi.fn<(msg: string, tone?: 'info' | 'error' | 'success') => void>()
     try {
-      const aligned = await consumePendingResumeAlignment('jm', 'reauth_book', toastSpy)
-      expect(aligned).toEqual({ status: 'resume', page: 9 })
-      expect(session.value?.active).toBe(true)
-      expect(toastSpy).not.toHaveBeenCalled()
+      const aligned = await consumePendingResumeAlignment('jm', 'reauth_book')
+      expect(aligned).toEqual({ status: 'abort' })
+      expect(session.value).toBeNull()
     } finally {
       reauthenticating.value = false
     }
+  })
+
+  it('preserves session without false redirect when 401 occurs while session stays intact during reauthentication', async () => {
+    const { reauthenticating } = useAuth()
+    const { recordSession, session, resolveColdStartResumeTarget, consumePendingResumeAlignment } =
+      useReadingSession()
+
+    recordSession({
+      source: 'jm',
+      sourceId: 'reauth_book_intact',
+      page: 9,
+      totalPages: 40,
+    })
+
+    expect(resolveColdStartResumeTarget()).toBe('/comic/jm/reauth_book_intact/read/9')
+
+    vi.spyOn(api, 'getReadingProgress').mockImplementation(async () => {
+      reauthenticating.value = true
+      throw new ApiError(401, 'Unauthorized')
+    })
+
+    try {
+      const aligned = await consumePendingResumeAlignment('jm', 'reauth_book_intact')
+      expect(aligned).toEqual({ status: 'resume', page: 9 })
+      expect(session.value?.active).toBe(true)
+    } finally {
+      reauthenticating.value = false
+    }
+  })
+
+  it('rejects tampered non-comic sources or path traversal sourceIds and isolates anonymous guests from curator', () => {
+    const { role, userId } = useAuth()
+    const { session, resolveColdStartResumeTarget, recordSession } = useReadingSession()
+
+    session.value = {
+      userId: 'curator',
+      source: '../auth',
+      sourceId: 'logout',
+      page: 2,
+      totalPages: 20,
+      updatedAt: Date.now(),
+      active: true,
+    }
+    expect(resolveColdStartResumeTarget()).toBeNull()
+
+    session.value = {
+      userId: 'curator',
+      source: 'jm',
+      sourceId: '../../secret',
+      page: 2,
+      totalPages: 20,
+      updatedAt: Date.now(),
+      active: true,
+    }
+    expect(resolveColdStartResumeTarget()).toBeNull()
+
+    // Curator session must not be exposed to an anonymous guest (role='guest', userId='')
+    role.value = 'admin'
+    userId.value = ''
+    recordSession({
+      source: 'jm',
+      sourceId: 'curator_only',
+      page: 5,
+      totalPages: 20,
+    })
+    role.value = 'guest'
+    userId.value = ''
+    expect(resolveColdStartResumeTarget()).toBeNull()
+
+    role.value = 'admin'
+    userId.value = ''
   })
 })

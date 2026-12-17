@@ -109,6 +109,7 @@ export function useReaderSync(options: UseReaderSyncOptions) {
     sessionDeactivated = true
     pendingSession = null
     debouncedSyncSession.cancel?.()
+    if (sessionReset) return
     rawDeactivateSession()
   }
 

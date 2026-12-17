@@ -2,8 +2,7 @@
  * @file useLibraryPage.ts
  * @description 书架主视图（LibraryView）页面级编排 Composable。
  *
- * 收敛来源上下文、图源清单拉取、以图搜图唤起、筛选直达链接复制、收藏同步广播、
- * PWA 会话恢复与 URL 双向恢复生命周期，使 LibraryView 保持视图轻量化（≤150 行脚本）。
+ * 收敛来源上下文、图源清单拉取、以图搜图唤起、筛选直达链接复制、收藏同步广播与 URL 双向恢复生命周期，使 LibraryView 保持视图轻量化（≤150 行脚本）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'

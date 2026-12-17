@@ -9,9 +9,10 @@
  */
 
 import { watch } from 'vue'
-import { StorageSerializers, tryOnScopeDispose, useLocalStorage } from '@vueuse/core'
+import { createGlobalState, StorageSerializers, useLocalStorage } from '@vueuse/core'
 import { api, onSessionReset } from '@/api/client'
 import { ApiError } from '@/api/core/http'
+import { isComicSource } from '@/utils/is'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 
 export interface ActiveReadingSession {
@@ -25,7 +26,7 @@ export interface ActiveReadingSession {
   active: boolean
 }
 
-export interface PendingResumeAlignment {
+interface PendingResumeAlignment {
   source: string
   sourceId: string
   userId: string
@@ -40,10 +41,6 @@ export const SESSION_KEY = 'comic-shelf:active-reading-session:v1'
 export const RESUME_ON_LAUNCH_KEY = 'comic-shelf:resume-on-launch:v1'
 
 let pendingResumeAlignment: PendingResumeAlignment | null = null
-
-export function resetPendingResumeAlignmentForTest(): void {
-  pendingResumeAlignment = null
-}
 
 // 登出、401 或同标签页身份切换时无条件清除端侧在读会话（即便当前路由未挂载 useReadingSession）
 onSessionReset(() => {
@@ -66,13 +63,14 @@ export function normalizeSessionUid(uid?: string | null): string {
 }
 
 /**
- * 阅览室阅读会话管理组合式函数。
+ * 阅览室阅读会话管理全局单例组合式函数。
  *
- * 结合当前登录用户的 userId 进行隔离，杜绝跨访客/跨馆长会话污染与私密藏书泄漏。
+ * 结合当前登录用户的 userId 进行隔离，杜绝跨访客/跨馆长会话污染与私密藏书泄漏；
+ * 基于 `createGlobalState` 确保路由守卫与各阅读器 Composable 共享同一响应式状态且无作用域泄漏。
  *
  * @returns 会话状态与恢复动作
  */
-export function useReadingSession() {
+export const useReadingSession = createGlobalState(() => {
   const {
     userId,
     authRequired,
@@ -98,8 +96,15 @@ export function useReadingSession() {
       clearSession()
     }
   })
-  const stopSessionReset = onSessionReset(clearSession)
-  tryOnScopeDispose(stopSessionReset)
+  onSessionReset(clearSession)
+
+  const resolveCurrentSessionUid = (): string => {
+    const uid = userId.value
+    if (role.value === 'guest' && !uid.trim()) {
+      return 'guest:anon'
+    }
+    return normalizeSessionUid(uid)
+  }
 
   /**
    * 记录或更新当前阅读会话。
@@ -131,7 +136,7 @@ export function useReadingSession() {
 
     const isCompleted = totalPages > 0 && page >= totalPages
     session.value = {
-      userId: normalizeSessionUid(userId.value),
+      userId: resolveCurrentSessionUid(),
       source: data.source,
       sourceId: data.sourceId,
       page,
@@ -145,7 +150,7 @@ export function useReadingSession() {
    * 读者主动返回书架或详情页，失活当前会话（防下次冷启动误恢复）。
    */
   function deactivateSession(): void {
-    if (session.value) {
+    if (session.value && session.value.active) {
       session.value = {
         ...session.value,
         active: false,
@@ -154,9 +159,10 @@ export function useReadingSession() {
   }
 
   /**
-   * 清空在读会话记录（如登出或手动重置）。
+   * 清空在读会话记录与待校准令牌（如登出或手动重置）。
    */
   function clearSession(): void {
+    pendingResumeAlignment = null
     session.value = null
   }
 
@@ -174,11 +180,13 @@ export function useReadingSession() {
     const s = session.value
     if (
       !s ||
+      Array.isArray(s) ||
       !s.active ||
       typeof s.source !== 'string' ||
-      !s.source ||
+      !isComicSource(s.source) ||
       typeof s.sourceId !== 'string' ||
       !s.sourceId ||
+      /[\\/]/.test(s.sourceId) ||
       !Number.isFinite(s.page) ||
       s.page < 1
     ) {
@@ -197,7 +205,7 @@ export function useReadingSession() {
     }
 
     // 3. 租户/访客隔离：跨账号或访客登录时，禁止恢复前一用户的会话
-    const currentUid = normalizeSessionUid(userId.value)
+    const currentUid = resolveCurrentSessionUid()
     const sessionUid = normalizeSessionUid(s.userId)
     if (sessionUid !== currentUid) return null
 
@@ -210,12 +218,12 @@ export function useReadingSession() {
   async function alignActiveSession(
     s: ActiveReadingSession,
   ): Promise<{ status: 'resume'; page: number } | { status: 'completed' } | { status: 'invalid' }> {
-    const currentUid = normalizeSessionUid(userId.value)
+    const currentUid = resolveCurrentSessionUid()
     const isResumeStillValid = (): boolean => {
       if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
         return false
       }
-      const activeUid = normalizeSessionUid(userId.value)
+      const activeUid = resolveCurrentSessionUid()
       return Boolean(
         session.value &&
         session.value.active &&
@@ -304,52 +312,65 @@ export function useReadingSession() {
     pendingResumeAlignment = {
       source: s.source,
       sourceId: s.sourceId,
-      userId: normalizeSessionUid(userId.value),
+      userId: resolveCurrentSessionUid(),
     }
     return `/comic/${encodeURIComponent(s.source)}/${encodeURIComponent(s.sourceId)}/read/${safePage}`
   }
 
+  function isPendingMatch(
+    pending: PendingResumeAlignment | null,
+    targetSource: string,
+    targetSourceId: string,
+  ): pending is PendingResumeAlignment {
+    if (!pending) return false
+    return (
+      pending.source === targetSource &&
+      pending.sourceId === targetSourceId &&
+      pending.userId === resolveCurrentSessionUid()
+    )
+  }
+
+  /**
+   * 只读探测是否存在匹配当前作品与身份的待校准冷启动令牌（不消费令牌）。
+   */
+  function hasPendingResumeAlignment(targetSource: string, targetSourceId: string): boolean {
+    return isPendingMatch(pendingResumeAlignment, targetSource, targetSourceId)
+  }
+
   /**
    * 消费一次性冷启动校准令牌并在阅读器加载期间并发完成多端进度对齐。
-   * 非冷启动恢复入口调用时返回 `null`。
+   * 非冷启动恢复入口或令牌不匹配时返回 `null` 并即时销毁陈旧令牌。
    */
   function consumePendingResumeAlignment(
     targetSource: string,
     targetSourceId: string,
-    showToast?: (message: string, tone?: 'info' | 'error' | 'success') => void | number,
   ): Promise<ColdStartAlignResult> | null {
     const pending = pendingResumeAlignment
     if (!pending) return null
-    const currentUid = normalizeSessionUid(userId.value)
-    if (
-      pending.source !== targetSource ||
-      pending.sourceId !== targetSourceId ||
-      pending.userId !== currentUid
-    ) {
+    pendingResumeAlignment = null
+    if (!isPendingMatch(pending, targetSource, targetSourceId)) {
       return null
     }
-    pendingResumeAlignment = null
+
+    const shouldAbort = (): boolean =>
+      reauthenticating.value ||
+      (authRequired.value && (!authenticated.value || role.value === 'unauthorized'))
 
     return (async (): Promise<ColdStartAlignResult> => {
+      if (shouldAbort()) {
+        return { status: 'abort' }
+      }
+
       const s = getEligibleLocalSession()
       if (!s || s.source !== targetSource || s.sourceId !== targetSourceId) {
-        if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
-          return { status: 'abort' }
-        }
-        return { status: 'redirect_home' }
+        return shouldAbort() ? { status: 'abort' } : { status: 'redirect_home' }
       }
 
       const aligned = await alignActiveSession(s)
       if (aligned.status === 'resume') {
-        if (!reauthenticating.value) {
-          showToast?.(`已为您恢复上次在读：第 ${aligned.page} 页`, 'info')
-        }
         return aligned
       }
-      if (authRequired.value && (!authenticated.value || role.value === 'unauthorized')) {
-        return { status: 'abort' }
-      }
-      return { status: 'redirect_home' }
+      return shouldAbort() ? { status: 'abort' } : { status: 'redirect_home' }
     })()
   }
 
@@ -360,6 +381,7 @@ export function useReadingSession() {
     deactivateSession,
     clearSession,
     resolveColdStartResumeTarget,
+    hasPendingResumeAlignment,
     consumePendingResumeAlignment,
   }
-}
+})

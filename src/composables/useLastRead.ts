@@ -16,7 +16,16 @@ const LAST_READ_SAVE_DEBOUNCE_MS = 800
  * 翻页更新时以 800ms 防抖静默上报服务端，杜绝跨用户进度泄漏与污染。
  */
 
-export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRefOrGetter<string>) {
+export interface UseLastReadOptions {
+  /** 冷启动并发对齐已接管首屏进度查询时跳过首次远端拉取，消除重复请求与 LWW 竞态 */
+  skipInitialFetch?: boolean
+}
+
+export function useLastRead(
+  source: MaybeRefOrGetter<string>,
+  sourceId: MaybeRefOrGetter<string>,
+  options: UseLastReadOptions = {},
+) {
   const { userId, authRequired, authenticated, isDirectPass } = useAuth()
   const { recordOfflineAction } = useOfflineSync()
   const s = computed(() => toValue(source))
@@ -28,6 +37,7 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
   const lastUpdated = useLocalStorage<number>(timeKey, 0, { writeDefaults: false, flush: 'sync' })
   let sessionEpoch = 0
   let hasPendingReport = false
+  let shouldSkipInitialFetch = Boolean(options.skipInitialFetch)
 
   // 单本直达沙箱（direct:）为服务端只读凭证，阅读进度仅保存在浏览器本地存储，不发起服务端读写或离线入队
   const canSyncWithServer = (targetUid = uid.value) =>
@@ -87,6 +97,10 @@ export function useLastRead(source: MaybeRefOrGetter<string>, sourceId: MaybeRef
     [s, sid, uid],
     async ([curS, curSid, curUid]) => {
       if (!curS || !curSid) return
+      if (shouldSkipInitialFetch) {
+        shouldSkipInitialFetch = false
+        return
+      }
       if (!canSyncWithServer(curUid)) return
       const capturedEpoch = sessionEpoch
       try {

@@ -406,4 +406,34 @@ describe('useLastRead LWW synchronization', () => {
     expect(enqueueSpy).not.toHaveBeenCalled()
     vi.useRealTimers()
   })
+
+  it('skips only the initial server progress fetch when skipInitialFetch is enabled, then fetches on comic change', async () => {
+    const getSpy = vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 22,
+      total_pages: 40,
+      updated_at: 3000,
+    })
+
+    const source = ref('jm')
+    const sourceId = ref('100')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId, { skipInitialFetch: true })
+    })
+
+    await flushPromises()
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(lastReadRef?.value).toBe(0)
+
+    // Switching to another comic resumes normal server progress synchronization
+    sourceId.value = '200'
+    await flushPromises()
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    expect(getSpy).toHaveBeenCalledWith('jm', '200', { priority: 'low' })
+    expect(lastReadRef?.value).toBe(22)
+
+    scope.stop()
+  })
 })

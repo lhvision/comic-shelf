@@ -115,6 +115,20 @@ function writeOverridesToStorage(key: string, data: Record<string, Partial<Reade
 }
 
 /**
+ * 合并全局基线与单本覆盖，兼容历史仅持久化 `{ seamless: true }` 而缺省 `mode` 的条漫记录。
+ */
+function mergeOverrideWithBaseline(
+  baseline: ReaderSettings,
+  custom?: Partial<ReaderSettings>,
+): Partial<ReaderSettings> {
+  if (!custom || typeof custom !== 'object' || Array.isArray(custom)) return baseline
+  if (custom.seamless === true && custom.mode === undefined) {
+    return { ...baseline, ...custom, mode: 'vertical-continuous' }
+  }
+  return { ...baseline, ...custom }
+}
+
+/**
  * 归一化设置值：只信任合法枚举，非法/缺失取值回落默认。
  * 空值兼容：旧版本存储里可能没有某些字段（如 autoTurn / autoTurnInterval）。
  */
@@ -260,7 +274,7 @@ export const useReaderSettings = createGlobalState(() => {
         : undefined
       Object.assign(
         settings,
-        clampSettings(custom ? { ...baseline, ...custom } : baseline, isWideViewport.value),
+        clampSettings(mergeOverrideWithBaseline(baseline, custom), isWideViewport.value),
       )
       isApplyingPreferences = false
     }
@@ -391,7 +405,10 @@ export const useReaderSettings = createGlobalState(() => {
     const custom = Object.hasOwn(overrides.value, key) ? overrides.value[key] : undefined
 
     if (custom) {
-      Object.assign(settings, clampSettings({ ...baseline, ...custom }, isWideViewport.value))
+      Object.assign(
+        settings,
+        clampSettings(mergeOverrideWithBaseline(baseline, custom), isWideViewport.value),
+      )
     } else {
       const isStrip =
         isArray(tags) &&
