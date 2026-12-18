@@ -349,19 +349,19 @@ const {
 
 .camera-btn {
   flex-shrink: 0;
-  color: var(--ink-2);
+  --_btn-fg: var(--ink-2);
 }
 
-.camera-btn.is-muted {
+.camera-btn.is-muted:not(.is-loading) {
   opacity: 0.55;
 }
 
 @media (hover: hover) {
-  .camera-btn:hover {
-    color: var(--ink-0);
+  .camera-btn:hover:not(:disabled):not(.is-disabled) {
+    --_btn-fg: var(--ink-0);
   }
 
-  .camera-btn.is-muted:hover {
+  .camera-btn.is-muted:not(.is-loading):hover {
     opacity: 0.9;
   }
 }

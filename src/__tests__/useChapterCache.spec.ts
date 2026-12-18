@@ -597,4 +597,193 @@ describe('useChapterCache composable', () => {
     await Promise.resolve()
     pauseProgressPolling()
   })
+
+  it('keeps caching=true and defers SSE task/polling until slow cacheAll settles, ignoring stale syncJobState', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    const cacheDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'cacheAll').mockReturnValueOnce(cacheDeferred.promise)
+    const progressSpy = vi.spyOn(api, 'cacheProgress').mockResolvedValue({
+      cached: 2,
+      total: 6,
+      complete: false,
+    })
+    const jobSpy = vi.spyOn(api, 'cacheJob').mockResolvedValue({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: null,
+      running: true,
+      done: false,
+      total: 6,
+      prefetched: 2,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: null,
+    })
+
+    const { cacheAll, caching, syncJobState } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+    })
+
+    const task = cacheAll()
+    // 立即进入存档态，且在 POST /cache 完成前尚未提前拉起轮询或 SSE 活跃任务
+    expect(caching.value).toBe(true)
+    expect(useSystemEvents().hasActiveTasks.value).toBe(false)
+
+    // 模拟首屏 load() 或 SSE reconcile 抢在后端 start_job() 前返回的陈旧 running=false 快照
+    syncJobState({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: null,
+      running: false,
+      done: true,
+      total: 0,
+      prefetched: 0,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: 0,
+    })
+    expect(caching.value).toBe(true)
+
+    // 即使 POST /cache 磁盘核验耗时超过 1s，也不应提前触发轮询或误弹批次完成提示
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(progressSpy).not.toHaveBeenCalled()
+    expect(jobSpy).not.toHaveBeenCalled()
+    expect(mockToast).not.toHaveBeenCalled()
+    expect(caching.value).toBe(true)
+
+    // POST /cache 返回 complete=false 后才登记任务并启动轮询，且保持 caching=true
+    cacheDeferred.resolve({ cached: 1, total: 6, complete: false })
+    await task
+    expect(caching.value).toBe(true)
+    expect(useSystemEvents().hasActiveTasks.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSpy).toHaveBeenCalledTimes(1)
+    expect(jobSpy).toHaveBeenCalledTimes(1)
+    expect(caching.value).toBe(true)
+  })
+
+  it('guards cacheChapter against stale syncJobState while in-flight and starts polling after POST resolves', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    const chapterDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'cacheChapter').mockReturnValueOnce(chapterDeferred.promise)
+    const progressSpy = vi.spyOn(api, 'cacheProgress').mockResolvedValue({
+      cached: 1,
+      total: 6,
+      complete: false,
+    })
+    const jobSpy = vi.spyOn(api, 'cacheJob').mockResolvedValue({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: 'ch-1',
+      running: true,
+      done: false,
+      total: 3,
+      prefetched: 1,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: null,
+    })
+
+    const { cacheChapter, caching, runningChapterId, syncJobState } = useChapterCache({
+      source,
+      sourceId,
+      detail,
+      chapters,
+    })
+
+    const task = cacheChapter('ch-1')
+    expect(caching.value).toBe(true)
+    expect(runningChapterId.value).toBe('ch-1')
+    expect(useSystemEvents().hasActiveTasks.value).toBe(false)
+
+    syncJobState({
+      source: 'jm',
+      source_id: '12345',
+      chapter_id: null,
+      running: false,
+      done: true,
+      total: 0,
+      prefetched: 0,
+      warnings: [],
+      error: '',
+      started_at: 0,
+      finished_at: 0,
+    })
+    expect(caching.value).toBe(true)
+    expect(runningChapterId.value).toBe('ch-1')
+
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(progressSpy).not.toHaveBeenCalled()
+
+    chapterDeferred.resolve({ cached: 0, total: 3, complete: false })
+    await task
+    expect(caching.value).toBe(true)
+    expect(runningChapterId.value).toBe('ch-1')
+    expect(useSystemEvents().hasActiveTasks.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progressSpy).toHaveBeenCalledTimes(1)
+    expect(jobSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not restart polling or fire toast when cacheAll settles after scope disposal', async () => {
+    const source = ref('jm')
+    const sourceId = ref('12345')
+    const detail = ref<ComicDetail | null>(createMockDetail())
+    const chapters = ref<Chapter[]>(mockChapters)
+
+    const cacheDeferred = Promise.withResolvers<{
+      cached: number
+      total: number
+      complete: boolean
+    }>()
+    vi.spyOn(api, 'cacheAll').mockReturnValueOnce(cacheDeferred.promise)
+    const progressSpy = vi.spyOn(api, 'cacheProgress')
+    const jobSpy = vi.spyOn(api, 'cacheJob')
+
+    const scope = effectScope()
+    const scoped = scope.run(() =>
+      useChapterCache({
+        source,
+        sourceId,
+        detail,
+        chapters,
+      }),
+    )!
+
+    const task = scoped.cacheAll()
+    scope.stop()
+
+    cacheDeferred.resolve({ cached: 1, total: 6, complete: false })
+    await task
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(progressSpy).not.toHaveBeenCalled()
+    expect(jobSpy).not.toHaveBeenCalled()
+    expect(mockToast).not.toHaveBeenCalled()
+    expect(useSystemEvents().hasActiveTasks.value).toBe(true)
+  })
 })

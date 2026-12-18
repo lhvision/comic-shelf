@@ -1087,6 +1087,18 @@
   1. `AppPopover.vue` 与 `AppTooltip.vue` 均默认在非展开态声明 `pointer-events: none;`（仅 `:popover-open` 启用 `pointer-events: auto;`，`AppTooltip.vue` 安全桥 `.tooltip__tip::after` 改为 `pointer-events: inherit;`），基础退场仅过渡透明度与缩放/位移（保留 `@starting-style` 入场），仅在 `@supports (overlay: auto)` 内核（Chromium / Edge / Android / Samsung）渐进增强 `display, overlay` 与 `transition-behavior: allow-discrete;`；同时 `AppPopover.vue` 暴露 `closeImmediately()` 同步调用 `hideDomPopover()` 退出 Top Layer 后再置 `open.value = false`。
   2. `AppDropdown.vue` `selectOption()` 通过 `CSS.supports('overlay', 'auto')`（`supportsTopLayerDiscreteExit()`）渐进分流：支持内核保留先 `emit` 后设 `isOpen = false` 的平滑离散退场；不支持 `overlay` 的内核（Safari/iOS）在 `emit('select')` / 更新 `modelValue` / `emit('change')` **之前**同步调用 `closePopoverImmediately()` 立即退出 Top Layer（无需强排与 `data-instant-close` 标记，无 `allow-discrete` 时 `hidePopover()` 即刻切为 `display: none`）；并仅当 `activeBeforeEmit` 原先位于面板或触发器内且事件回调未主动迁移焦点时才调用 `focusTrigger()`，`scrollActiveIntoView()` 在 `nextTick` 内首行检查 `if (!isOpen.value) return`。
 
+### 204. 存档启动在途竞态：提前拉起 SSE / 轮询与陈旧 `cacheJob` 覆盖 `caching` 状态
+
+- **症状**：在详情页点击「存档全部」（或单话「存档本话」）后，按钮不立即停留在「存档中」状态（或闪一下随即回弹成「存档全部」），需等待下一次轮询才切回存档中，严重时还会误弹「已完成当前批次」提示。
+- **根因**：`useChapterCache.ts` 原在 `await api.cacheAll()` / `api.cacheChapter()` 返回前就提前调用 `beginTask()` 与 `startProgressPolling()`；而后端 `POST /cache` 按 ADR 0019 会先同步执行磁盘核验 `reconcile_cached_pages` 再 `start_job()`。在此窗口内，三条路径都会读到 `job.running === false` 并覆盖 `caching.value = false`：① 会话内曾连过 SSE 时 `onopen` 触发 `reconcileState()` → `useComicDetail.load(true, true)` → `syncJobState()`；② 核验耗时超 1s 时提前轮询命中 `running: false` 并误停轮询、误弹批次完成 Toast；③ SWR 详情页首屏 `load()` 的旧 `api.cacheJob()` 晚于点击返回；且 `POST` 返回 `complete: false` 时未重设 `caching.value = true`。
+- **红线**：`cacheAll()` / `cacheChapter()` 在发起 `POST` 前必须建立 `pendingSubmitToken` 在途提交守卫并先暂停旧轮询，期间 `syncJobState()` 与轮询回调不得回写 `caching` / `runningChapterId`；`beginTask()` 与 `startProgressPolling()` 必须延迟到 `POST` 确认 `complete: false`（后端已 `start_job()`）后再启动，并在跨作品切换、`onSessionReset` 与 `tryOnScopeDispose`（配 `disposed` 守卫阻断卸载后晚熟响应重启轮询/弹 Toast）时清空在途令牌。
+
+### 205. iOS WebKit 加载态按钮 `opacity < 1` + GPU 旋转子层触发组合成层裁切 1px 顶边
+
+- **症状**：iOS Safari / PWA 下，带 1px 圆角边框的 Ghost 按钮（如详情页 `.btn-cache`）进入「存档中」（`loading: true`）后，上边框左右圆角仍可见，但中间大部分直边段像被遮挡般消失；常态「存档全部」与无转圈的静态禁用态「已全部存档」正常。
+- **根因**：`AppButton` 加载态同时给宿主 `<button>` 施加了 `opacity: 0.55`（`:disabled` / `.is-disabled`）并在内部挂载无限 GPU 旋转动画子层 `.btn-spinner`（`animation: spin`），且 `main.css` 的 `.btn:hover:not(:disabled)` 缺少 `@media (hover: hover)` 守卫导致触控点击附带 `translateY(-1px)` 过渡。iOS WebKit 为对宿主与加速动画子层应用组透明度（group opacity），强制将 `<button>` 提升至离屏 `CALayer` 合成层，亚像素边界取整裁掉了顶部 `1px` 直线边段。
+- **红线**：`.btn:disabled:not(.is-loading)` 与 `.btn.is-disabled:not(.is-loading)` 仅用于静态禁用态；按钮外观收敛至 `--_btn-bg` / `--_btn-fg` / `--_btn-border` 三个局部令牌，`.btn.is-loading` 宿主保持 `opacity: 1` 并用单条 `--mix()` 规则统一柔化全部变体与暗室主题（不触发离屏组透明度合成）；外部覆写带 `:loading` 的 `AppButton` 亦须走 `--_btn-*` 令牌且禁止对 `.is-loading` 叠加 `opacity < 1`，按钮 `:hover` 统一收敛进 `@media (hover: hover)`，`.btn-spinner` 在 `prefers-reduced-motion: reduce` 下放缓旋转周期。
+
 ---
 
 ## 🚦 交付门禁

@@ -247,6 +247,12 @@ if (import.meta.env.DEV) {
   flex-shrink: 0;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation-duration: 4s;
+  }
+}
+
 /* 形状外观：正圆与圆角方块 */
 .btn-shape-circle,
 .btn-shape-square,
@@ -301,23 +307,25 @@ if (import.meta.env.DEV) {
 /* 图标按钮 ghost 变体质感（实墨暖纸轻透底，避免长列表全量高频 blur） */
 .btn-shape-circle.btn-ghost,
 .btn-shape-square.btn-ghost {
-  border: 1px solid var(--line);
-  background: --mix(var(--paper-0), 92%);
-  color: var(--ink-1);
+  --_btn-bg: --mix(var(--paper-0), 92%);
+  --_btn-fg: var(--ink-1);
+  --_btn-border: var(--line);
   box-shadow: var(--shadow-1);
 }
 
-.btn-shape-circle.btn-ghost:hover:not(.is-disabled):not(:disabled),
-.btn-shape-square.btn-ghost:hover:not(.is-disabled):not(:disabled) {
-  transform: if(media(prefers-reduced-motion: reduce): none; else: scale(1.06));
-  background: var(--paper-0);
-  border-color: var(--line-strong);
-  color: var(--ink-0);
+@media (hover: hover) {
+  .btn-shape-circle.btn-ghost:hover:not(.is-disabled):not(:disabled),
+  .btn-shape-square.btn-ghost:hover:not(.is-disabled):not(:disabled) {
+    transform: if(media(prefers-reduced-motion: reduce): none; else: scale(1.06));
+    --_btn-bg: var(--paper-0);
+    --_btn-border: var(--line-strong);
+    --_btn-fg: var(--ink-0);
+  }
 }
 
-/* 链接多态下的禁用态表现 */
-.btn.is-disabled,
-.btn.is-disabled:hover {
+/* 链接多态下的禁用态表现（排除加载态，避免宿主 opacity < 1 与旋转子层触发 iOS WebKit 组合成层裁切 1px 顶边） */
+.btn.is-disabled:not(.is-loading),
+.btn.is-disabled:not(.is-loading):hover {
   cursor: not-allowed;
   opacity: 0.55;
   transform: none;
@@ -325,56 +333,70 @@ if (import.meta.env.DEV) {
   pointer-events: auto;
 }
 
-/* 阅读器暗室主题高对比度防御（WCAG AA 级标准） */
-.btn.is-reader.btn-ghost {
-  background: var(--reader-surface-strong);
-  border-color: var(--reader-line-strong);
-  color: var(--reader-ink);
+/* 加载态保持宿主 opacity: 1，统一通过 --mix() 柔化局部外观令牌，覆盖全部变体与暗室主题，根治 iOS Safari 1px 圆角顶边中段裁切 */
+.btn.is-loading,
+.btn.is-loading:hover {
+  cursor: not-allowed;
+  opacity: 1;
+  transform: none;
+  box-shadow: none;
+  pointer-events: auto;
+  background-color: --mix(var(--_btn-bg), 60%);
+  color: --mix(var(--_btn-fg), var(--_btn-loading-fg, 65%));
+  border-color: --mix(var(--_btn-border), 55%);
 }
 
-.btn.is-reader.btn-ghost:hover:not(.is-disabled):not(:disabled) {
-  background: var(--reader-surface-hover);
-  border-color: var(--reader-line-strong);
-  color: var(--reader-ink);
+/* 阅读器暗室主题高对比度防御（WCAG AA 级标准） */
+.btn.is-reader.btn-ghost {
+  --_btn-bg: var(--reader-surface-strong);
+  --_btn-border: var(--reader-line-strong);
+  --_btn-fg: var(--reader-ink);
+}
+
+@media (hover: hover) {
+  .btn.is-reader.btn-ghost:hover:not(.is-disabled):not(:disabled) {
+    --_btn-bg: var(--reader-surface-hover);
+  }
 }
 
 .btn.is-reader.btn-primary {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  --_btn-bg: var(--accent);
+  --_btn-fg: var(--accent-contrast);
 }
 
-.btn.is-reader.btn-primary:hover:not(.is-disabled):not(:disabled) {
-  background: var(--accent-strong);
+@media (hover: hover) {
+  .btn.is-reader.btn-primary:hover:not(.is-disabled):not(:disabled) {
+    --_btn-bg: var(--accent-strong);
+  }
 }
 
 .btn.is-reader.btn-secondary {
-  background: var(--reader-surface-strong);
-  color: var(--reader-ink);
-  border-color: var(--reader-line-strong);
+  --_btn-bg: var(--reader-surface-strong);
+  --_btn-fg: var(--reader-ink);
+  --_btn-border: var(--reader-line-strong);
+  --_btn-loading-fg: 65%;
 }
 
 .btn.is-reader.btn-shape-circle.btn-ghost,
 .btn.is-reader.btn-shape-square.btn-ghost {
-  background: var(--reader-scrim-soft);
-  border-color: var(--reader-line-strong);
-  color: var(--reader-ink);
+  --_btn-bg: var(--reader-scrim-soft);
+  --_btn-border: var(--reader-line-strong);
+  --_btn-fg: var(--reader-ink);
 }
 
 .btn.is-reader.btn-text {
-  background: transparent;
-  color: var(--reader-ink);
+  --_btn-bg: transparent;
+  --_btn-fg: var(--reader-ink);
 }
 
 @media (hover: hover) {
   .btn.is-reader.btn-text:hover:not(.is-disabled):not(:disabled) {
-    background: var(--reader-surface-strong);
-    color: var(--reader-ink);
+    --_btn-bg: var(--reader-surface-strong);
   }
 }
 
 .btn.is-reader.btn-text:active:not(.is-disabled):not(:disabled) {
-  background: var(--reader-surface-hover);
-  color: var(--reader-ink);
+  --_btn-bg: var(--reader-surface-hover);
 }
 
 .btn.is-reader.btn-text:focus-visible {

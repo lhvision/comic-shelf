@@ -44,6 +44,10 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   let pollAbortController: AbortController | null = null
   let pendingTriggerScheduled = false
   let sessionEpoch = 0
+  let disposed = false
+  /** 当前仍处于提交在途（POST /cache 或 /chapters/:id/cache 尚未返回）的请求令牌，防止陈旧 job 快照抢先覆写 caching=false */
+  let pendingSubmitToken = 0
+  let submitSeq = 0
 
   /** 将同帧内批量涌入的缩略图 @load 事件合并为单次 shallowRef 通知，避免 O(N²) 计算风暴 */
   function scheduleDetailTrigger(): void {
@@ -170,7 +174,13 @@ export function useChapterCache(options: UseChapterCacheOptions) {
           api.cacheJob(reqSource, reqSourceId, { signal: controller.signal }),
         ])
 
-        if (epoch !== sessionEpoch || controller.signal.aborted) return
+        if (
+          disposed ||
+          epoch !== sessionEpoch ||
+          controller.signal.aborted ||
+          pendingSubmitToken !== 0
+        )
+          return
 
         const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
         const isSameChapter = !currentChapterId || activeChapterId?.value === currentChapterId
@@ -253,6 +263,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   }
 
   function resetLocalCacheState(): void {
+    pendingSubmitToken = 0
     pauseProgressPolling()
     caching.value = false
     runningChapterId.value = null
@@ -268,6 +279,7 @@ export function useChapterCache(options: UseChapterCacheOptions) {
 
   function startProgressPolling(): void {
     pauseProgressPolling()
+    if (disposed) return
     resumeProgressPolling()
   }
 
@@ -275,6 +287,8 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    * 同步服务端返回的最新 cacheJob 状态并自适应开启/暂停轮询
    */
   function syncJobState(job: CacheJob): void {
+    // 存档启动请求在途或作用域已卸载期间忽略陈旧快照
+    if (disposed || pendingSubmitToken !== 0) return
     caching.value = job.running
     runningChapterId.value = job.chapter_id ?? null
     if (job.running) {
@@ -293,17 +307,21 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    * 触发全本缓存后台任务
    */
   async function cacheAll(): Promise<void> {
-    if (!detail.value || caching.value) return
+    if (disposed || !detail.value || caching.value) return
     const epoch = sessionEpoch
     const reqSource = source.value
     const reqSourceId = sourceId.value
+    const submitToken = ++submitSeq
+    pendingSubmitToken = submitToken
+    pauseProgressPolling()
     caching.value = true
     runningChapterId.value = null
     const taskId = getTaskId.cache(reqSource, reqSourceId)
-    beginTask(taskId)
-    startProgressPolling()
     try {
       const progress = await api.cacheAll(reqSource, reqSourceId)
+      if (pendingSubmitToken === submitToken) {
+        pendingSubmitToken = 0
+      }
       if (epoch !== sessionEpoch) return
       const existingSummary = store.byId?.(reqSource, reqSourceId)
       store.setCachedPagesLocal?.(
@@ -312,15 +330,18 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         Math.max(existingSummary?.cached_pages ?? 0, progress.cached),
       )
 
-      const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+      const isSameComic = !disposed && source.value === reqSource && sourceId.value === reqSourceId
       if (!isSameComic || !detail.value) {
         if (progress.complete) {
           endTask(taskId)
           void store.load(true)
+        } else {
+          beginTask(taskId)
         }
         if (isSameComic) {
           pauseProgressPolling()
           caching.value = false
+          runningChapterId.value = null
         }
         return
       }
@@ -338,19 +359,27 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         endTask(taskId)
         pauseProgressPolling()
         caching.value = false
+        runningChapterId.value = null
         void store.load(true)
         if (onRefresh) {
           void onRefresh()
         }
       } else {
-        resumeProgressPolling()
+        caching.value = true
+        runningChapterId.value = null
+        beginTask(taskId)
+        startProgressPolling()
       }
     } catch (e) {
+      if (pendingSubmitToken === submitToken) {
+        pendingSubmitToken = 0
+      }
       if (epoch !== sessionEpoch) return
       endTask(taskId)
-      if (source.value === reqSource && sourceId.value === reqSourceId) {
+      if (!disposed && source.value === reqSource && sourceId.value === reqSourceId) {
         pauseProgressPolling()
         caching.value = false
+        runningChapterId.value = null
         toast(e instanceof Error ? e.message : String(e), 'error')
       }
     }
@@ -360,22 +389,28 @@ export function useChapterCache(options: UseChapterCacheOptions) {
    * 触发单章节缓存后台任务
    */
   async function cacheChapter(chapterId: string): Promise<void> {
-    if (!detail.value || caching.value) return
+    if (disposed || !detail.value || caching.value) return
     const epoch = sessionEpoch
     const reqSource = source.value
     const reqSourceId = sourceId.value
+    const submitToken = ++submitSeq
+    pendingSubmitToken = submitToken
+    pauseProgressPolling()
     caching.value = true
     runningChapterId.value = chapterId
     const taskId = getTaskId.chapter(reqSource, reqSourceId, chapterId)
-    beginTask(taskId)
-    startProgressPolling()
     try {
       const progress = await api.cacheChapter(reqSource, reqSourceId, chapterId)
+      if (pendingSubmitToken === submitToken) {
+        pendingSubmitToken = 0
+      }
       if (epoch !== sessionEpoch) return
-      const isSameComic = source.value === reqSource && sourceId.value === reqSourceId
+      const isSameComic = !disposed && source.value === reqSource && sourceId.value === reqSourceId
       if (!isSameComic || !detail.value) {
         if (progress.complete) {
           endTask(taskId)
+        } else {
+          beginTask(taskId)
         }
         if (isSameComic) {
           pauseProgressPolling()
@@ -405,11 +440,19 @@ export function useChapterCache(options: UseChapterCacheOptions) {
         if (onRefresh) {
           void onRefresh()
         }
+      } else {
+        caching.value = true
+        runningChapterId.value = chapterId
+        beginTask(taskId)
+        startProgressPolling()
       }
     } catch (e) {
+      if (pendingSubmitToken === submitToken) {
+        pendingSubmitToken = 0
+      }
       if (epoch !== sessionEpoch) return
       endTask(taskId)
-      if (source.value === reqSource && sourceId.value === reqSourceId) {
+      if (!disposed && source.value === reqSource && sourceId.value === reqSourceId) {
         pauseProgressPolling()
         caching.value = false
         runningChapterId.value = null
@@ -440,6 +483,8 @@ export function useChapterCache(options: UseChapterCacheOptions) {
   }
 
   tryOnScopeDispose(() => {
+    disposed = true
+    pendingSubmitToken = 0
     stopSessionReset()
     pauseProgressPolling()
   })

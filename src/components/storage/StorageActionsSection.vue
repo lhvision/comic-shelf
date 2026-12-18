@@ -141,23 +141,26 @@ defineExpose({
 }
 
 .confirm-btn.danger {
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border: 1px solid var(--accent-strong);
-}
-
-.confirm-btn.danger:hover:not(:disabled) {
-  background: var(--accent-strong);
+  --_btn-bg: var(--accent);
+  --_btn-fg: var(--accent-contrast);
+  --_btn-border: var(--accent-strong);
+  --_btn-loading-fg: 90%;
 }
 
 .confirm-btn.cancel {
-  background: var(--paper-1);
-  border: 1px solid var(--line);
-  color: var(--ink-1);
+  --_btn-bg: var(--paper-1);
+  --_btn-border: var(--line);
+  --_btn-fg: var(--ink-1);
 }
 
-.confirm-btn.cancel:hover {
-  background: var(--paper-2);
-  color: var(--ink-0);
+@media (hover: hover) {
+  .confirm-btn.danger:hover:not(:disabled):not(.is-disabled) {
+    --_btn-bg: var(--accent-strong);
+  }
+
+  .confirm-btn.cancel:hover:not(:disabled):not(.is-disabled) {
+    --_btn-bg: var(--paper-2);
+    --_btn-fg: var(--ink-0);
+  }
 }
 </style>

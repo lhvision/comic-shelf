@@ -56,6 +56,26 @@ describe('DetailActionBar', () => {
     expect(refreshItem?.attributes('disabled')).toBeDefined()
   })
 
+  it('emits cacheAll when clicking "存档全部" and switches to archiving loading state when caching is true', async () => {
+    const wrapper = mount(DetailActionBar, {
+      props: defaultProps,
+    })
+
+    const cacheBtn = wrapper.find('.btn-cache')
+    expect(cacheBtn.exists()).toBe(true)
+    expect(cacheBtn.text()).toBe('存档全部')
+    expect(cacheBtn.attributes('disabled')).toBeUndefined()
+
+    await cacheBtn.trigger('click')
+    expect(wrapper.emitted('cacheAll')).toHaveLength(1)
+
+    await wrapper.setProps({ caching: true, cachePercent: 50 } as Record<string, unknown>)
+    expect(cacheBtn.text()).toContain('存档中 50%')
+    expect(cacheBtn.classes()).toContain('is-loading')
+    expect(cacheBtn.find('.btn-spinner').exists()).toBe(true)
+    expect(cacheBtn.attributes('disabled')).toBeDefined()
+  })
+
   it('disables "存档全部" when refreshing is in progress', () => {
     const wrapper = mount(DetailActionBar, {
       props: {

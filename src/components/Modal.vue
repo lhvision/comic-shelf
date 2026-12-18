@@ -496,15 +496,17 @@ dialog:not([open]) {
 }
 
 .modal-panel.is-reader :deep(.btn-ghost) {
-  background: transparent;
-  color: var(--reader-ink);
-  border: 1px solid var(--reader-line-strong);
+  --_btn-bg: transparent;
+  --_btn-fg: var(--reader-ink);
+  --_btn-border: var(--reader-line-strong);
 }
 
-.modal-panel.is-reader :deep(.btn-ghost:hover:not(:disabled)) {
-  background: var(--reader-surface-hover);
-  border-color: var(--reader-line);
-  color: var(--reader-ink);
+@media (hover: hover) {
+  .modal-panel.is-reader :deep(.btn-ghost:hover:not(:disabled):not(.is-disabled)) {
+    --_btn-bg: var(--reader-surface-hover);
+    --_btn-border: var(--reader-line);
+    --_btn-fg: var(--reader-ink);
+  }
 }
 
 /* 进退场分层动效：遮罩淡入淡出，面板弹入微降 */

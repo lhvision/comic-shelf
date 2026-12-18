@@ -45,6 +45,8 @@ describe('AppButton', () => {
 
     expect(wrapper.find('.btn-spinner').exists()).toBe(true)
     expect(wrapper.find('.btn-content').text()).toBe('保存中')
+    expect(wrapper.classes()).toContain('is-loading')
+    expect(wrapper.classes()).toContain('is-disabled')
     expect((wrapper.element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.attributes('aria-busy')).toBe('true')
   })
