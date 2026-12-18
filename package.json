@@ -34,9 +34,9 @@
     "@vueuse/core": "^15.1.0",
     "img-auto-parallax": "^0.3.2",
     "onnxruntime-web": "1.31.1",
-    "pinia": "^4.1.0",
+    "pinia": "^4.1.1",
     "vue": "catalog:",
-    "vue-router": "^5.7.1"
+    "vue-router": "^5.7.2"
   },
   "devDependencies": {
     "@iconify-json/ph": "^1.2.2",
@@ -58,7 +58,7 @@
     "vite-plugin-vue-devtools": "^8.2.1",
     "vite-plus": "catalog:",
     "vue-eslint-parser": "^10.5.1",
-    "vue-tsc": "^3.4.1",
+    "vue-tsc": "^3.4.3",
     "workbox-window": "^7.4.1"
   },
   "devEngines": {
