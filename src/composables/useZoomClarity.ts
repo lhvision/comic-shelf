@@ -13,7 +13,7 @@
  */
 
 import { computed, ref, watch } from 'vue'
-import { createGlobalState } from '@vueuse/core'
+import { createGlobalState, useStorage, type Serializer, type StorageLike } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/core/http'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { supportsWebGpuF16 } from '@/utils/rcasLifecycle'
@@ -121,11 +121,9 @@ export function getClarityStorageKey(
   return `${CLARITY_STORAGE_KEY}:${key}`
 }
 
-function readClarityMapFromStorage(key: string): Record<string, ActiveClarityLevel> {
-  if (typeof window === 'undefined') return {}
+function parseClarityMap(raw: string | null): Record<string, ActiveClarityLevel> {
+  if (!raw) return {}
   try {
-    const raw = window.localStorage.getItem(key)
-    if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const cleaned: Record<string, ActiveClarityLevel> = {}
@@ -142,13 +140,13 @@ function readClarityMapFromStorage(key: string): Record<string, ActiveClarityLev
   }
 }
 
-function writeClarityMapToStorage(key: string, map: Record<string, ActiveClarityLevel>): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(key, JSON.stringify(map))
-  } catch (e) {
-    console.error('USE_STORAGE_CLARITY_ERROR:', e)
-  }
+function logClarityStorageError(error: unknown): void {
+  console.error('USE_STORAGE_CLARITY_ERROR:', error)
+}
+
+const clarityMapSerializer: Serializer<Record<string, ActiveClarityLevel>> = {
+  read: (raw) => parseClarityMap(raw),
+  write: (map) => JSON.stringify(map),
 }
 
 /**
@@ -170,9 +168,43 @@ export const useZoomClarity = createGlobalState(() => {
     if (!authenticated.value || role.value === 'unauthorized' || isDirectPass.value) return null
     return getClarityStorageKey(userId.value, role.value, authRequired.value)
   })
+  let suppressPersist = false
 
-  const clarityMap = ref<Record<string, ActiveClarityLevel>>(
-    storageKey.value ? readClarityMapFromStorage(storageKey.value) : {},
+  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
+  const storageProxy: StorageLike = {
+    getItem(key) {
+      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
+      return window.localStorage.getItem(key)
+    },
+    setItem(key, value) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      try {
+        window.localStorage.setItem(key, value)
+      } catch (e) {
+        logClarityStorageError(e)
+      }
+    },
+    removeItem(key) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      window.localStorage.removeItem(key)
+    },
+  }
+
+  const clarityMap = useStorage<Record<string, ActiveClarityLevel>>(
+    computed(() => storageKey.value ?? ''),
+    {},
+    storageProxy,
+    {
+      serializer: clarityMapSerializer,
+      writeDefaults: false,
+      flush: 'sync',
+      listenToStorageChanges: false,
+      onError: logClarityStorageError,
+    },
   )
 
   const activeComicKey = ref<string | null>(null)
@@ -182,15 +214,19 @@ export const useZoomClarity = createGlobalState(() => {
 
   function hydrateFromActiveKey(): void {
     const key = storageKey.value
-    clarityMap.value = key ? readClarityMapFromStorage(key) : {}
+    suppressPersist = true
+    try {
+      clarityMap.value =
+        key && typeof window !== 'undefined'
+          ? parseClarityMap(window.localStorage.getItem(key))
+          : {}
+    } finally {
+      suppressPersist = false
+    }
   }
 
   function persistClarityMap(next: Record<string, ActiveClarityLevel>): void {
     clarityMap.value = next
-    const key = storageKey.value
-    if (key) {
-      writeClarityMapToStorage(key, next)
-    }
   }
 
   // 用户身份或认证态切换时立即切换命名空间，杜绝将前序用户的内存清晰度表写回新用户键
@@ -198,7 +234,12 @@ export const useZoomClarity = createGlobalState(() => {
 
   // 登出、401 或身份切换时同步清空内存态（不破坏原用户已持久化记录）
   onSessionReset(() => {
-    clarityMap.value = {}
+    suppressPersist = true
+    try {
+      clarityMap.value = {}
+    } finally {
+      suppressPersist = false
+    }
     activeComicKey.value = null
     transientLevel.value = 'off'
     aiUpscaleStatus.value = 'idle'

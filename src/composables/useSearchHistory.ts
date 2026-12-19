@@ -10,8 +10,14 @@
  * 4. 纯净管理能力：提供 addHistory、removeHistory、clearHistory 规范方法。
  */
 
-import { computed, ref, watch, type Ref } from 'vue'
-import { createGlobalState, useEventListener } from '@vueuse/core'
+import { computed, watch, type Ref } from 'vue'
+import {
+  createGlobalState,
+  useEventListener,
+  useStorage,
+  type Serializer,
+  type StorageLike,
+} from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
@@ -77,11 +83,9 @@ export function isValidHistoryItem(item: unknown): item is SearchHistoryItem {
   )
 }
 
-function readHistoryFromStorage(key: string): SearchHistoryItem[] {
-  if (typeof window === 'undefined') return []
+function parseHistory(raw: string | null): SearchHistoryItem[] {
+  if (!raw) return []
   try {
-    const raw = window.localStorage.getItem(key)
-    if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
     return parsed.filter(isValidHistoryItem).slice(0, MAX_SEARCH_HISTORY)
@@ -90,13 +94,9 @@ function readHistoryFromStorage(key: string): SearchHistoryItem[] {
   }
 }
 
-function writeHistoryToStorage(key: string, items: SearchHistoryItem[]): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(key, JSON.stringify(items))
-  } catch {
-    // 忽略私密模式或存储配额异常
-  }
+const historySerializer: Serializer<SearchHistoryItem[]> = {
+  read: (raw) => parseHistory(raw),
+  write: (value) => JSON.stringify(value),
 }
 
 export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => {
@@ -105,17 +105,51 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
     if (!authenticated.value || role.value === 'unauthorized') return null
     return getSearchHistoryStorageKey(userId.value, role.value, authRequired.value)
   })
-
-  const history = ref<SearchHistoryItem[]>(
-    storageKey.value ? readHistoryFromStorage(storageKey.value) : [],
-  )
   let suppressPersist = false
+
+  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
+  const storageProxy: StorageLike = {
+    getItem(key) {
+      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
+      return window.localStorage.getItem(key)
+    },
+    setItem(key, value) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      try {
+        window.localStorage.setItem(key, value)
+      } catch {
+        // 忽略私密模式或存储配额异常
+      }
+    },
+    removeItem(key) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      window.localStorage.removeItem(key)
+    },
+  }
+
+  const history = useStorage<SearchHistoryItem[]>(
+    computed(() => storageKey.value ?? ''),
+    [],
+    storageProxy,
+    {
+      serializer: historySerializer,
+      writeDefaults: false,
+      flush: 'sync',
+      listenToStorageChanges: false,
+      onError: () => {},
+    },
+  )
 
   function loadFromActiveKey(): void {
     const key = storageKey.value
     suppressPersist = true
     try {
-      history.value = key ? readHistoryFromStorage(key) : []
+      history.value =
+        key && typeof window !== 'undefined' ? parseHistory(window.localStorage.getItem(key)) : []
     } finally {
       suppressPersist = false
     }
@@ -137,12 +171,11 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
   // 登录/重认证成功后按当前命名空间重新载入本人历史
   onAuthSuccess(loadFromActiveKey)
 
-  // 运行时防脏监听：清洗外部非法写入并同步落盘至当前用户命名空间
+  // 运行时防脏监听：清洗外部非法写入
   watch(
     history,
     (val) => {
       if (suppressPersist) return
-      const key = storageKey.value
       if (!Array.isArray(val)) {
         history.value = []
         return
@@ -150,10 +183,6 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
       const valid = val.filter(isValidHistoryItem)
       if (valid.length !== val.length) {
         history.value = valid
-        return
-      }
-      if (key) {
-        writeHistoryToStorage(key, valid)
       }
     },
     { deep: true, flush: 'sync' },

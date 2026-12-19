@@ -10,7 +10,13 @@
  */
 
 import { computed, ref, watch } from 'vue'
-import { createGlobalState, useEventListener } from '@vueuse/core'
+import {
+  createGlobalState,
+  useEventListener,
+  useStorage,
+  type Serializer,
+  type StorageLike,
+} from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
@@ -47,11 +53,9 @@ export function getShelfPreferencesStorageKey(
   return `${SHELF_PREFERENCES_KEY}:${key}`
 }
 
-function readPreferencesFromStorage(key: string): ShelfPreferences {
-  if (typeof window === 'undefined') return {}
+function parsePreferences(raw: string | null): ShelfPreferences {
+  if (!raw) return {}
   try {
-    const raw = window.localStorage.getItem(key)
-    if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     return parsed && typeof parsed === 'object' ? (parsed as ShelfPreferences) : {}
   } catch {
@@ -59,13 +63,9 @@ function readPreferencesFromStorage(key: string): ShelfPreferences {
   }
 }
 
-function writePreferencesToStorage(key: string, prefs: ShelfPreferences): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(key, JSON.stringify(prefs))
-  } catch {
-    // 忽略私密模式或存储配额异常
-  }
+const preferencesSerializer: Serializer<ShelfPreferences> = {
+  read: (raw) => parsePreferences(raw),
+  write: (prefs) => JSON.stringify(prefs),
 }
 
 export const useShelfState = createGlobalState(() => {
@@ -74,9 +74,45 @@ export const useShelfState = createGlobalState(() => {
     if (!authenticated.value || role.value === 'unauthorized') return null
     return getShelfPreferencesStorageKey(userId.value, role.value, authRequired.value)
   })
-
-  const initialPrefs = storageKey.value ? readPreferencesFromStorage(storageKey.value) : {}
   let suppressPersist = false
+
+  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
+  const storageProxy: StorageLike = {
+    getItem(key) {
+      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
+      return window.localStorage.getItem(key)
+    },
+    setItem(key, value) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      try {
+        window.localStorage.setItem(key, value)
+      } catch {
+        // 忽略私密模式或存储配额异常
+      }
+    },
+    removeItem(key) {
+      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
+        return
+      }
+      window.localStorage.removeItem(key)
+    },
+  }
+
+  const persistedPreferences = useStorage<ShelfPreferences>(
+    computed(() => storageKey.value ?? ''),
+    {},
+    storageProxy,
+    {
+      serializer: preferencesSerializer,
+      writeDefaults: false,
+      flush: 'sync',
+      listenToStorageChanges: false,
+      onError: () => {},
+    },
+  )
+  const initialPrefs = persistedPreferences.value ?? {}
 
   /** 离开书架时的垂直滚动偏移量（px） */
   const shelfScrollY = ref(0)
@@ -108,7 +144,8 @@ export const useShelfState = createGlobalState(() => {
 
   function loadPreferencesFromActiveKey(): void {
     const key = storageKey.value
-    const prefs = key ? readPreferencesFromStorage(key) : {}
+    const prefs =
+      key && typeof window !== 'undefined' ? parsePreferences(window.localStorage.getItem(key)) : {}
     suppressPersist = true
     try {
       favoritesOnly.value = Boolean(prefs.favoritesOnly)
@@ -121,14 +158,13 @@ export const useShelfState = createGlobalState(() => {
   }
 
   function persistCurrentPreferences(): void {
-    const key = storageKey.value
-    if (!key) return
-    writePreferencesToStorage(key, {
+    if (!storageKey.value) return
+    persistedPreferences.value = {
       sortBy: sortBy.value,
       readingStatus: readingStatus.value,
       favoritesOnly: favoritesOnly.value,
       source: persistedSource.value,
-    })
+    }
   }
 
   // 用户身份或认证态切换时重载目标命名空间偏好，绝不把前一用户内存态覆盖写入新键

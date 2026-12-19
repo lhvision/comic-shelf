@@ -1,5 +1,12 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { createGlobalState, useLocalStorage, useMediaQuery } from '@vueuse/core'
+import {
+  createGlobalState,
+  useLocalStorage,
+  useMediaQuery,
+  useStorage,
+  type Serializer,
+  type StorageLike,
+} from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/core/http'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { isFiniteNumber, isArray, isString } from '@/utils/is'
@@ -91,11 +98,9 @@ export function getReaderOverridesStorageKey(
   return `${OVERRIDES_KEY}:${key}`
 }
 
-function readOverridesFromStorage(key: string): Record<string, Partial<ReaderSettings>> {
-  if (typeof window === 'undefined') return {}
+function parseOverrides(raw: string | null): Record<string, Partial<ReaderSettings>> {
+  if (!raw) return {}
   try {
-    const raw = window.localStorage.getItem(key)
-    if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     return parsed as Record<string, Partial<ReaderSettings>>
@@ -105,13 +110,13 @@ function readOverridesFromStorage(key: string): Record<string, Partial<ReaderSet
   }
 }
 
-function writeOverridesToStorage(key: string, data: Record<string, Partial<ReaderSettings>>): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(key, JSON.stringify(data))
-  } catch (e) {
-    console.error('USE_STORAGE_OVERRIDES_ERROR:', e)
-  }
+function logOverridesStorageError(error: unknown): void {
+  console.error('USE_STORAGE_OVERRIDES_ERROR:', error)
+}
+
+const overridesSerializer: Serializer<Record<string, Partial<ReaderSettings>>> = {
+  read: (raw) => parseOverrides(raw),
+  write: (data) => JSON.stringify(data),
 }
 
 /**
@@ -219,8 +224,50 @@ export const useReaderSettings = createGlobalState(() => {
       },
     },
   )
-  const overrides = ref<Record<string, Partial<ReaderSettings>>>(
-    overridesStorageKey.value ? readOverridesFromStorage(overridesStorageKey.value) : {},
+  let suppressOverridesPersist = false
+  const overridesStorageProxy: StorageLike = {
+    getItem(key) {
+      if (!key || typeof window === 'undefined' || key !== overridesStorageKey.value) return null
+      return window.localStorage.getItem(key)
+    },
+    setItem(key, value) {
+      if (
+        !key ||
+        suppressOverridesPersist ||
+        typeof window === 'undefined' ||
+        key !== overridesStorageKey.value
+      ) {
+        return
+      }
+      try {
+        window.localStorage.setItem(key, value)
+      } catch (e) {
+        logOverridesStorageError(e)
+      }
+    },
+    removeItem(key) {
+      if (
+        !key ||
+        suppressOverridesPersist ||
+        typeof window === 'undefined' ||
+        key !== overridesStorageKey.value
+      ) {
+        return
+      }
+      window.localStorage.removeItem(key)
+    },
+  }
+  const overrides = useStorage<Record<string, Partial<ReaderSettings>>>(
+    computed(() => overridesStorageKey.value ?? ''),
+    {},
+    overridesStorageProxy,
+    {
+      serializer: overridesSerializer,
+      writeDefaults: false,
+      flush: 'sync',
+      listenToStorageChanges: false,
+      onError: logOverridesStorageError,
+    },
   )
   const healed = useLocalStorage<boolean>(HEALED_KEY, false)
 
@@ -257,15 +304,17 @@ export const useReaderSettings = createGlobalState(() => {
 
   function persistOverrides(next: Record<string, Partial<ReaderSettings>>): void {
     overrides.value = next
-    const key = overridesStorageKey.value
-    if (key) {
-      writeOverridesToStorage(key, next)
-    }
   }
 
   function hydrateOverridesFromActiveKey(): void {
     const key = overridesStorageKey.value
-    overrides.value = key ? readOverridesFromStorage(key) : {}
+    suppressOverridesPersist = true
+    try {
+      overrides.value =
+        key && typeof window !== 'undefined' ? parseOverrides(window.localStorage.getItem(key)) : {}
+    } finally {
+      suppressOverridesPersist = false
+    }
     if (activeComicKey.value) {
       isApplyingPreferences = true
       const baseline = clampSettings(stored.value, isWideViewport.value)
@@ -285,7 +334,12 @@ export const useReaderSettings = createGlobalState(() => {
 
   // 登出、401 或身份切换时同步清空内存中的单本覆盖与活跃作品上下文（不破坏原用户已持久化记录）
   onSessionReset(() => {
-    overrides.value = {}
+    suppressOverridesPersist = true
+    try {
+      overrides.value = {}
+    } finally {
+      suppressOverridesPersist = false
+    }
     clearActiveComic()
   })
 
