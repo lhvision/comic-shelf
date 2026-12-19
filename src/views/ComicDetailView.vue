@@ -344,9 +344,8 @@ onMounted(async () => {
 
       <EditMetadataModal
         v-if="mountedModals.edit || editOpen"
-        :open="editOpen"
+        v-model:open="editOpen"
         :meta="detail.meta"
-        @cancel="editOpen = false"
         @saved="
           () => {
             editOpen = false
@@ -357,10 +356,9 @@ onMounted(async () => {
 
       <AppendPagesModal
         v-if="mountedModals.append || appendOpen"
-        :open="appendOpen"
+        v-model:open="appendOpen"
         :meta="detail.meta"
         :initial-append-type="initialAppendType"
-        @cancel="appendOpen = false"
         @appended="
           () => {
             appendOpen = false
@@ -371,9 +369,8 @@ onMounted(async () => {
 
       <ReplacePagesModal
         v-if="mountedModals.replace || replaceOpen"
-        :open="replaceOpen"
+        v-model:open="replaceOpen"
         :meta="detail.meta"
-        @cancel="replaceOpen = false"
         @replaced="
           () => {
             replaceOpen = false
@@ -385,12 +382,11 @@ onMounted(async () => {
 
       <ChapterGroupsModal
         v-if="mountedModals.groups || groupsOpen"
-        :open="groupsOpen"
+        v-model:open="groupsOpen"
         :source="source"
         :source-id="sourceId"
         :available-groups="availableGroups"
         :selected-groups="selectedGroups"
-        @cancel="groupsOpen = false"
         @updated="
           () => {
             groupsOpen = false

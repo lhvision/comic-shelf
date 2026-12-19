@@ -13,8 +13,9 @@ import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import type { ComicMeta } from '@/types'
 
+const open = defineModel<boolean>('open', { default: false })
+
 const props = defineProps<{
-  open: boolean
   meta: ComicMeta
 }>()
 
@@ -50,7 +51,7 @@ const autoUpdateOptions: DropdownOption<number>[] = [
 ]
 
 watch(
-  () => props.open,
+  open,
   (isOpen) => {
     if (isOpen && props.meta) {
       title.value = props.meta.title || ''
@@ -82,6 +83,12 @@ function parseList(str: string): string[] {
     .split(/[/,，、]/)
     .map((s) => s.trim())
     .filter(Boolean)
+}
+
+function cancelModal() {
+  if (saving.value) return
+  open.value = false
+  emit('cancel')
 }
 
 async function save() {
@@ -129,10 +136,10 @@ async function save() {
 
 <template>
   <Modal
-    :open="open"
+    v-model:open="open"
     title="编辑典藏资料与标签"
     :prevent-close="saving"
-    @cancel="!saving && emit('cancel')"
+    @cancel="cancelModal"
   >
     <form
       class="edit-meta-form grid grid-cols-1 gap-4 transition-opacity"
@@ -270,7 +277,7 @@ async function save() {
     </form>
 
     <template #footer>
-      <AppButton variant="ghost" size="md" :disabled="saving" @click="!saving && emit('cancel')">
+      <AppButton variant="ghost" size="md" :disabled="saving" @click="cancelModal">
         取消
       </AppButton>
       <AppButton

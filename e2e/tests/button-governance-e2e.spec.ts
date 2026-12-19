@@ -42,7 +42,7 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
 
     // 4. 模拟页面深滚动验证 BackToTop 悬浮正圆 FAB 按钮
     await page.evaluate(() => window.scrollTo(0, 800))
-    await page.waitForTimeout(300)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100)
 
     const backToTopBtn = page.locator('.back-to-top-btn')
     await expect(backToTopBtn).toBeVisible()
@@ -51,9 +51,7 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
 
     // 点击回到顶部
     await backToTopBtn.click()
-    await page.waitForTimeout(400)
-    const currentY = await page.evaluate(() => window.scrollY)
-    expect(currentY).toBeLessThan(150)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(150)
   })
 
   test('2. 漫画详情页与章节列表内的核心操作栏与独立图标按钮流转', async ({ gotoRoute, page }) => {

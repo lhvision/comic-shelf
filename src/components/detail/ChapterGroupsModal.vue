@@ -20,8 +20,9 @@ import type { ComicGroupSummary } from '@/types'
 
 const MAIN_CHAPTER_GROUP_KEY = 'default'
 
+const open = defineModel<boolean>('open', { default: false })
+
 const props = defineProps<{
-  open: boolean
   source: string
   sourceId: string
   availableGroups: ComicGroupSummary[]
@@ -41,7 +42,7 @@ const saving = ref(false)
 const ackRemove = ref(false)
 
 watch(
-  () => props.open,
+  open,
   (isOpen) => {
     if (isOpen) {
       const active = props.selectedGroups?.length ? props.selectedGroups : [MAIN_CHAPTER_GROUP_KEY]
@@ -52,6 +53,12 @@ watch(
   },
   { immediate: true },
 )
+
+function cancelModal() {
+  if (saving.value) return
+  open.value = false
+  emit('cancel')
+}
 
 /** 被用户取消勾选的已有分组 */
 const removedGroups = computed(() => {
@@ -120,11 +127,11 @@ async function handleSave() {
 
 <template>
   <Modal
-    :open="open"
+    v-model:open="open"
     title="章节分组管理"
     size="md"
     :prevent-close="saving"
-    @cancel="!saving && emit('cancel')"
+    @cancel="cancelModal"
   >
     <div class="flex flex-col gap-4">
       <div
@@ -204,9 +211,7 @@ async function handleSave() {
 
     <template #footer>
       <div class="flex justify-end gap-2">
-        <AppButton variant="secondary" :disabled="saving" @click="!saving && emit('cancel')">
-          取消
-        </AppButton>
+        <AppButton variant="secondary" :disabled="saving" @click="cancelModal"> 取消 </AppButton>
         <AppButton
           variant="primary"
           :loading="saving"

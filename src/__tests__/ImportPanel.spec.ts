@@ -39,7 +39,7 @@ vi.mock('@/api/client', async (importOriginal) => {
       getLibrary: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
       getSources: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
     },
-    onAuthSuccess: vi.fn<() => void>(),
+    onAuthSuccess: vi.fn<() => () => void>(() => () => {}),
     onUnauthorized: vi.fn<() => void>(),
   }
 })

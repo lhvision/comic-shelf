@@ -237,6 +237,8 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
     'aria-haspopup': isSelectMode.value ? ('listbox' as const) : ('menu' as const),
     'aria-expanded': isOpen.value,
     'aria-controls': listboxId,
+    'aria-activedescendant':
+      isOpen.value && !showSearchInput.value ? activeOptionId.value : undefined,
     ...(props.ariaLabelledby ? { 'aria-labelledby': props.ariaLabelledby } : {}),
     onKeydown: onTriggerKeydown,
   }
@@ -281,6 +283,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
           :aria-haspopup="isSelectMode ? 'listbox' : 'menu'"
           :aria-expanded="open"
           :aria-controls="listboxId"
+          :aria-activedescendant="isOpen && !showSearchInput ? activeOptionId : undefined"
           :aria-labelledby="triggerAriaLabelledby"
           :disabled="disabled"
           :title="triggerText"
@@ -334,7 +337,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
           :aria-labelledby="ariaLabelledby || undefined"
         >
           <template v-for="(option, idx) in visibleOptions" :key="String(option.key)">
-            <hr v-if="option.separator" class="dropdown-divider" />
+            <hr v-if="option.separator" class="dropdown-divider" aria-hidden="true" />
             <button
               v-else
               :id="optionId(idx)"

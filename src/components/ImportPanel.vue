@@ -317,7 +317,7 @@ function incConcurrency() {
             @workshop="goToWorkshop"
           />
 
-          <div class="download-settings" :aria-busy="settings.loading">
+          <div class="download-settings" :aria-busy="settings.loading || settings.updating">
             <div class="download-settings__row">
               <label class="cache-check">
                 <input
@@ -352,7 +352,7 @@ function incConcurrency() {
               :concurrency="settings.concurrency"
               :min="settings.min"
               :max="settings.max"
-              :loading="settings.loading"
+              :loading="settings.loading || settings.updating"
               :env-controlled="settings.envControlled"
               @dec="decConcurrency"
               @inc="incConcurrency"

@@ -132,6 +132,46 @@ describe('Modal Component', () => {
     wrapper.unmount()
   })
 
+  it('skips manual Tab focus trap when native dialog showModal is available', async () => {
+    const showModalSpy = vi.fn<HTMLDialogElement['showModal']>(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    })
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value: showModalSpy,
+    })
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '原生焦点测试',
+      },
+      slots: {
+        default: '<button class="inner-btn">内部按钮</button>',
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      await nextTick()
+      expect(showModalSpy).toHaveBeenCalled()
+
+      const closeBtn = wrapper.find<HTMLButtonElement>('.modal-close').element
+      const innerBtn = wrapper.find<HTMLButtonElement>('.inner-btn').element
+      innerBtn.focus()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+      expect(document.activeElement).toBe(innerBtn)
+      expect(document.activeElement).not.toBe(closeBtn)
+    } finally {
+      wrapper.unmount()
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    }
+  })
+
   it('renders native <dialog> with closedby="any" and syncs toggle events', async () => {
     const wrapper = mount(Modal, {
       props: {

@@ -348,10 +348,9 @@ onMounted(() => {
 
       <!-- 修改章节名称弹窗 -->
       <Modal
-        :open="editOpen"
+        v-model:open="editOpen"
         :title="`编辑第 ${activeChapter.index} 话名称`"
         :prevent-close="savingTitle"
-        @cancel="!savingTitle && (editOpen = false)"
       >
         <form id="edit-chap-form" class="flex flex-col gap-2" @submit.prevent="saveChapterTitle">
           <label class="form-label" for="chap-title-input">章节名称</label>
@@ -391,10 +390,9 @@ onMounted(() => {
 
       <!-- 删除章节二次确认弹窗 -->
       <Modal
-        :open="removeOpen"
+        v-model:open="removeOpen"
         :title="`删除《${activeChapter.title || `第 ${activeChapter.index} 话`}》？`"
         :prevent-close="removing"
-        @cancel="!removing && (removeOpen = false)"
       >
         <p class="text-ink-1 text-sm leading-relaxed">
           该操作将永久删除本章节所有本地页面（共
@@ -433,10 +431,9 @@ onMounted(() => {
       <!-- 重新装订本话弹窗 -->
       <ReplacePagesModal
         v-if="replaceModalEverOpened || replaceOpen"
-        :open="replaceOpen"
+        v-model:open="replaceOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"
-        @cancel="replaceOpen = false"
         @replaced="
           () => {
             replaceOpen = false
@@ -448,11 +445,10 @@ onMounted(() => {
       <!-- 在本话追加画页弹窗 -->
       <AppendPagesModal
         v-if="appendModalEverOpened || appendOpen"
-        :open="appendOpen"
+        v-model:open="appendOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"
         initial-append-type="current"
-        @cancel="appendOpen = false"
         @appended="
           () => {
             appendOpen = false

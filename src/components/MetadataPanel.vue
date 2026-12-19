@@ -210,17 +210,25 @@ const autoUpdateLabel = computed(() => {
           </template>
         </AppButton>
       </div>
-      <div class="description">
-        <p
-          id="meta-description"
-          class="description-content"
-          :class="{
-            'is-clamped': !descExpanded && hasLongDescription,
-            'is-expanded': descExpanded && hasLongDescription,
-          }"
-        >
-          {{ meta.description || (loading ? '正在载入作品简介…' : '原页面没有填写叙述。') }}
-        </p>
+      <div
+        class="description"
+        :class="{
+          'is-toggleable': hasLongDescription,
+          'is-expanded': descExpanded && hasLongDescription,
+        }"
+      >
+        <div class="description-clip">
+          <p
+            id="meta-description"
+            class="description-content"
+            :class="{
+              'is-clamped': !descExpanded && hasLongDescription,
+              'is-expanded': descExpanded && hasLongDescription,
+            }"
+          >
+            {{ meta.description || (loading ? '正在载入作品简介…' : '原页面没有填写叙述。') }}
+          </p>
+        </div>
       </div>
     </div>
 
@@ -447,6 +455,31 @@ const autoUpdateLabel = computed(() => {
 .description-content.is-expanded {
   height: auto;
   mask-image: none;
+}
+
+/* Safari 27.3 尚未支持 interpolate-size：回退至 Grid 轨道 0fr ⇄ 1fr 平滑展开 */
+@supports not (interpolate-size: allow-keywords) {
+  .description.is-toggleable .description-clip {
+    display: grid;
+    grid-template-rows: minmax(3lh, 0fr);
+    transition: if(
+      media(prefers-reduced-motion: reduce): none; else: grid-template-rows var(--duration-2)
+        var(--ease-out)
+    );
+    mask-image: linear-gradient(to bottom, black calc(100% - 1.2lh), transparent 100%);
+  }
+
+  .description.is-toggleable.is-expanded .description-clip {
+    grid-template-rows: minmax(3lh, 1fr);
+    mask-image: none;
+  }
+
+  .description.is-toggleable .description-content {
+    height: auto;
+    min-height: 0;
+    mask-image: none;
+    transition: none;
+  }
 }
 
 .muted {

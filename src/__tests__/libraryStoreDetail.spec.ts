@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vite-plus/test'
 import { setActivePinia, createPinia } from 'pinia'
+import { notifyAuthSuccess } from '@/api/client'
 import { useLibraryStore, createPlaceholderDetail, createSummaryFromDetail } from '@/stores/library'
 import type { ComicDetail } from '@/types'
 
@@ -80,6 +81,43 @@ describe('useLibraryStore detailCache', () => {
     // Newest items (6..25) should be present
     for (let i = 6; i <= 25; i++) {
       expect(store.getDetail('jm', String(i))).toBeDefined()
+    }
+  })
+
+  it('refreshes recency on cache hit so least-recently-used detail is evicted', () => {
+    const store = useLibraryStore()
+    for (let i = 1; i <= 20; i++) {
+      store.setDetail(makeMockDetail(String(i)))
+    }
+
+    // Access oldest item so it becomes most recently used
+    expect(store.getDetail('jm', '1')).toBeDefined()
+    store.setDetail(makeMockDetail('21'))
+
+    expect(store.getDetail('jm', '1')).toBeDefined()
+    expect(store.getDetail('jm', '2')).toBeUndefined()
+    expect(store.getDetail('jm', '21')).toBeDefined()
+  })
+
+  it('clears LRU access order when auth success resets the detail cache', () => {
+    const store = useLibraryStore()
+    const releaseSyncOwner = store.registerSyncOwner()
+    try {
+      for (let i = 1; i <= 20; i++) {
+        store.setDetail(makeMockDetail(`old-${i}`))
+      }
+
+      notifyAuthSuccess()
+
+      for (let i = 1; i <= 21; i++) {
+        store.setDetail(makeMockDetail(`new-${i}`))
+      }
+
+      expect(store.getDetail('jm', 'new-1')).toBeUndefined()
+      expect(store.getDetail('jm', 'new-2')).toBeDefined()
+      expect(store.getDetail('jm', 'new-21')).toBeDefined()
+    } finally {
+      releaseSyncOwner()
     }
   })
 

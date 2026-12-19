@@ -13,9 +13,10 @@ import { useSystemEvents } from '@/composables/useSystemEvents'
 import { filterChapterDropdownOptions } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
+const open = defineModel<boolean>('open', { default: false })
+
 const props = withDefaults(
   defineProps<{
-    open: boolean
     meta: ComicMeta
     initialChapterId?: string
   }>(),
@@ -64,13 +65,14 @@ const {
 
 function cancelModal() {
   if (submitting.value) return
+  open.value = false
   emit('cancel')
 }
 
 tryOnScopeDispose(abortInFlightUpload)
 
 watch(
-  () => props.open,
+  open,
   (isOpen) => {
     if (isOpen) {
       abortInFlightUpload()
@@ -223,7 +225,7 @@ async function submit() {
 </script>
 
 <template>
-  <Modal :open="open" title="重新装订画页" :prevent-close="submitting" @cancel="cancelModal">
+  <Modal v-model:open="open" title="重新装订画页" :prevent-close="submitting" @cancel="cancelModal">
     <div
       class="grid grid-cols-1 gap-4 transition-opacity"
       :class="submitting && 'pointer-events-none opacity-70'"

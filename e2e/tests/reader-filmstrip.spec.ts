@@ -1,4 +1,4 @@
-import { test, expect } from './fixture'
+import { test, expect, liveLibraryEnabled, blockReadingProgressWrites } from './fixture'
 
 /**
  * @file reader-filmstrip.spec.ts
@@ -13,8 +13,9 @@ import { test, expect } from './fixture'
  * 6. 暗室遮罩点击收起：抽屉展开时点击上方 Backdrop 遮罩立即收起抽屉。
  */
 
-test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
+test.describe.skipIf(!liveLibraryEnabled)('阅读器胶片预览轨与交互安全 E2E 终验', () => {
   test('1. 胶片预览轨唤起、917 页注水隔离与交互选页', async ({ gotoRoute, page }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直达 917 页漫画第 4 页
     await gotoRoute('/comic/local/tiya-frames/read/4')
 
@@ -35,8 +36,7 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     await expect(backdrop).toBeVisible()
 
     // 3. 验证 917 个微缩胶卷格完整渲染，DOM 骨架不坍塌
-    const totalTiles = await page.locator('.filmstrip-tile').count()
-    expect(totalTiles).toBe(917)
+    await expect(page.locator('.filmstrip-tile')).toHaveCount(917)
 
     // 4. 验证当前激活页微缩格及所属分屏组呈现激活框定
     const activeTile = page.locator('.filmstrip-tile[data-page-active="true"]')
@@ -57,8 +57,12 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     await expect(tile10).toBeAttached()
     await tile10.click()
 
-    // 验证激活态已变更
-    await expect(page.locator('.filmstrip-tile[data-page="10"]')).toBeAttached()
+    // 验证激活态已切换到第 10 页
+    await expect(page.locator('.filmstrip-tile[data-page-active="true"]')).toHaveAttribute(
+      'data-page',
+      '10',
+      { timeout: 5000 },
+    )
 
     // 7. 阶梯式 Escape 验证：按 Escape 键仅收起胶片轨，URL 仍保持在阅读器内
     await page.keyboard.press('Escape')
@@ -76,6 +80,7 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直达漫画第 4 页
     await gotoRoute('/comic/local/tiya-frames/read/4')
     await expect(page.locator('.reader-view')).toBeVisible({ timeout: 15000 })
@@ -131,6 +136,7 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直达漫画第 4 页并唤起胶片轨
     await gotoRoute('/comic/local/tiya-frames/read/4')
     await expect(page.locator('.reader-view')).toBeVisible({ timeout: 15000 })
@@ -138,9 +144,12 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     const filmstrip = page.locator('.reader-filmstrip')
     await expect(filmstrip).toBeVisible({ timeout: 5000 })
 
-    // 2. 长按右方向键 600ms（模拟连续翻页连击）
+    // 2. 长按右方向键并等待连击翻页实际发生，取代固定等待
+    const activeTile = page.locator('.filmstrip-tile[data-page-active="true"]')
     await page.keyboard.down('ArrowRight')
-    await page.waitForTimeout(600)
+    await expect
+      .poll(async () => Number(await activeTile.getAttribute('data-page')), { timeout: 5000 })
+      .toBeGreaterThan(4)
 
     // 3. 启动 20ms 物理轨迹监测探针，验证松手后胶片轨滑动单向平稳，reversals === 0
     const trajectoryPromise = page.evaluate(() => {
@@ -175,7 +184,6 @@ test.describe('阅读器胶片预览轨与交互安全 E2E 终验', () => {
     expect(reversals).toBe(0)
 
     // 4. 验证松手后停留页码大于初始页 4，且激活单元格存在
-    const activeTile = page.locator('.filmstrip-tile[data-page-active="true"]')
     await expect(activeTile).toBeAttached({ timeout: 3000 })
     const settledPage = Number(await activeTile.getAttribute('data-page'))
     expect(settledPage).toBeGreaterThan(4)

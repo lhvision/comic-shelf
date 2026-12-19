@@ -20,10 +20,13 @@ export interface UseDropdownSearchOptions<T extends string | number> {
   searchThreshold?: MaybeRefOrGetter<number>
   /** 单次最大渲染条数上限（默认 60；传入 `<= 0` 表示不截断） */
   renderLimit?: MaybeRefOrGetter<number>
-  /** 可选自定义过滤函数（例如精确话号置顶） */
-  filterOptions?: MaybeRefOrGetter<
-    ((options: DropdownOption<T>[], query: string) => DropdownOption<T>[]) | undefined
-  >
+  /**
+   * 可选自定义过滤函数 getter（例如精确话号置顶）。
+   * 必须通过零参 getter 返回函数，避免函数值本身被误当成 getter 调用。
+   */
+  filterOptions?: () =>
+    | ((options: DropdownOption<T>[], query: string) => DropdownOption<T>[])
+    | undefined
 }
 
 /**
@@ -54,7 +57,7 @@ export function useDropdownSearch<T extends string | number>(config: UseDropdown
     const q = rawQuery.trim().toLowerCase()
     if (!showSearchInput.value || !q) return list
 
-    const customFilter = toValue(config.filterOptions)
+    const customFilter = config.filterOptions?.()
     if (customFilter) {
       return customFilter(list, rawQuery)
     }

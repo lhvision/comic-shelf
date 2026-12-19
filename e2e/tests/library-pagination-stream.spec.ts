@@ -18,7 +18,7 @@ test.describe('书架流式分页、阅读状态分段胶囊与视口平稳性 E
 
     // 2. 模拟向下滚动一段距离（停在书架头部/网格区域）
     await page.evaluate(() => window.scrollTo(0, 350))
-    await page.waitForTimeout(300)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100)
     const scrollBefore = await page.evaluate(() => window.scrollY)
     expect(scrollBefore).toBeGreaterThan(100)
 
@@ -29,9 +29,9 @@ test.describe('书架流式分页、阅读状态分段胶囊与视口平稳性 E
 
     // 验证 URL query 更新为 ?status=reading
     await expect(page).toHaveURL(/\?.*status=reading/)
+    await expect(readingTab).toHaveAttribute('aria-selected', 'true')
 
     // 验证视口未被暴力滚回 0（保留浏览心流）
-    await page.waitForTimeout(400)
     const scrollAfter = await page.evaluate(() => window.scrollY)
     expect(scrollAfter).toBeGreaterThan(0)
 

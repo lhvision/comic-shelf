@@ -24,6 +24,10 @@ import type { Chapter, ComicDetail } from '@/types'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 
 describe('WebMCP Composables', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
   describe('useReaderWebMCP', () => {
     let mockSettings: ReaderSettings
     let currentPage: Ref<number>

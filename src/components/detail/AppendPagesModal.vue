@@ -13,9 +13,10 @@ import { useSystemEvents } from '@/composables/useSystemEvents'
 import { filterChapterDropdownOptions } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
+const open = defineModel<boolean>('open', { default: false })
+
 const props = withDefaults(
   defineProps<{
-    open: boolean
     meta: ComicMeta
     initialChapterId?: string
     initialAppendType?: 'current' | 'new'
@@ -57,7 +58,7 @@ const {
 })
 
 watch(
-  () => props.open,
+  open,
   (isOpen) => {
     if (isOpen) {
       appendType.value = props.initialAppendType || 'current'
@@ -71,6 +72,12 @@ watch(
   },
   { immediate: true },
 )
+
+function cancelModal() {
+  if (submitting.value || isUploading.value) return
+  open.value = false
+  emit('cancel')
+}
 
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
@@ -149,10 +156,10 @@ async function submit() {
 
 <template>
   <Modal
-    :open="open"
+    v-model:open="open"
     title="增量追加页面 / 章节"
     :prevent-close="submitting || isUploading"
-    @cancel="!(submitting || isUploading) && emit('cancel')"
+    @cancel="cancelModal"
   >
     <div class="grid grid-cols-1 gap-4">
       <div class="grid gap-2">
@@ -255,7 +262,7 @@ async function submit() {
         variant="ghost"
         size="md"
         :disabled="submitting || isUploading"
-        @click="!(submitting || isUploading) && emit('cancel')"
+        @click="cancelModal"
       >
         取消
       </AppButton>

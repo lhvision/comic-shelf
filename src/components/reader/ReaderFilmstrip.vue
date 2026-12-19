@@ -28,6 +28,7 @@ import type { ReaderMode } from '@/composables/useReaderSettings'
 import AppButton from '@/components/AppButton.vue'
 import ReaderHoverPreview from '@/components/reader/ReaderHoverPreview.vue'
 import { binarySearchNearestIndex, clamp } from '@/utils/math'
+import { prefersReducedMotion } from '@/utils/is'
 
 const CLICK_NAVIGATION_LOCK_MS = 500
 const ACTIVE_TILE_CENTER_DEBOUNCE_MS = 80
@@ -226,12 +227,13 @@ function centerTile(selector: string, smooth = true) {
     const delta = hasGeometry
       ? targetRect.left + targetRect.width / 2 - (railRect.left + railRect.width / 2)
       : targetEl.offsetLeft - rail.clientWidth / 2 + targetEl.clientWidth / 2
+    const behavior: ScrollBehavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto'
 
     if (typeof rail.scrollBy === 'function' && hasGeometry) {
       if (Math.abs(delta) > 1) {
         rail.scrollBy({
           left: delta,
-          behavior: smooth ? 'smooth' : 'auto',
+          behavior,
         })
       }
     } else if (typeof rail.scrollTo === 'function') {
@@ -240,7 +242,7 @@ function centerTile(selector: string, smooth = true) {
         : Math.max(0, rail.scrollLeft + delta)
       rail.scrollTo({
         left: targetLeft,
-        behavior: smooth ? 'smooth' : 'auto',
+        behavior,
       })
     } else {
       rail.scrollLeft += delta

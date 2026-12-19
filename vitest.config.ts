@@ -18,6 +18,8 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['src/**/*.{test,spec}.{ts,tsx,js,jsx}'],
           exclude: [...configDefaults.exclude, 'e2e/**'],
+          setupFiles: ['./src/__tests__/setup.ts'],
+          restoreMocks: true,
           root,
           alias: {
             '@vue/test-utils': path.resolve(

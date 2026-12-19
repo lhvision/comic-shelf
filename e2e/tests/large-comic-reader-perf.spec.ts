@@ -1,4 +1,5 @@
-import { test, expect } from './fixture'
+import { test, expect, liveLibraryEnabled, blockReadingProgressWrites } from './fixture'
+import type { Page } from 'playwright/test'
 
 /**
  * @file large-comic-reader-perf.spec.ts
@@ -13,8 +14,22 @@ import { test, expect } from './fixture'
  * 6. 竖向翻页（vertical-paged）与横向翻页（horizontal RTL）：验证 scroll-snap 吸附与单屏 100dvh/100vw 刚性固定。
  */
 
-test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试', () => {
+async function readScrollTop(page: Page): Promise<number> {
+  return page.evaluate(() => document.querySelector<HTMLElement>('.reader-scroll')?.scrollTop ?? 0)
+}
+
+async function groupAnchorDiff(page: Page, groupIndex: number): Promise<number> {
+  return page.evaluate((idx) => {
+    const scrollEl = document.querySelector<HTMLElement>('.reader-scroll')
+    const target = document.querySelector<HTMLElement>(`[data-group-index="${idx}"]`)
+    if (!scrollEl || !target) return Number.POSITIVE_INFINITY
+    return Math.abs(scrollEl.scrollTop - target.offsetTop)
+  }, groupIndex)
+}
+
+test.describe.skipIf(!liveLibraryEnabled)('900+ 页超大画卷阅读器性能与多模式全景回归测试', () => {
   test('1. 超大画卷冷启动：常驻骨架与初始注水视窗隔离', async ({ gotoRoute, page }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直达本地 917 页漫画第 1 页
     await gotoRoute('/comic/local/tiya-frames/read/1')
 
@@ -30,23 +45,21 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     await expect(firstImg).toBeVisible({ timeout: 15000 })
 
     // 3. 验证 917 个 Spread 骨架完整常驻（保证物理滚动高度稳定，不发生 DOM 坍塌）
-    const totalSpreads = await page.locator('.reader-spread').count()
-    expect(totalSpreads).toBe(917)
+    await expect(page.locator('.reader-spread')).toHaveCount(917)
 
     // 验证物理总滚动高度远大于 400,000px
-    const scrollMetrics = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      return {
-        scrollHeight: el ? el.scrollHeight : 0,
-        scrollTop: el ? el.scrollTop : 0,
-      }
-    })
-    expect(scrollMetrics.scrollHeight).toBeGreaterThan(400000)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.querySelector<HTMLElement>('.reader-scroll')?.scrollHeight ?? 0,
+        ),
+      )
+      .toBeGreaterThan(400000)
 
     // 4. 验证活跃注水窗口：首屏 + 前向 15 屏，活跃 <img> 总数严格受限（<= 25）
-    const activeImagesCount = await page.locator('.comic-page-img').count()
-    expect(activeImagesCount).toBeGreaterThanOrEqual(1)
-    expect(activeImagesCount).toBeLessThanOrEqual(25)
+    const activeImages = page.locator('.comic-page-img')
+    await expect.poll(() => activeImages.count()).toBeGreaterThanOrEqual(1)
+    await expect.poll(() => activeImages.count()).toBeLessThanOrEqual(25)
 
     // 5. 验证远端页面（第 100 页与第 500 页）渲染为静默纸印占位符，未挂载真实的图片组件
     const page100Paper = page.locator('#page-100 .quiescent-paper')
@@ -59,6 +72,7 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
   })
 
   test('2. 深层跳转与迟滞视窗漂移：第 500 页精准直达与前序脱水', async ({ gotoRoute, page }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直接通过深层路由直达第 500 页
     await gotoRoute('/comic/local/tiya-frames/read/500')
 
@@ -70,26 +84,18 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     await expect(page500Img).toBeVisible({ timeout: 15000 })
 
     // 3. 验证视口处于深层位置，并未跳回顶部
-    const scrollMetrics = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      const target = document.querySelector('#page-500') as HTMLElement | null
-      return {
-        scrollTop: el ? el.scrollTop : 0,
-        targetTop: target ? target.offsetTop : 0,
-      }
-    })
-    expect(scrollMetrics.scrollTop).toBeGreaterThan(200000)
+    await expect.poll(() => readScrollTop(page)).toBeGreaterThan(200000)
 
     // 4. 验证第 1 页已经成功脱水为 quiescent-paper，释放显存与 DOM 资源
     const page1Paper = page.locator('#page-1 .quiescent-paper')
     await expect(page1Paper).toBeAttached()
 
     // 5. 验证整个画卷的活跃 <img> 数量依然受控（保持在 30 后向 + 15 前向的视窗内，约 46 张）
-    const activeImagesCount = await page.locator('.comic-page-img').count()
-    expect(activeImagesCount).toBeLessThanOrEqual(50)
+    await expect.poll(() => page.locator('.comic-page-img').count()).toBeLessThanOrEqual(50)
   })
 
   test('3. 连续来回翻页与互锁防抖动验证', async ({ gotoRoute, page }) => {
+    await blockReadingProgressWrites(page)
     // 1. 直达第 200 页
     await gotoRoute('/comic/local/tiya-frames/read/200')
     const readerView = page.locator('.reader-view')
@@ -98,36 +104,25 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     const page200Img = page.locator('#page-200 .comic-page-img')
     await expect(page200Img).toBeVisible({ timeout: 15000 })
 
-    // 记录初始 scrollTop
-    const initialScrollTop = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      return el ? el.scrollTop : 0
-    })
+    const initialScrollTop = await readScrollTop(page)
+    const expectSettledAtGroup = (groupIndex: number) =>
+      expect.poll(() => groupAnchorDiff(page, groupIndex), { timeout: 5000 }).toBeLessThanOrEqual(8)
 
-    // 2. 连续向下翻页 2 次（按 ArrowDown 键，间隔 350ms 确保走完单次平滑步进）
+    // 2. 连续向下翻页 2 次，每次等待滚动落位后再进行下一次按键
+    await expectSettledAtGroup(199)
     await page.keyboard.press('ArrowDown')
-    await page.waitForTimeout(350)
+    await expectSettledAtGroup(200)
     await page.keyboard.press('ArrowDown')
-    await page.waitForTimeout(350)
+    await expectSettledAtGroup(201)
 
-    const scrolledDownTop = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      return el ? el.scrollTop : 0
-    })
-    expect(scrolledDownTop).toBeGreaterThan(initialScrollTop)
-
-    // 3. 连续向上翻页 2 次（按 ArrowUp 键）
+    // 3. 连续向上翻页 2 次
     await page.keyboard.press('ArrowUp')
-    await page.waitForTimeout(350)
+    await expectSettledAtGroup(200)
     await page.keyboard.press('ArrowUp')
-    await page.waitForTimeout(350)
-
-    const scrolledBackTop = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      return el ? el.scrollTop : 0
-    })
+    await expectSettledAtGroup(199)
 
     // 4. 验证视口平稳回退，绝无反复抖动或死锁震荡（偏差在 1 屏内）
+    const scrolledBackTop = await readScrollTop(page)
     expect(Math.abs(scrolledBackTop - initialScrollTop)).toBeLessThan(1200)
   })
 
@@ -135,6 +130,7 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     // 1. 预先注入 seamless=true 设置
     await gotoRoute('/comic/local/tiya-frames/read/10')
     await page.evaluate(() => {
@@ -153,11 +149,15 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     await expect(scrollEl).toHaveAttribute('data-seamless', 'true')
 
     // 2. 验证无缝模式下 quiescent-paper 移除了边框与外发光
-    const quiescentBorder = await page.evaluate(() => {
-      const paper = document.querySelector('#page-100 .quiescent-paper')
-      return paper ? window.getComputedStyle(paper).borderStyle : null
-    })
-    expect(quiescentBorder).toBe('none')
+    await expect(page.locator('#page-100 .quiescent-paper')).toBeAttached()
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const paper = document.querySelector('#page-100 .quiescent-paper')
+          return paper ? window.getComputedStyle(paper).borderStyle : null
+        }),
+      )
+      .toBe('none')
 
     // 3. 验证无缝模式下浮动画卷页标（ReaderFloatingPill）就绪挂载
     const floatingPill = page.locator('.reader-floating-pill')
@@ -168,6 +168,7 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     try {
       // --- 5.1 竖向翻页模式（vertical-paged）---
       await gotoRoute('/comic/local/tiya-frames/read/50')
@@ -240,6 +241,7 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     // 模拟移动端视口（iPhone 12/13/14 390x844）
     await page.setViewportSize({ width: 390, height: 844 })
 
@@ -249,32 +251,20 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
     const readerView = page.locator('.reader-view')
     await expect(readerView).toBeVisible({ timeout: 15000 })
 
-    // 等待第 8 页图片装载
-    const page8Img = page.locator('#page-8 .comic-page-img')
+    // 等待第 8 页图片完成加载，避免异步解码与迟滞注水触发锚点漂移
+    const page8Img = page.locator('#page-8 .comic-page-image[data-state="ready"]')
     await expect(page8Img).toBeVisible({ timeout: 15000 })
 
-    // 等待 1.5 秒异步图片解码与迟滞注水稳定
-    await page.waitForTimeout(1500)
-
     // 验证视口绝对锚定在第 8 页（group 7），绝无自激连续向下狂滚
-    const state = await page.evaluate(() => {
-      const el = document.querySelector('.reader-scroll')
-      const target = document.querySelector('[data-group-index="7"]') as HTMLElement | null
-      return {
-        scrollTop: el ? el.scrollTop : 0,
-        targetTop: target ? target.offsetTop : 0,
-        diff: target && el ? Math.abs(el.scrollTop - target.offsetTop) : 9999,
-      }
-    })
-
     // 视口与目标页面偏差必须在 8px 安全冗余以内，绝对严禁漂移到后序页面（如第 9 页、第 50 页或第 917 页）
-    expect(state.diff).toBeLessThanOrEqual(8)
+    await expect.poll(() => groupAnchorDiff(page, 7), { timeout: 5000 }).toBeLessThanOrEqual(8)
   })
 
   test('7. 移动端连续模式向上逐屏翻页防反弹测试（Mobile Upward Navigation & Anchor Reset）', async ({
     gotoRoute,
     page,
   }) => {
+    await blockReadingProgressWrites(page)
     // 模拟移动端视口（iPhone 12/13/14 390x844）
     await page.setViewportSize({ width: 390, height: 844 })
 
@@ -295,9 +285,8 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
       await expect(readerView).toBeVisible({ timeout: 15000 })
 
       // 等待第 13 页图片装载并稳定
-      const page13Img = page.locator('#page-13 .comic-page-img')
+      const page13Img = page.locator('#page-13 .comic-page-image[data-state="ready"]')
       await expect(page13Img).toBeVisible({ timeout: 15000 })
-      await page.waitForTimeout(1000)
 
       // 轻触画面唤醒 HUD
       await page.mouse.click(200, 300)
@@ -306,28 +295,16 @@ test.describe('900+ 页超大画卷阅读器性能与多模式全景回归测试
       await expect(prevBtn).toBeVisible({ timeout: 5000 })
 
       // 连续向上翻 3 屏：从 13 -> 12 -> 11 -> 10
-      await prevBtn.dispatchEvent('click')
-      await page.waitForTimeout(400)
-      await prevBtn.dispatchEvent('click')
-      await page.waitForTimeout(400)
-      await prevBtn.dispatchEvent('click')
-      await page.waitForTimeout(1500)
-
-      // 验证当前页码稳定停留在第 10 页，绝无因离屏图片注水或锚点残留自激弹回第 13 页
       const indicator = page.locator('.reader-page-indicator > span')
-      await expect(indicator).toHaveText('10 / 917')
+      await prevBtn.dispatchEvent('click')
+      await expect(indicator).toHaveText('12 / 917', { timeout: 5000 })
+      await prevBtn.dispatchEvent('click')
+      await expect(indicator).toHaveText('11 / 917', { timeout: 5000 })
+      await prevBtn.dispatchEvent('click')
+      await expect(indicator).toHaveText('10 / 917', { timeout: 5000 })
 
-      // 验证物理视口精确停留在第 10 页（group index 9）
-      const state = await page.evaluate(() => {
-        const el = document.querySelector('.reader-scroll')
-        const target = document.querySelector('[data-group-index="9"]') as HTMLElement | null
-        return {
-          scrollTop: el ? el.scrollTop : 0,
-          targetTop: target ? target.offsetTop : 0,
-          diff: target && el ? Math.abs(el.scrollTop - target.offsetTop) : 9999,
-        }
-      })
-      expect(state.diff).toBeLessThanOrEqual(8)
+      // 验证物理视口精确停留在第 10 页（group index 9），绝无因离屏图片注水或锚点残留自激弹回第 13 页
+      await expect.poll(() => groupAnchorDiff(page, 9), { timeout: 5000 }).toBeLessThanOrEqual(8)
     } finally {
       await page
         .evaluate(() => {

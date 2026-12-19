@@ -13,7 +13,7 @@ import { useOfflineSync } from '@/composables/useOfflineSync'
 const GateView = defineAsyncComponent(() => import('@/components/GateView.vue'))
 
 const route = useRoute()
-const { authRequired, authenticated, role, userId, checkStatus } = useAuth()
+const { authRequired, authenticated, role, userId, ensureAuthReady } = useAuth()
 const { syncFavicon } = useBrandIcon()
 useOfflineSync()
 
@@ -40,7 +40,7 @@ watch(
 
 onMounted(async () => {
   syncFavicon()
-  await checkStatus()
+  await ensureAuthReady()
 })
 </script>
 
@@ -51,12 +51,12 @@ onMounted(async () => {
     class="app-frame"
     :data-reader="route.name === 'reader'"
   >
-    <AmbientWatermark v-if="route.name !== 'reader'" variant="page" />
+    <AmbientWatermark v-if="route.name && route.name !== 'reader'" variant="page" />
     <AppHeader v-if="headerMounted" v-show="route.name !== 'reader'" />
     <main class="app-main">
       <RouterView />
     </main>
-    <BackToTop v-if="route.name !== 'reader'" />
+    <BackToTop v-if="route.name && route.name !== 'reader'" />
     <ToastStack />
     <UpdateBanner />
   </div>

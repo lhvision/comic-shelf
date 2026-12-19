@@ -881,13 +881,14 @@ describe('Modern Floating System', () => {
       const trigger = wrapper.find('.dropdown-trigger')
       const valueSpan = wrapper.find('.trigger-label')
       const panel = wrapper.find('.dropdown-menu-panel')
+      const listbox = wrapper.find('.dropdown-options-list')
 
       expect(trigger.attributes('id')).toBe('select-chap')
       expect(valueSpan.attributes('id')).toBeTruthy()
       expect(trigger.attributes('aria-labelledby')).toBe(
         `select-chap-label ${valueSpan.attributes('id')}`,
       )
-      expect(panel.attributes('aria-labelledby')).toBe('select-chap-label')
+      expect(listbox.attributes('aria-labelledby')).toBe('select-chap-label')
       expect(panel.attributes('aria-label')).toBeUndefined()
     })
 

@@ -84,7 +84,18 @@ const closedByAttr = computed(() => {
 })
 
 const FOCUSABLE_SELECTOR =
-  'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
+  'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [contenteditable="true"]:not([tabindex="-1"]), summary, [tabindex]:not([tabindex="-1"])'
+
+/** 原生 <dialog>.showModal() 成功启用时由浏览器托管焦点圈闭；回退环境（如 jsdom）保留手写回退 */
+const nativeDialogActive = ref(false)
+
+function getPanelFocusables(): HTMLElement[] {
+  const el = panel.value
+  if (!el) return []
+  return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (node) => node.offsetParent !== null || (node.checkVisibility ? node.checkVisibility() : true),
+  )
+}
 
 const isLocked = useScrollLock(typeof document !== 'undefined' ? document.body : null)
 
@@ -132,10 +143,12 @@ async function openDialog() {
   await nextTick()
   const dialog = dialogEl.value
   if (!dialog) return
+  let usedNativeShowModal = false
   if (!dialog.open) {
     if (typeof dialog.showModal === 'function') {
       try {
         dialog.showModal()
+        usedNativeShowModal = true
       } catch {
         dialog.setAttribute('open', '')
       }
@@ -143,12 +156,10 @@ async function openDialog() {
       dialog.setAttribute('open', '')
     }
   }
-  const focusables = Array.from(
-    panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [],
-  ).filter(
-    (node) => node.offsetParent !== null || (node.checkVisibility ? node.checkVisibility() : true),
-  )
-  focusables[0]?.focus()
+  nativeDialogActive.value = usedNativeShowModal
+  // 真实浏览器由 showModal() 原生完成初始焦点与焦点圈闭，避免重复查询布局；回退环境保留手动首焦
+  if (usedNativeShowModal) return
+  getPanelFocusables()[0]?.focus()
 }
 
 watch(
@@ -158,6 +169,7 @@ watch(
       isLocked.value = true
       openDialog()
     } else {
+      nativeDialogActive.value = false
       if (typeof document !== 'undefined') {
         const otherModals = document.querySelectorAll('dialog.modal-dialog[open]')
         const remaining = Array.from(otherModals).filter((m) => m !== dialogEl.value)
@@ -273,11 +285,11 @@ useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
     return
   }
   if (event.key !== 'Tab') return
+  // showModal() 成功启用时由原生 <dialog> 圈闭焦点，避免每次 Tab 触发 querySelectorAll 与布局读取
+  if (nativeDialogActive.value) return
   const el = panel.value
   if (!el) return
-  const focusables = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (node) => node.offsetParent !== null || (node.checkVisibility ? node.checkVisibility() : true),
-  )
+  const focusables = getPanelFocusables()
   if (focusables.length === 0) return
   const first = focusables[0]!
   const last = focusables[focusables.length - 1]!

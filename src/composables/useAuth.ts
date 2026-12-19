@@ -98,6 +98,14 @@ const requiresClaim = ref(false)
 const requiresPin = ref(false)
 const pendingToken = ref('')
 
+/** 首次鉴权就绪 Promise（供路由守卫等启动流程复用，避免并发重复请求 `/api/auth/status`） */
+let authReadyPromise: Promise<boolean> | null = null
+
+/** 重置首次鉴权就绪 Promise（仅供测试隔离或显式重放启动鉴权流程使用）。 */
+export function resetAuthReadyState(): void {
+  authReadyPromise = null
+}
+
 /**
  * 归一化端侧持久化（LocalStorage / IndexedDB）使用的用户隔离键。
  * 统一裁剪空白并将空值收敛为 `fallback`（默认 `'default'`），消除各模块手写不一致的空值回退。
@@ -555,6 +563,17 @@ export function useAuth() {
     return authenticated.value
   }
 
+  /**
+   * 幂等地确保首次鉴权状态探测完成。
+   * 路由守卫与 App 启动流程共享同一个 Promise，冷启动直达受保护路由时先等待真实身份落定。
+   */
+  function ensureAuthReady(): Promise<boolean> {
+    if (!authReadyPromise) {
+      authReadyPromise = checkStatus()
+    }
+    return authReadyPromise
+  }
+
   async function login(secret: string, pin?: string): Promise<boolean> {
     if (!secret.trim()) {
       errorMessage.value = '请输入通行口令'
@@ -671,6 +690,7 @@ export function useAuth() {
     requiresPin,
     pendingToken,
     checkStatus,
+    ensureAuthReady,
     login,
     claimPass,
     resetAuthFormState,

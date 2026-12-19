@@ -312,6 +312,45 @@ describe('ChapterSwitcher', () => {
     wrapper.unmount()
   })
 
+  it('expands truncated search matches and supports combobox/arrow navigation', async () => {
+    const chapters = makeChapters(120)
+    const wrapper = mount(ChapterSwitcher, {
+      props: {
+        chapters,
+        activeId: 'chap_1',
+      },
+      attachTo: document.body,
+    })
+
+    await wrapper.find('.chapter-jump-trigger').trigger('click')
+    await nextTick()
+
+    const input = wrapper.find('.chapter-jump-input')
+    const listbox = wrapper.find('[role="listbox"]')
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-controls')).toBe(listbox.attributes('id'))
+    expect(input.attributes('aria-activedescendant')).toBe(
+      wrapper.findAll('.chapter-jump-item')[0]!.attributes('id'),
+    )
+
+    await input.setValue('第')
+    expect(wrapper.findAll('.chapter-jump-item').length).toBe(40)
+    expect(wrapper.find('.chapter-jump-note').text()).toContain('仅显示前 40 条')
+
+    await wrapper.find('.chapter-jump-expand').trigger('click')
+    expect(wrapper.findAll('.chapter-jump-item').length).toBe(120)
+
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    const secondItem = wrapper.findAll('.chapter-jump-item')[1]!
+    expect(input.attributes('aria-activedescendant')).toBe(secondItem.attributes('id'))
+
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('change')?.[0]).toEqual(['chap_2'])
+
+    wrapper.unmount()
+  })
+
   it('opens jump popover on first segment when clicking left edge ellipsis button', async () => {
     const chapters = makeChapters(1000)
     const wrapper = mount(ChapterSwitcher, {
@@ -327,7 +366,9 @@ describe('ChapterSwitcher', () => {
     await nextTick()
 
     const firstSegmentTab = wrapper.findAll('.chapter-segment-btn')[0]!
-    expect(firstSegmentTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[role="group"][aria-label="百话分段"]').exists()).toBe(true)
+    expect(firstSegmentTab.attributes('aria-pressed')).toBe('true')
+    expect(firstSegmentTab.attributes('aria-selected')).toBeUndefined()
     expect(wrapper.findAll('.chapter-jump-item')[0]!.find('.chapter-jump-idx').text()).toBe('1')
 
     wrapper.unmount()
@@ -422,7 +463,7 @@ describe('ChapterSwitcher', () => {
     await nextTick()
 
     const segmentTabs = wrapper.findAll('.chapter-segment-btn')
-    expect(segmentTabs[1]!.attributes('aria-selected')).toBe('true')
+    expect(segmentTabs[1]!.attributes('aria-pressed')).toBe('true')
     expect(wrapper.findAll('.chapter-jump-item')[0]!.find('.chapter-jump-idx').text()).toBe('101')
 
     wrapper.unmount()

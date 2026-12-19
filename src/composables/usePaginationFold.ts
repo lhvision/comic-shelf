@@ -18,6 +18,7 @@ import {
   type ComputedRef,
   type MaybeRefOrGetter,
 } from 'vue'
+import { prefersReducedMotion } from '@/utils/is'
 
 export const DEFAULT_BRAKE_THRESHOLD = 60
 export const DEFAULT_LOAD_ALL_CAP = 120
@@ -134,7 +135,10 @@ export function usePaginationFold<T>(
     void nextTick(() => {
       const el = scrollTarget?.value
       if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'start',
+        })
       }
     })
   }

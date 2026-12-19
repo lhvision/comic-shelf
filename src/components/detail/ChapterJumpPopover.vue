@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPopover from '@/components/AppPopover.vue'
@@ -29,7 +29,13 @@ const jumpOpen = ref(false)
 const jumpQuery = ref('')
 const selectedSegment = ref(0)
 const segmentExpanded = ref(false)
+const searchExpanded = ref(false)
+const activeJumpIndex = ref(0)
 const jumpInputEl = useTemplateRef<HTMLInputElement>('jumpInputEl')
+const jumpListEl = useTemplateRef<HTMLElement>('jumpListEl')
+const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
+const jumpListboxId = `chapter-jump-list-${uid}`
+const jumpOptionId = (idx: number) => `chapter-jump-opt-${uid}-${idx}`
 
 let pendingSegmentOverride: number | null = null
 
@@ -61,10 +67,22 @@ const filteredJump = computed(() => {
   const q = trimmedJumpQuery.value
   if (!q) {
     const seg = jumpSegments.value[selectedSegment.value] ?? jumpSegments.value[0]
-    if (!seg) return { items: [] as Chapter[], total: 0, isSegmentTruncated: false }
+    if (!seg) {
+      return {
+        items: [] as Chapter[],
+        total: 0,
+        isSegmentTruncated: false,
+        isSearchTruncated: false,
+      }
+    }
     const slice = list.slice(seg.startIdx, seg.endIdx)
     if (segmentExpanded.value || slice.length <= JUMP_RENDER_LIMIT) {
-      return { items: slice, total: slice.length, isSegmentTruncated: false }
+      return {
+        items: slice,
+        total: slice.length,
+        isSegmentTruncated: false,
+        isSearchTruncated: false,
+      }
     }
     const localActive =
       props.activeIndex >= seg.startIdx && props.activeIndex < seg.endIdx
@@ -81,15 +99,50 @@ const filteredJump = computed(() => {
       items: slice.slice(offset, offset + JUMP_RENDER_LIMIT),
       total: slice.length,
       isSegmentTruncated: true,
+      isSearchTruncated: false,
     }
   }
 
   const ordered = filterChapterItems(list, q, (chapter) => chapter)
+  const limit = searchExpanded.value ? ordered.length : JUMP_RENDER_LIMIT
   return {
-    items: ordered.slice(0, JUMP_RENDER_LIMIT),
+    items: ordered.slice(0, limit),
     total: ordered.length,
     isSegmentTruncated: false,
+    isSearchTruncated: ordered.length > JUMP_RENDER_LIMIT && !searchExpanded.value,
   }
+})
+
+const activeJumpOptionId = computed(() => {
+  const items = filteredJump.value.items
+  if (items.length === 0) return undefined
+  const idx = Math.min(Math.max(activeJumpIndex.value, 0), items.length - 1)
+  return jumpOptionId(idx)
+})
+
+watch(trimmedJumpQuery, () => {
+  searchExpanded.value = false
+  activeJumpIndex.value = 0
+})
+
+watch(
+  () => filteredJump.value.items,
+  (items) => {
+    if (items.length === 0) {
+      activeJumpIndex.value = 0
+      return
+    }
+    if (activeJumpIndex.value >= items.length) {
+      activeJumpIndex.value = items.length - 1
+    }
+  },
+)
+
+watch(activeJumpIndex, () => {
+  void nextTick(() => {
+    const el = jumpListEl.value?.querySelector<HTMLElement>('[data-jump-active="true"]')
+    el?.scrollIntoView?.({ block: 'nearest' })
+  })
 })
 
 function segmentIndexFor(chapIdx: number): number {
@@ -101,6 +154,8 @@ function resetJumpPanel(segIdx: number) {
   pendingSegmentOverride = null
   selectedSegment.value = segIdx
   segmentExpanded.value = false
+  searchExpanded.value = false
+  activeJumpIndex.value = 0
   jumpQuery.value = ''
   void nextTick(() => jumpInputEl.value?.focus())
 }
@@ -131,6 +186,7 @@ function onJumpClose() {
 function selectSegment(segIdx: number) {
   selectedSegment.value = segIdx
   segmentExpanded.value = false
+  activeJumpIndex.value = 0
 }
 
 function selectJumpChapter(id: string) {
@@ -140,16 +196,35 @@ function selectJumpChapter(id: string) {
   }
 }
 
-function onJumpEnter(event: KeyboardEvent) {
+function onJumpInputKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
-  event.preventDefault()
-  submitJumpQuery()
+  const items = filteredJump.value.items
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (items.length === 0) return
+    event.preventDefault()
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    activeJumpIndex.value = (activeJumpIndex.value + step + items.length) % items.length
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    submitJumpQuery()
+  }
 }
 
 function submitJumpQuery() {
-  const first = filteredJump.value.items[0]
-  if (first) {
-    selectJumpChapter(first.id)
+  const items = filteredJump.value.items
+  const target = items[activeJumpIndex.value] ?? items[0]
+  if (target) {
+    selectJumpChapter(target.id)
+  }
+}
+
+function expandJumpResults() {
+  if (trimmedJumpQuery.value) {
+    searchExpanded.value = true
+  } else {
+    segmentExpanded.value = true
   }
 }
 
@@ -190,25 +265,29 @@ defineExpose({ openAt })
           ref="jumpInputEl"
           v-model="jumpQuery"
           type="search"
+          role="combobox"
           class="field-input chapter-jump-input min-h-control-sm text-xs"
           placeholder="输入话号（如 680）或标题，回车直达"
           aria-label="输入话号或标题关键词"
-          @keydown.enter="onJumpEnter"
+          aria-autocomplete="list"
+          :aria-expanded="jumpOpen && filteredJump.items.length > 0"
+          :aria-controls="filteredJump.items.length > 0 ? jumpListboxId : undefined"
+          :aria-activedescendant="activeJumpOptionId"
+          @keydown="onJumpInputKeydown"
         />
 
         <div
           v-if="!trimmedJumpQuery && jumpSegments.length > 1"
           class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1"
-          role="tablist"
+          role="group"
           aria-label="百话分段"
         >
           <button
             v-for="seg in jumpSegments"
             :key="seg.segIdx"
             type="button"
-            role="tab"
             class="chapter-segment-btn flex-none py-1 px-2 border border-line rounded-1 bg-paper-1 text-ink-1 font-mono text-caption whitespace-nowrap"
-            :aria-selected="selectedSegment === seg.segIdx"
+            :aria-pressed="selectedSegment === seg.segIdx"
             :data-selected="selectedSegment === seg.segIdx"
             @click="selectSegment(seg.segIdx)"
           >
@@ -218,18 +297,22 @@ defineExpose({ openAt })
 
         <div
           v-if="filteredJump.items.length > 0"
+          :id="jumpListboxId"
+          ref="jumpListEl"
           class="scrollbar-thin grid gap-1 max-h-64 overflow-y-auto"
           role="listbox"
           aria-label="章节列表"
         >
           <button
-            v-for="chap in filteredJump.items"
+            v-for="(chap, idx) in filteredJump.items"
+            :id="jumpOptionId(idx)"
             :key="chap.id"
             type="button"
             role="option"
             class="chapter-jump-item flex items-center gap-2 w-full min-h-control-sm py-1.5 px-2.5 border border-transparent rounded-1 bg-transparent text-ink-0 text-xs text-left hover:bg-paper-1 hover:border-line"
             :aria-selected="chap.id === activeId"
             :data-active="chap.id === activeId"
+            :data-jump-active="idx === activeJumpIndex"
             @click="selectJumpChapter(chap.id)"
           >
             <span class="chapter-jump-idx flex-none min-w-9 font-mono text-ink-2">{{
@@ -246,10 +329,7 @@ defineExpose({ openAt })
         </p>
 
         <div
-          v-if="
-            filteredJump.isSegmentTruncated ||
-            (trimmedJumpQuery && filteredJump.total > JUMP_RENDER_LIMIT)
-          "
+          v-if="filteredJump.isSegmentTruncated || filteredJump.isSearchTruncated"
           class="flex-between gap-2 pt-2 border-t border-line"
         >
           <span
@@ -262,13 +342,12 @@ defineExpose({ openAt })
             匹配 {{ filteredJump.total }} 话，仅显示前 {{ JUMP_RENDER_LIMIT }} 条
           </span>
           <AppButton
-            v-if="filteredJump.isSegmentTruncated"
             variant="text"
             size="xs"
             class="chapter-jump-expand shrink-0 text-accent-strong font-semibold hover-only:hover:bg-accent-soft"
-            @click="segmentExpanded = true"
+            @click="expandJumpResults"
           >
-            显示本段全部
+            {{ trimmedJumpQuery ? '显示全部匹配' : '显示本段全部' }}
           </AppButton>
         </div>
       </div>
@@ -279,18 +358,21 @@ defineExpose({ openAt })
 <style scoped>
 .chapter-jump-trigger[aria-expanded='true'],
 .chapter-segment-btn[data-selected='true'],
-.chapter-jump-item[data-active='true'] {
+.chapter-jump-item[data-active='true'],
+.chapter-jump-item[data-jump-active='true'] {
   border-color: var(--accent);
   background-color: var(--accent-soft);
   color: var(--accent-strong);
 }
 
 .chapter-segment-btn[data-selected='true'],
-.chapter-jump-item[data-active='true'] {
+.chapter-jump-item[data-active='true'],
+.chapter-jump-item[data-jump-active='true'] {
   font-weight: 600;
 }
 
-.chapter-jump-item[data-active='true'] .chapter-jump-idx {
+.chapter-jump-item[data-active='true'] .chapter-jump-idx,
+.chapter-jump-item[data-jump-active='true'] .chapter-jump-idx {
   color: var(--accent-strong);
 }
 

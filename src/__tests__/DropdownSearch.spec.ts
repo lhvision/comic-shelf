@@ -114,6 +114,59 @@ describe('AppDropdown searchable & render window', () => {
     expect(wrapper.find(`#${nextActiveId}`).text()).toContain('第 4 话')
   })
 
+  it('exposes aria-activedescendant on trigger in non-search mode and hides separator from a11y tree', async () => {
+    const options: DropdownOption<string>[] = [
+      { key: 'a', label: '第一项' },
+      { key: 'sep', label: '', separator: true },
+      { key: 'b', label: '第二项' },
+    ]
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'a',
+        options,
+      },
+      attachTo: document.body,
+    })
+
+    const trigger = wrapper.find('.dropdown-trigger')
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    const activeId = trigger.attributes('aria-activedescendant')
+    expect(activeId).toBeTruthy()
+    expect(wrapper.find(`#${activeId}`).text()).toContain('第一项')
+    expect(wrapper.find('hr.dropdown-divider').attributes('aria-hidden')).toBe('true')
+
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    expect(trigger.attributes('aria-activedescendant')).not.toBe(activeId)
+    expect(wrapper.find(`#${trigger.attributes('aria-activedescendant')}`).text()).toContain(
+      '第二项',
+    )
+
+    wrapper.unmount()
+  })
+
+  it('applies custom filterOptions getter without treating callback as a getter', async () => {
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'ch-1',
+        options: buildChapterOptions(20),
+        searchable: true,
+        filterOptions: (options: DropdownOption<string | number>[]) => options.slice(0, 2),
+      },
+      attachTo: document.body,
+    })
+
+    const input = wrapper.find('.dropdown-search-input')
+    await input.setValue('任意关键词')
+    await nextTick()
+    expect(wrapper.findAll('.dropdown-item')).toHaveLength(2)
+
+    wrapper.unmount()
+  })
+
   it('places listbox role on options container outside combobox and keeps expand button keyboard-accessible', async () => {
     const wrapper = mount(AppDropdown, {
       props: {

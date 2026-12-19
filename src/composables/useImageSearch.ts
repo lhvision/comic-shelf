@@ -1,5 +1,11 @@
 import { ref, shallowRef } from 'vue'
-import { createGlobalState, tryOnMounted, tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
+import {
+  createGlobalState,
+  tryOnMounted,
+  tryOnScopeDispose,
+  useObjectUrl,
+  useTimeoutFn,
+} from '@vueuse/core'
 import { api, onAuthSuccess, onSessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
@@ -15,7 +21,7 @@ export const useImageSearch = createGlobalState(() => {
   const isSearching = ref(false)
   const error = ref('')
   const searchImageFile = shallowRef<File | null>(null)
-  const searchImagePreviewUrl = ref('')
+  const searchImagePreviewUrl = useObjectUrl(searchImageFile)
   const searchResults = shallowRef<ImageSearchResultItem[] | null>(null)
   let cancelInitialProbe: (() => void) | null = null
   let statusAbortController: AbortController | null = null
@@ -122,10 +128,6 @@ export const useImageSearch = createGlobalState(() => {
       searchAbortController = null
     }
     isSearching.value = false
-    if (searchImagePreviewUrl.value) {
-      URL.revokeObjectURL(searchImagePreviewUrl.value)
-    }
-    searchImagePreviewUrl.value = ''
     searchImageFile.value = null
     searchResults.value = null
     error.value = ''
@@ -151,7 +153,6 @@ export const useImageSearch = createGlobalState(() => {
     searchAbortController = controller
 
     searchImageFile.value = file
-    searchImagePreviewUrl.value = URL.createObjectURL(file)
     isSearching.value = true
     error.value = ''
 

@@ -149,6 +149,8 @@ export const useLibraryStore = defineStore('library', () => {
   const liveCache = ref<Record<string, LiveCacheState>>({})
   /** In-memory cache for full ComicDetail to prevent re-fetching/re-parsing huge JSONs on view navigation */
   const detailCache = shallowRef<Record<string, ComicDetail>>({})
+  /** 详情缓存访问顺序（Map 插入序即 LRU 序：最旧在前、最近访问在后） */
+  const detailCacheAccessOrder = new Map<string, true>()
 
   const facets = shallowRef<LibraryFacetsResponse | null>(null)
   const page = ref(1)
@@ -481,6 +483,7 @@ export const useLibraryStore = defineStore('library', () => {
     stopPolling()
     items.value = []
     detailCache.value = {}
+    detailCacheAccessOrder.clear()
     facets.value = null
     liveCache.value = {}
     page.value = 1
@@ -514,6 +517,7 @@ export const useLibraryStore = defineStore('library', () => {
   const stopAuthSuccess = onAuthSuccess(() => {
     error.value = ''
     detailCache.value = {}
+    detailCacheAccessOrder.clear()
     if (!isDirectPass.value && activeSyncOwners === 0) {
       void load()
     }
@@ -796,8 +800,16 @@ export const useLibraryStore = defineStore('library', () => {
 
   const MAX_DETAIL_CACHE = 20
 
+  function touchDetailCacheKey(key: string): void {
+    detailCacheAccessOrder.delete(key)
+    detailCacheAccessOrder.set(key, true)
+  }
+
   function getDetail(source: string, sourceId: string): ComicDetail | undefined {
-    return detailCache.value[`${source}/${sourceId}`]
+    const key = `${source}/${sourceId}`
+    const detail = detailCache.value[key]
+    if (detail) touchDetailCacheKey(key)
+    return detail
   }
 
   async function getOrFetchOfflineDetail(
@@ -823,12 +835,15 @@ export const useLibraryStore = defineStore('library', () => {
   function setDetail(detail: ComicDetail, targetUserId?: string, persist = true) {
     const key = `${detail.meta.source}/${detail.meta.source_id}`
     const prev = detailCache.value[key]
+    touchDetailCacheKey(key)
     if (prev !== detail) {
       const next = { ...detailCache.value, [key]: detail }
-      const keys = Object.keys(next)
-      if (keys.length > MAX_DETAIL_CACHE) {
-        const oldest = keys[0]
-        if (oldest) delete next[oldest]
+      if (Object.keys(next).length > MAX_DETAIL_CACHE) {
+        const oldest = detailCacheAccessOrder.keys().next().value
+        if (oldest && oldest !== key) {
+          delete next[oldest]
+          detailCacheAccessOrder.delete(oldest)
+        }
       }
       detailCache.value = next
 
@@ -845,6 +860,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   function removeDetail(source: string, sourceId: string) {
     const key = `${source}/${sourceId}`
+    detailCacheAccessOrder.delete(key)
     if (key in detailCache.value) {
       const next = { ...detailCache.value }
       delete next[key]

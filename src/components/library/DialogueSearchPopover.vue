@@ -21,6 +21,7 @@ import type { DialogueSearchItem } from '@/types'
 import { coverFileUrl } from '@/api/client'
 import { MIN_DIALOGUE_QUERY_LENGTH } from '@/api/modules/search'
 import { getSourceShortName } from '@/utils/source'
+import { prefersReducedMotion } from '@/utils/is'
 
 const MAX_CACHED_SNIPPETS = 500
 
@@ -82,7 +83,11 @@ watch(focusedIndex, async (idx) => {
   const items = list.querySelectorAll('.result-item')
   const activeEl = items[idx] as HTMLElement | undefined
   if (activeEl) {
-    activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    activeEl.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    })
   }
 })
 

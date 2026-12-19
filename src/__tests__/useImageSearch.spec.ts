@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
+import { nextTick } from 'vue'
 import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useImageSearch } from '@/composables/useImageSearch'
@@ -70,6 +71,7 @@ describe('useImageSearch', () => {
 
     expect(isSearching.value).toBe(true)
     expect(searchImageFile.value).toBe(file)
+    await nextTick()
     expect(searchImagePreviewUrl.value).toBe('blob:test')
 
     await searchPromise
@@ -90,14 +92,16 @@ describe('useImageSearch', () => {
 
     const file = new File([''], 'test.png', { type: 'image/png' })
     await searchWithFile(file)
+    await nextTick()
 
     expect(searchImageFile.value).not.toBeNull()
-    expect(searchImagePreviewUrl.value).not.toBe('')
+    expect(searchImagePreviewUrl.value).toBe('blob:test')
 
     clearImage()
+    await nextTick()
 
     expect(searchImageFile.value).toBeNull()
-    expect(searchImagePreviewUrl.value).toBe('')
+    expect(searchImagePreviewUrl.value).toBeUndefined()
     expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:test')
   })
 

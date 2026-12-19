@@ -15,6 +15,7 @@ export const useAppSettings = defineStore('appSettings', () => {
   const concurrency = ref(savedConcurrency.value || DEFAULT_DOWNLOAD_CONCURRENCY)
   const envControlled = ref(false)
   const loading = ref(false)
+  const updating = ref(false)
   const guestHideNewComics = ref(false)
 
   async function loadConcurrency() {
@@ -71,8 +72,11 @@ export const useAppSettings = defineStore('appSettings', () => {
   }
 
   async function set(value: number) {
-    if (envControlled.value) return false
+    if (envControlled.value || updating.value) return false
+    const prevConcurrency = concurrency.value
+    const prevSavedConcurrency = savedConcurrency.value
     const next = clamp(Math.round(value), MIN, MAX)
+    updating.value = true
     concurrency.value = next
     savedConcurrency.value = next
     try {
@@ -81,7 +85,12 @@ export const useAppSettings = defineStore('appSettings', () => {
       envControlled.value = info.env_controlled
       return true
     } catch {
+      // 失败回滚乐观值，避免界面与 localStorage 残留未生效配置
+      concurrency.value = prevConcurrency
+      savedConcurrency.value = prevSavedConcurrency
       return false
+    } finally {
+      updating.value = false
     }
   }
 
@@ -98,6 +107,7 @@ export const useAppSettings = defineStore('appSettings', () => {
     envControlled,
     guestHideNewComics,
     loading,
+    updating,
     min: MIN,
     max: MAX,
     load,

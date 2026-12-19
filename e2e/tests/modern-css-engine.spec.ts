@@ -92,7 +92,7 @@ test('验证现代 CSS @function / if() / progress() 在双引擎浏览器中的
   // 验证 BackToTop 在 >= 681px 与 <= 680px 下通过 if(media(width <= 680px)) 动态切换定位边距
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.evaluate(() => window.scrollTo(0, 800))
-  await page.waitForTimeout(200)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100)
   const backToTop = page.locator('.back-to-top')
   if (await backToTop.count()) {
     const desktopBottom = await backToTop.evaluate((el) =>

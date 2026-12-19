@@ -14,8 +14,10 @@
 - **开发服务器自动托管**（`e2e/global-setup.ts`）：若 `E2E_BASE_URL` 指向的服务已在运行（默认 `https://localhost:5173`），直接复用且测试结束不关闭；否则自动拉起 `vp dev` 并在结束后整组回收。
 - 若依赖升级后报错找不到对应 Playwright Chromium revision，可执行 `vp exec playwright install chromium` 同步本地测试浏览器缓存。
 - 涉及真实书库接口的回归用例需先确保后端已启动（`vpr api` 或 `vpr dev:all`）。
+- 依赖开发书库真实作品或索引的用例（`comic-1211472-regression`、`reader-sibling-bubbles`、`reader-filmstrip`、`large-comic-reader-perf`）默认跳过，需显式设置 `E2E_LIVE_LIBRARY=1` 运行；这些用例会拦截阅读进度写入或快照还原阅读进度，避免污染开发书库状态。
 - 常用环境变量：
   - `E2E_BASE_URL`：目标前端地址（默认 `https://localhost:5173`）
+  - `E2E_LIVE_LIBRARY=1`：允许运行依赖本地开发书库真实数据的用例（默认跳过）
   - `E2E_HEADED=1`：弹出有头 Chromium 窗口便于目视调试（默认无头运行）
   - `E2E_CDP_URL`：通过 CDP 直连已启动的调试浏览器（如 `http://127.0.0.1:9222`）
 

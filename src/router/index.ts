@@ -14,23 +14,28 @@ const COVER_TRANSITION_CLEANUP_DELAY_MS = 400
 
 let hasPreScrolled = false
 let isPopStateNavigation = false
-let pendingNavigationCommitResolve: (() => void) | null = null
-let pendingNavigationCommitTimer: ReturnType<typeof setTimeout> | null = null
+/** 等待下一次 `beforeEach` 消费的 popstate 来源标记，避免失败导航的残留状态跨导航泄漏 */
+let pendingPopState = false
+/** 每次导航尝试唯一令牌：旧 View Transition 的迟到回调不得污染新导航状态 */
+let navigationToken = 0
+interface PendingNavigationCommit {
+  resolve: () => void
+  timer: ReturnType<typeof setTimeout>
+}
+let pendingNavigationCommit: PendingNavigationCommit | null = null
 let coverCleanupTimer: ReturnType<typeof setTimeout> | null = null
 
 function flushPendingNavigationCommit(): void {
-  if (pendingNavigationCommitTimer !== null) {
-    clearTimeout(pendingNavigationCommitTimer)
-    pendingNavigationCommitTimer = null
-  }
-  const resolve = pendingNavigationCommitResolve
-  pendingNavigationCommitResolve = null
-  resolve?.()
+  const pending = pendingNavigationCommit
+  if (!pending) return
+  pendingNavigationCommit = null
+  clearTimeout(pending.timer)
+  pending.resolve()
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
-    isPopStateNavigation = true
+    pendingPopState = true
   })
 }
 
@@ -102,11 +107,20 @@ const router = createRouter({
   },
 })
 
-router.beforeEach((to, from) => {
+router.beforeEach(async (to, from) => {
+  navigationToken += 1
+  flushPendingNavigationCommit()
+  hasPreScrolled = false
+  isPopStateNavigation = pendingPopState
+  pendingPopState = false
+
+  // 首屏导航必须先等待真实鉴权状态落定，避免冷启动带 token / 旧身份时绕过单本沙箱与恢复门禁
+  const { ensureAuthReady, isDirectPass, directPassComic, logout } = useAuth()
+  await ensureAuthReady()
+
   if (to.name === 'reader' && typeof window !== 'undefined') {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
-  const { isDirectPass, directPassComic, logout } = useAuth()
   // 仅在真正冷启动直达无参根路径 `/` 时同步拦截并直切上次活跃阅读会话，彻底消除首页空态闪烁；
   // 站内导航（from.matched.length > 0）或带查询参数的 Deep-Link 绝不劫持。
   if (from.matched.length === 0 && to.path === '/' && Object.keys(to.query).length === 0) {
@@ -117,8 +131,14 @@ router.beforeEach((to, from) => {
   }
   if (isDirectPass.value) {
     if (!directPassComic.value) {
-      void logout()
-      return '/'
+      // 畸形直达身份：先完成登出清理（吞掉网络失败，logout 的 finally 仍会复位本地身份），
+      // 避免未捕获 rejection；目标已是 `/` 时放行，防止相同地址无限重定向。
+      try {
+        await logout()
+      } catch {
+        /* logout 本地状态已在 finally 中复位 */
+      }
+      return to.path === '/' ? true : '/'
     }
     const { source, sourceId } = directPassComic.value
     // 单本沙箱模式：严格锁定读者仅能访问本作（详情、阅读器、章节子路由）
@@ -160,6 +180,7 @@ router.beforeResolve(async (to, from) => {
   const fromRank = Number(from.meta?.rank ?? 1)
   const toRank = Number(to.meta?.rank ?? 1)
   const direction = toRank >= fromRank ? 'forward' : 'backward'
+  const token = navigationToken
 
   // 若上一次过渡尚在等待导航提交，先立即放行避免并发点击卡死
   flushPendingNavigationCommit()
@@ -185,6 +206,12 @@ router.beforeResolve(async (to, from) => {
     updateExecuted = true
     clearTimeout(timeoutId)
 
+    // 导航已被更新的一次取代：立即释放旧守卫 Promise 并退出，避免污染新导航的提交槽与滚动标记
+    if (token !== navigationToken) {
+      safeResolve()
+      return
+    }
+
     // 捕获间隙瞬时重置（In-Flight Pre-Capture Scroll）：
     // 当旧视图快照已由浏览器离屏捕获（被 GPU 冻结在屏幕上）、新视图尚未挂载时，
     // 前进推进瞬时将视口归零：
@@ -200,11 +227,12 @@ router.beforeResolve(async (to, from) => {
     // 等到 Vue Router 真正提交新路由（afterEach 触发，currentRoute.value 已更新）后再 nextTick 截帧，
     // 避免 safeResolve 后直接 nextTick 抢跑 5~6 个微任务而截到旧视图或半成品 DOM。
     const commit = Promise.withResolvers<void>()
-    pendingNavigationCommitResolve = commit.resolve
-    pendingNavigationCommitTimer = setTimeout(
-      flushPendingNavigationCommit,
-      VIEW_TRANSITION_COMMIT_TIMEOUT_MS,
-    )
+    // 覆盖前先释放上一次可能挂起的提交等待并清理旧 timer
+    flushPendingNavigationCommit()
+    pendingNavigationCommit = {
+      resolve: commit.resolve,
+      timer: setTimeout(flushPendingNavigationCommit, VIEW_TRANSITION_COMMIT_TIMEOUT_MS),
+    }
     safeResolve()
     await commit.promise
     await nextTick()
@@ -228,7 +256,10 @@ router.beforeResolve(async (to, from) => {
 
 const { clearActiveCover } = useCoverTransition()
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  // 取消/重复/中止导航同样会触发 afterEach，必须忽略，避免覆盖新导航标题或提前放行提交等待
+  if (failure) return
+
   // 通知 View Transition update 回调：新路由已正式提交，可进入 nextTick 等待新视图 DOM 挂载
   flushPendingNavigationCommit()
   // 确保单次推进生命周期结束后重置标记，杜绝状态跨路由泄露
@@ -249,6 +280,7 @@ router.afterEach((to) => {
 })
 
 router.onError((err) => {
+  navigationToken += 1
   flushPendingNavigationCommit()
   hasPreScrolled = false
   isPopStateNavigation = false
