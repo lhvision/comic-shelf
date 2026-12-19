@@ -10,7 +10,7 @@ import { api } from '@/api/client'
 import { parseCompositeChapterNumber, useFileStaging } from '@/composables/useFileStaging'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { filterChapterDropdownOptions } from '@/utils/chapterSearch'
+import { buildChapterDropdownOptions, filterChapterDropdownOptions } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -110,11 +110,7 @@ const hasChapters = computed(() => (props.meta.chapters?.length ?? 0) >= 1)
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
 const chapterOptions = computed<DropdownOption<string>[]>(() =>
-  (props.meta.chapters ?? []).map((ch) => ({
-    key: ch.id,
-    label: `第 ${ch.index} 话：${ch.title}`,
-    hint: `现有 ${ch.page_count} 页`,
-  })),
+  buildChapterDropdownOptions(props.meta.chapters, '现有'),
 )
 
 function filterChapterOptions(options: DropdownOption<string>[], query: string) {

@@ -11,39 +11,31 @@
  * 6. 桌面悬浮阅览窗续播：在离散翻页模式下延续主窗自动切换节奏，按单页粒度推进直至全书最终页。
  */
 
-import {
-  computed,
-  ref,
-  toValue,
-  watch,
-  type ComputedRef,
-  type MaybeRefOrGetter,
-  type Ref,
-} from 'vue'
+import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { tryOnScopeDispose, useCountdown, useDocumentVisibility } from '@vueuse/core'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 
 export interface UseAutoTurnOptions {
   /** 阅读器设置对象（模式、翻页秒数等） */
-  settings: MaybeRefOrGetter<ReaderSettings> | ReaderSettings
-  /** 当前分屏分组索引 Ref */
-  currentGroupIndex: Ref<number>
-  /** 最后一组分屏索引 ComputedRef */
-  lastGroupIndex: ComputedRef<number>
+  settings: MaybeRefOrGetter<ReaderSettings>
+  /** 当前分屏分组索引（只读输入） */
+  currentGroupIndex: MaybeRefOrGetter<number>
+  /** 最后一组分屏索引（只读输入） */
+  lastGroupIndex: MaybeRefOrGetter<number>
   /** 是否存在下一话（存在时自动翻页会在本话末自动切入下一话） */
-  hasNextChapter?: ComputedRef<boolean>
-  /** 设置面板是否处于打开态 Ref */
-  settingsOpen: Ref<boolean>
-  /** 胶片预览轨是否处于展开态 Ref */
-  filmstripOpen?: Ref<boolean>
-  /** 桌面悬浮阅览窗是否处于打开态 Ref */
-  pipOpen?: Ref<boolean>
-  /** 桌面悬浮阅览窗内部阻塞态 Ref（打开选话/换书面板或停留在完读页时暂停倒计时） */
-  pipBlocked?: Ref<boolean>
+  hasNextChapter?: MaybeRefOrGetter<boolean>
+  /** 设置面板是否处于打开态 */
+  settingsOpen: MaybeRefOrGetter<boolean>
+  /** 胶片预览轨是否处于展开态 */
+  filmstripOpen?: MaybeRefOrGetter<boolean>
+  /** 桌面悬浮阅览窗是否处于打开态 */
+  pipOpen?: MaybeRefOrGetter<boolean>
+  /** 桌面悬浮阅览窗内部阻塞态（打开选话/换书面板或停留在完读页时暂停倒计时） */
+  pipBlocked?: MaybeRefOrGetter<boolean>
   /** 桌面悬浮阅览窗是否仍有下一页/下一话可推进（单页粒度，覆盖主窗多页分组边界） */
-  canAdvanceInPip?: ComputedRef<boolean>
-  /** 顶栏与悬浮控制栏是否处于展开可见态 Ref */
-  chromeVisible?: Ref<boolean>
+  canAdvanceInPip?: MaybeRefOrGetter<boolean>
+  /** 顶栏与悬浮控制栏是否处于展开可见态 */
+  chromeVisible?: MaybeRefOrGetter<boolean>
   /** 自动翻页推进回调 */
   onAdvance: () => void
   /** 顶栏唤醒隐藏调度回调 */
@@ -70,6 +62,10 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
   } = options
 
   const currentSettings = computed(() => toValue(settings))
+  const isSettingsOpen = () => Boolean(toValue(settingsOpen))
+  const isFilmstripOpen = () => Boolean(toValue(filmstripOpen))
+  const isPipOpen = () => Boolean(toValue(pipOpen))
+  const isPipBlocked = () => Boolean(toValue(pipBlocked))
   const autoTurnPaused = ref(false)
   const documentVisibility = useDocumentVisibility()
 
@@ -78,10 +74,10 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
   )
 
   function hasRemainingAdvance() {
-    if (pipOpen?.value && canAdvanceInPip) {
-      return canAdvanceInPip.value
+    if (isPipOpen() && canAdvanceInPip) {
+      return Boolean(toValue(canAdvanceInPip))
     }
-    return currentGroupIndex.value < lastGroupIndex.value || Boolean(hasNextChapter?.value)
+    return toValue(currentGroupIndex) < toValue(lastGroupIndex) || Boolean(toValue(hasNextChapter))
   }
 
   function canAutoTurnRun() {
@@ -89,10 +85,10 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
       currentSettings.value.autoTurn &&
       currentSettings.value.mode !== 'vertical-continuous' &&
       !autoTurnPaused.value &&
-      !settingsOpen.value &&
-      !filmstripOpen?.value &&
-      !(pipOpen?.value && pipBlocked?.value) &&
-      (documentVisibility.value === 'visible' || Boolean(pipOpen?.value)) &&
+      !isSettingsOpen() &&
+      !isFilmstripOpen() &&
+      !(isPipOpen() && isPipBlocked()) &&
+      (documentVisibility.value === 'visible' || isPipOpen()) &&
       hasRemainingAdvance()
     )
   }
@@ -133,9 +129,9 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     if (
       !currentSettings.value.autoTurn ||
       currentSettings.value.mode === 'vertical-continuous' ||
-      settingsOpen.value ||
-      filmstripOpen?.value ||
-      (pipOpen?.value && pipBlocked?.value) ||
+      isSettingsOpen() ||
+      isFilmstripOpen() ||
+      (isPipOpen() && isPipBlocked()) ||
       !hasRemainingAdvance()
     ) {
       return
@@ -161,42 +157,51 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     },
   )
 
-  watch(settingsOpen, (open) => {
-    if (open) {
-      pauseCountdown()
-    } else {
-      if (!pipOpen?.value) {
-        onScheduleChromeHide?.()
-      }
-      resetAutoTurnCountdown()
-    }
-  })
-
-  for (const overlayOpen of [filmstripOpen, pipBlocked]) {
-    if (!overlayOpen) continue
-    watch(overlayOpen, (open) => {
+  watch(
+    () => isSettingsOpen(),
+    (open) => {
       if (open) {
         pauseCountdown()
       } else {
-        if (!pipOpen?.value) {
+        if (!isPipOpen()) {
           onScheduleChromeHide?.()
         }
         resetAutoTurnCountdown()
       }
-    })
+    },
+  )
+
+  for (const overlayOpen of [filmstripOpen, pipBlocked]) {
+    if (overlayOpen === undefined) continue
+    watch(
+      () => Boolean(toValue(overlayOpen)),
+      (open) => {
+        if (open) {
+          pauseCountdown()
+        } else {
+          if (!isPipOpen()) {
+            onScheduleChromeHide?.()
+          }
+          resetAutoTurnCountdown()
+        }
+      },
+    )
   }
 
-  if (pipOpen) {
-    watch(pipOpen, (open) => {
-      if (!open) {
-        onScheduleChromeHide?.()
-      }
-      resetAutoTurnCountdown()
-    })
+  if (pipOpen !== undefined) {
+    watch(
+      () => isPipOpen(),
+      (open) => {
+        if (!open) {
+          onScheduleChromeHide?.()
+        }
+        resetAutoTurnCountdown()
+      },
+    )
   }
 
   watch(documentVisibility, (state) => {
-    if (state === 'hidden' && !pipOpen?.value) {
+    if (state === 'hidden' && !isPipOpen()) {
       pauseCountdown()
     } else if (state === 'visible') {
       resetAutoTurnCountdown()

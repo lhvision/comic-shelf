@@ -219,4 +219,19 @@ describe('useChapterNavigation', () => {
     expect(getDetailScrollPosition('jm/secret-1')).toBeUndefined()
     expect(getExpandedChapterCount('jm/secret-1')).toBeUndefined()
   })
+
+  it('accepts getter inputs for detail and lastRead', () => {
+    const detail = ref<ComicDetail | null>(makeTestDetail(false))
+    const lastRead = ref(12)
+    const { lastReadLabel, visiblePages } = useChapterNavigation(
+      () => detail.value,
+      () => lastRead.value,
+    )
+
+    expect(lastReadLabel.value).toBe('继续阅读 · 第 12 页')
+    expect(visiblePages.value).toHaveLength(24)
+
+    lastRead.value = 30
+    expect(lastReadLabel.value).toBe('继续阅读 · 第 30 页')
+  })
 })

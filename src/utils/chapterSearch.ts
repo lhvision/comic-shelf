@@ -2,6 +2,26 @@
  * 章节搜索匹配工具（复用于章节切换条跳话浮层与维护弹窗目标章节下拉）。
  */
 
+import type { DropdownOption } from '@/types'
+
+/**
+ * 将章节列表投影为维护弹窗使用的下拉选项。
+ *
+ * @param chapters 章节列表（含全局页码统计）。
+ * @param pageCountLabel 页数提示前缀（追加弹窗「当前」/ 重订弹窗「现有」）。
+ * @returns 章节下拉选项数组。
+ */
+export function buildChapterDropdownOptions(
+  chapters: readonly { id: string; index: number; title: string; page_count: number }[] | undefined,
+  pageCountLabel: '当前' | '现有',
+): DropdownOption<string>[] {
+  return (chapters ?? []).map((ch) => ({
+    key: ch.id,
+    label: `第 ${ch.index} 话：${ch.title}`,
+    hint: `${pageCountLabel} ${ch.page_count} 页`,
+  }))
+}
+
 /**
  * 解析查询词中的精确话号（支持纯数字以及「第 N 话 / 話」形态）。
  *

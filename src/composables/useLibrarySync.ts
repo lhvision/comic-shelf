@@ -10,7 +10,7 @@
  * 5. 监听跨标签/跨设备 SSE 事件（import, delete, reconcile, update_metadata）自动同步。
  */
 
-import { watch, type Ref } from 'vue'
+import { toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { DEFAULT_LIBRARY_PAGE_SIZE, MAX_LIBRARY_PAGE_SIZE } from '@/api/modules/library'
@@ -22,26 +22,26 @@ import type { SortKey, SearchScope } from '@/composables/useLibraryFilter'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 
 export interface UseLibrarySyncOptions {
-  /** 外部激活的数据源 Ref */
-  activeSource: Ref<string>
-  /** 外部搜索关键词 Ref */
-  search: Ref<string>
-  /** 外部检索范围限制 Ref */
-  searchScope?: Ref<SearchScope>
-  /** 外部选中多标签集合 Ref */
-  activeTags: Ref<string[]>
-  /** 外部只看喜欢 Ref */
-  favoritesOnly: Ref<boolean>
-  /** 外部阅读状态单选 Ref */
-  readingStatus: Ref<ReadingStatus>
-  /** 外部排序方式 Ref */
-  sortBy: Ref<SortKey>
-  /** 以图搜图结果集（若存在则精准筛选目标漫画） */
-  imageSearchResults?: Ref<ImageSearchResultItem[] | null>
+  /** 外部激活的数据源（只读输入，支持 Ref / getter / 普通值） */
+  activeSource: MaybeRefOrGetter<string>
+  /** 外部搜索关键词（只读输入） */
+  search: MaybeRefOrGetter<string>
+  /** 外部检索范围限制（只读输入） */
+  searchScope?: MaybeRefOrGetter<SearchScope>
+  /** 外部选中多标签集合（只读输入） */
+  activeTags: MaybeRefOrGetter<string[]>
+  /** 外部只看喜欢（只读输入） */
+  favoritesOnly: MaybeRefOrGetter<boolean>
+  /** 外部阅读状态单选（只读输入） */
+  readingStatus: MaybeRefOrGetter<ReadingStatus>
+  /** 外部排序方式（只读输入） */
+  sortBy: MaybeRefOrGetter<SortKey>
+  /** 以图搜图结果集（只读输入；若存在则精准筛选目标漫画） */
+  imageSearchResults?: MaybeRefOrGetter<ImageSearchResultItem[] | null | undefined>
   /** 分页拉取单页大小（默认 24） */
-  pageSize?: number
+  pageSize?: MaybeRefOrGetter<number | undefined>
   /** 文本搜索防抖毫秒数（默认 250ms） */
-  debounceMs?: number
+  debounceMs?: MaybeRefOrGetter<number | undefined>
 }
 
 export interface UseLibrarySyncReturn {
@@ -65,9 +65,10 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
     readingStatus,
     sortBy,
     imageSearchResults,
-    pageSize = DEFAULT_LIBRARY_PAGE_SIZE,
-    debounceMs = 250,
   } = options
+
+  const getPageSize = () => toValue(options.pageSize) ?? DEFAULT_LIBRARY_PAGE_SIZE
+  const getDebounceMs = () => toValue(options.debounceMs) ?? 250
 
   let lastFetchedFacetsSource: string | undefined | typeof UNFETCHED_SOURCE = UNFETCHED_SOURCE
   let lastFetchedFilterKey = ''
@@ -78,34 +79,36 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
       if (filterKey === lastFetchedFilterKey) return
       void executeFetch(true, false, false)
     },
-    debounceMs,
+    getDebounceMs,
     { immediate: false },
   )
 
   function buildQuerySnapshot(reset: boolean, keepLoadedCount: boolean) {
-    const hasImageSearch = Boolean(imageSearchResults?.value && imageSearchResults.value.length > 0)
+    const imageResults = toValue(imageSearchResults)
+    const hasImageSearch = Boolean(imageResults && imageResults.length > 0)
     const targetIds = hasImageSearch
-      ? [...new Set(imageSearchResults!.value!.map((r) => `${r.source}:${r.source_id}`))].join(',')
+      ? [...new Set(imageResults!.map((r) => `${r.source}:${r.source_id}`))].join(',')
       : undefined
 
+    const pageSize = getPageSize()
     const effectivePageSize = hasImageSearch
-      ? Math.max(pageSize, imageSearchResults!.value!.length)
+      ? Math.max(pageSize, imageResults!.length)
       : keepLoadedCount && store.items.length > pageSize
         ? Math.min(MAX_LIBRARY_PAGE_SIZE, store.items.length)
         : pageSize
 
-    const tagsParam = activeTags.value
+    const tagsParam = toValue(activeTags)
       .map((t) => t.trim())
       .filter(Boolean)
       .slice(0, MAX_LIBRARY_FILTER_TAGS)
       .join(',')
 
-    const source = activeSource.value || undefined
-    const q = hasImageSearch ? undefined : search.value.trim() || undefined
-    const scope = hasImageSearch ? undefined : searchScope?.value
-    const favorite = favoritesOnly.value ? true : undefined
-    const status = readingStatus.value
-    const sort = sortBy.value
+    const source = toValue(activeSource) || undefined
+    const q = hasImageSearch ? undefined : toValue(search).trim() || undefined
+    const scope = hasImageSearch ? undefined : toValue(searchScope)
+    const favorite = toValue(favoritesOnly) ? true : undefined
+    const status = toValue(readingStatus)
+    const sort = toValue(sortBy)
 
     const filterKey = JSON.stringify([
       source ?? '',
@@ -164,7 +167,13 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
 
   // 离散筛选变更（来源、标签、喜欢、阅读状态、排序）：0ms 立即拉取，消除 250ms 人工延迟
   watch(
-    [activeSource, activeTags, favoritesOnly, readingStatus, sortBy],
+    () => [
+      toValue(activeSource),
+      toValue(activeTags),
+      toValue(favoritesOnly),
+      toValue(readingStatus),
+      toValue(sortBy),
+    ],
     () => {
       const { filterKey } = buildQuerySnapshot(true, false)
       if (filterKey === lastFetchedFilterKey) return
@@ -174,19 +183,24 @@ export function useLibrarySync(options: UseLibrarySyncOptions): UseLibrarySyncRe
   )
 
   // 文本关键词与范围切换：仅文本搜索保持防抖，避免高频击键击穿后端
-  const searchWatchSources = searchScope ? [search, searchScope] : [search]
+  const searchWatchSources = searchScope
+    ? [() => toValue(search), () => toValue(searchScope)]
+    : [() => toValue(search)]
   watch(searchWatchSources, () => {
     const { filterKey } = buildQuerySnapshot(true, false)
     if (filterKey === lastFetchedFilterKey) return
     scheduleSearchFetch()
   })
 
-  if (imageSearchResults) {
-    watch(imageSearchResults, () => {
-      const { filterKey } = buildQuerySnapshot(true, false)
-      if (filterKey === lastFetchedFilterKey) return
-      void executeFetch(true, false, false)
-    })
+  if (imageSearchResults !== undefined) {
+    watch(
+      () => toValue(imageSearchResults),
+      () => {
+        const { filterKey } = buildQuerySnapshot(true, false)
+        if (filterKey === lastFetchedFilterKey) return
+        void executeFetch(true, false, false)
+      },
+    )
   }
 
   watch(lastLibraryEvent, (event) => {

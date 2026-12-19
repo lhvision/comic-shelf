@@ -1,8 +1,8 @@
-import { computed, ref, watch } from 'vue'
-import type { Ref } from 'vue'
+import { computed, ref, toValue, watch } from 'vue'
+import type { MaybeRefOrGetter } from 'vue'
 import { onSessionReset } from '@/api/client'
 import type { ComicDetail } from '@/types'
-import { DEFAULT_LOAD_ALL_CAP } from '@/composables/usePaginationFold'
+import { DEFAULT_LOAD_ALL_CAP, usePaginationFold } from '@/composables/usePaginationFold'
 
 export const CHAPTER_PAGE_STEP = 24
 
@@ -48,11 +48,14 @@ onSessionReset(clearNavigationMemory)
  * - 章节增量渲染（每章 24 页分批起步）、章节切换时重置计数；
  * - 上次阅读页 → 默认章节 / “继续阅读”带章节文案。
  */
-export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: Ref<number>) {
+export function useChapterNavigation(
+  detailInput: MaybeRefOrGetter<ComicDetail | null>,
+  lastReadInput: MaybeRefOrGetter<number>,
+) {
+  const detail = computed(() => toValue(detailInput))
+  const lastRead = computed(() => toValue(lastReadInput))
   /** 当前选中章节 id；单章节（无 chapters / length<=1）恒为 null。 */
   const activeChapterId = ref<string | null>(null)
-  /** 当前章节内已渲染的页数起点（增量渲染用）。 */
-  const visiblePageCount = ref(CHAPTER_PAGE_STEP)
 
   const chapters = computed(() => detail.value?.meta.chapters ?? [])
   const activeChapter = computed(() => {
@@ -88,11 +91,26 @@ export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: 
     )
   }
 
-  const visiblePages = computed(() => {
-    if (!detail.value) return []
+  const chapterPages = computed(() => {
+    const d = detail.value
+    if (!d) return []
     const start = activeChapterStart.value - 1
-    const end = start + Math.min(activeChapterCount.value, visiblePageCount.value)
-    return detail.value.meta.pages.slice(start, end)
+    return d.meta.pages.slice(start, start + activeChapterCount.value)
+  })
+
+  const {
+    visibleCount: visiblePageCount,
+    visibleItems: visiblePages,
+    loadMore,
+    loadAll,
+    collapse,
+    reset: resetVisiblePages,
+  } = usePaginationFold({
+    items: chapterPages,
+    totalCount: activeChapterCount,
+    step: CHAPTER_PAGE_STEP,
+    initialStep: CHAPTER_PAGE_STEP,
+    loadAllCap: DEFAULT_LOAD_ALL_CAP,
   })
 
   const remainingPages = computed(() => {
@@ -130,7 +148,7 @@ export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: 
 
   // 切换章节：重置本章的增量渲染（第 1 批 24 页）。
   watch(activeChapterId, () => {
-    visiblePageCount.value = CHAPTER_PAGE_STEP
+    resetVisiblePages()
   })
 
   function switchTo(id: string) {
@@ -141,42 +159,13 @@ export function useChapterNavigation(detail: Ref<ComicDetail | null>, lastRead: 
   function setChapterById(id: string) {
     if (chapters.value.some((c) => c.id === id)) {
       activeChapterId.value = id
-      visiblePageCount.value = CHAPTER_PAGE_STEP
+      resetVisiblePages()
     }
   }
 
   /** 详情刚刚加载完成时，让章节默认跟随上次读到的位置。 */
   function setInitialChapter(page: number) {
     activeChapterId.value = chapterForPage(page)
-  }
-
-  function loadMore() {
-    visiblePageCount.value = Math.min(
-      activeChapterCount.value,
-      visiblePageCount.value + CHAPTER_PAGE_STEP,
-    )
-  }
-
-  /**
-   * 展开画页条目。
-   * @param maxCap 可选软封顶数量（默认 DEFAULT_LOAD_ALL_CAP = 120）。
-   * 若当前章节总页数超出封顶，单次点击展开至封顶；若已达封顶则递进 +maxCap 顺延展开，杜绝超大画卷（如 900+ 拆帧）瞬间卡死 DOM。
-   */
-  function loadAll(maxCap?: number) {
-    const cap = typeof maxCap === 'number' && maxCap > 0 ? maxCap : DEFAULT_LOAD_ALL_CAP
-    if (activeChapterCount.value > cap) {
-      if (visiblePageCount.value < cap) {
-        visiblePageCount.value = cap
-      } else {
-        visiblePageCount.value = Math.min(activeChapterCount.value, visiblePageCount.value + cap)
-      }
-    } else {
-      visiblePageCount.value = activeChapterCount.value
-    }
-  }
-
-  function collapse() {
-    visiblePageCount.value = CHAPTER_PAGE_STEP
   }
 
   const canCollapse = computed(

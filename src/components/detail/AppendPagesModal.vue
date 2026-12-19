@@ -10,7 +10,7 @@ import { useFileStaging } from '@/composables/useFileStaging'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { filterChapterDropdownOptions } from '@/utils/chapterSearch'
+import { buildChapterDropdownOptions, filterChapterDropdownOptions } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -82,11 +82,7 @@ function cancelModal() {
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
 const chapterOptions = computed<DropdownOption<string>[]>(() =>
-  (props.meta.chapters ?? []).map((ch) => ({
-    key: ch.id,
-    label: `第 ${ch.index} 话：${ch.title}`,
-    hint: `当前 ${ch.page_count} 页`,
-  })),
+  buildChapterDropdownOptions(props.meta.chapters, '当前'),
 )
 
 function filterChapterOptions(options: DropdownOption<string>[], query: string) {

@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, useId, useTemplateRef, watch } from 'vue'
 import { useEventListener, useTimeoutFn } from '@vueuse/core'
+import {
+  floatingAlignmentStyle,
+  floatingArea,
+  hideNativePopover,
+  showNativePopover,
+  type FloatingAlign,
+  type FloatingSide,
+  type NativePopoverElement,
+} from '@/utils/floating'
 
 const HOVER_OPEN_DELAY_MS = 120
 const HOVER_CLOSE_DELAY_MS = 150
@@ -18,9 +27,9 @@ const open = defineModel<boolean>('open', { default: false })
 const props = withDefaults(
   defineProps<{
     /** 弹出方位：top / bottom / left / right（默认 bottom） */
-    side?: 'top' | 'bottom' | 'left' | 'right'
+    side?: FloatingSide
     /** 对齐方式：start / center / end（默认 start） */
-    align?: 'start' | 'center' | 'end'
+    align?: FloatingAlign
     /** 触发方式：click / hover / manual（默认 click） */
     trigger?: 'click' | 'hover' | 'manual'
     /** 禁用状态 */
@@ -54,45 +63,11 @@ const emit = defineEmits<{
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const popoverId = `popover-${uid}`
 
-type PopoverElement = Omit<HTMLElement, 'showPopover' | 'hidePopover'> & {
-  showPopover?: (options?: { source?: HTMLElement }) => void
-  hidePopover?: () => void
-}
-
-const AREA_MAP: Record<string, string> = {
-  'top start': 'block-start span-inline-end',
-  'top center': 'block-start',
-  'top end': 'block-start span-inline-start',
-  'bottom start': 'block-end span-inline-end',
-  'bottom center': 'block-end',
-  'bottom end': 'block-end span-inline-start',
-  'left start': 'inline-start span-block-end',
-  'left center': 'inline-start',
-  'left end': 'inline-start span-block-start',
-  'right start': 'inline-end span-block-end',
-  'right center': 'inline-end',
-  'right end': 'inline-end span-block-start',
-}
-
 const panelStyle = computed(() => {
-  const isVertical = props.side === 'top' || props.side === 'bottom'
-  const justifySelf = isVertical
-    ? props.align === 'start'
-      ? 'start'
-      : props.align === 'end'
-        ? 'end'
-        : 'anchor-center'
-    : 'auto'
-  const alignSelf = !isVertical
-    ? props.align === 'start'
-      ? 'start'
-      : props.align === 'end'
-        ? 'end'
-        : 'anchor-center'
-    : 'auto'
+  const { justifySelf, alignSelf } = floatingAlignmentStyle(props.side, props.align)
   return {
     '--_pop-width': props.width || 'max-content',
-    '--_pop-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'block-end span-inline-end',
+    '--_pop-area': floatingArea(props.side, props.align, 'block-end span-inline-end'),
     '--_pop-justify': justifySelf,
     '--_pop-align': alignSelf,
   }
@@ -112,14 +87,6 @@ const { start: scheduleClose, stop: cancelClose } = useTimeoutFn(
   },
 )
 
-function isNativePopoverOpen(el: Pick<Element, 'matches'>): boolean {
-  try {
-    return el.matches(':popover-open')
-  } catch {
-    return false
-  }
-}
-
 function getAnchorSource(): HTMLElement | undefined {
   const trigger = triggerEl.value
   if (!trigger) return undefined
@@ -127,24 +94,12 @@ function getAnchorSource(): HTMLElement | undefined {
 }
 
 function showDomPopover(): void {
-  const panel: PopoverElement | null = popoverEl.value
-  if (!panel || isNativePopoverOpen(panel)) return
-  try {
-    const source = getAnchorSource()
-    panel.showPopover?.(source ? { source } : undefined)
-  } catch {
-    // 忽略已展开或非 Top Layer 环境（如 jsdom）异常
-  }
+  const source = getAnchorSource()
+  showNativePopover(popoverEl.value as NativePopoverElement | null, source ? { source } : undefined)
 }
 
 function hideDomPopover(): void {
-  const panel: PopoverElement | null = popoverEl.value
-  if (!panel || !isNativePopoverOpen(panel)) return
-  try {
-    panel.hidePopover?.()
-  } catch {
-    // 忽略已收起或非 Top Layer 环境（如 jsdom）异常
-  }
+  hideNativePopover(popoverEl.value as NativePopoverElement | null)
 }
 
 function syncDomPopover(isOpen: boolean) {

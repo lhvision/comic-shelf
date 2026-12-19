@@ -1,4 +1,4 @@
-import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { resolvePageCacheVersion } from '@/api/client'
 import { clamp } from '@/utils/math'
 import type { ComicDetail, Chapter, PageRecord } from '@/types'
@@ -6,11 +6,11 @@ import type { ReaderSettings } from '@/composables/useReaderSettings'
 import type { IconName } from '@/components/icons'
 
 export interface UseReaderPagingOptions {
-  detail: Ref<ComicDetail | null>
-  scopeId: Ref<string | null>
-  settings: MaybeRefOrGetter<ReaderSettings> | ReaderSettings
-  currentPage: Ref<number>
-  currentGroupIndex: Ref<number>
+  detail: MaybeRefOrGetter<ComicDetail | null>
+  scopeId: MaybeRefOrGetter<string | null>
+  settings: MaybeRefOrGetter<ReaderSettings>
+  currentPage: MaybeRefOrGetter<number>
+  currentGroupIndex: MaybeRefOrGetter<number>
 }
 
 /**
@@ -20,18 +20,22 @@ export interface UseReaderPagingOptions {
 export function useReaderPaging(options: UseReaderPagingOptions) {
   const { detail, scopeId, settings, currentPage, currentGroupIndex } = options
 
+  const detailValue = computed(() => toValue(detail))
+  const scopeIdValue = computed(() => toValue(scopeId))
+  const currentPageValue = computed(() => toValue(currentPage))
+  const currentGroupIndexValue = computed(() => toValue(currentGroupIndex))
   const currentSettings = computed(() => toValue(settings))
 
   const scopedChapter = computed<Chapter | null>(() => {
-    if (!scopeId.value) return null
-    const chs = detail.value?.meta.chapters ?? []
-    return chs.find((c) => c.id === scopeId.value) ?? null
+    if (!scopeIdValue.value) return null
+    const chs = detailValue.value?.meta.chapters ?? []
+    return chs.find((c) => c.id === scopeIdValue.value) ?? null
   })
 
   const scopedPages = computed<number[]>(() => {
-    if (!detail.value) return []
+    if (!detailValue.value) return []
     const c = scopedChapter.value
-    if (!c) return Array.from({ length: detail.value.meta.page_count }, (_, i) => i + 1)
+    if (!c) return Array.from({ length: detailValue.value.meta.page_count }, (_, i) => i + 1)
     const pages: number[] = []
     for (let p = c.start; p < c.start + c.page_count; p += 1) {
       pages.push(p)
@@ -42,7 +46,7 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
   /** O(1) 全局页号 -> PageRecord 映射（供阅读器按页读取 ext / w / h） */
   const pageRecordsMap = computed<Map<number, PageRecord>>(() => {
     const map = new Map<number, PageRecord>()
-    const records = detail.value?.meta.pages
+    const records = detailValue.value?.meta.pages
     if (records) {
       for (const rec of records) {
         map.set(rec.index, rec)
@@ -53,7 +57,7 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
 
   /** 画页重装或分组变更后的缓存穿透版本（附带至 ?v= 穿透 immutable 强缓存） */
   const pageCacheVersion = computed<string | undefined>(() =>
-    resolvePageCacheVersion(detail.value?.meta),
+    resolvePageCacheVersion(detailValue.value?.meta),
   )
 
   const total = computed(() => scopedPages.value.length)
@@ -65,9 +69,9 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
   }
 
   const currentChapter = computed<Chapter | null>(() => {
-    const chs = detail.value?.meta.chapters ?? []
+    const chs = detailValue.value?.meta.chapters ?? []
     if (chs.length <= 1) return null
-    const page = currentPage.value
+    const page = currentPageValue.value
     return chs.find((c) => page >= c.start && page < c.start + c.page_count) ?? null
   })
 
@@ -76,7 +80,7 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
     return c ? `第 ${c.index} 話 · ${c.title}` : ''
   })
 
-  const chapters = computed(() => detail.value?.meta.chapters ?? [])
+  const chapters = computed(() => detailValue.value?.meta.chapters ?? [])
 
   const currentChapterIndex = computed(() => {
     const cc = currentChapter.value
@@ -105,22 +109,22 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
     const c = currentChapter.value
     if (!c) return false
     const endPage = c.start + c.page_count - 1
-    const group = pageGroups.value[currentGroupIndex.value]
+    const group = pageGroups.value[currentGroupIndexValue.value]
     if (group && group.includes(endPage)) return true
-    return currentPage.value >= endPage
+    return currentPageValue.value >= endPage
   })
 
   const atChapterStart = computed(() => {
     const c = currentChapter.value
     if (!c) return false
     const startPage = c.start
-    const group = pageGroups.value[currentGroupIndex.value]
+    const group = pageGroups.value[currentGroupIndexValue.value]
     if (group && group.includes(startPage)) return true
-    return currentPage.value <= startPage
+    return currentPageValue.value <= startPage
   })
 
   const showEndCard = computed(() => {
-    if (!detail.value || scopedPages.value.length === 0) return false
+    if (!detailValue.value || scopedPages.value.length === 0) return false
     if (scopedChapter.value === null) return true
     return !nextChapter.value
   })
@@ -154,10 +158,10 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
 
   const currentGroupLabel = computed(() => {
     if (scopedPages.value.length === 0) return '—'
-    if (showEndCard.value && currentGroupIndex.value >= pageGroups.value.length) {
+    if (showEndCard.value && currentGroupIndexValue.value >= pageGroups.value.length) {
       return '完'
     }
-    const group = pageGroups.value[currentGroupIndex.value]
+    const group = pageGroups.value[currentGroupIndexValue.value]
     if (!group || group.length === 0) return '—'
     if (group.length === 1) return String(toLocalPage(group[0]!))
     return `${toLocalPage(group[0]!)}–${toLocalPage(group[group.length - 1]!)}`
@@ -168,10 +172,12 @@ export function useReaderPaging(options: UseReaderPagingOptions) {
     if (count === 0) return 0
     return showEndCard.value ? count : count - 1
   })
-  const atLastGroup = computed(() => currentGroupIndex.value >= lastGroupIndex.value)
+  const atLastGroup = computed(() => currentGroupIndexValue.value >= lastGroupIndex.value)
   const atFinalPage = computed(() => {
     const pages = scopedPages.value
-    return pages.length > 0 && currentPage.value >= pages[pages.length - 1]! && !nextChapter.value
+    return (
+      pages.length > 0 && currentPageValue.value >= pages[pages.length - 1]! && !nextChapter.value
+    )
   })
 
   function groupIndexForPage(page: number): number {

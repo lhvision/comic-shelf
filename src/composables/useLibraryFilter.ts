@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 import { tryOnScopeDispose } from '@vueuse/core'
 import type {
   LibrarySummary,
@@ -39,8 +39,8 @@ export interface UseLibraryFilterOptions {
   favoritesOnly?: Ref<boolean>
   /** 外部共享的阅读状态单选维度 Ref */
   readingStatus?: Ref<ReadingStatus>
-  /** 外部共享的全局 Facets 统计数据 Ref */
-  facets?: Ref<LibraryFacetsResponse | null>
+  /** 外部共享的全局 Facets 统计数据（只读输入，支持 Ref / getter / 普通值） */
+  facets?: MaybeRefOrGetter<LibraryFacetsResponse | null>
   /** 外部共享的排序规则 Ref */
   sortBy?: Ref<SortKey>
 }
@@ -54,15 +54,15 @@ export interface UseLibraryFilterOptions {
  * 2. 线程通信极简收敛：仅单向同步轻量 ID 数组（string[]），主线程 O(1) 映射还原，杜绝结构化克隆风暴；
  * 3. 完美兼容 SSR 与 Vitest 无 DOM/Worker 纯 Node 环境。
  *
- * @param items 藏书全量汇总列表 Ref
- * @param activeSource 当前选中的漫画源过滤 Ref（空字符串表示全部源）
- * @param imageSearchResults 以图搜图检索结果 Ref（可选）
+ * @param items 藏书全量汇总列表（只读输入，支持 Ref / getter / 普通值）
+ * @param activeSource 当前选中的漫画源过滤（只读输入，空字符串表示全部源）
+ * @param imageSearchResults 以图搜图检索结果（可选只读输入）
  * @param options 外部状态注入选项
  */
 export function useLibraryFilter(
-  items: Ref<LibrarySummary[]>,
-  activeSource: Ref<string>,
-  imageSearchResults?: Ref<ImageSearchResultItem[] | null>,
+  items: MaybeRefOrGetter<LibrarySummary[]>,
+  activeSource: MaybeRefOrGetter<string>,
+  imageSearchResults?: MaybeRefOrGetter<ImageSearchResultItem[] | null>,
   options?: UseLibraryFilterOptions,
 ) {
   const search = options?.search ?? ref('')
@@ -72,30 +72,37 @@ export function useLibraryFilter(
   const readingStatus = options?.readingStatus ?? ref<ReadingStatus>('all')
   const sortBy = options?.sortBy ?? ref<SortKey>('recent')
 
+  const itemsValue = computed<LibrarySummary[]>(() => {
+    const list = toValue(items)
+    return Array.isArray(list) ? list.filter(Boolean) : []
+  })
+  const facetsValue = computed(() => (options?.facets ? toValue(options.facets) : null))
+  const imageResultsValue = computed(() => toValue(imageSearchResults) ?? null)
+
   const sourceItems = computed(() => {
-    const list = Array.isArray(items?.value) ? items.value.filter(Boolean) : []
-    return activeSource.value ? list.filter((item) => item.source === activeSource.value) : list
+    const source = toValue(activeSource)
+    return source ? itemsValue.value.filter((item) => item.source === source) : itemsValue.value
   })
 
   const totalBooks = computed(
-    () => options?.facets?.value?.stats?.total_books ?? sourceItems.value.length,
+    () => facetsValue.value?.stats?.total_books ?? sourceItems.value.length,
   )
 
   const totalPages = computed(
     () =>
-      options?.facets?.value?.stats?.total_pages ??
+      facetsValue.value?.stats?.total_pages ??
       sumBy(sourceItems.value, (item) => item?.page_count ?? 0),
   )
 
   const totalCachedPages = computed(
     () =>
-      options?.facets?.value?.stats?.cached_pages ??
+      facetsValue.value?.stats?.cached_pages ??
       sumBy(sourceItems.value, (item) => item?.cached_pages ?? 0),
   )
 
   const tagCounts = computed<Array<[string, number]>>(() => {
-    if (options?.facets?.value?.top_tags && options.facets.value.top_tags.length > 0) {
-      return options.facets.value.top_tags.slice(0, MAX_VISIBLE_FILTER_TAGS)
+    if (facetsValue.value?.top_tags && facetsValue.value.top_tags.length > 0) {
+      return facetsValue.value.top_tags.slice(0, MAX_VISIBLE_FILTER_TAGS)
     }
     const counts = new Map<string, number>()
     for (const item of sourceItems.value) {
@@ -110,9 +117,9 @@ export function useLibraryFilter(
   // { source_sourceId: { bestMatchPage: number, bestScore: number } }
   const imageSearchMatchMap = computed(() => {
     const map = new Map<string, { bestMatchPage: number; bestScore: number }>()
-    if (!imageSearchResults?.value) return map
+    if (!imageResultsValue.value) return map
 
-    for (const res of imageSearchResults.value) {
+    for (const res of imageResultsValue.value) {
       if (!res) continue
       const key = `${res.source}_${res.source_id}`
       const existing = map.get(key)
@@ -125,9 +132,9 @@ export function useLibraryFilter(
 
   // 以图搜图轻量化结构（供 Worker / 纯函数过滤）
   const imageSearchMatchesRecord = computed<Record<string, number> | undefined>(() => {
-    if (!imageSearchResults?.value || imageSearchResults.value.length === 0) return undefined
+    if (!imageResultsValue.value || imageResultsValue.value.length === 0) return undefined
     const record: Record<string, number> = {}
-    for (const res of imageSearchResults.value) {
+    for (const res of imageResultsValue.value) {
       if (!res) continue
       const key = `${res.source}_${res.source_id}`
       if (res.score > (record[key] ?? -1)) {
@@ -139,7 +146,7 @@ export function useLibraryFilter(
 
   // 聚合筛选参数对象
   const filterParams = computed<FilterParams>(() => ({
-    activeSource: activeSource.value,
+    activeSource: toValue(activeSource),
     search: search.value,
     searchScope: searchScope.value,
     activeTags: activeTags.value,
@@ -152,18 +159,15 @@ export function useLibraryFilter(
   // 藏书快速 O(1) ID 查找表
   const itemMap = computed(() => {
     const map = new Map<string, LibrarySummary>()
-    const list = Array.isArray(items?.value) ? items.value : []
-    for (const item of list) {
-      if (item) {
-        map.set(`${item.source}:${item.source_id}`, item)
-      }
+    for (const item of itemsValue.value) {
+      map.set(`${item.source}:${item.source_id}`, item)
     }
     return map
   })
 
   const isWorkerSupported = typeof Worker !== 'undefined'
   const isLargeLibrary = computed(
-    () => isWorkerSupported && (items.value?.length ?? 0) >= WORKER_THRESHOLD,
+    () => isWorkerSupported && itemsValue.value.length >= WORKER_THRESHOLD,
   )
 
   // Worker 异步检索出的结果（采用 shallowRef 杜绝大规模条目代理）
@@ -206,7 +210,7 @@ export function useLibraryFilter(
 
   // 万级藏书场景下监听 items 变化，全量同步至 Worker 内存并即刻触发初次/更新过滤
   watch(
-    () => items.value,
+    () => itemsValue.value,
     (newItems) => {
       if (!isLargeLibrary.value) return
       const worker = ensureWorker()
@@ -238,9 +242,9 @@ export function useLibraryFilter(
     // 超过阈值时消费 Worker 异步排序结果
     if (isLargeLibrary.value) {
       // 若 Worker 尚未回传第一帧（如初始挂载瞬时），先回退到前 60 本轻量切片保障首屏瞬开不闪烁
-      if (workerFiltered.value.length === 0 && (items.value?.length ?? 0) > 0) {
+      if (workerFiltered.value.length === 0 && itemsValue.value.length > 0) {
         return filterAndSortLibrary(
-          items.value.slice(0, WORKER_PREVIEW_ITEM_LIMIT),
+          itemsValue.value.slice(0, WORKER_PREVIEW_ITEM_LIMIT),
           filterParams.value,
         )
       }
@@ -248,7 +252,7 @@ export function useLibraryFilter(
     }
 
     // <1000 本或 Node/Vitest 环境：主线程极速纯函数同步运算
-    return filterAndSortLibrary(items.value || [], filterParams.value)
+    return filterAndSortLibrary(itemsValue.value, filterParams.value)
   })
 
   return {

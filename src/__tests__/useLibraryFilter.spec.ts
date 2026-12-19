@@ -1123,4 +1123,18 @@ describe('useLibraryFilter', () => {
       'neg-large',
     ])
   })
+
+  it('accepts getter inputs for reactive library and source filters', () => {
+    const source = ref('jm')
+    const { filtered, totalBooks } = useLibraryFilter(
+      () => items,
+      () => source.value,
+    )
+
+    expect(totalBooks.value).toBe(3)
+    expect(filtered.value).toHaveLength(3)
+
+    source.value = 'local'
+    expect(filtered.value).toHaveLength(0)
+  })
 })

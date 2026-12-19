@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onWatcherCleanup, ref, useId, useTemplateRef, watch } from 'vue'
 import { useEventListener, useTimeoutFn } from '@vueuse/core'
+import {
+  floatingAlignmentStyle,
+  floatingArea,
+  hideNativePopover,
+  showNativePopover,
+  type FloatingAlign,
+  type FloatingSide,
+  type NativePopoverElement,
+} from '@/utils/floating'
 
 /**
  * 现代轻量气泡提示组件（Modern AppTooltip）。
@@ -15,9 +24,9 @@ const props = withDefaults(
   defineProps<{
     tip?: string
     /** 浮动方位：top / right / bottom / left（默认 top） */
-    side?: 'top' | 'right' | 'bottom' | 'left'
+    side?: FloatingSide
     /** 对齐方式：start / center / end（相对触发元素，默认 center） */
-    align?: 'start' | 'center' | 'end'
+    align?: FloatingAlign
     /** 浮层宽度 */
     width?: string
     /** 最大高度限制（如超长文本支持内部滚动，默认 16rem） */
@@ -49,26 +58,6 @@ const props = withDefaults(
     toggletip: false,
   },
 )
-
-type PopoverElement = Omit<HTMLElement, 'showPopover' | 'hidePopover'> & {
-  showPopover?: () => void
-  hidePopover?: () => void
-}
-
-const AREA_MAP: Record<string, string> = {
-  'top start': 'block-start span-inline-end',
-  'top center': 'block-start',
-  'top end': 'block-start span-inline-start',
-  'bottom start': 'block-end span-inline-end',
-  'bottom center': 'block-end',
-  'bottom end': 'block-end span-inline-start',
-  'left start': 'inline-start span-block-end',
-  'left center': 'inline-start',
-  'left end': 'inline-start span-block-start',
-  'right start': 'inline-end span-block-end',
-  'right center': 'inline-end',
-  'right end': 'inline-end span-block-start',
-}
 
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const anchorName = `--tip-${uid}`
@@ -108,78 +97,36 @@ const triggerStyle = computed(() =>
 )
 
 const tipStyle = computed(() => {
-  const isVertical = props.side === 'top' || props.side === 'bottom'
-  const justifySelf = isVertical
-    ? props.align === 'start'
-      ? 'start'
-      : props.align === 'end'
-        ? 'end'
-        : 'anchor-center'
-    : 'auto'
-  const alignSelf = !isVertical
-    ? props.align === 'start'
-      ? 'start'
-      : props.align === 'end'
-        ? 'end'
-        : 'anchor-center'
-    : 'auto'
+  const { justifySelf, alignSelf } = floatingAlignmentStyle(props.side, props.align)
 
   return {
     '--_tip-anchor': anchorName,
     '--_tip-width': props.width,
     '--_tip-max-height': props.maxHeight,
-    '--_tip-area': AREA_MAP[`${props.side} ${props.align}`] ?? 'block-start',
+    '--_tip-area': floatingArea(props.side, props.align, 'block-start'),
     '--_tip-justify': justifySelf,
     '--_tip-align': alignSelf,
   }
 })
-
-function isNativePopoverOpen(el: Pick<Element, 'matches'>): boolean {
-  try {
-    return el.matches(':popover-open')
-  } catch {
-    return false
-  }
-}
-
-function showNativePopover() {
-  const el: PopoverElement | null = tipElement.value
-  if (!el || isNativePopoverOpen(el)) return
-  try {
-    el.showPopover?.()
-  } catch {
-    // 忽略已展开或非 Top Layer 环境（如 jsdom）异常
-  }
-}
-
-function hideNativePopover() {
-  const el: PopoverElement | null = tipElement.value
-  if (!el || !isNativePopoverOpen(el)) return
-  try {
-    el.hidePopover?.()
-  } catch {
-    // 忽略已收起或非 Top Layer 环境（如 jsdom）异常
-  }
-}
 
 function executeShow() {
   if (props.disabled) return
   isVisible.value = true
   if (isTipMounted.value && tipElement.value) {
     hasOpenedOnce.value = true
-    showNativePopover()
+    showNativePopover(tipElement.value as NativePopoverElement | null)
     return
   }
   nextTick(() => {
     if (!isVisible.value || props.disabled) return
     hasOpenedOnce.value = true
-    showNativePopover()
+    showNativePopover(tipElement.value as NativePopoverElement | null)
   })
 }
 
 function executeHide() {
   isVisible.value = false
-  hideNativePopover()
+  hideNativePopover(tipElement.value as NativePopoverElement | null)
 }
 
 const { start: startShowTimer, stop: cancelShow } = useTimeoutFn(executeShow, () => props.delay, {
