@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AppDropdown from '@/components/AppDropdown.vue'
-import { filterChapterItems } from '@/utils/chapterSearch'
+import {
+  buildChapterDropdownOptions,
+  filterChapterDropdownOptions,
+  filterChapterItems,
+} from '@/utils/chapterSearch'
 import type { DropdownOption } from '@/types'
 
 function buildChapterOptions(count: number): DropdownOption<string>[] {
@@ -33,6 +37,23 @@ describe('filterChapterItems', () => {
 
     const byTitle = filterChapterItems(chapters, '决战', (c) => c)
     expect(byTitle.map((c) => c.id)).toEqual(['12'])
+  })
+
+  it('builds chapter dropdown options with page hints and filters them by chapter ordinal', () => {
+    const chapters = [
+      { id: 'ch-1', index: 1, title: '序章', page_count: 10 },
+      { id: 'ch-12', index: 12, title: '决战前夜', page_count: 24 },
+    ]
+    const options = buildChapterDropdownOptions(chapters, '现有')
+    expect(options).toEqual([
+      { key: 'ch-1', label: '第 1 话：序章', hint: '现有 10 页' },
+      { key: 'ch-12', label: '第 12 话：决战前夜', hint: '现有 24 页' },
+    ])
+
+    expect(
+      filterChapterDropdownOptions(chapters, options, '12').map((option) => option.key),
+    ).toEqual(['ch-12'])
+    expect(buildChapterDropdownOptions(undefined, '当前')).toEqual([])
   })
 })
 

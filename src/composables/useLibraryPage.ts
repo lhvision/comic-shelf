@@ -167,7 +167,7 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
 
   function openComic(source: string, id: string) {
     shelfSearch.commitSearchHistory()
-    void router.push(`/comic/${source}/${id}`)
+    void router.push({ name: 'comic-detail', params: { source, sourceId: id } })
   }
 
   let isUnmounted = false

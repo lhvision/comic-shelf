@@ -139,16 +139,25 @@ export function useReaderCompletion(options: UseReaderCompletionOptions) {
     const item = libraryStore.byId(nextSource, nextSourceId)
     const targetPage =
       item?.last_page && item.last_page > 0 && item.last_page < item.page_count ? item.last_page : 1
-    void router.push(`/comic/${nextSource}/${nextSourceId}/read/${targetPage}`)
+    void router.push({
+      name: 'reader',
+      params: { source: nextSource, sourceId: nextSourceId, page: targetPage },
+    })
   }
 
   function onOpenComicDetail(nextSource: string, nextSourceId: string) {
-    void router.push(`/comic/${nextSource}/${nextSourceId}`)
+    void router.push({
+      name: 'comic-detail',
+      params: { source: nextSource, sourceId: nextSourceId },
+    })
   }
 
   function onBackToShelf() {
     if (isDirectPass.value) {
-      void router.push(`/comic/${source.value}/${sourceId.value}`)
+      void router.push({
+        name: 'comic-detail',
+        params: { source: source.value, sourceId: sourceId.value },
+      })
     } else {
       void router.push('/')
     }
