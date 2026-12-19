@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue'
+import { computed, onWatcherCleanup, watch } from 'vue'
 import { tryOnScopeDispose, useDebounceFn, useEventListener, useLocalStorage } from '@vueuse/core'
 import type { MaybeRefOrGetter } from 'vue'
 import { toValue } from 'vue'
@@ -37,6 +37,7 @@ export function useLastRead(
   const lastUpdated = useLocalStorage<number>(timeKey, 0, { writeDefaults: false, flush: 'sync' })
   let sessionEpoch = 0
   let hasPendingReport = false
+  let activeProgressFetch: AbortController | null = null
   let shouldSkipInitialFetch = Boolean(options.skipInitialFetch)
 
   // 单本直达沙箱（direct:）为服务端只读凭证，阅读进度仅保存在浏览器本地存储，不发起服务端读写或离线入队
@@ -90,6 +91,8 @@ export function useLastRead(
     sessionEpoch++
     hasPendingReport = false
     reportProgress.cancel()
+    activeProgressFetch?.abort()
+    activeProgressFetch = null
   })
 
   // 1. 初始化或切换用户/作品时向后端拉取最新进度并基于时间戳执行 LWW 双向对齐
@@ -103,8 +106,18 @@ export function useLastRead(
       }
       if (!canSyncWithServer(curUid)) return
       const capturedEpoch = sessionEpoch
+      const controller = new AbortController()
+      activeProgressFetch?.abort()
+      activeProgressFetch = controller
+      onWatcherCleanup(() => {
+        controller.abort()
+        if (activeProgressFetch === controller) activeProgressFetch = null
+      })
       try {
-        const prog = await api.getReadingProgress(curS, curSid, { priority: 'low' })
+        const prog = await api.getReadingProgress(curS, curSid, {
+          priority: 'low',
+          signal: controller.signal,
+        })
         if (!isSessionValid(capturedEpoch, curUid) || s.value !== curS || sid.value !== curSid) {
           return
         }

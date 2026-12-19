@@ -222,7 +222,10 @@ export function useComicDetailWebMCP(
         throw new Error('参数 "chapter_id" 为必填项。')
       }
 
-      await router.push(`/comic/${source.value}/${sourceId.value}/chapter/${chapter_id}`)
+      await router.push({
+        name: 'comic-chapter',
+        params: { source: source.value, sourceId: sourceId.value, chapterId: chapter_id },
+      })
       return {
         success: true,
         message: `已切换至章节 "${chapter_id}" 详情子路由`,

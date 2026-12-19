@@ -413,7 +413,10 @@ describe('WebMCP Composables', () => {
 
         // 4. Test open comic with chapter
         await openComicExecute!({ source: 'jm', source_id: '123456', chapter_id: 'c2' })
-        expect(routerPushMock).toHaveBeenCalledWith('/comic/jm/123456/chapter/c2')
+        expect(routerPushMock).toHaveBeenCalledWith({
+          name: 'comic-chapter',
+          params: { source: 'jm', sourceId: '123456', chapterId: 'c2' },
+        })
 
         // 5. Test read comic directly with bubble
         const readComicExecute = registeredTools['shelf_read_comic']
@@ -1032,7 +1035,10 @@ describe('WebMCP Composables', () => {
 
         // 5. Open chapter
         await openChapter!({ chapter_id: 'c2' })
-        expect(routerPushMock).toHaveBeenCalledWith('/comic/jm/523607/chapter/c2')
+        expect(routerPushMock).toHaveBeenCalledWith({
+          name: 'comic-chapter',
+          params: { source: 'jm', sourceId: '523607', chapterId: 'c2' },
+        })
 
         // 6. Get comic info
         const infoRes = await getInfo!({})

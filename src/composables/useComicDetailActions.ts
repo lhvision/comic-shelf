@@ -98,7 +98,7 @@ export interface UseComicDetailActionsOptions {
   /** 章节列表 */
   chapters: Ref<Chapter[]>
   /** 阅读进度全局页码 */
-  lastReadPage?: Ref<number>
+  lastReadPage: Ref<number>
   /** 全局页码到所属章节映射函数 */
   chapterForPage: (page: number) => string | null | undefined
   /** 重新加载详情回调 */
@@ -114,8 +114,7 @@ export interface UseComicDetailActionsOptions {
 }
 
 export function useComicDetailActions(options: UseComicDetailActionsOptions) {
-  const { source, sourceId, detail, chapters, chapterForPage, load } = options
-  const lastReadPage = options.lastReadPage ?? ref(0)
+  const { source, sourceId, detail, chapters, lastReadPage, chapterForPage, load } = options
   const router = useRouter()
   const store = useLibraryStore()
   const { toast } = useToast()

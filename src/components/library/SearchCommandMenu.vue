@@ -54,6 +54,7 @@ function onClickItem(cmd: SearchCommandDef) {
     <div
       v-if="props.open"
       class="command-menu-popover search-popover select-none"
+      role="region"
       aria-label="搜索框快捷指令选单"
     >
       <div class="search-popover-head">

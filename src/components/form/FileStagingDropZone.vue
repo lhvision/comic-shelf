@@ -70,6 +70,12 @@ function onDropZoneClick() {
   props.openFileDialog?.()
 }
 
+function onDropZoneKeydown(event: KeyboardEvent) {
+  // 忽略长按重复连发，避免一次长按弹出多个文件选择对话框
+  if (event.repeat) return
+  onDropZoneClick()
+}
+
 function handleClear() {
   filesModel.value = []
   emit('clear')
@@ -89,11 +95,10 @@ function handleClear() {
         role="button"
         tabindex="0"
         aria-label="点击选择画页，或将图片批量拖拽到此处"
-        :aria-dropeffect="isOverDropZone ? 'copy' : 'none'"
         :class="{ 'is-dragover': isOverDropZone, 'is-disabled': disabled }"
         @click="onDropZoneClick"
-        @keydown.enter.prevent="onDropZoneClick"
-        @keydown.space.prevent="onDropZoneClick"
+        @keydown.enter.prevent="onDropZoneKeydown"
+        @keydown.space.prevent="onDropZoneKeydown"
       >
         <AppIcon name="upload" size="2xl" />
         <p class="drop-prompt m-0 text-sm font-medium text-ink-0">{{ prompt }}</p>

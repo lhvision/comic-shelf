@@ -431,7 +431,11 @@ describe('useLastRead LWW synchronization', () => {
     sourceId.value = '200'
     await flushPromises()
     expect(getSpy).toHaveBeenCalledTimes(1)
-    expect(getSpy).toHaveBeenCalledWith('jm', '200', { priority: 'low' })
+    expect(getSpy).toHaveBeenCalledWith(
+      'jm',
+      '200',
+      expect.objectContaining({ priority: 'low', signal: expect.any(AbortSignal) }),
+    )
     expect(lastReadRef?.value).toBe(22)
 
     scope.stop()

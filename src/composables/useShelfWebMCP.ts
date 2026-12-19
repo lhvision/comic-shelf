@@ -422,7 +422,10 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
       }
 
       if (chapter_id) {
-        await router.push(`/comic/${source}/${source_id}/chapter/${chapter_id}`)
+        await router.push({
+          name: 'comic-chapter',
+          params: { source, sourceId: source_id, chapterId: chapter_id },
+        })
       } else {
         await router.push({
           name: 'comic-detail',

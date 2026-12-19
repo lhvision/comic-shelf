@@ -54,6 +54,7 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
           sourceId: ref('1001'),
           detail,
           chapters,
+          lastReadPage: ref(0),
           chapterForPage: () => null,
           load: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
           isPlaceholder,

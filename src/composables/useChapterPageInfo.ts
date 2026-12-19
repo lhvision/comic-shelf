@@ -7,7 +7,7 @@
  * 承载当前激活话的起止范围计算、阅读进度换算、相邻话导航及阅读器直达。
  */
 
-import { computed, ref, type Ref } from 'vue'
+import { computed, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import { useAuth } from '@/composables/useAuth'
@@ -28,7 +28,7 @@ export interface UseChapterPageInfoOptions {
   /** 漫画完整详情数据引用 */
   detail: Ref<ComicDetail | null>
   /** 上次阅读的全局页码进度 */
-  lastReadPage?: Ref<number>
+  lastReadPage: Ref<number>
   /** 是否正在缓存 */
   caching?: Ref<boolean>
   /** 正在缓存的章节 ID */
@@ -55,9 +55,17 @@ function hasBlockingOverlay(): boolean {
 }
 
 export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
-  const { source, sourceId, chapterId, chapters, detail, caching, runningChapterId, cacheChapter } =
-    options
-  const lastReadPage = options.lastReadPage ?? ref(0)
+  const {
+    source,
+    sourceId,
+    chapterId,
+    chapters,
+    detail,
+    lastReadPage,
+    caching,
+    runningChapterId,
+    cacheChapter,
+  } = options
   const router = useRouter()
   const { userId } = useAuth()
   const { goToChapter: switchActiveChapter, goUpFromChapter } = useHierarchicalNavigation()
