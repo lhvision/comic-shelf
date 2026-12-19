@@ -1,8 +1,13 @@
 <script setup lang="ts" generic="T extends string | number">
-import { computed, getCurrentInstance, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
-import { useEventListener } from '@vueuse/core'
+import { computed, getCurrentInstance, ref, useId, useTemplateRef, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPopover from '@/components/AppPopover.vue'
+import { useDropdownNavigation } from '@/composables/useDropdownNavigation'
+import {
+  DEFAULT_RENDER_LIMIT,
+  DEFAULT_SEARCH_THRESHOLD,
+  useDropdownSearch,
+} from '@/composables/useDropdownSearch'
 import type { DropdownOption } from '@/types'
 
 export type { DropdownOption }
@@ -28,6 +33,18 @@ const props = withDefaults(
     ariaLabelledby?: string
     /** 绑定至默认触发器按钮的 id（保留 DOM 锚点，避免与 <label for> 联用触发 Light Dismiss 双重切换） */
     triggerId?: string
+    /** 是否启用搜索过滤（默认关闭；开启后当选项数超过 searchThreshold 时展示搜索框） */
+    searchable?: boolean
+    /** 搜索框占位提示文案 */
+    searchPlaceholder?: string
+    /** 无匹配结果时的空状态文案 */
+    emptyText?: string
+    /** 展示搜索框的最小选项数阈值（默认 12） */
+    searchThreshold?: number
+    /** 单次最大渲染条数上限（默认 60；仅在 searchable 开启或显式传入时生效） */
+    renderLimit?: number
+    /** 可选自定义过滤函数（用于覆盖默认子串匹配，如精确话号置顶） */
+    filterOptions?: (options: DropdownOption<T>[], query: string) => DropdownOption<T>[]
   }>(),
   {
     placeholder: '请选择',
@@ -43,6 +60,12 @@ const props = withDefaults(
     ariaLabel: '下拉菜单',
     ariaLabelledby: undefined,
     triggerId: undefined,
+    searchable: false,
+    searchPlaceholder: '搜索选项…',
+    emptyText: '未找到匹配项',
+    searchThreshold: DEFAULT_SEARCH_THRESHOLD,
+    renderLimit: undefined,
+    filterOptions: undefined,
   },
 )
 
@@ -80,9 +103,28 @@ const isOpen = ref(false)
 const popoverRef = useTemplateRef<InstanceType<typeof AppPopover>>('popoverRef')
 const defaultTriggerEl = useTemplateRef<HTMLButtonElement>('defaultTriggerEl')
 const panelRef = useTemplateRef<HTMLElement>('panelRef')
+const searchInputEl = useTemplateRef<HTMLInputElement>('searchInputEl')
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const listboxId = `dropdown-list-${uid}`
 const triggerValueId = `dropdown-value-${uid}`
+
+const effectiveRenderLimit = computed(() => {
+  if (props.renderLimit !== undefined) return props.renderLimit
+  return props.searchable ? DEFAULT_RENDER_LIMIT : 0
+})
+
+const { searchQuery, showSearchInput, visibleOptions, hiddenCount, isTruncated, expandAll } =
+  useDropdownSearch({
+    options: () => props.options,
+    selectedKey: () => modelValue.value,
+    isOpen,
+    searchable: () => props.searchable,
+    searchThreshold: () => props.searchThreshold,
+    renderLimit: effectiveRenderLimit,
+    filterOptions: () => props.filterOptions,
+  })
+
+const useDeferredRendering = computed(() => visibleOptions.value.length > 24)
 
 const triggerAriaLabelledby = computed(() =>
   props.ariaLabelledby ? `${props.ariaLabelledby} ${triggerValueId}` : undefined,
@@ -114,55 +156,6 @@ function closeAndRestoreFocus(event?: KeyboardEvent) {
   focusTrigger()
 }
 
-// 展开态在 window capture 阶段拦截 Escape，覆盖 Safari 非聚焦按钮点击及点击面板滚动条/外边距场景，并归还焦点至触发器
-const openWindowTarget = computed(() =>
-  isOpen.value && typeof window !== 'undefined' ? window : null,
-)
-useEventListener(
-  openWindowTarget,
-  'keydown',
-  (event: KeyboardEvent) => {
-    if (!isOpen.value || event.key !== 'Escape') return
-    const root = popoverRef.value?.$el as HTMLElement | undefined
-    if (!root?.isConnected) return
-    closeAndRestoreFocus(event)
-  },
-  { capture: true },
-)
-
-const activeIndex = ref<number>(-1)
-
-function syncActiveIndex() {
-  if (modelValue.value !== null && modelValue.value !== undefined) {
-    activeIndex.value = props.options.findIndex((opt) => opt.key === modelValue.value)
-  } else {
-    activeIndex.value = props.options.findIndex((opt) => !opt.disabled && !opt.separator)
-  }
-}
-
-watch(modelValue, () => syncActiveIndex(), { immediate: true })
-
-function scrollActiveIntoView() {
-  nextTick(() => {
-    if (!isOpen.value) return
-    const activeEl = panelRef.value?.querySelector<HTMLElement>('[data-active="true"]')
-    activeEl?.scrollIntoView?.({ block: 'nearest' })
-  })
-}
-
-watch(isOpen, (open) => {
-  if (open) {
-    syncActiveIndex()
-    scrollActiveIntoView()
-  }
-})
-
-watch(activeIndex, () => {
-  if (isOpen.value) {
-    scrollActiveIntoView()
-  }
-})
-
 watch(
   () => props.disabled,
   (disabled) => {
@@ -172,39 +165,21 @@ watch(
   },
 )
 
-function moveBy(step: number) {
-  const len = props.options.length
-  if (len === 0) return
-  let idx = activeIndex.value
-  for (let i = 0; i < len; i++) {
-    idx = (idx + step + len) % len
-    const opt = props.options[idx]
-    if (opt && !opt.disabled && !opt.separator) {
-      activeIndex.value = idx
-      return
-    }
-  }
-}
-
-function moveToFirst() {
-  for (let i = 0; i < props.options.length; i++) {
-    const opt = props.options[i]
-    if (opt && !opt.disabled && !opt.separator) {
-      activeIndex.value = i
-      return
-    }
-  }
-}
-
-function moveToLast() {
-  for (let i = props.options.length - 1; i >= 0; i--) {
-    const opt = props.options[i]
-    if (opt && !opt.disabled && !opt.separator) {
-      activeIndex.value = i
-      return
-    }
-  }
-}
+const { activeIndex, activeOptionId, optionId, onTriggerKeydown, onSearchKeydown } =
+  useDropdownNavigation({
+    visibleOptions,
+    selectedKey: () => modelValue.value,
+    isOpen,
+    disabled: () => props.disabled,
+    showSearchInput,
+    isTruncated,
+    panelRef,
+    searchInputEl,
+    getRootElement: () => popoverRef.value?.$el as HTMLElement | undefined,
+    optionIdPrefix: `dropdown-opt-${uid}`,
+    onCloseAndRestoreFocus: closeAndRestoreFocus,
+    onSelectOption: selectOption,
+  })
 
 function supportsTopLayerDiscreteExit(): boolean {
   return (
@@ -264,55 +239,6 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
     'aria-controls': listboxId,
     ...(props.ariaLabelledby ? { 'aria-labelledby': props.ariaLabelledby } : {}),
     onKeydown: onTriggerKeydown,
-  }
-}
-
-function onTriggerKeydown(event: KeyboardEvent) {
-  if (props.disabled) return
-  const key = event.key
-  if (!isOpen.value) {
-    if (['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Spacebar'].includes(key)) {
-      event.preventDefault()
-      isOpen.value = true
-    }
-    return
-  }
-
-  switch (key) {
-    case 'ArrowDown':
-      event.preventDefault()
-      moveBy(1)
-      return
-    case 'ArrowUp':
-      event.preventDefault()
-      moveBy(-1)
-      return
-    case 'Home':
-      event.preventDefault()
-      moveToFirst()
-      return
-    case 'End':
-      event.preventDefault()
-      moveToLast()
-      return
-    case 'Enter':
-    case ' ':
-    case 'Spacebar': {
-      const target = event.target as HTMLElement | null
-      if (target?.closest?.('.dropdown-item')) {
-        return
-      }
-      event.preventDefault()
-      const activeOpt = props.options[activeIndex.value]
-      if (activeOpt) selectOption(activeOpt)
-      return
-    }
-    case 'Escape':
-      closeAndRestoreFocus(event)
-      return
-    case 'Tab':
-      isOpen.value = false
-      return
   }
 }
 </script>
@@ -386,49 +312,100 @@ function onTriggerKeydown(event: KeyboardEvent) {
         tabindex="-1"
         @keydown="onTriggerKeydown"
       >
-        <template v-for="(option, idx) in options" :key="String(option.key)">
-          <hr v-if="option.separator" class="dropdown-divider" />
-          <button
-            v-else
-            type="button"
-            :role="isSelectMode ? 'option' : 'menuitem'"
-            class="dropdown-item"
-            :class="{
-              'is-active': idx === activeIndex,
-              'is-selected': option.key === modelValue || option.checked === true,
-              'is-danger': option.danger,
-              'is-disabled': disabled || option.disabled,
-            }"
-            :data-active="idx === activeIndex"
-            :aria-selected="
-              isSelectMode ? option.key === modelValue || option.checked === true : undefined
-            "
-            :disabled="disabled || option.disabled"
-            :title="option.hint ? `${option.label} (${option.hint})` : option.label"
-            @click="selectOption(option)"
-            @focus="!disabled && !option.disabled && (activeIndex = idx)"
-            @mouseenter="!disabled && !option.disabled && (activeIndex = idx)"
+        <div
+          v-if="showSearchInput"
+          class="dropdown-search-box sticky top-0 z-1 flex items-center gap-2 mb-1"
+        >
+          <AppIcon class="shrink-0 text-ink-2" name="search" size="xs" />
+          <input
+            ref="searchInputEl"
+            v-model="searchQuery"
+            class="dropdown-search-input flex-1 min-w-0 border-0 bg-transparent text-ink-0 text-sm outline-none"
+            type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="isOpen"
+            :aria-controls="listboxId"
+            :aria-activedescendant="activeOptionId"
+            :placeholder="searchPlaceholder"
+            :aria-label="searchPlaceholder"
+            autocomplete="off"
+            @keydown="onSearchKeydown"
+          />
+        </div>
+
+        <div
+          class="dropdown-options-list flex flex-col gap-0.5"
+          :class="{ 'is-deferred': useDeferredRendering }"
+        >
+          <template v-for="(option, idx) in visibleOptions" :key="String(option.key)">
+            <hr v-if="option.separator" class="dropdown-divider" />
+            <button
+              v-else
+              :id="optionId(idx)"
+              type="button"
+              :role="isSelectMode ? 'option' : 'menuitem'"
+              class="dropdown-item"
+              :class="{
+                'is-active': idx === activeIndex,
+                'is-selected': option.key === modelValue || option.checked === true,
+                'is-danger': option.danger,
+                'is-disabled': disabled || option.disabled,
+              }"
+              :data-active="idx === activeIndex"
+              :aria-selected="
+                isSelectMode ? option.key === modelValue || option.checked === true : undefined
+              "
+              :disabled="disabled || option.disabled"
+              :title="option.hint ? `${option.label} (${option.hint})` : option.label"
+              @click="selectOption(option)"
+              @focus="!disabled && !option.disabled && (activeIndex = idx)"
+              @mouseenter="!disabled && !option.disabled && (activeIndex = idx)"
+            >
+              <!-- 勾选指示器 / 图标（仅在选择模式或有图标时保留前导空间） -->
+              <span v-if="isSelectMode || hasIcons" class="item-leading">
+                <AppIcon
+                  v-if="option.key === modelValue || option.checked === true"
+                  class="item-check"
+                  name="check"
+                  size="sm"
+                />
+                <AppIcon v-else-if="option.icon" class="item-icon" :name="option.icon" size="sm" />
+                <span v-else class="item-leading-placeholder" />
+              </span>
+
+              <span class="item-body">
+                <span class="item-label truncate">{{ option.label }}</span>
+                <small v-if="option.sub" class="item-sub truncate">{{ option.sub }}</small>
+              </span>
+
+              <small v-if="option.hint" class="item-hint">{{ option.hint }}</small>
+            </button>
+          </template>
+
+          <p
+            v-if="showSearchInput && visibleOptions.length === 0"
+            class="dropdown-empty m-0 py-3 px-2 text-ink-2 text-xs text-center"
           >
-            <!-- 勾选指示器 / 图标（仅在选择模式或有图标时保留前导空间） -->
-            <span v-if="isSelectMode || hasIcons" class="item-leading">
-              <AppIcon
-                v-if="option.key === modelValue || option.checked === true"
-                class="item-check"
-                name="check"
-                size="sm"
-              />
-              <AppIcon v-else-if="option.icon" class="item-icon" :name="option.icon" size="sm" />
-              <span v-else class="item-leading-placeholder" />
-            </span>
+            {{ emptyText }}
+          </p>
+        </div>
 
-            <span class="item-body">
-              <span class="item-label truncate">{{ option.label }}</span>
-              <small v-if="option.sub" class="item-sub truncate">{{ option.sub }}</small>
-            </span>
-
-            <small v-if="option.hint" class="item-hint">{{ option.hint }}</small>
+        <div
+          v-if="isTruncated"
+          class="dropdown-truncate-footer flex items-center justify-between gap-2 mt-1"
+        >
+          <span class="text-xs text-ink-2">
+            还有 {{ hiddenCount }} 项未显示{{ showSearchInput ? '，可输入关键词筛选' : '' }}
+          </span>
+          <button
+            type="button"
+            class="dropdown-expand-btn shrink-0 border-0 bg-transparent text-accent text-xs font-semibold cursor-pointer"
+            @click="expandAll"
+          >
+            展开全部
           </button>
-        </template>
+        </div>
       </div>
     </template>
   </AppPopover>
@@ -526,6 +503,46 @@ function onTriggerKeydown(event: KeyboardEvent) {
   min-width: min(10rem, 100%);
   max-width: 100%;
   outline: none;
+}
+
+.dropdown-search-box {
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-1);
+  background: var(--paper-0);
+}
+
+.dropdown-search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.dropdown-search-input {
+  font-family: var(--font-body);
+}
+
+.dropdown-search-input::placeholder {
+  color: var(--ink-2);
+}
+
+.dropdown-options-list.is-deferred .dropdown-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 2.35rem;
+}
+
+.dropdown-truncate-footer {
+  padding: var(--space-1-5) var(--space-2) var(--space-0-5);
+  border-top: 1px solid var(--line);
+}
+
+.dropdown-expand-btn {
+  padding: var(--space-0-5) var(--space-1-5);
+  border-radius: var(--radius-1);
+  font-family: var(--font-body);
+}
+
+.dropdown-expand-btn:hover {
+  background: var(--accent-soft);
 }
 
 .dropdown-divider {

@@ -10,6 +10,7 @@ import { useFileStaging } from '@/composables/useFileStaging'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
+import { filterChapterItems } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
 const props = withDefaults(
@@ -73,6 +74,8 @@ watch(
 
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
+const chapterById = computed(() => new Map((props.meta.chapters ?? []).map((ch) => [ch.id, ch])))
+
 const chapterOptions = computed<DropdownOption<string>[]>(() =>
   (props.meta.chapters ?? []).map((ch) => ({
     key: ch.id,
@@ -80,6 +83,14 @@ const chapterOptions = computed<DropdownOption<string>[]>(() =>
     hint: `当前 ${ch.page_count} 页`,
   })),
 )
+
+function filterChapterOptions(options: DropdownOption<string>[], query: string) {
+  const byId = chapterById.value
+  return filterChapterItems(options, query, (opt) => {
+    const ch = byId.get(opt.key)
+    return ch ? { index: ch.index, title: ch.title } : { index: -1, title: opt.label }
+  })
+}
 
 async function submit() {
   if (submitting.value || isUploading.value) return
@@ -187,6 +198,10 @@ async function submit() {
           :options="chapterOptions"
           block
           size="md"
+          searchable
+          search-placeholder="搜索话号或标题…"
+          empty-text="未找到匹配章节"
+          :filter-options="filterChapterOptions"
           trigger-id="select-chap"
           aria-labelledby="select-chap-label"
           :disabled="submitting || isUploading"

@@ -4,6 +4,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPopover from '@/components/AppPopover.vue'
 import { clamp } from '@/utils/math'
+import { filterChapterItems } from '@/utils/chapterSearch'
 import type { Chapter } from '@/types'
 
 const JUMP_SEGMENT_SIZE = 100
@@ -83,22 +84,7 @@ const filteredJump = computed(() => {
     }
   }
 
-  const numericMatch = q.match(/\d+/)?.[0]
-  const exactOrdinal =
-    numericMatch && /^\d+$/.test(q.replace(/^第|話$|话$/g, '').trim()) ? Number(numericMatch) : null
-
-  const exactMatches: Chapter[] = []
-  const matches: Chapter[] = []
-  for (const chapter of list) {
-    if (exactOrdinal !== null && chapter.index === exactOrdinal) {
-      exactMatches.push(chapter)
-      continue
-    }
-    if (String(chapter.index).includes(q) || chapter.title.toLowerCase().includes(q)) {
-      matches.push(chapter)
-    }
-  }
-  const ordered = exactMatches.length > 0 ? [...exactMatches, ...matches] : matches
+  const ordered = filterChapterItems(list, q, (chapter) => chapter)
   return {
     items: ordered.slice(0, JUMP_RENDER_LIMIT),
     total: ordered.length,

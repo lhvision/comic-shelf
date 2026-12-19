@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vite-plus/test'
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import AppDropdown from '@/components/AppDropdown.vue'
+import { filterChapterItems } from '@/utils/chapterSearch'
+import type { DropdownOption } from '@/types'
+
+function buildChapterOptions(count: number): DropdownOption<string>[] {
+  return Array.from({ length: count }, (_, idx) => {
+    const num = idx + 1
+    return {
+      key: `ch-${num}`,
+      label: `第 ${num} 话：章节标题 ${num}`,
+      hint: `当前 ${10 + (num % 20)} 页`,
+    }
+  })
+}
+
+describe('filterChapterItems', () => {
+  it('places exact ordinal match ahead of substring matches for numeric and 第N话 queries', () => {
+    const chapters = [
+      { id: '1', index: 1, title: '序章' },
+      { id: '12', index: 12, title: '决战前夜' },
+      { id: '112', index: 112, title: '回响' },
+      { id: '120', index: 120, title: '终章' },
+    ]
+
+    const byNumber = filterChapterItems(chapters, '12', (c) => c)
+    expect(byNumber.map((c) => c.index)).toEqual([12, 112, 120])
+
+    const byChinese = filterChapterItems(chapters, '第 12 话', (c) => c)
+    expect(byChinese[0]?.index).toBe(12)
+
+    const byTitle = filterChapterItems(chapters, '决战', (c) => c)
+    expect(byTitle.map((c) => c.id)).toEqual(['12'])
+  })
+})
+
+describe('AppDropdown searchable & render window', () => {
+  it('hides search input when option count is at or below threshold', () => {
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'ch-1',
+        options: buildChapterOptions(8),
+        searchable: true,
+      },
+    })
+
+    expect(wrapper.find('.dropdown-search-input').exists()).toBe(false)
+  })
+
+  it('truncates long lists around selected item, supports search filtering and expandAll', async () => {
+    const options = buildChapterOptions(120)
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'ch-95',
+        options,
+        searchable: true,
+      },
+    })
+
+    expect(wrapper.find('.dropdown-search-input').exists()).toBe(true)
+    expect(wrapper.findAll('.dropdown-item')).toHaveLength(60)
+    expect(wrapper.find('.dropdown-options-list').classes()).toContain('is-deferred')
+    expect(wrapper.find('.dropdown-item.is-selected').text()).toContain('第 95 话')
+    expect(wrapper.find('.dropdown-truncate-footer').text()).toContain('还有 60 项未显示')
+
+    // 输入关键词过滤
+    const input = wrapper.find('.dropdown-search-input')
+    await input.setValue('第 95 话')
+    await nextTick()
+    expect(wrapper.findAll('.dropdown-item')).toHaveLength(1)
+    expect(wrapper.find('.dropdown-truncate-footer').exists()).toBe(false)
+
+    // 空状态
+    await input.setValue('不存在的章节XYZ')
+    await nextTick()
+    expect(wrapper.findAll('.dropdown-item')).toHaveLength(0)
+    expect(wrapper.find('.dropdown-empty').exists()).toBe(true)
+
+    // 清空并展开全部
+    await input.setValue('')
+    await nextTick()
+    await wrapper.find('.dropdown-expand-btn').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.dropdown-item')).toHaveLength(120)
+    expect(wrapper.find('.dropdown-truncate-footer').exists()).toBe(false)
+  })
+
+  it('preserves Home/End inside search input and links aria-activedescendant', async () => {
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'ch-3',
+        options: buildChapterOptions(20),
+        searchable: true,
+      },
+    })
+
+    const input = wrapper.find('.dropdown-search-input')
+    const initialActiveId = input.attributes('aria-activedescendant')
+    expect(initialActiveId).toBeTruthy()
+    expect(wrapper.find(`#${initialActiveId}`).text()).toContain('第 3 话')
+
+    // Home 不应把列表高亮跳回第一项
+    await input.trigger('keydown', { key: 'Home' })
+    await nextTick()
+    expect(input.attributes('aria-activedescendant')).toBe(initialActiveId)
+
+    // ArrowDown 应联动更新 aria-activedescendant
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    const nextActiveId = input.attributes('aria-activedescendant')
+    expect(nextActiveId).not.toBe(initialActiveId)
+    expect(wrapper.find(`#${nextActiveId}`).text()).toContain('第 4 话')
+  })
+})
