@@ -283,6 +283,7 @@ export const useReaderSettings = createGlobalState(() => {
   const isWideViewport = useMediaQuery(WIDE_VIEWPORT_QUERY)
 
   let isApplyingPreferences = false
+  let isViewportClamping = false
 
   const globalSettings = reactive<ReaderSettings>(clampSettings(stored.value, isWideViewport.value))
   const settings = reactive<ReaderSettings>(clampSettings(stored.value, isWideViewport.value))
@@ -304,6 +305,42 @@ export const useReaderSettings = createGlobalState(() => {
 
   function persistOverrides(next: Record<string, Partial<ReaderSettings>>): void {
     overrides.value = next
+  }
+
+  function normalizeStoredPagesPerView(raw: unknown): 1 | 2 | 4 {
+    return raw === 1 || raw === 2 || raw === 4 ? raw : DEFAULT_SETTINGS.pagesPerView
+  }
+
+  function getRawActivePagesPerView(): 1 | 2 | 4 {
+    const key = activeComicKey.value
+    if (key && Object.hasOwn(overrides.value, key)) {
+      const custom = overrides.value[key]
+      if (
+        custom &&
+        (custom.pagesPerView === 1 || custom.pagesPerView === 2 || custom.pagesPerView === 4)
+      ) {
+        return custom.pagesPerView
+      }
+    }
+    return normalizeStoredPagesPerView(stored.value.pagesPerView)
+  }
+
+  /** 窄屏将 4 连页临时收敛为 1 页时，持久化原始偏好而非视口 clamp 结果 */
+  function resolvePagesPerViewToPersist(
+    value: ReaderSettings,
+    target: 'settings' | 'global',
+  ): 1 | 2 | 4 {
+    if (!isWideViewport.value && value.pagesPerView === 1) {
+      const isSeamless = value.mode === 'vertical-continuous' && value.seamless
+      if (!isSeamless) {
+        const rawPages =
+          target === 'settings'
+            ? getRawActivePagesPerView()
+            : normalizeStoredPagesPerView(stored.value.pagesPerView)
+        if (rawPages === 4) return 4
+      }
+    }
+    return value.pagesPerView
   }
 
   function hydrateOverridesFromActiveKey(): void {
@@ -346,11 +383,34 @@ export const useReaderSettings = createGlobalState(() => {
   // 重认证成功后按当前用户命名空间恢复个人单本排版覆盖
   onAuthSuccess(hydrateOverridesFromActiveKey)
 
-  // 视口收窄时把 4 连页强制收敛到 1 连页（窄屏默认单页阅读）
+  // 视口收窄时把 4 连页临时收敛到 1 连页（不覆盖持久化偏好）；恢复宽屏时还原 4 连页偏好
   watch(isWideViewport, (wide) => {
     if (!wide) {
-      if (settings.pagesPerView === 4) settings.pagesPerView = 1
-      if (globalSettings.pagesPerView === 4) globalSettings.pagesPerView = 1
+      isViewportClamping = true
+      try {
+        if (settings.pagesPerView === 4) settings.pagesPerView = 1
+        if (globalSettings.pagesPerView === 4) globalSettings.pagesPerView = 1
+      } finally {
+        isViewportClamping = false
+      }
+      return
+    }
+    isApplyingPreferences = true
+    try {
+      for (const [target, state] of [
+        ['global', globalSettings],
+        ['settings', settings],
+      ] as const) {
+        if (state.pagesPerView !== 1) continue
+        if (state.mode === 'vertical-continuous' && state.seamless) continue
+        const rawPages =
+          target === 'settings'
+            ? getRawActivePagesPerView()
+            : normalizeStoredPagesPerView(stored.value.pagesPerView)
+        if (rawPages === 4) state.pagesPerView = 4
+      }
+    } finally {
+      isApplyingPreferences = false
     }
   })
 
@@ -405,11 +465,13 @@ export const useReaderSettings = createGlobalState(() => {
   watch(
     globalSettings,
     (value) => {
-      if (isApplyingPreferences) return
-      stored.value = { ...DEFAULT_SETTINGS, ...value }
+      if (isApplyingPreferences || isViewportClamping) return
+      const pagesPerView = resolvePagesPerViewToPersist(value, 'global')
+      const persisted = { ...DEFAULT_SETTINGS, ...value, pagesPerView }
+      stored.value = persisted
       if (isInheritingGlobal.value) {
         isApplyingPreferences = true
-        Object.assign(settings, clampSettings(value, isWideViewport.value))
+        Object.assign(settings, clampSettings(persisted, isWideViewport.value))
         isApplyingPreferences = false
       }
     },
@@ -420,21 +482,24 @@ export const useReaderSettings = createGlobalState(() => {
   watch(
     settings,
     (value) => {
-      if (isApplyingPreferences) return
+      if (isApplyingPreferences || isViewportClamping) return
+      const target = activeComicKey.value ? 'settings' : 'global'
+      const pagesPerView = resolvePagesPerViewToPersist(value, target)
+      const persisted = { ...DEFAULT_SETTINGS, ...value, pagesPerView }
       if (activeComicKey.value) {
         setOverride(activeComicKey.value, {
-          mode: value.mode,
-          fit: value.fit,
-          pagesPerView: value.pagesPerView,
-          direction: value.direction,
-          seamless: value.seamless,
-          autoTurn: value.autoTurn,
-          autoTurnInterval: value.autoTurnInterval,
+          mode: persisted.mode,
+          fit: persisted.fit,
+          pagesPerView: persisted.pagesPerView,
+          direction: persisted.direction,
+          seamless: persisted.seamless,
+          autoTurn: persisted.autoTurn,
+          autoTurnInterval: persisted.autoTurnInterval,
         })
       } else {
-        stored.value = { ...DEFAULT_SETTINGS, ...value }
+        stored.value = persisted
         isApplyingPreferences = true
-        Object.assign(globalSettings, clampSettings(value, isWideViewport.value))
+        Object.assign(globalSettings, clampSettings(persisted, isWideViewport.value))
         isApplyingPreferences = false
       }
     },

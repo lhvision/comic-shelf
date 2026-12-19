@@ -32,10 +32,13 @@ export type DetailModalKey = 'edit' | 'append' | 'replace' | 'groups' | 'directP
 let favoriteSessionEpoch = 0
 const pendingFavoriteToggles = new Set<string>()
 
-onSessionReset(() => {
+const stopFavoriteSessionReset = onSessionReset(() => {
   favoriteSessionEpoch += 1
   pendingFavoriteToggles.clear()
 })
+if (import.meta.hot) {
+  import.meta.hot.dispose(stopFavoriteSessionReset)
+}
 
 /**
  * 乐观切换作品收藏状态：同步更新详情引用与书架 Store，接口失败时完整回滚，

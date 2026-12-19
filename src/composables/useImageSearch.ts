@@ -1,5 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import { createGlobalState, tryOnMounted, useObjectUrl, useTimeoutFn } from '@vueuse/core'
+import { createGlobalState, useObjectUrl, useTimeoutFn } from '@vueuse/core'
 import { api, onAuthSuccess, onSessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
@@ -112,8 +112,6 @@ export const useImageSearch = createGlobalState(() => {
     )
   }
 
-  tryOnMounted(scheduleProbe)
-
   const clearImage = () => {
     if (searchAbortController) {
       searchAbortController.abort()
@@ -225,5 +223,6 @@ export const useImageSearch = createGlobalState(() => {
     handlePaste,
     handleDrop,
     resetState,
+    scheduleProbe,
   }
 })

@@ -243,6 +243,7 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
       void fetchLibrary(true, true)
     }
     store.startPollingIfActive()
+    imageSearch.scheduleProbe()
     const providersController = new AbortController()
     providersAbortController = providersController
     api

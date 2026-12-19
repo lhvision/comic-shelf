@@ -36,7 +36,10 @@ export function clearNavigationMemory(): void {
 }
 
 // 登出、401 或跨身份切换时立即清空章节展开计数与详情页滚动记忆，防止敏感车号残留内存
-onSessionReset(clearNavigationMemory)
+const stopNavigationMemoryReset = onSessionReset(clearNavigationMemory)
+if (import.meta.hot) {
+  import.meta.hot.dispose(stopNavigationMemoryReset)
+}
 
 /**
  * 详情页「多章节导航」组合式函数 —— 承载章节切片这块业务编排。
