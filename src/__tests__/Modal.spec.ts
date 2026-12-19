@@ -132,6 +132,33 @@ describe('Modal Component', () => {
     wrapper.unmount()
   })
 
+  it('focuses [autofocus] control first in fallback mode and skips disabled controls', async () => {
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '首焦测试',
+      },
+      slots: {
+        default: '<input id="primary-input" autofocus /><button id="other-btn">其他</button>',
+        footer: '<button id="disabled-safe" disabled autofocus>禁用</button>',
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      await nextTick()
+      await nextTick()
+      expect(document.activeElement).toBe(wrapper.find('#primary-input').element)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('skips manual Tab focus trap when native dialog showModal is available', async () => {
     const showModalSpy = vi.fn<HTMLDialogElement['showModal']>(function (this: HTMLDialogElement) {
       this.setAttribute('open', '')

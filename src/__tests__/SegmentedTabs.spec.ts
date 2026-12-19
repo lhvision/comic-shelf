@@ -55,6 +55,21 @@ describe('SegmentedTabs', () => {
     expect(tabs[0]?.classes()).toContain('is-active')
   })
 
+  it('applies autofocus attribute only to the active tab when autofocus prop is enabled', () => {
+    const wrapper = mount(SegmentedTabs, {
+      props: {
+        modelValue: 'month',
+        items,
+        autofocus: true,
+      },
+    })
+
+    const tabs = wrapper.findAll('.segmented-tab')
+    expect(tabs[0]?.attributes('autofocus')).toBeUndefined()
+    expect(tabs[1]?.attributes('autofocus')).toBeDefined()
+    expect(tabs[2]?.attributes('autofocus')).toBeUndefined()
+  })
+
   it('skips disabled tabs and moves focus on ArrowRight / End / Home', async () => {
     const wrapper = mount(SegmentedTabs, {
       attachTo: document.body,

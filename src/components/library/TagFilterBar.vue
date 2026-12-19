@@ -5,7 +5,7 @@
  * @description
  * 提供藏书多维筛选能力：
  * 1. 「只看喜欢」微件开关（独立正交维度）
- * 2. 「全部 / 在读 / 已读」分段选择器（SegmentedTabs，互斥单选，同步 URL ?status=）
+ * 2. 「全部 / 在读 / 已读」分段选择器（SegmentedTabs，互斥单选；内存 SSOT 驱动，不反向写 URL，仅通过直达链接单向水合）
  * 3. 分类标签 Chips 与高频/溢出收纳浮层（前 8 个默认外露，其余收纳至基于 HTML Popover API 的顶层气泡浮层）
  *
  * 架构重构（ADR 0014 演进、Trace-20260910 性能落地与 Impeccable A 轨评审）：

@@ -163,6 +163,15 @@ async function openDialog() {
   nativeDialogActive.value = usedNativeShowModal
   // 真实浏览器由 showModal() 原生完成初始焦点与焦点圈闭，避免重复查询布局；回退环境保留手动首焦
   if (usedNativeShowModal) return
+  focusInitialControl()
+}
+
+function focusInitialControl() {
+  const panelEl = panel.value
+  if (!panelEl) return
+  const autoTarget = panelEl.querySelector<HTMLElement>('[autofocus]:not([disabled])')
+  autoTarget?.focus()
+  if (autoTarget && document.activeElement === autoTarget) return
   getPanelFocusables()[0]?.focus()
 }
 

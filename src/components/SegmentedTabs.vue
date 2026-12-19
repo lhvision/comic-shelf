@@ -17,12 +17,15 @@ const props = withDefaults(
     disabled?: boolean
     fullWidth?: boolean
     ariaLabel?: string
+    /** 挂载时将初始焦点落到当前激活的 tab（供弹窗首焦使用） */
+    autofocus?: boolean
   }>(),
   {
     size: 'md',
     disabled: false,
     fullWidth: false,
     ariaLabel: 'Tab 导航',
+    autofocus: false,
   },
 )
 
@@ -110,6 +113,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
       :class="{ 'is-active': modelValue === item.key }"
       :style="modelValue === item.key ? { anchorName: activeAnchorName } : undefined"
       :disabled="disabled || item.disabled"
+      :autofocus="autofocus && modelValue === item.key"
       @click="onSelect(item.key)"
       @keydown="(e) => onKeydown(e, idx)"
     >

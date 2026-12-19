@@ -295,7 +295,9 @@ function prefetchReader() {
       </label>
 
       <template #footer>
-        <AppButton variant="ghost" size="md" type="button" @click="cancelRemove"> 取消 </AppButton>
+        <AppButton variant="ghost" size="md" type="button" autofocus @click="cancelRemove">
+          取消
+        </AppButton>
         <AppButton
           variant="danger"
           size="md"
@@ -319,7 +321,7 @@ function prefetchReader() {
       </p>
 
       <template #footer>
-        <AppButton variant="ghost" size="md" type="button" @click="restartOpen = false">
+        <AppButton variant="ghost" size="md" type="button" autofocus @click="restartOpen = false">
           取消
         </AppButton>
         <AppButton variant="primary" size="md" type="button" @click="confirmRestart">

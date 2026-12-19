@@ -279,6 +279,7 @@ function handleClose() {
                   min="1"
                   :max="pageCount"
                   :disabled="hiddenFromGuest"
+                  :autofocus="!hiddenFromGuest"
                   class="w-16 p-0 border-0 bg-transparent text-sm font-mono font-semibold text-center outline-none"
                   :class="isPageValid ? 'text-ink-0' : 'text-danger'"
                   @keydown.enter="handleGenerate"

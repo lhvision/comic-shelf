@@ -30,4 +30,4 @@
 
 - 冷启动首屏导航会等待鉴权状态落定（免密模式为同源 `/api/auth/status` 快路径）；换来单本沙箱、恢复门禁与权限视图的一致性。
 - View Transition 的并发、失败、超时与迟到回调路径具备确定性清理；新增并发/失败导航回归用例见 `src/__tests__/routerGuard.spec.ts` 与 `src/__tests__/routerViewTransition.spec.ts`。
-- 测试必须在用例间复位 `authReady` / 鉴权状态（`resetAuthState()`）与 Pinia 作用域，由 `src/__tests__/setup.ts` 与 `src/__tests__/testUtils.ts` 统一托管。
+- 测试必须在用例间复位鉴权状态与 Pinia 作用域，由 `src/__tests__/setup.ts` 与 `src/__tests__/testUtils.ts`（`createTestPinia()` / `trackTestPinia()` / `cleanupTestPinias()`）统一托管。

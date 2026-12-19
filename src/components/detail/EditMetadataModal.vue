@@ -154,6 +154,7 @@ async function save() {
           class="field-input field-input--lg"
           type="text"
           required
+          autofocus
           placeholder="作品标题"
         />
       </div>

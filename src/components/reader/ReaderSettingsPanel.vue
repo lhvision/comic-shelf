@@ -174,6 +174,7 @@ function onCustomBlur() {
           class="scope-tab-btn flex items-center justify-center gap-2 min-h-control-sm py-1.5 px-3 rounded-1 border border-transparent bg-transparent text-reader-muted font-body text-sm font-medium cursor-pointer"
           :class="{ 'is-active': activeScopeTab === 'comic' }"
           :aria-selected="activeScopeTab === 'comic'"
+          :autofocus="activeScopeTab === 'comic'"
           @click="activeScopeTab = 'comic'"
         >
           <AppIcon name="book-open" size="xs" />
@@ -200,6 +201,7 @@ function onCustomBlur() {
           class="scope-tab-btn flex items-center justify-center gap-2 min-h-control-sm py-1.5 px-3 rounded-1 border border-transparent bg-transparent text-reader-muted font-body text-sm font-medium cursor-pointer"
           :class="{ 'is-active': activeScopeTab === 'global' }"
           :aria-selected="activeScopeTab === 'global'"
+          :autofocus="activeScopeTab === 'global'"
           @click="activeScopeTab = 'global'"
         >
           <AppIcon name="globe" size="xs" />

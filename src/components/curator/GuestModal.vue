@@ -110,6 +110,7 @@ watch(activeTab, async (tab) => {
           :disabled="creating || operatingId !== null"
           :full-width="true"
           aria-label="访客簿功能切换"
+          autofocus
         />
       </div>
 

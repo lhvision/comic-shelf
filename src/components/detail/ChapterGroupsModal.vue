@@ -68,6 +68,16 @@ const removedGroups = computed(() => {
 /** 是否存在需要裁剪并清理本地磁盘的分组 */
 const hasRemoved = computed(() => removedGroups.value.length > 0)
 
+/** 首个可操作的分组键（用于弹窗打开时的初始焦点，跳过默认锁定分组） */
+const firstSelectableGroupKey = computed(
+  () =>
+    props.availableGroups.find(
+      (g) =>
+        g.key !== MAIN_CHAPTER_GROUP_KEY &&
+        !(selected.value.length === 1 && selected.value.includes(g.key)),
+    )?.key ?? null,
+)
+
 /** 是否有变更 */
 const hasChanges = computed(() => {
   if (selected.value.length !== initialSelected.value.length) return true
@@ -156,6 +166,7 @@ async function handleSave() {
               type="checkbox"
               class="w-4.5 h-4.5 accent-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-70"
               :checked="selected.includes(g.key)"
+              :autofocus="g.key === firstSelectableGroupKey"
               :disabled="
                 g.key === MAIN_CHAPTER_GROUP_KEY ||
                 (selected.length === 1 && selected.includes(g.key))

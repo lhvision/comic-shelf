@@ -162,7 +162,12 @@ async function submit() {
         <label class="form-label">追加目标位置</label>
         <div class="grid-2">
           <label class="radio-card" :class="{ 'is-active': appendType === 'current' }">
-            <input v-model="appendType" type="radio" value="current" />
+            <input
+              v-model="appendType"
+              type="radio"
+              value="current"
+              :autofocus="appendType === 'current'"
+            />
             <div>
               <strong>追加至已有章节 / 末尾</strong>
               <p class="radio-desc">
@@ -176,7 +181,12 @@ async function submit() {
           </label>
 
           <label class="radio-card" :class="{ 'is-active': appendType === 'new' }">
-            <input v-model="appendType" type="radio" value="new" />
+            <input
+              v-model="appendType"
+              type="radio"
+              value="new"
+              :autofocus="appendType === 'new'"
+            />
             <div>
               <strong>创建并追加为新一话</strong>
               <p class="radio-desc">

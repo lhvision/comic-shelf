@@ -355,6 +355,7 @@ async function submit() {
         variant="ghost"
         size="md"
         type="button"
+        autofocus
         :disabled="submitting"
         @click="cancelModal"
       >

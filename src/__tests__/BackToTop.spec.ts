@@ -1,37 +1,39 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick } from 'vue'
 import BackToTop from '@/components/BackToTop.vue'
 
-const scrollY = ref(0)
+let currentScrollY = 0
 
-vi.mock('@vueuse/core', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    useWindowScroll: () => ({
-      x: ref(0),
-      y: scrollY,
-    }),
+function setScrollY(y: number, dispatch = true) {
+  currentScrollY = y
+  if (dispatch) {
+    window.dispatchEvent(new Event('scroll'))
   }
-})
+}
 
 describe('BackToTop', () => {
   beforeEach(() => {
-    scrollY.value = 0
+    currentScrollY = 0
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      get: () => currentScrollY,
+    })
     vi.restoreAllMocks()
   })
 
-  it('remains hidden when scroll distance is below threshold', () => {
-    scrollY.value = 200
+  it('remains hidden when scroll distance is below threshold', async () => {
+    setScrollY(200, false)
     const wrapper = mount(BackToTop)
+    await nextTick()
 
     expect(wrapper.find('.back-to-top').exists()).toBe(false)
   })
 
-  it('becomes visible when scroll distance exceeds default threshold (400px)', () => {
-    scrollY.value = 450
+  it('becomes visible when scroll distance exceeds default threshold (400px)', async () => {
     const wrapper = mount(BackToTop)
+    setScrollY(450)
+    await nextTick()
 
     expect(wrapper.find('.back-to-top').exists()).toBe(true)
     const btn = wrapper.find('.back-to-top-btn')
@@ -39,21 +41,34 @@ describe('BackToTop', () => {
     expect(btn.attributes('aria-label')).toBe('回到顶部')
   })
 
-  it('respects custom threshold prop', () => {
-    scrollY.value = 250
+  it('becomes visible on a single programmatic scroll event (no dropped leading event)', async () => {
+    const wrapper = mount(BackToTop)
+    await nextTick()
+    expect(wrapper.find('.back-to-top').exists()).toBe(false)
+
+    setScrollY(800)
+    await nextTick()
+
+    expect(wrapper.find('.back-to-top').exists()).toBe(true)
+  })
+
+  it('respects custom threshold prop', async () => {
+    setScrollY(250, false)
     const wrapper = mount(BackToTop, {
       props: { threshold: 200 },
     })
+    await nextTick()
 
     expect(wrapper.find('.back-to-top').exists()).toBe(true)
   })
 
   it('calls window.scrollTo with top 0 and smooth behavior on click by default', async () => {
-    scrollY.value = 500
     const scrollToMock = vi.fn<(options?: ScrollToOptions) => void>()
     window.scrollTo = scrollToMock
 
     const wrapper = mount(BackToTop)
+    setScrollY(500)
+    await nextTick()
     const btn = wrapper.find('.back-to-top-btn')
     await btn.trigger('click')
 
@@ -64,7 +79,6 @@ describe('BackToTop', () => {
   })
 
   it('respects prefers-reduced-motion by using behavior auto', async () => {
-    scrollY.value = 500
     const scrollToMock = vi.fn<(options?: ScrollToOptions) => void>()
     window.scrollTo = scrollToMock
 
@@ -82,6 +96,8 @@ describe('BackToTop', () => {
       }))
 
     const wrapper = mount(BackToTop)
+    setScrollY(500)
+    await nextTick()
     const btn = wrapper.find('.back-to-top-btn')
     await btn.trigger('click')
 
@@ -92,7 +108,6 @@ describe('BackToTop', () => {
   })
 
   it('safely focuses main element on click to prevent focus loss', async () => {
-    scrollY.value = 500
     window.scrollTo = vi.fn<() => void>()
     const mainEl = document.createElement('main')
     mainEl.className = 'app-main'
@@ -101,6 +116,8 @@ describe('BackToTop', () => {
     const wrapper = mount(BackToTop, {
       attachTo: document.body,
     })
+    setScrollY(500)
+    await nextTick()
     try {
       const btn = wrapper.find('.back-to-top-btn')
       await btn.trigger('click')

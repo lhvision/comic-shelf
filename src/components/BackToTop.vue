@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useWindowScroll } from '@vueuse/core'
+import { computed, ref } from 'vue'
+import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { prefersReducedMotion } from '@/utils/is'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -16,7 +16,17 @@ const props = withDefaults(
   },
 )
 
-const { y } = useWindowScroll({ throttle: 120, idle: 200 })
+/**
+ * 手动节流而非 `useWindowScroll({ throttle })`：
+ * VueUse 内部以 leading=false 包装滚动监听，单次滚动事件（如键盘 End、程序化 scrollTo）会被丢弃且不补发 trailing。
+ */
+const y = ref(typeof window !== 'undefined' ? window.scrollY : 0)
+const syncScroll = useThrottleFn(() => {
+  y.value = typeof window !== 'undefined' ? window.scrollY : 0
+}, 120)
+useEventListener(typeof window !== 'undefined' ? window : null, 'scroll', syncScroll, {
+  passive: true,
+})
 const visible = computed(() => y.value > props.threshold)
 
 function scrollToTop() {

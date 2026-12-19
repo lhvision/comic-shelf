@@ -366,6 +366,7 @@ onMounted(() => {
             v-model="chapterTitleInput"
             class="field-input"
             type="text"
+            autofocus
             placeholder="例如：第 1 话 · 初始篇"
             maxlength="100"
             :disabled="savingTitle"
@@ -417,6 +418,7 @@ onMounted(() => {
             variant="ghost"
             size="sm"
             type="button"
+            autofocus
             :disabled="removing"
             @click="!removing && (removeOpen = false)"
           >
