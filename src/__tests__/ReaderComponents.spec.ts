@@ -917,6 +917,26 @@ describe('ReaderEndCard', () => {
     expect(wrapper.emitted('home')).toBeTruthy()
   })
 
+  it('ignores repeated keydown on recommendation card main', async () => {
+    const wrapper = mount(ReaderEndCard, {
+      props: {
+        recommendations: dummyRecs,
+      },
+    })
+
+    const firstCardMain = wrapper.find('.rec-card-main')
+    await firstCardMain.trigger('keydown.enter')
+    expect(wrapper.emitted('select')).toHaveLength(1)
+
+    await firstCardMain.trigger('keydown.enter', { repeat: true })
+    await firstCardMain.trigger('keydown.space', { repeat: true })
+    expect(wrapper.emitted('select')).toHaveLength(1)
+
+    await firstCardMain.trigger('keydown.space')
+    expect(wrapper.emitted('select')).toHaveLength(2)
+    expect(wrapper.emitted('select')![1]).toEqual(['jm', '101'])
+  })
+
   it('renders data-group-index when groupIndex prop is provided', () => {
     const wrapper = mount(ReaderEndCard, {
       props: {

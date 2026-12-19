@@ -50,6 +50,11 @@ const {
   clearStagedPdf,
   chapterRanges,
 } = useLocalWorkshop({ dropAreaRef: dropAreaEl })
+
+function onBreakdownKeydown(event: KeyboardEvent, idx: number) {
+  if (event.repeat) return
+  activeChapterIdx.value = idx
+}
 </script>
 
 <template>
@@ -187,8 +192,8 @@ const {
                 role="button"
                 tabindex="0"
                 @click="activeChapterIdx = idx"
-                @keydown.enter.self.prevent="activeChapterIdx = idx"
-                @keydown.space.self.prevent="activeChapterIdx = idx"
+                @keydown.enter.self.prevent="onBreakdownKeydown($event, idx)"
+                @keydown.space.self.prevent="onBreakdownKeydown($event, idx)"
               >
                 <span class="font-mono text-xs text-ink-2 min-w-6">#{{ idx + 1 }}</span>
                 <input

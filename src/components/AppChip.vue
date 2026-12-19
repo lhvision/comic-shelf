@@ -96,6 +96,7 @@ function handleClick(event: MouseEvent) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
+  if (event.repeat) return
   if (isInteractive.value || !hasClickListener.value || props.disabled) return
   emit('click', event)
 }

@@ -157,6 +157,11 @@ const {
   onSelectGroup: (groupIndex) => emit('selectGroup', groupIndex),
   onSelectPage: (page) => emit('selectPage', page),
 })
+
+function onTileKeydown(event: KeyboardEvent, group: OrderedGroup, page: number) {
+  if (event.repeat) return
+  handleTileClick(group, page)
+}
 </script>
 
 <template>
@@ -291,8 +296,8 @@ const {
             @mouseenter="onTileHover($event, page, group)"
             @mouseleave="onTileLeave"
             @click="handleTileClick(group, page)"
-            @keydown.enter.prevent="handleTileClick(group, page)"
-            @keydown.space.prevent="handleTileClick(group, page)"
+            @keydown.enter.prevent="onTileKeydown($event, group, page)"
+            @keydown.space.prevent="onTileKeydown($event, group, page)"
           >
             <img
               v-if="isGroupHydrated(gIdx)"

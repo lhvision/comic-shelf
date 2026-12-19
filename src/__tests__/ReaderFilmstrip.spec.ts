@@ -65,6 +65,40 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     expect(wrapper.emitted('selectPage')?.[0]).toEqual([5])
   })
 
+  it('clears rail drag state when pointer is released outside the rail', async () => {
+    const wrapper = mount(ReaderFilmstrip, {
+      props: defaultProps,
+    })
+
+    const dispatchPointer = (target: EventTarget, type: string, props: Record<string, unknown>) => {
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), props))
+    }
+    const rail = wrapper.find('.filmstrip-rail').element as HTMLElement
+    rail.hasPointerCapture = () => false
+    rail.setPointerCapture = () => {}
+    rail.releasePointerCapture = () => {}
+    dispatchPointer(rail, 'pointerdown', {
+      button: 0,
+      pointerType: 'mouse',
+      clientX: 100,
+      pointerId: 1,
+    })
+    // 未超过拖拽阈值即移出轨道并在轨道外抬手：window pointerup 必须清理拖拽态
+    window.dispatchEvent(new Event('pointerup'))
+    dispatchPointer(rail, 'pointermove', {
+      clientX: 200,
+      pointerType: 'mouse',
+      buttons: 1,
+      pointerId: 1,
+    })
+
+    const tile5 = wrapper.find('.filmstrip-tile[data-page="5"]')
+    await tile5.trigger('click')
+    expect(wrapper.emitted('selectGroup')?.[0]).toEqual([2])
+    expect(wrapper.emitted('selectPage')?.[0]).toEqual([5])
+    wrapper.unmount()
+  })
+
   it('supports keyboard navigation via Enter and Space keys', async () => {
     const wrapper = mount(ReaderFilmstrip, {
       props: defaultProps,
@@ -77,6 +111,11 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
     await tile1.trigger('keydown.enter')
     expect(wrapper.emitted('selectGroup')?.[0]).toEqual([0])
     expect(wrapper.emitted('selectPage')?.[0]).toEqual([1])
+
+    await tile1.trigger('keydown.enter', { repeat: true })
+    await tile1.trigger('keydown.space', { repeat: true })
+    expect(wrapper.emitted('selectGroup')).toHaveLength(1)
+    expect(wrapper.emitted('selectPage')).toHaveLength(1)
   })
 
   it('emits close when clicking the close button or backdrop', async () => {

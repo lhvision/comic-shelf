@@ -172,7 +172,5 @@ export function useFileStaging(options: UseFileStagingOptions = {}) {
     stageFiles,
     removeFile,
     clearFiles,
-    naturalSortFiles,
-    filterImageFiles,
   }
 }

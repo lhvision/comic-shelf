@@ -242,5 +242,9 @@ describe('AppChip', () => {
 
     await wrapper.trigger('keydown.space')
     expect(onClick).toHaveBeenCalledTimes(2)
+
+    await wrapper.trigger('keydown.enter', { repeat: true })
+    await wrapper.trigger('keydown.space', { repeat: true })
+    expect(onClick).toHaveBeenCalledTimes(2)
   })
 })

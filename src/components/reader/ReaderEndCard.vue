@@ -43,6 +43,11 @@ const emit = defineEmits<{
 const cardEl = useTemplateRef<HTMLElement>('cardEl')
 let hasTriggeredCompleted = false
 
+function onRecKeydown(event: KeyboardEvent, source: string, sourceId: string) {
+  if (event.repeat) return
+  emit('select', source, sourceId)
+}
+
 // 真实视口感知：仅当读者真正滑阅至末页卡片且在视口呈现时，才判定为全卷读完
 useIntersectionObserver(
   cardEl,
@@ -96,8 +101,8 @@ useIntersectionObserver(
               tabindex="0"
               :aria-label="`直接阅读 ${item.title}`"
               @click="$emit('select', item.source, item.source_id)"
-              @keydown.enter="$emit('select', item.source, item.source_id)"
-              @keydown.space.prevent="$emit('select', item.source, item.source_id)"
+              @keydown.enter="onRecKeydown($event, item.source, item.source_id)"
+              @keydown.space.prevent="onRecKeydown($event, item.source, item.source_id)"
             >
               <div class="rec-cover-wrap">
                 <img

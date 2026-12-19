@@ -126,6 +126,10 @@ describe('CoverCarousel', () => {
     await slides[3]!.trigger('keydown.space')
     expect(scrollIntoViewMock).toHaveBeenCalledTimes(2)
 
+    await slides[1]!.trigger('keydown.enter', { repeat: true })
+    await slides[1]!.trigger('keydown.space', { repeat: true })
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(2)
+
     wrapper.unmount()
   })
 

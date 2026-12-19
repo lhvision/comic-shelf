@@ -103,6 +103,11 @@ function onSlideClick(index: number) {
   const slides = el.querySelectorAll<HTMLElement>('.cover-slide')
   scrollToSlide(slides[index] ?? null)
 }
+
+function onSlideKeydown(event: KeyboardEvent, index: number) {
+  if (event.repeat) return
+  onSlideClick(index)
+}
 </script>
 
 <template>
@@ -147,8 +152,8 @@ function onSlideClick(index: number) {
         tabindex="0"
         :aria-label="`居中展示第 ${index + 1} 张封面`"
         @click="onSlideClick(index)"
-        @keydown.enter.prevent="onSlideClick(index)"
-        @keydown.space.prevent="onSlideClick(index)"
+        @keydown.enter.prevent="onSlideKeydown($event, index)"
+        @keydown.space.prevent="onSlideKeydown($event, index)"
       >
         <div
           class="cover-slide-inner"
