@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { readonly, ref } from 'vue'
 import { useClipboard } from '@vueuse/core'
 import { api, onSessionReset } from '@/api/client'
 import { useToast } from '@/composables/useToast'
@@ -245,7 +245,8 @@ export function useGuestPasses() {
     creating,
     operatingId,
     fetchError,
-    modalVisible,
+    /** 访客簿弹窗显隐状态（只读；通过 openModal / closeModal 变更） */
+    modalVisible: readonly(modalVisible),
     fetchPasses,
     createPass,
     renewPass,

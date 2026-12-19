@@ -132,8 +132,15 @@ export function useReaderSync(options: UseReaderSyncOptions) {
     }
   })
 
-  watch([source, sourceId], () => {
+  watch([source, sourceId], ([newSource, newSourceId], [oldSource, oldSourceId]) => {
     flushReadingProgressSync()
+    if (newSource !== oldSource || newSourceId !== oldSourceId) {
+      debouncedSyncSession.cancel?.()
+      flushSessionSync()
+      if (!sessionReset && !sessionDeactivated) {
+        rawDeactivateSession()
+      }
+    }
     clearActiveComic()
   })
 

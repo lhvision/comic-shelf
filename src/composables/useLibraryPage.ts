@@ -189,19 +189,35 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
 
   let isHydratingSource = false
 
+  function restoreShelfFromQuery(query: typeof route.query, source: string) {
+    shelf.resetAllShelfState()
+    const hasHydrated = shelf.hydrateFromQuery(query)
+    shelfSearch.searchInput.value = hasHydrated ? shelf.search.value : ''
+    shelf.persistedSource.value = source
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
   watch(activeSource, (newSource, oldSource) => {
     if (isHydratingSource) {
       isHydratingSource = false
       return
     }
     if (oldSource !== undefined && newSource !== oldSource) {
-      shelf.resetAllShelfState()
-      const hasHydrated = shelf.hydrateFromQuery(route.query)
-      shelfSearch.searchInput.value = hasHydrated ? shelf.search.value : ''
-      shelf.persistedSource.value = newSource
-      window.scrollTo({ top: 0, behavior: 'instant' })
+      restoreShelfFromQuery(route.query, newSource)
     }
   })
+
+  // 同路径仅 query 变更（浏览器前进/后退切换直达筛选链接）时，按目标查询参数重新恢复书架状态
+  watch(
+    () => route.query,
+    (newQuery, oldQuery) => {
+      if (isHydratingSource) return
+      const newSource = typeof newQuery.source === 'string' ? newQuery.source : ALL_LIBRARY_SOURCES
+      const oldSource = typeof oldQuery.source === 'string' ? oldQuery.source : ALL_LIBRARY_SOURCES
+      if (newSource !== oldSource) return
+      restoreShelfFromQuery(newQuery, newSource)
+    },
+  )
 
   onMounted(async () => {
     // 仅在初始挂载时单向恢复 URL 参数（SSOT 保持内存驱动，杜绝交互过程高频 replace 污染导航）

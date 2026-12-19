@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { readonly, ref, type Ref } from 'vue'
 
 const BRAND_ICONS = [
   '/brand-icons/icon-1.webp',
@@ -15,8 +15,8 @@ const initialIndex = Math.floor(Math.random() * BRAND_ICONS.length)
 const currentIcon = ref(BRAND_ICONS[initialIndex] || '/brand-icon.webp')
 
 export interface UseBrandIconReturn {
-  /** 当前选中的品牌看板头像 URL（响应式引用） */
-  brandIcon: Ref<string>
+  /** 当前选中的品牌看板头像 URL（只读响应式引用） */
+  brandIcon: Readonly<Ref<string>>
   /** 同步当前选中的品牌头像至浏览器标签页 Favicon */
   syncFavicon: () => void
 }
@@ -49,7 +49,7 @@ export function useBrandIcon(): UseBrandIconReturn {
   }
 
   return {
-    brandIcon: currentIcon,
+    brandIcon: readonly(currentIcon),
     syncFavicon,
   }
 }

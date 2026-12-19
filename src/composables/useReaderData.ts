@@ -12,7 +12,6 @@
 
 import {
   computed,
-  onBeforeUnmount,
   onMounted,
   ref,
   shallowRef,
@@ -22,20 +21,14 @@ import {
   type ShallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  api,
-  ApiError,
-  clearApiDetailCache,
-  onAuthSuccess,
-  onSessionReset,
-  peekCachedDetail,
-} from '@/api/client'
+import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
 import { useIllustrationPool } from '@/composables/useIllustrationPool'
 import { useReadingSession } from '@/composables/useReadingSession'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
-import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
+import { useAuth } from '@/composables/useAuth'
+import { useSessionReloadGuard } from '@/composables/useSessionReloadGuard'
 import { deleteCachedComicDetail } from '@/utils/offlineDb'
 import type { ComicDetail } from '@/types'
 
@@ -93,8 +86,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   const sourceId = computed(() => String(route.params.sourceId ?? ''))
 
   const store = useLibraryStore()
-  const { userId, authenticated, role, reauthenticating } = useAuth()
-  const initialIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  const { userId, reauthenticating } = useAuth()
 
   const detail = shallowRef<ComicDetail | null>(null)
   const loading = ref(true)
@@ -128,51 +120,12 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
   }
 
   /* ---------------- 数据加载与生命周期 ---------------- */
-  let readerAbortController: AbortController | null = null
-  let sessionEpoch = 0
-  let pendingReauthReload = false
-
-  const stopSessionReset = onSessionReset(() => {
-    sessionEpoch += 1
-    pendingReauthReload = true
-    if (readerAbortController) {
-      readerAbortController.abort()
-      readerAbortController = null
-    }
-    detail.value = null
-    loading.value = Boolean(reauthenticating.value && authenticated.value)
-  })
-
-  // 真实 401 链路中 http.ts 先广播 onSessionReset 再触发 onUnauthorized 置 reauthenticating=true；
-  // 同步响应续登态变化：续登期间维持 loading=true 消除空白闪烁，续登失败或退回未登录时归零 loading=false
-  watch(
-    [reauthenticating, authenticated],
-    ([isReauthing, isAuthed]) => {
-      if (!pendingReauthReload) return
-      if (isReauthing && isAuthed) {
-        loading.value = true
-      } else if (!readerAbortController) {
-        loading.value = false
-      }
+  const sessionGuard = useSessionReloadGuard({
+    loading,
+    onSessionReset: () => {
+      detail.value = null
     },
-    { flush: 'sync' },
-  )
-
-  // 瞬时 401 静默续登回同一身份时原地重载详情，不把读者踢出当前页；切换为异身份由 App :key 重建
-  const stopAuthSuccess = onAuthSuccess(() => {
-    if (!pendingReauthReload) return
-    if (
-      authenticated.value &&
-      normalizeSessionIdentity(authenticated.value, role.value, userId.value) === initialIdentity
-    ) {
-      pendingReauthReload = false
-      void loadDetail()
-    } else {
-      pendingReauthReload = false
-      if (!readerAbortController) {
-        loading.value = false
-      }
-    }
+    onReload: () => loadDetail(),
   })
 
   /**
@@ -224,14 +177,13 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   function enterReauthReload() {
     aligningResume.value = false
-    pendingReauthReload = true
     detail.value = null
-    loading.value = true
+    sessionGuard.enterReauthReload()
   }
 
   async function finishReaderLoad(
     comicData: ComicDetail,
-    signal: AbortSignal,
+    controller: AbortController,
     epoch: number,
     alignedPage?: number,
   ) {
@@ -246,7 +198,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         await (alignedPage !== undefined ? onLoaded(comicData, alignedPage) : onLoaded(comicData))
       }
     }
-    if (signal.aborted || epoch !== sessionEpoch) return
+    if (!sessionGuard.isCurrent(controller, epoch)) return
     aligningResume.value = false
   }
 
@@ -255,14 +207,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
     const reqSourceId = sourceId.value
     if (!reqSource || !reqSourceId) return
     const reqUserId = userId.value
-    const epoch = sessionEpoch
-    pendingReauthReload = false
-
-    if (readerAbortController) {
-      readerAbortController.abort()
-    }
-    const controller = new AbortController()
-    readerAbortController = controller
+    const { controller, epoch } = sessionGuard.beginRequest()
 
     const resumeAlignPromise = consumePendingResumeAlignment(reqSource, reqSourceId)
     aligningResume.value = Boolean(resumeAlignPromise)
@@ -293,7 +238,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       let data: ComicDetail
       if (resumeAlignPromise) {
         const [detailRes, alignRes] = await Promise.allSettled([detailPromise, resumeAlignPromise])
-        if (controller.signal.aborted || epoch !== sessionEpoch) return
+        if (!sessionGuard.isCurrent(controller, epoch)) return
         if (alignRes.status === 'fulfilled') {
           if (alignRes.value.status === 'abort') {
             controller.abort()
@@ -319,11 +264,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         data = await detailPromise
       }
 
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
       store.setDetail(data, reqUserId)
-      await finishReaderLoad(data, controller.signal, epoch, alignedPage)
+      await finishReaderLoad(data, controller, epoch, alignedPage)
     } catch (e) {
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
 
       // 401/403/404 属于鉴权失效、越权隔离或作品已删除：严禁保活旧缓存或降级离线副本
       const isAuthOrMissingError =
@@ -368,7 +313,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
       // 离线容错降级：优先命中本地 IndexedDB 完整离线详情；仅单话作品允许回退到书架概要占位（多话占位无真实章节页码）
       const offlineDetail = await store.getOrFetchOfflineDetail(reqSource, reqSourceId, reqUserId)
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
 
       const summary = store.byId(reqSource, reqSourceId)
       const canUseSummaryPlaceholder = Boolean(
@@ -380,7 +325,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         (canUseSummaryPlaceholder && summary ? createPlaceholderDetail(summary) : null)
 
       if (fallback) {
-        await finishReaderLoad(fallback, controller.signal, epoch, alignedPage)
+        await finishReaderLoad(fallback, controller, epoch, alignedPage)
         return
       }
 
@@ -391,9 +336,7 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       toast(e instanceof Error ? e.message : String(e), 'error')
       void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
     } finally {
-      if (readerAbortController === controller) {
-        readerAbortController = null
-      }
+      sessionGuard.releaseRequest(controller)
     }
   }
 
@@ -410,16 +353,6 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
       }
     },
   )
-
-  onBeforeUnmount(() => {
-    stopSessionReset()
-    stopAuthSuccess()
-    pendingReauthReload = false
-    if (readerAbortController) {
-      readerAbortController.abort()
-      readerAbortController = null
-    }
-  })
 
   return {
     detail,

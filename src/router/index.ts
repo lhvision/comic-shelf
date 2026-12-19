@@ -8,6 +8,15 @@ import { useAuth } from '@/composables/useAuth'
 import { useReadingSession } from '@/composables/useReadingSession'
 import { isChunkLoadError, recoverFromChunkError } from '@/utils/chunkRecovery'
 
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** 浏览器标签页标题（路由提交后拼接站点名写入 `document.title`） */
+    title?: string
+    /** 视图过渡层级：目标 rank ≥ 来源 rank 时正向过渡，否则反向过渡 */
+    rank?: number
+  }
+}
+
 const VIEW_TRANSITION_GUARD_TIMEOUT_MS = 350
 const VIEW_TRANSITION_COMMIT_TIMEOUT_MS = 200
 const COVER_TRANSITION_CLEANUP_DELAY_MS = 400

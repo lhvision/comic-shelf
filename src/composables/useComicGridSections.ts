@@ -305,8 +305,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
   watch(isSplitMode, (isSplit, wasSplit) => {
     if (isSplit && !wasSplit) {
       if (activeVisibleCount.value < unifiedVisibleCount.value) {
-        activeVisibleCount.value = Math.min(activeComics.value.length, unifiedVisibleCount.value)
-        activeCount.value = activeVisibleCount.value
+        resetActive(Math.min(activeComics.value.length, unifiedVisibleCount.value))
       }
     }
   })
@@ -345,11 +344,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
       } else {
         // 用户滚动触发新一页加载到达后，自动向外展开新拉取的整批条目
         const addedActive = Math.max(batchStep, activeComics.value.length - oldActiveCount)
-        activeVisibleCount.value = Math.min(
-          activeComics.value.length,
-          activeVisibleCount.value + addedActive,
-        )
-        activeCount.value = activeVisibleCount.value
+        resetActive(Math.min(activeComics.value.length, activeVisibleCount.value + addedActive))
       }
 
       if (isExpandingAllUnified.value) {
@@ -357,11 +352,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
       } else {
         // 单网格模式下同理
         const addedUnified = Math.max(batchStep, newItems.length - oldItems.length)
-        unifiedVisibleCount.value = Math.min(
-          newItems.length,
-          unifiedVisibleCount.value + addedUnified,
-        )
-        unifiedCount.value = unifiedVisibleCount.value
+        resetUnified(Math.min(newItems.length, unifiedVisibleCount.value + addedUnified))
       }
     } else {
       isExpandingAllActive.value = false

@@ -14,16 +14,10 @@
  *    侦听全局 SSE 与跨标签页广播，原地同步收藏与数据变动，避免不必要的大 JSON 重拉。
  */
 
-import { onBeforeUnmount, ref, shallowRef, triggerRef, watch, type Ref, type ShallowRef } from 'vue'
-import {
-  api,
-  ApiError,
-  clearApiDetailCache,
-  onAuthSuccess,
-  onSessionReset,
-  peekCachedDetail,
-} from '@/api/client'
-import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
+import { ref, shallowRef, triggerRef, watch, type Ref, type ShallowRef } from 'vue'
+import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
+import { useAuth } from '@/composables/useAuth'
+import { useSessionReloadGuard } from '@/composables/useSessionReloadGuard'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
@@ -73,8 +67,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   const { source, sourceId, onLoaded, onFallback, onSyncJobState, onError } = options
 
   const store = useLibraryStore()
-  const { userId, authenticated, role, reauthenticating } = useAuth()
-  const initialIdentity = normalizeSessionIdentity(authenticated.value, role.value, userId.value)
+  const { userId, reauthenticating } = useAuth()
   const { toast } = useToast()
   const { lastLibraryEvent } = useSystemEvents()
 
@@ -89,53 +82,14 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
   const isPlaceholder = ref(!existingDetail && Boolean(cachedSummary))
   const loadError = ref('')
   const loading = ref(!detail.value)
-  let loadAbortController: AbortController | null = null
-  let sessionEpoch = 0
-  let pendingReauthReload = false
-
-  const stopSessionReset = onSessionReset(() => {
-    sessionEpoch += 1
-    pendingReauthReload = true
-    if (loadAbortController) {
-      loadAbortController.abort()
-      loadAbortController = null
-    }
-    detail.value = null
-    isPlaceholder.value = false
-    loadError.value = ''
-    loading.value = Boolean(reauthenticating.value && authenticated.value)
-  })
-
-  // 真实 401 链路中 http.ts 先广播 onSessionReset 再触发 onUnauthorized 置 reauthenticating=true；
-  // 同步响应续登态变化：续登期间维持 loading=true 消除空白闪烁，续登失败或退回未登录时归零 loading=false
-  watch(
-    [reauthenticating, authenticated],
-    ([isReauthing, isAuthed]) => {
-      if (!pendingReauthReload) return
-      if (isReauthing && isAuthed) {
-        loading.value = true
-      } else if (!loadAbortController) {
-        loading.value = false
-      }
+  const sessionGuard = useSessionReloadGuard({
+    loading,
+    onSessionReset: () => {
+      detail.value = null
+      isPlaceholder.value = false
+      loadError.value = ''
     },
-    { flush: 'sync' },
-  )
-
-  // 瞬时 401 静默续登回同一身份时原地重载详情，避免 ComicDetailView / ChapterView 永久白屏；异身份由 App :key 重建
-  const stopAuthSuccess = onAuthSuccess(() => {
-    if (!pendingReauthReload) return
-    if (
-      authenticated.value &&
-      normalizeSessionIdentity(authenticated.value, role.value, userId.value) === initialIdentity
-    ) {
-      pendingReauthReload = false
-      void load(false, true)
-    } else {
-      pendingReauthReload = false
-      if (!loadAbortController) {
-        loading.value = false
-      }
-    }
+    onReload: () => load(false, true),
   })
 
   /**
@@ -148,13 +102,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
     const reqSourceId = sourceId.value
     if (!reqSource || !reqSourceId) return
     const reqUserId = userId.value
-    const epoch = sessionEpoch
-    pendingReauthReload = false
-    if (loadAbortController) {
-      loadAbortController.abort()
-    }
-    const controller = new AbortController()
-    loadAbortController = controller
+    const { controller, epoch } = sessionGuard.beginRequest()
     loadError.value = ''
 
     if (!silent && !detail.value) {
@@ -171,7 +119,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
         signal: controller.signal,
         bypassCache,
       })
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
 
       detail.value = data
       isPlaceholder.value = false
@@ -182,12 +130,12 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       // 严格任务驱动轮询：同步后台活跃缓存任务（已并行发起，此处仅消费结果）
       if (onSyncJobState) {
         const job = await jobPromise
-        if (job && !controller.signal.aborted && epoch === sessionEpoch) {
+        if (job && sessionGuard.isCurrent(controller, epoch)) {
           onSyncJobState(job)
         }
       }
     } catch (err) {
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
 
       // 401/403/404 属于鉴权失效、越权隔离或作品已删除：严禁回退离线缓存，403/404 仅驱逐当前用户缓存
       const isAuthOrMissingError =
@@ -195,11 +143,10 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
       if (isAuthOrMissingError) {
         if (err.status === 401 && reauthenticating.value) {
           // 瞬态 401 正在后台静默续登：原地等待 onAuthSuccess 重载，避免空白闪屏或错误弹窗
-          pendingReauthReload = true
           detail.value = null
           isPlaceholder.value = false
           loadError.value = ''
-          loading.value = true
+          sessionGuard.enterReauthReload()
           return
         }
         if (err.status === 403 || err.status === 404) {
@@ -220,7 +167,7 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
 
       // 离线容错降级：仅命中真实 IndexedDB 完整离线详情时才静默接管，绝不静默卡死在假 0 页占位态
       const offlineDetail = await store.getOrFetchOfflineDetail(reqSource, reqSourceId, reqUserId)
-      if (controller.signal.aborted || epoch !== sessionEpoch) return
+      if (!sessionGuard.isCurrent(controller, epoch)) return
 
       if (offlineDetail) {
         detail.value = offlineDetail
@@ -247,11 +194,8 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
         toast(msg, 'error')
       }
     } finally {
-      if (loadAbortController === controller) {
-        if (epoch === sessionEpoch && !pendingReauthReload) {
-          loading.value = false
-        }
-        loadAbortController = null
+      if (sessionGuard.releaseRequest(controller)) {
+        sessionGuard.settleLoading(epoch)
       }
     }
   }
@@ -292,16 +236,6 @@ export function useComicDetail(options: UseComicDetailOptions): UseComicDetailRe
         return
       }
       void load(true, true)
-    }
-  })
-
-  onBeforeUnmount(() => {
-    stopSessionReset()
-    stopAuthSuccess()
-    pendingReauthReload = false
-    if (loadAbortController) {
-      loadAbortController.abort()
-      loadAbortController = null
     }
   })
 

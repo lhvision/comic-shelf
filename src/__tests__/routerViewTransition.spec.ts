@@ -96,6 +96,66 @@ describe('router View Transition guard timeout', () => {
     expect(nextScroll).toEqual({ top: 0 })
   })
 
+  it('ignores stale transition update callbacks after a newer navigation supersedes it', async () => {
+    localStorage.clear()
+    window.history.replaceState({}, '', '/')
+    vi.resetModules()
+    const { api } = await import('@/api/client')
+    vi.spyOn(api, 'authStatus').mockResolvedValue({
+      auth_required: false,
+      authenticated: true,
+      can_write: true,
+      role: 'admin',
+    })
+    const { default: router } = await import('@/router/index')
+    await router.push('/')
+    await router.isReady()
+
+    const updateCallbacks: Array<() => Promise<void>> = []
+    const startVtMock = vi
+      .fn<(arg: { update?: () => Promise<void> }) => ViewTransition>()
+      .mockImplementation((arg: { update?: () => Promise<void> }) => {
+        updateCallbacks.push(arg.update!)
+        return {
+          ready: Promise.resolve(),
+          updateCallbackDone: new Promise(() => {}),
+          finished: new Promise(() => {}),
+          skipTransition: () => {},
+          types: new Set<string>(),
+        } as unknown as ViewTransition
+      })
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: startVtMock,
+    })
+
+    const firstNav = router.push('/comic/jm/11111').catch(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(updateCallbacks).toHaveLength(1)
+
+    const secondNav = router.push('/comic/jm/22222')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(updateCallbacks).toHaveLength(2)
+
+    // 放行第二次导航（350ms 护栏超时），使新路由提交完成
+    await vi.advanceTimersByTimeAsync(360)
+    await secondNav
+    await firstNav
+    expect(router.currentRoute.value.fullPath).toBe('/comic/jm/22222')
+
+    const scrollSpy = vi.mocked(window.scrollTo)
+    scrollSpy.mockClear()
+
+    // 第一次导航迟到的 update 回调必须因导航令牌失配而立即退出，不污染滚动标记与提交槽
+    await updateCallbacks[0]!()
+    expect(scrollSpy).not.toHaveBeenCalled()
+
+    const scrollBehavior = router.options.scrollBehavior!
+    const toLoc = router.resolve('/discovery') as unknown as RouteLocationNormalized
+    const fromLoc = router.resolve('/comic/jm/22222') as unknown as RouteLocationNormalized
+    expect(scrollBehavior(toLoc, fromLoc, null)).toEqual({ top: 0 })
+  })
+
   it('intercepts cold-start navigation to queryless / for active reading session, but leaves in-app and query navigation untouched', async () => {
     localStorage.clear()
     vi.resetModules()

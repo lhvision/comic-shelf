@@ -603,7 +603,9 @@ describe('useAuth', () => {
         devices: [],
       },
     ]
-    guestPasses.modalVisible.value = true
+    vi.spyOn(api, 'getCuratorPasses').mockResolvedValueOnce([])
+    guestPasses.openModal()
+    expect(guestPasses.modalVisible.value).toBe(true)
     imageSearch.searchResults.value = [
       { source: 'jm', source_id: 'secret', page_index: 1, is_cover: false, score: 0.99 },
     ]

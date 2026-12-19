@@ -249,8 +249,8 @@ describe('Guest Modal Components', () => {
     })
 
     it('shares creating state from useGuestPasses and locks GuestModal close and tabs while busy', async () => {
-      const { creating, modalVisible } = useGuestPasses()
-      modalVisible.value = true
+      const { creating, openModal, closeModal } = useGuestPasses()
+      openModal()
       creating.value = true
       try {
         const wrapper = mount(GuestModal, {
@@ -274,7 +274,7 @@ describe('Guest Modal Components', () => {
         wrapper.unmount()
       } finally {
         creating.value = false
-        modalVisible.value = false
+        closeModal()
       }
     })
   })

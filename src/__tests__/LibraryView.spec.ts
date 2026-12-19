@@ -47,7 +47,7 @@ async function mountLibraryView(initialUrl = '/') {
   })
   await flushPromises()
 
-  return { wrapper, warnHandler, warnings, stopPollingSpy }
+  return { wrapper, warnHandler, warnings, stopPollingSpy, router }
 }
 
 describe('LibraryView', () => {
@@ -96,6 +96,31 @@ describe('LibraryView', () => {
     expect(stopPollingSpy).not.toHaveBeenCalled()
     wrapper.unmount()
     expect(stopPollingSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('rehydrates shelf filters when same-path query changes via history navigation', async () => {
+    const { wrapper, router } = await mountLibraryView('/?source=jm&tags=Action')
+    const shelf = useShelfState()
+    expect(shelf.activeTags.value).toEqual(['Action'])
+
+    await router.push('/?source=jm&tags=Comedy&q=bleach&favorite=true&sort=title&status=reading')
+    await flushPromises()
+    expect(shelf.activeTags.value).toEqual(['Comedy'])
+    expect(shelf.search.value).toBe('bleach')
+    expect(shelf.favoritesOnly.value).toBe(true)
+    expect(shelf.sortBy.value).toBe('title')
+    expect(shelf.readingStatus.value).toBe('reading')
+    expect(wrapper.find<HTMLInputElement>('input[type="search"]').element.value).toBe('bleach')
+
+    await router.push('/?source=jm')
+    await flushPromises()
+    expect(shelf.activeTags.value).toEqual([])
+    expect(shelf.search.value).toBe('')
+    expect(shelf.favoritesOnly.value).toBe(false)
+    expect(shelf.sortBy.value).toBe('recent')
+    expect(shelf.readingStatus.value).toBe('all')
+
+    wrapper.unmount()
   })
 
   it('handles DragEvent image drop on root container only when image search is available without mutating dragover dropEffect', async () => {

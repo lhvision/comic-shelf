@@ -10,6 +10,7 @@
  */
 
 import {
+  readonly,
   ref,
   computed,
   nextTick,
@@ -45,8 +46,8 @@ export interface UsePaginationFoldOptions<T> {
 }
 
 export interface UsePaginationFoldReturn<T> {
-  /** 当前已呈现条目数量 */
-  visibleCount: Ref<number>
+  /** 当前已呈现条目数量（只读；通过 loadMore / loadAll / releaseBrake / collapse / reset 变更） */
+  visibleCount: Readonly<Ref<number>>
   /** 当前切片展现的数据子集 */
   visibleItems: ComputedRef<T[]>
   /** 剩余未展开的数据条目数 */
@@ -55,8 +56,8 @@ export interface UsePaginationFoldReturn<T> {
   canCollapse: ComputedRef<boolean>
   /** 是否触碰安全刹车保护（达到阈值且仍有剩余项） */
   isBraked: ComputedRef<boolean>
-  /** 当前生效的刹车阈值 */
-  currentBrakeThreshold: Ref<number>
+  /** 当前生效的刹车阈值（只读） */
+  currentBrakeThreshold: Readonly<Ref<number>>
   /** 再展开一批 */
   loadMore: () => void
   /**
@@ -150,12 +151,12 @@ export function usePaginationFold<T>(
   }
 
   return {
-    visibleCount,
+    visibleCount: readonly(visibleCount),
     visibleItems,
     remainingCount,
     canCollapse,
     isBraked,
-    currentBrakeThreshold,
+    currentBrakeThreshold: readonly(currentBrakeThreshold),
     loadMore,
     loadAll,
     releaseBrake,
