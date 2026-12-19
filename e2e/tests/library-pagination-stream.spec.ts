@@ -27,18 +27,19 @@ test.describe('书架流式分页、阅读状态分段胶囊与视口平稳性 E
     await expect(readingTab).toBeVisible()
     await readingTab.click()
 
-    // 验证 URL query 更新为 ?status=reading
-    await expect(page).toHaveURL(/\?.*status=reading/)
+    // 阅读状态筛选以内存 SSOT 驱动，不反向写 URL（避免高频 router.replace 抢占导航）
     await expect(readingTab).toHaveAttribute('aria-selected', 'true')
+    const allTab = page.locator('.segmented-tab', { hasText: '全部' })
+    await expect(allTab).toHaveAttribute('aria-selected', 'false')
 
     // 验证视口未被暴力滚回 0（保留浏览心流）
     const scrollAfter = await page.evaluate(() => window.scrollY)
     expect(scrollAfter).toBeGreaterThan(0)
 
     // 4. 点击「全部」分段胶囊切回
-    const allTab = page.locator('.segmented-tab', { hasText: '全部' })
     await allTab.click()
-    await expect(page).not.toHaveURL(/status=reading/)
+    await expect(allTab).toHaveAttribute('aria-selected', 'true')
+    await expect(readingTab).toHaveAttribute('aria-selected', 'false')
 
     // 5. 断言全程 0 TransitionGroup 警告
     expect(warnings).toHaveLength(0)

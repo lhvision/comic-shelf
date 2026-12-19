@@ -1,6 +1,7 @@
-import { test, expect } from './fixture'
+import { test, expect, blockReadingProgressWrites } from './fixture'
 
 test('验证组件治理后首页、收录面板、存储浮层与阅读器交互无误', async ({ gotoRoute, page }) => {
+  await blockReadingProgressWrites(page)
   // 1. 访问单源工作台：禁漫收录 https://localhost:5173/?source=jm
   await gotoRoute('/?source=jm')
   await expect(page.locator('.site-header')).toBeVisible()
@@ -75,5 +76,5 @@ test('验证组件治理后首页、收录面板、存储浮层与阅读器交�
   const backBtn = page.locator('.create-head .back-btn')
   await expect(backBtn).toBeVisible()
   await backBtn.click()
-  await page.waitForURL('/')
+  await page.waitForURL((url) => url.pathname === '/')
 })

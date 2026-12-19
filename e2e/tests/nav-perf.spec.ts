@@ -1,6 +1,7 @@
-import { test, expect } from './fixture'
+import { test, expect, blockReadingProgressWrites } from './fixture'
 
 test('验证首页->详情页->阅读页首次与二次点击流转时延及卡顿', async ({ gotoRoute, page }) => {
+  await blockReadingProgressWrites(page)
   // 1. 访问首页
   await gotoRoute('/')
   const firstCard = page.locator('.comic-card .card-link').first()
@@ -43,7 +44,10 @@ test('验证首页->详情页->阅读页首次与二次点击流转时延及卡�
   )
 
   // 2. 返回首页，测试二次导航
+  // 关闭冷启动恢复开关：page.goto 属于整页卸载，会经 pagehide 回写活跃阅读会话，
+  // 直接访问无参根路径会被冷启动恢复守卫重定向回阅读器。
   console.log('\n--- 二次导航测试 (已有缓存与热模块) ---')
+  await page.evaluate(() => localStorage.setItem('comic-shelf:resume-on-launch:v1', 'false'))
   await gotoRoute('/')
   await expect(firstCard).toBeVisible()
 

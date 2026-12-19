@@ -358,10 +358,11 @@ test('验证 AppPopover 隐式锚点、AppTooltip Toggletip 过渡、.anchored-a
     const infoBtn = page.locator('.title-info-btn')
     await expect(infoBtn).toBeVisible({ timeout: 10000 })
 
-    const tipId = await infoBtn.getAttribute('aria-describedby')
+    const tipId = await infoBtn.getAttribute('popovertarget')
     expect(tipId).toBeTruthy()
-    expect(await infoBtn.getAttribute('popovertarget')).toBe(tipId)
+    expect(await infoBtn.getAttribute('aria-describedby')).toBeNull()
     expect(await infoBtn.getAttribute('aria-controls')).toBe(tipId)
+    expect(await infoBtn.getAttribute('aria-expanded')).toBe('false')
 
     const tip = page.locator(`#${tipId}`)
     await expect(tip).toBeAttached()

@@ -100,15 +100,17 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
         await page.waitForURL(/\/chapter\//)
 
         // 验证章节页（ChapterView）核心操作与返回按钮
-        const chapterBackBtn = page.locator('.chapter-top-bar .btn.btn-shape-circle')
+        const chapterBackBtn = page.locator('button[aria-label="返回本子详情"]')
         await expect(chapterBackBtn).toBeVisible()
-        await expect(chapterBackBtn).toHaveAttribute('aria-label', '返回漫画目录')
+        await expect(chapterBackBtn).toHaveClass(/btn-shape-circle/)
+        await expect(chapterBackBtn).toHaveAttribute('aria-label', '返回本子详情')
 
-        // 验证章节底栏翻页动作条
-        const chapterActions = page.locator('.chapter-actions')
-        await expect(chapterActions).toBeVisible()
-        const actionButtons = chapterActions.locator('.btn')
-        expect(await actionButtons.count()).toBeGreaterThanOrEqual(1)
+        // 验证章节页核心阅读动作与顶部操作按钮
+        const chapterReadBtn = page.getByRole('button', { name: /开始阅读本话|继续阅读/ })
+        await expect(chapterReadBtn).toBeVisible()
+        await expect(chapterReadBtn).toHaveClass(/btn-primary/)
+        const chapterActionButtons = page.locator('section.surface').first().locator('.btn')
+        expect(await chapterActionButtons.count()).toBeGreaterThanOrEqual(1)
       }
     }
   })
@@ -210,6 +212,10 @@ test.describe('全站 AppButton 统一按钮体系与多态治理 E2E 全面验�
     await expect(titleInfoBtn).toHaveClass(/is-icon-only/)
     await expect(titleInfoBtn).toHaveClass(/btn-ghost/)
     await expect(titleInfoBtn).toHaveAttribute('aria-label', '查看权限隔离说明')
+
+    // 弹窗初始焦点落在首个可操作控件（激活 Tab），不会误触发标题栏 Toggletip 导致首次 Escape 仅关闭气泡
+    await expect(modal.locator('.segmented-tab.is-active')).toBeFocused()
+    await expect(titleInfoBtn).toHaveAttribute('aria-expanded', 'false')
 
     // 3. 验证现存名册卡片内的 AppButton 核心动作
     const guestCard = modal.locator('.pass-card')
