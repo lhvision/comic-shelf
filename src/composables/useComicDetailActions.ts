@@ -7,20 +7,11 @@
  * 承载单本漫画的作品概览、章节目录切片、画页重订与元数据维护。
  */
 
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  reactive,
-  ref,
-  triggerRef,
-  watch,
-  type Ref,
-} from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, triggerRef, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useToast } from '@/composables/useToast'
-import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { MODAL_LOAD_ERROR_MESSAGE, useModalMountLatch } from '@/composables/useLazyModal'
 import { useCoverTransition } from '@/composables/useCoverTransition'
 import { useHierarchicalNavigation } from '@/composables/useHierarchicalNavigation'
 import { useLazyWebMCP } from '@/composables/useLazyWebMCP'
@@ -166,13 +157,6 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
   const directPassOpen = ref(false)
   const refreshing = ref(false)
 
-  const mountedModals = reactive<Record<DetailModalKey, boolean>>({
-    edit: false,
-    append: false,
-    replace: false,
-    groups: false,
-    directPass: false,
-  })
   const modalOpenRefs: Record<DetailModalKey, Ref<boolean>> = {
     edit: editOpen,
     append: appendOpen,
@@ -180,17 +164,10 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
     groups: groupsOpen,
     directPass: directPassOpen,
   }
-  watch([editOpen, appendOpen, replaceOpen, groupsOpen, directPassOpen], ([e, a, r, g, d]) => {
-    if (e) mountedModals.edit = true
-    if (a) mountedModals.append = true
-    if (r) mountedModals.replace = true
-    if (g) mountedModals.groups = true
-    if (d) mountedModals.directPass = true
-  })
+  const { mounted: mountedModals, reset: resetMountedModal } = useModalMountLatch(modalOpenRefs)
 
   function onModalLoadError(key: DetailModalKey) {
-    modalOpenRefs[key].value = false
-    mountedModals[key] = false
+    resetMountedModal(key)
     toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 

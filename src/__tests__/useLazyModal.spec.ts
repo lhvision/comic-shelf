@@ -307,24 +307,24 @@ describe('useChapterManagement lazy modal latches and error recovery', () => {
       global: { plugins: [router] },
     })
 
-    expect(exposed.replaceModalEverOpened.value).toBe(false)
-    expect(exposed.appendModalEverOpened.value).toBe(false)
+    expect(exposed.mountedModals.replace).toBe(false)
+    expect(exposed.mountedModals.append).toBe(false)
 
     // 打开重新装订弹窗 -> 单向闩置 true，关闭后仍维持挂载
     exposed.replaceOpen.value = true
     await nextTick()
-    expect(exposed.replaceModalEverOpened.value).toBe(true)
+    expect(exposed.mountedModals.replace).toBe(true)
 
     exposed.replaceOpen.value = false
     await nextTick()
-    expect(exposed.replaceModalEverOpened.value).toBe(true)
+    expect(exposed.mountedModals.replace).toBe(true)
 
     // 加载失败 -> 双复位并精准弹出 1 条错误 toast
     exposed.replaceOpen.value = true
     await nextTick()
     exposed.onModalLoadError('replace')
     expect(exposed.replaceOpen.value).toBe(false)
-    expect(exposed.replaceModalEverOpened.value).toBe(false)
+    expect(exposed.mountedModals.replace).toBe(false)
     expect(toastState.toasts.value).toHaveLength(1)
     expect(toastState.toasts.value[0]).toMatchObject({
       tone: 'error',
@@ -337,11 +337,11 @@ describe('useChapterManagement lazy modal latches and error recovery', () => {
 
     exposed.appendOpen.value = true
     await nextTick()
-    expect(exposed.appendModalEverOpened.value).toBe(true)
+    expect(exposed.mountedModals.append).toBe(true)
 
     exposed.onModalLoadError('append')
     expect(exposed.appendOpen.value).toBe(false)
-    expect(exposed.appendModalEverOpened.value).toBe(false)
+    expect(exposed.mountedModals.append).toBe(false)
     expect(toastState.toasts.value).toHaveLength(1)
     expect(toastState.toasts.value[0]).toMatchObject({
       tone: 'error',

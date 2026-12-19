@@ -7,11 +7,11 @@
  * - 精准解构与契约自解释。
  */
 
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
-import { MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
+import { MODAL_LOAD_ERROR_MESSAGE, useModalMountLatch } from '@/composables/useLazyModal'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
 import type { Chapter, ComicDetail, DropdownOption } from '@/types'
@@ -49,12 +49,9 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
   // 重新装订与追加画页弹窗状态及按需单向挂载闩
   const replaceOpen = ref(false)
   const appendOpen = ref(false)
-  const replaceModalEverOpened = ref(false)
-  const appendModalEverOpened = ref(false)
-
-  watch([replaceOpen, appendOpen], ([replace, append]) => {
-    if (replace) replaceModalEverOpened.value = true
-    if (append) appendModalEverOpened.value = true
+  const { mounted: mountedModals, reset: resetMountedModal } = useModalMountLatch({
+    replace: replaceOpen,
+    append: appendOpen,
   })
 
   /**
@@ -63,13 +60,7 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
    * @param key 加载失败的弹窗键（`'replace'` 重新装订 / `'append'` 追加画页）
    */
   function onModalLoadError(key: ChapterLazyModalKey) {
-    if (key === 'replace') {
-      replaceOpen.value = false
-      replaceModalEverOpened.value = false
-    } else {
-      appendOpen.value = false
-      appendModalEverOpened.value = false
-    }
+    resetMountedModal(key)
     toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 
@@ -190,8 +181,7 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
     removing,
     replaceOpen,
     appendOpen,
-    replaceModalEverOpened,
-    appendModalEverOpened,
+    mountedModals,
     chapterMoreOptions,
     onChapterMoreSelect,
     onModalLoadError,

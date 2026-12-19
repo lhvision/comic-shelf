@@ -119,8 +119,7 @@ const {
   removing,
   replaceOpen,
   appendOpen,
-  replaceModalEverOpened,
-  appendModalEverOpened,
+  mountedModals,
   chapterMoreOptions,
   onChapterMoreSelect,
   onModalLoadError,
@@ -430,7 +429,7 @@ onMounted(() => {
 
       <!-- 重新装订本话弹窗 -->
       <ReplacePagesModal
-        v-if="replaceModalEverOpened || replaceOpen"
+        v-if="mountedModals.replace || replaceOpen"
         v-model:open="replaceOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"
@@ -444,7 +443,7 @@ onMounted(() => {
 
       <!-- 在本话追加画页弹窗 -->
       <AppendPagesModal
-        v-if="appendModalEverOpened || appendOpen"
+        v-if="mountedModals.append || appendOpen"
         v-model:open="appendOpen"
         :meta="detail.meta"
         :initial-chapter-id="activeChapter.id"

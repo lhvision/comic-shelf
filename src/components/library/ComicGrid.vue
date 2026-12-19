@@ -8,18 +8,13 @@
  * 起步展示，末尾通过折叠卡（.shelf-fold-card）提示剩余藏书并支持手动步进/全量展开与随时收起，
  * 彻底避免海量 DOM 阻塞与滚动条无节制失控拉长。
  */
-import { ref, computed, watch, onBeforeUnmount, useTemplateRef } from 'vue'
-import { useIntersectionObserver } from '@vueuse/core'
+import { useTemplateRef } from 'vue'
 import type { LibrarySummary } from '@/types'
 import ComicCard from '@/components/ComicCard.vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { liveCacheKey, type LiveCacheState } from '@/stores/library'
-import { isCompletedComic } from '@/utils/is'
-import { usePaginationFold, DEFAULT_LOAD_ALL_CAP } from '@/composables/usePaginationFold'
-
-const SENTINEL_OBSERVER_ROOT_MARGIN = '300px 0px'
-const SENTINEL_RECHECK_DISTANCE_PX = 600
+import { useComicGridSections } from '@/composables/useComicGridSections'
 
 const props = withDefaults(
   defineProps<{
@@ -54,28 +49,6 @@ const props = withDefaults(
   },
 )
 
-const isCompleted = isCompletedComic
-
-// 未读/在读藏书与已读完藏书在最近排序下分离
-const activeComics = computed(() =>
-  props.isRecentSort ? props.items.filter((item) => !isCompleted(item)) : props.items,
-)
-
-const completedComics = computed(() =>
-  props.isRecentSort ? props.items.filter((item) => isCompleted(item)) : [],
-)
-
-const completedCount = computed(() => completedComics.value.length)
-
-const allCompleted = computed(
-  () => props.isRecentSort && props.items.length > 0 && props.items.every(isCompleted),
-)
-
-// 双分区模式：在最近收录排序下，同时存在未读和已读书籍时启用
-const isSplitMode = computed(
-  () => props.isRecentSort && activeComics.value.length > 0 && completedComics.value.length > 0,
-)
-
 const archiveOpen = defineModel<boolean>('archiveOpen', { default: false })
 const activeCount = defineModel<number>('activeCount')
 const archiveCount = defineModel<number>('archiveCount')
@@ -94,321 +67,53 @@ const archiveDrawerEl = useTemplateRef<HTMLElement>('archiveDrawerEl')
 const activeSentinelEl = useTemplateRef<HTMLElement>('activeSentinelEl')
 const unifiedSentinelEl = useTemplateRef<HTMLElement>('unifiedSentinelEl')
 
-// 1. 未读区分批状态
 const {
-  visibleItems: visibleActiveItems,
-  remainingCount: remainingActiveCount,
-  canCollapse: canCollapseActiveRaw,
-  visibleCount: activeVisibleCount,
-  isBraked: isBrakedActive,
-  loadMore: loadMoreActive,
-  loadAll: loadAllActive,
-  releaseBrake: releaseBrakeActive,
-  collapse: collapseActive,
-  reset: resetActive,
-} = usePaginationFold({
-  items: activeComics,
-  step: () => props.batchStep,
-  initialVisibleCount: () => activeCount.value,
-  brakeThreshold: () => props.brakeThreshold,
-  totalCount: () => (isSplitMode.value ? undefined : props.totalCount),
-  scrollTarget: gridWrapEl,
-  onChange: (count) => {
-    activeCount.value = count
-  },
-})
-const canCollapseActive = computed(() => canCollapseActiveRaw.value)
-
-// 2. 卷末归档专匣状态
-function toggleArchive() {
-  archiveOpen.value = !archiveOpen.value
-}
-
-const {
-  visibleItems: visibleArchiveItems,
-  remainingCount: remainingArchiveCount,
-  canCollapse: canCollapseArchive,
-  visibleCount: archiveVisibleCount,
-  loadMore: loadMoreArchive,
-  loadAll: loadAllArchive,
-  collapse: collapseArchive,
-  reset: resetArchive,
-} = usePaginationFold({
-  items: completedComics,
-  step: () => props.batchStep,
-  initialVisibleCount: () => archiveCount.value,
-  brakeThreshold: () => props.brakeThreshold,
-  scrollTarget: archiveDrawerEl,
-  onChange: (count) => {
-    archiveCount.value = count
-  },
-})
-
-// 3. 全局单网格（非 splitMode 时：如全已读、全未读、非最近收录）
-const {
-  visibleItems: rawVisibleItems,
+  activeComics,
+  completedComics,
+  completedCount,
+  allCompleted,
+  isSplitMode,
+  toggleArchive,
+  visibleActiveItems,
+  remainingActiveCount,
+  canCollapseActive,
+  isBrakedActive,
+  handleContinueActive,
+  handleLoadAllActive,
+  onCollapseActive,
+  visibleArchiveItems,
+  remainingArchiveCount,
+  canCollapseArchive,
+  loadMoreArchive,
+  handleLoadAllArchive,
+  collapseArchive,
+  visibleItems,
   remainingCount,
-  canCollapse: canCollapseRaw,
-  visibleCount: unifiedVisibleCount,
-  isBraked: isBrakedUnified,
-  loadMore,
-  loadAll,
-  releaseBrake: releaseBrakeUnified,
-  collapse,
-  reset: resetUnified,
-} = usePaginationFold({
+  canCollapse,
+  isBrakedUnified,
+  handleContinueUnified,
+  handleLoadAllUnified,
+  onCollapseUnified,
+} = useComicGridSections({
   items: () => props.items,
-  step: () => props.batchStep,
-  initialVisibleCount: () => unifiedCount.value,
+  isRecentSort: () => props.isRecentSort,
+  loading: () => props.loading,
+  loadingMore: () => props.loadingMore,
+  hasMore: () => props.hasMore,
+  batchStep: () => props.batchStep,
   brakeThreshold: () => props.brakeThreshold,
   totalCount: () => props.totalCount,
-  scrollTarget: gridWrapEl,
-  onChange: (count) => {
-    unifiedCount.value = count
-  },
-})
-
-useIntersectionObserver(
+  gridWrapEl,
+  archiveDrawerEl,
   activeSentinelEl,
-  ([entry]) => {
-    if (entry?.isIntersecting && !props.loading && !props.loadingMore) {
-      triggerActiveStreamLoad()
-    }
-  },
-  { rootMargin: SENTINEL_OBSERVER_ROOT_MARGIN },
-)
-
-useIntersectionObserver(
   unifiedSentinelEl,
-  ([entry]) => {
-    if (entry?.isIntersecting && !props.loading && !props.loadingMore) {
-      triggerUnifiedStreamLoad()
-    }
-  },
-  { rootMargin: SENTINEL_OBSERVER_ROOT_MARGIN },
-)
-
-function triggerActiveStreamLoad() {
-  if (isBrakedActive.value) return
-
-  if (visibleActiveItems.value.length < activeComics.value.length) {
-    loadMoreActive()
-  } else if (props.hasMore) {
-    emit('loadMore')
-  }
-}
-
-function triggerUnifiedStreamLoad() {
-  if (isBrakedUnified.value) return
-
-  if (visibleItems.value.length < props.items.length) {
-    loadMore()
-  } else if (props.hasMore) {
-    emit('loadMore')
-  }
-}
-
-const isExpandingAllActive = ref(false)
-const isExpandingAllUnified = ref(false)
-
-function onCollapseActive() {
-  isExpandingAllActive.value = false
-  collapseActive()
-}
-
-function onCollapseUnified() {
-  isExpandingAllUnified.value = false
-  collapse()
-}
-
-function handleContinueActive() {
-  if (isBrakedActive.value) {
-    releaseBrakeActive(props.batchStep * 2)
-  } else {
-    loadMoreActive()
-  }
-  if (visibleActiveItems.value.length >= activeComics.value.length && props.hasMore) {
-    emit('loadMore')
-  }
-}
-
-function handleLoadAllActive() {
-  isExpandingAllActive.value = true
-  loadAllActive(DEFAULT_LOAD_ALL_CAP)
-  if (props.hasMore) {
-    emit('loadAll')
-  }
-}
-
-function handleContinueUnified() {
-  if (isBrakedUnified.value) {
-    releaseBrakeUnified(props.batchStep * 2)
-  } else {
-    loadMore()
-  }
-  if (visibleItems.value.length >= props.items.length && props.hasMore) {
-    emit('loadMore')
-  }
-}
-
-function handleLoadAllUnified() {
-  isExpandingAllUnified.value = true
-  loadAll(DEFAULT_LOAD_ALL_CAP)
-  if (props.hasMore) {
-    emit('loadAll')
-  }
-}
-
-function handleLoadAllArchive() {
-  loadAllArchive(DEFAULT_LOAD_ALL_CAP)
-}
-
-const visibleItems = computed(() => rawVisibleItems.value)
-const canCollapse = computed(() => canCollapseRaw.value)
-
-watch(activeCount, (count) => {
-  if (count !== undefined && count !== activeVisibleCount.value) {
-    resetActive(count)
-  }
+  archiveOpen,
+  activeCount,
+  archiveCount,
+  unifiedCount,
+  onLoadMore: () => emit('loadMore'),
+  onLoadAll: () => emit('loadAll'),
 })
-watch(archiveCount, (count) => {
-  if (count !== undefined && count !== archiveVisibleCount.value) {
-    resetArchive(count)
-  }
-})
-watch(unifiedCount, (count) => {
-  if (count !== undefined && count !== unifiedVisibleCount.value) {
-    resetUnified(count)
-  }
-})
-
-watch(isSplitMode, (isSplit, wasSplit) => {
-  if (isSplit && !wasSplit) {
-    if (activeVisibleCount.value < unifiedVisibleCount.value) {
-      activeVisibleCount.value = Math.min(activeComics.value.length, unifiedVisibleCount.value)
-      activeCount.value = activeVisibleCount.value
-    }
-  }
-})
-
-function hasItemOverlap(oldItems: LibrarySummary[], newItems: LibrarySummary[]): boolean {
-  const newKeys = new Set<string>()
-  for (let i = 0; i < newItems.length; i++) {
-    const n = newItems[i]
-    if (n) newKeys.add(`${n.source}:${n.source_id}`)
-  }
-  for (let i = 0; i < oldItems.length; i++) {
-    const old = oldItems[i]
-    if (old && newKeys.has(`${old.source}:${old.source_id}`)) return true
-  }
-  return false
-}
-
-// 当数据源发生变化时：
-// 1. 若为增量分页加载（append），自动向外顺延展现新拉取的批次，解决第二页加载后仍不渲染问题；
-// 2. 若为全新查询/筛选变更，收拢全量展开态并重置可见数；
-// 3. 若为原地状态更新且当前可见数越界，进行安全钳制。
-watch(
-  () => props.items,
-  (newItems, oldItems = []) => {
-    const isAppend =
-      oldItems.length > 0 &&
-      newItems.length > oldItems.length &&
-      (props.loadingMore ||
-        (newItems[0]?.source === oldItems[0]?.source &&
-          newItems[0]?.source_id === oldItems[0]?.source_id) ||
-        hasItemOverlap(oldItems, newItems))
-
-    if (isAppend) {
-      const oldActiveCount = oldItems.filter((i) => !isCompleted(i)).length
-      if (isExpandingAllActive.value) {
-        loadAllActive(DEFAULT_LOAD_ALL_CAP)
-      } else {
-        // 用户滚动触发新一页加载到达后，自动向外展开新拉取的整批条目
-        const addedActive = Math.max(props.batchStep, activeComics.value.length - oldActiveCount)
-        activeVisibleCount.value = Math.min(
-          activeComics.value.length,
-          activeVisibleCount.value + addedActive,
-        )
-        activeCount.value = activeVisibleCount.value
-      }
-
-      if (isExpandingAllUnified.value) {
-        loadAll(DEFAULT_LOAD_ALL_CAP)
-      } else {
-        // 单网格模式下同理
-        const addedUnified = Math.max(props.batchStep, newItems.length - oldItems.length)
-        unifiedVisibleCount.value = Math.min(
-          newItems.length,
-          unifiedVisibleCount.value + addedUnified,
-        )
-        unifiedCount.value = unifiedVisibleCount.value
-      }
-    } else {
-      isExpandingAllActive.value = false
-      isExpandingAllUnified.value = false
-      if (activeCount.value === undefined) {
-        resetActive()
-        resetArchive()
-        resetUnified()
-      } else {
-        if (activeVisibleCount.value > activeComics.value.length) {
-          resetActive(Math.max(props.batchStep, activeComics.value.length))
-        }
-        if (archiveVisibleCount.value > completedComics.value.length) {
-          resetArchive(Math.max(props.batchStep, completedComics.value.length))
-        }
-        if (unifiedVisibleCount.value > newItems.length) {
-          resetUnified(Math.max(props.batchStep, newItems.length))
-        }
-      }
-    }
-  },
-)
-
-let sentinelRecheckRaf: number | null = null
-
-function cancelSentinelRecheck() {
-  if (sentinelRecheckRaf !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(sentinelRecheckRaf)
-    sentinelRecheckRaf = null
-  }
-}
-
-onBeforeUnmount(cancelSentinelRecheck)
-
-watch(
-  () => props.loadingMore,
-  (loadingMore, prevLoadingMore) => {
-    if (prevLoadingMore && !loadingMore) {
-      if (!props.hasMore) {
-        isExpandingAllActive.value = false
-        isExpandingAllUnified.value = false
-      }
-      // 流式加载结束后安排到下一帧 rAF 测量触底桩，避免在 DOM 变更后同步强制重排
-      cancelSentinelRecheck()
-      const checkSentinel = () => {
-        sentinelRecheckRaf = null
-        if (isSplitMode.value && activeSentinelEl.value) {
-          const rect = activeSentinelEl.value.getBoundingClientRect()
-          if (rect.top <= window.innerHeight + SENTINEL_RECHECK_DISTANCE_PX) {
-            triggerActiveStreamLoad()
-          }
-        } else if (!isSplitMode.value && unifiedSentinelEl.value) {
-          const rect = unifiedSentinelEl.value.getBoundingClientRect()
-          if (rect.top <= window.innerHeight + SENTINEL_RECHECK_DISTANCE_PX) {
-            triggerUnifiedStreamLoad()
-          }
-        }
-      }
-      if (typeof requestAnimationFrame === 'function') {
-        sentinelRecheckRaf = requestAnimationFrame(checkSentinel)
-      } else {
-        checkSentinel()
-      }
-    }
-  },
-)
 </script>
 
 <template>
