@@ -134,7 +134,8 @@ export function useComicDetailWebMCP(
       }
 
       await router.push({
-        path: `/comic/${encodeURIComponent(source.value)}/${encodeURIComponent(sourceId.value)}/read/${targetPage}`,
+        name: 'reader',
+        params: { source: source.value, sourceId: sourceId.value, page: targetPage },
         query,
       })
 

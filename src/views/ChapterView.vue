@@ -43,13 +43,21 @@ const { detail, loading, isPlaceholder, loadError, load } = useComicDetail({
   sourceId,
   onLoaded: () => {
     setChapterById(chapterId.value)
-    if (!activeChapter.value) router.replace(`/comic/${source.value}/${sourceId.value}`)
+    if (!activeChapter.value) {
+      void router.replace({
+        name: 'comic-detail',
+        params: { source: source.value, sourceId: sourceId.value },
+      })
+    }
   },
   onFallback: () => setChapterById(chapterId.value),
   onSyncJobState: (job) => syncJobStateDelegate?.(job),
   onError: (e) => {
     toast(e instanceof Error ? e.message : String(e), 'error')
-    router.replace(`/comic/${source.value}/${sourceId.value}`)
+    void router.replace({
+      name: 'comic-detail',
+      params: { source: source.value, sourceId: sourceId.value },
+    })
   },
 })
 

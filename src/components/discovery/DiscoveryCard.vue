@@ -20,7 +20,10 @@ const emit = defineEmits<{
 
 const rankFormatted = computed(() => String(props.rank).padStart(2, '0'))
 const isTopThree = computed(() => props.rank <= 3)
-const libraryRoute = computed(() => `/comic/${props.item.source}/${props.item.source_id}`)
+const libraryRoute = computed(() => ({
+  name: 'comic-detail',
+  params: { source: props.item.source, sourceId: props.item.source_id },
+}))
 
 // Scheme A: On-demand cover viewing (not loaded by default; purely opt-in)
 const showCover = ref(false)
@@ -264,7 +267,13 @@ function retryCover() {
 
         <div v-else-if="item.mirror_source" class="mirror-action-split">
           <AppButton
-            :to="`/comic/${item.mirror_source}/${item.mirror_source_id}`"
+            :to="{
+              name: 'comic-detail',
+              params: {
+                source: item.mirror_source,
+                sourceId: item.mirror_source_id ?? '',
+              },
+            }"
             variant="secondary"
             size="sm"
             class="mirror-btn"

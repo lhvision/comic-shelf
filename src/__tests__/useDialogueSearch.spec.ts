@@ -159,7 +159,8 @@ describe('useDialogueSearch', () => {
 
       expect(isOpen.value).toBe(false)
       expect(mockRouter.push).toHaveBeenCalledWith({
-        path: '/comic/jm/1059521/read/5',
+        name: 'reader',
+        params: { source: 'jm', sourceId: '1059521', page: 5 },
         query: {
           bubble_box: '0.0457,0.0469,0.1997,0.1375',
           bubble_text: '久违的与老师外出',
@@ -190,7 +191,8 @@ describe('useDialogueSearch', () => {
       )
 
       expect(mockRouter.push).toHaveBeenCalledWith({
-        path: '/comic/jm/1206348/read/16',
+        name: 'reader',
+        params: { source: 'jm', sourceId: '1206348', page: 16 },
         query: {
           bubble_box: '0.4288,0.1573,0.5077,0.2156',
           bubble_boxes: '0.6066,0.2615,0.7077,0.2927',

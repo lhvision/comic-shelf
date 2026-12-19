@@ -45,7 +45,7 @@ function displayNumber() {
 }
 
 function readerLink() {
-  const base = `/comic/${props.source}/${props.sourceId}/read/${props.index}`
+  const base = `/comic/${encodeURIComponent(props.source)}/${encodeURIComponent(props.sourceId)}/read/${props.index}`
   return props.chapterId ? `${base}?chapter=${encodeURIComponent(props.chapterId)}` : base
 }
 

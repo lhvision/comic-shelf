@@ -334,7 +334,10 @@ export function useLocalWorkshop(options: UseLocalWorkshopOptions = {}) {
     })
     toast(formatLocalImportToast(comic.meta, kindLabel), 'info')
     if (!disposed) {
-      void router.replace(`/comic/${comic.meta.source}/${sourceId}`)
+      void router.replace({
+        name: 'comic-detail',
+        params: { source: comic.meta.source, sourceId },
+      })
     }
   }
 

@@ -89,7 +89,10 @@ function onFocusIn(event: FocusEvent) {
   prefetchRoute()
 }
 
-const route = computed(() => `/comic/${props.comic.source}/${props.comic.source_id}`)
+const route = computed(() => ({
+  name: 'comic-detail',
+  params: { source: props.comic.source, sourceId: props.comic.source_id },
+}))
 
 const deckCovers = computed(() => props.comic.cover_paths.slice(1, 4))
 const primaryTags = computed(() => props.comic.tags.slice(0, 3))
@@ -198,7 +201,14 @@ const effectiveCover = computed(() => {
             <span class="id-stamp truncate" :title="comic.display_id">{{ comic.display_id }}</span>
             <RouterLink
               v-if="searchMatch"
-              :to="`/comic/${comic.source}/${comic.source_id}/read/${searchMatch.bestMatchPage}`"
+              :to="{
+                name: 'reader',
+                params: {
+                  source: comic.source,
+                  sourceId: comic.source_id,
+                  page: searchMatch.bestMatchPage,
+                },
+              }"
               class="match-stamp touch-target--y truncate"
               @click.stop
               :title="`第 ${searchMatch.bestMatchPage} 页匹配度 ${Math.round(searchMatch.bestScore * 100)}%，点击直接阅读`"

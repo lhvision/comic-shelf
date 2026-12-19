@@ -149,7 +149,7 @@ const autoUpdateLabel = computed(() => {
           <router-link
             v-for="m in mirrors"
             :key="`${m.source}-${m.source_id}`"
-            :to="`/comic/${m.source}/${m.source_id}`"
+            :to="{ name: 'comic-detail', params: { source: m.source, sourceId: m.source_id } }"
             class="mirror-link-chip"
             :title="`前往查看【${getSourceShortName(m.source)}】《${m.title}》`"
           >

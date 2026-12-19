@@ -252,7 +252,8 @@ export function useDialogueSearch(options: UseDialogueSearchOptions = {}): UseDi
     if (item.text) queryObj.bubble_text = item.text
 
     void router.push({
-      path: `/comic/${encodeURIComponent(item.source)}/${encodeURIComponent(item.source_id)}/read/${item.page_index}`,
+      name: 'reader',
+      params: { source: item.source, sourceId: item.source_id, page: item.page_index },
       query: queryObj,
     })
   }

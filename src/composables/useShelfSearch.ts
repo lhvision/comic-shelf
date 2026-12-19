@@ -220,9 +220,10 @@ export function useShelfSearch(options: UseShelfSearchOptions): UseShelfSearchRe
       const picked = list[Math.floor(Math.random() * list.length)]
       if (picked) {
         toast(`随手翻得一卷：《${picked.title}》`, 'success')
-        void router.push(
-          `/comic/${encodeURIComponent(picked.source)}/${encodeURIComponent(picked.source_id)}`,
-        )
+        void router.push({
+          name: 'comic-detail',
+          params: { source: picked.source, sourceId: picked.source_id },
+        })
       }
     },
   })

@@ -367,7 +367,8 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
 
       if (openReader) {
         await router.push({
-          path: `/comic/${encodeURIComponent(picked.source)}/${encodeURIComponent(picked.source_id)}/read/1`,
+          name: 'reader',
+          params: { source: picked.source, sourceId: picked.source_id, page: 1 },
         })
       } else {
         await router.push({
@@ -524,7 +525,8 @@ export function useShelfWebMCP(options: UseShelfWebMCPOptions): UseShelfWebMCPRe
       }
 
       await router.push({
-        path: `/comic/${encodeURIComponent(source)}/${encodeURIComponent(source_id)}/read/${targetPage}`,
+        name: 'reader',
+        params: { source, sourceId: source_id, page: targetPage },
         query: queryObj,
       })
 

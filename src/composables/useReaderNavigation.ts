@@ -1074,7 +1074,11 @@ export function useReaderNavigation(options: UseReaderNavigationOptions) {
     scopeId.value = id
     goToPage(page, 'instant')
     cancelScrollMomentumAndResnap()
-    const target = `/comic/${source.value}/${sourceId.value}/read/${page}?chapter=${encodeURIComponent(id)}`
+    const target = {
+      name: 'reader',
+      params: { source: source.value, sourceId: sourceId.value, page },
+      query: { chapter: id },
+    }
     void router.replace(target)
   }
 

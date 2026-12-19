@@ -136,7 +136,10 @@ describe('useReaderData', () => {
 
     expect(hookResult.loading.value).toBe(false)
     expect(mockToast).toHaveBeenCalledWith('Network failure', 'error')
-    expect(mockReplace).toHaveBeenCalledWith('/comic/jm/123')
+    expect(mockReplace).toHaveBeenCalledWith({
+      name: 'comic-detail',
+      params: { source: 'jm', sourceId: '123' },
+    })
 
     wrapper.unmount()
   })
@@ -418,7 +421,10 @@ describe('useReaderData', () => {
     expect(hookResult.detail.value).toBeNull()
     expect(hookResult.loading.value).toBe(false)
     expect(mockToast).toHaveBeenCalledWith('Network down on B', 'error')
-    expect(mockReplace).toHaveBeenCalledWith('/comic/jm/B')
+    expect(mockReplace).toHaveBeenCalledWith({
+      name: 'comic-detail',
+      params: { source: 'jm', sourceId: 'B' },
+    })
 
     // 403 on a cached comic must evict cache, skip SWR keep-alive & offline fallback, and redirect
     mockToast.mockReset()
@@ -436,7 +442,10 @@ describe('useReaderData', () => {
     expect(hookResult.detail.value).toBeNull()
     expect(hookResult.loading.value).toBe(false)
     expect(mockToast).toHaveBeenCalledWith('无权查看', 'error')
-    expect(mockReplace).toHaveBeenCalledWith('/comic/jm/A')
+    expect(mockReplace).toHaveBeenCalledWith({
+      name: 'comic-detail',
+      params: { source: 'jm', sourceId: 'A' },
+    })
 
     wrapper.unmount()
   })
@@ -686,7 +695,8 @@ describe('useReaderData', () => {
     expect(hookResult.loading.value).toBe(false)
     expect(hookResult.scopeId.value).toBe('ch2')
     expect(mockReplace).toHaveBeenCalledWith({
-      path: '/comic/jm/123/read/16',
+      name: 'reader',
+      params: { source: 'jm', sourceId: '123', page: 16 },
       query: { chapter: 'ch2' },
     })
     expect(onLoadedSpy).toHaveBeenCalledWith(multiChapterDetail, 16)

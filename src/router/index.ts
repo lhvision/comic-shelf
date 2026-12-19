@@ -42,10 +42,27 @@ function flushPendingNavigationCommit(): void {
   pending.resolve()
 }
 
+const POPSTATE_LISTENER_KEY = Symbol.for('comic-shelf:router-popstate-listener')
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('popstate', () => {
+  const registry = window as unknown as Window & { [key: symbol]: (() => void) | undefined }
+  const previous = registry[POPSTATE_LISTENER_KEY]
+  if (previous) {
+    window.removeEventListener('popstate', previous)
+  }
+  const handlePopState = () => {
     pendingPopState = true
-  })
+  }
+  window.addEventListener('popstate', handlePopState)
+  registry[POPSTATE_LISTENER_KEY] = handlePopState
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      window.removeEventListener('popstate', handlePopState)
+      if (registry[POPSTATE_LISTENER_KEY] === handlePopState) {
+        delete registry[POPSTATE_LISTENER_KEY]
+      }
+    })
+  }
 }
 
 const router = createRouter({
@@ -156,7 +173,7 @@ router.beforeEach(async (to, from) => {
       to.params.source === source &&
       to.params.sourceId === sourceId
     if (!isTargetComic) {
-      return `/comic/${source}/${sourceId}`
+      return { name: 'comic-detail', params: { source, sourceId } }
     }
   }
 })

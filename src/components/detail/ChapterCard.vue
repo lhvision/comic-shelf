@@ -53,7 +53,7 @@ function onCoverError() {
 
 <template>
   <RouterLink
-    :to="`/comic/${source}/${sourceId}/chapter/${chapter.id}`"
+    :to="{ name: 'comic-chapter', params: { source, sourceId, chapterId: chapter.id } }"
     class="chapter-card"
     :title="`${chapter.title || `第 ${chapter.index} 話`} (${chapter.page_count} 页)`"
   >

@@ -163,7 +163,8 @@ describe('ComicCard component', () => {
         stubs: {
           RouterLink: {
             props: ['to'],
-            template: '<a :href="String(to)"><slot /></a>',
+            template:
+              "<a :href=\"typeof to === 'string' ? to : to.name === 'comic-detail' ? `/comic/${to.params.source}/${to.params.sourceId}` : `/comic/${to.params.source}/${to.params.sourceId}/read/${to.params.page}`\"><slot /></a>",
           },
           AppTextClamp: true,
           FavoriteButton: true,

@@ -87,6 +87,14 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     })
   }
 
+  function chapterReplace(page: number, chapter: string) {
+    return {
+      name: 'reader',
+      params: { source: 'jm', sourceId: 'test-comic', page },
+      query: { chapter },
+    }
+  }
+
   it('ignores onWheel when reader is not in horizontal mode', () => {
     settings.mode = 'vertical-continuous'
     const nav = createNavigation()
@@ -563,7 +571,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(nav.isSwitchingChapter.value).toBe(true)
     // Router replace called exactly ONCE despite 3 rapid calls
     expect(mockReplace).toHaveBeenCalledTimes(1)
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(7, 'ch2'))
 
     // And verify scroll behavior is instant (not smooth)
     expect(mockScrollTo).toHaveBeenCalledWith(
@@ -605,7 +613,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     expect(nav.isSwitchingChapter.value).toBe(true)
     // 1 + 10 - 1 = 10 (chapter final page)
     expect(mockReplace).toHaveBeenCalledTimes(1)
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('/read/10?chapter=ch1'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(10, 'ch1'))
 
     expect(mockScrollTo).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -700,14 +708,14 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     // At last group -> nextGroup goes to ch2
     currentGroupIndex.value = 2
     nav.nextGroup()
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(7, 'ch2'))
 
     vi.advanceTimersByTime(360)
 
     // At first group -> prevGroup goes to ch0
     currentGroupIndex.value = 0
     nav.prevGroup()
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch0'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(4, 'ch0'))
 
     vi.advanceTimersByTime(360)
 
@@ -715,7 +723,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     currentGroupIndex.value = 2
     nav.advanceAutoTurn()
     expect(mockReplace).toHaveBeenCalledTimes(3)
-    expect(mockReplace).toHaveBeenLastCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(mockReplace).toHaveBeenLastCalledWith(chapterReplace(7, 'ch2'))
   })
 
   it('triggers goNextChapter / goPrevChapter on vertical-continuous overscroll wheel after settle window', () => {
@@ -758,7 +766,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     vi.advanceTimersByTime(250)
     const nextWheel = new WheelEvent('wheel', { deltaY: 100, cancelable: true })
     nav.onWheel(nextWheel)
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(7, 'ch2'))
 
     // Immediately rolling up inside cooldown does NOT bounce back
     Object.defineProperty(mockContainer, 'scrollTop', { value: 0, configurable: true })
@@ -770,7 +778,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     nav.onScroll()
     vi.advanceTimersByTime(250)
     nav.onWheel(new WheelEvent('wheel', { deltaY: -100, cancelable: true }))
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch0'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(6, 'ch0'))
 
     // Single-screen short chapter does NOT immediately auto-skip right when cooldown ends (needs extra settle window)
     Object.defineProperty(mockContainer, 'scrollHeight', { value: 800, configurable: true })
@@ -820,7 +828,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     nav.onViewportTouchStart({ touches: [{ clientY: 500 }] } as unknown as TouchEvent)
     nav.onViewportTouchEnd({ changedTouches: [{ clientY: 420 }] } as unknown as TouchEvent)
 
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('chapter=ch2'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(7, 'ch2'))
     expect(nav.isSwitchingChapter.value).toBe(true)
     expect(nav.isChapterSettling.value).toBe(true)
     expect(nav.isProgrammaticScrolling.value).toBe(true)
@@ -881,7 +889,7 @@ describe('useReaderNavigation - Discrete Wheel Stepping & Dual-Axis Discriminati
     nav.onViewportTouchStart({ touches: [{ clientY: 200 }] } as unknown as TouchEvent)
     nav.onViewportTouchEnd({ changedTouches: [{ clientY: 300 }] } as unknown as TouchEvent)
 
-    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining('/read/6?chapter=ch0'))
+    expect(mockReplace).toHaveBeenCalledWith(chapterReplace(6, 'ch0'))
     expect(currentGroupIndex.value).toBe(2)
     expect(currentPage.value).toBe(6)
 

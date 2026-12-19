@@ -408,7 +408,8 @@ describe('WebMCP Composables', () => {
         // 3. Test pick random and enter reader
         await randomExecute!({ openReader: true })
         expect(routerPushMock).toHaveBeenCalledWith({
-          path: '/comic/jm/123456/read/1',
+          name: 'reader',
+          params: { source: 'jm', sourceId: '123456', page: 1 },
         })
 
         // 4. Test open comic with chapter
@@ -430,7 +431,8 @@ describe('WebMCP Composables', () => {
           bubble_text: 'Found dialogue',
         })
         expect(routerPushMock).toHaveBeenCalledWith({
-          path: '/comic/jm/123456/read/5',
+          name: 'reader',
+          params: { source: 'jm', sourceId: '123456', page: 5 },
           query: {
             page: '5',
             bubble_box: '0.1000,0.2000,0.3000,0.4000',
@@ -1014,14 +1016,16 @@ describe('WebMCP Composables', () => {
         // 1. Start reading from last read
         await startReading!({})
         expect(routerPushMock).toHaveBeenCalledWith({
-          path: '/comic/jm/523607/read/15',
+          name: 'reader',
+          params: { source: 'jm', sourceId: '523607', page: 15 },
           query: { page: '15', chapter: 'c1' },
         })
 
         // 2. Start reading from chapter_id c2
         await startReading!({ chapter_id: 'c2' })
         expect(routerPushMock).toHaveBeenCalledWith({
-          path: '/comic/jm/523607/read/51',
+          name: 'reader',
+          params: { source: 'jm', sourceId: '523607', page: 51 },
           query: { page: '51', chapter: 'c2' },
         })
 
