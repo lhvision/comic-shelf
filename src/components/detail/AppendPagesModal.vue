@@ -10,7 +10,7 @@ import { useFileStaging } from '@/composables/useFileStaging'
 import { api } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useSystemEvents } from '@/composables/useSystemEvents'
-import { filterChapterItems } from '@/utils/chapterSearch'
+import { filterChapterDropdownOptions } from '@/utils/chapterSearch'
 import type { ComicMeta } from '@/types'
 
 const props = withDefaults(
@@ -74,8 +74,6 @@ watch(
 
 const isMulti = computed(() => (props.meta.chapters?.length ?? 0) > 1)
 
-const chapterById = computed(() => new Map((props.meta.chapters ?? []).map((ch) => [ch.id, ch])))
-
 const chapterOptions = computed<DropdownOption<string>[]>(() =>
   (props.meta.chapters ?? []).map((ch) => ({
     key: ch.id,
@@ -85,11 +83,7 @@ const chapterOptions = computed<DropdownOption<string>[]>(() =>
 )
 
 function filterChapterOptions(options: DropdownOption<string>[], query: string) {
-  const byId = chapterById.value
-  return filterChapterItems(options, query, (opt) => {
-    const ch = byId.get(opt.key)
-    return ch ? { index: ch.index, title: ch.title } : { index: -1, title: opt.label }
-  })
+  return filterChapterDropdownOptions(props.meta.chapters, options, query)
 }
 
 async function submit() {

@@ -302,16 +302,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
     </template>
 
     <template #content>
-      <div
-        :id="listboxId"
-        ref="panelRef"
-        class="dropdown-menu-panel"
-        :role="isSelectMode ? 'listbox' : 'menu'"
-        :aria-label="ariaLabelledby ? undefined : ariaLabel"
-        :aria-labelledby="ariaLabelledby || undefined"
-        tabindex="-1"
-        @keydown="onTriggerKeydown"
-      >
+      <div ref="panelRef" class="dropdown-menu-panel" tabindex="-1" @keydown="onTriggerKeydown">
         <div
           v-if="showSearchInput"
           class="dropdown-search-box sticky top-0 z-1 flex items-center gap-2 mb-1"
@@ -335,8 +326,12 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
         </div>
 
         <div
+          :id="listboxId"
           class="dropdown-options-list flex flex-col gap-0.5"
           :class="{ 'is-deferred': useDeferredRendering }"
+          :role="isSelectMode ? 'listbox' : 'menu'"
+          :aria-label="ariaLabelledby ? undefined : ariaLabel"
+          :aria-labelledby="ariaLabelledby || undefined"
         >
           <template v-for="(option, idx) in visibleOptions" :key="String(option.key)">
             <hr v-if="option.separator" class="dropdown-divider" />
@@ -344,6 +339,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
               v-else
               :id="optionId(idx)"
               type="button"
+              :tabindex="showSearchInput ? -1 : undefined"
               :role="isSelectMode ? 'option' : 'menuitem'"
               class="dropdown-item"
               :class="{
@@ -525,7 +521,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
   color: var(--ink-2);
 }
 
-.dropdown-options-list.is-deferred .dropdown-item {
+.dropdown-options-list.is-deferred .dropdown-item:nth-child(n + 16) {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 2.35rem;
 }
@@ -543,6 +539,15 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
 
 .dropdown-expand-btn:hover {
   background: var(--accent-soft);
+}
+
+.dropdown-expand-btn:active {
+  background: --mix(var(--accent), 18%);
+}
+
+.dropdown-expand-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .dropdown-divider {

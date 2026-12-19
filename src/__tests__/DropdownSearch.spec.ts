@@ -113,4 +113,39 @@ describe('AppDropdown searchable & render window', () => {
     expect(nextActiveId).not.toBe(initialActiveId)
     expect(wrapper.find(`#${nextActiveId}`).text()).toContain('第 4 话')
   })
+
+  it('places listbox role on options container outside combobox and keeps expand button keyboard-accessible', async () => {
+    const wrapper = mount(AppDropdown, {
+      props: {
+        modelValue: 'ch-1',
+        options: buildChapterOptions(80),
+        searchable: true,
+      },
+    })
+
+    const panel = wrapper.find('.dropdown-menu-panel')
+    const optionsList = wrapper.find('.dropdown-options-list')
+    const input = wrapper.find('.dropdown-search-input')
+    const expandBtn = wrapper.find('.dropdown-expand-btn')
+
+    // role="listbox" 位于选项容器而非外层面板，combobox 通过 aria-controls 指向同级 listbox
+    expect(panel.attributes('role')).toBeUndefined()
+    expect(optionsList.attributes('role')).toBe('listbox')
+    expect(input.attributes('aria-controls')).toBe(optionsList.attributes('id'))
+
+    // 搜索态下选项设为 tabindex="-1"，使 Tab 可从搜索框直达「展开全部」按钮
+    expect(wrapper.find('.dropdown-item').attributes('tabindex')).toBe('-1')
+
+    // 打开面板后，聚焦「展开全部」按钮按 Enter 时不应被面板拦截为选中当前高亮项
+    await wrapper.find('.dropdown-trigger').trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    const enterEvent = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    expandBtn.element.dispatchEvent(enterEvent)
+    expect(enterEvent.defaultPrevented).toBe(false)
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
 })

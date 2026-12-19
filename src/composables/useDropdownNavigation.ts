@@ -180,7 +180,11 @@ export function useDropdownNavigation<T extends string | number>(
       case ' ':
       case 'Spacebar': {
         const target = event.target as HTMLElement | null
-        if (target?.closest?.('.dropdown-item') || target?.closest?.('.dropdown-search-input')) {
+        if (
+          target?.closest?.('.dropdown-item') ||
+          target?.closest?.('.dropdown-search-input') ||
+          target?.closest?.('.dropdown-expand-btn')
+        ) {
           return
         }
         event.preventDefault()
@@ -207,7 +211,7 @@ export function useDropdownNavigation<T extends string | number>(
   }
 
   function onSearchKeydown(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return
+    if (event.isComposing || event.key === 'Process') return
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault()

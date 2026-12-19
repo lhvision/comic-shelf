@@ -50,3 +50,23 @@ export function filterChapterItems<T>(
 
   return exactMatches.length > 0 ? [...exactMatches, ...matches] : matches
 }
+
+/**
+ * 为章节下拉选项构建按话号（精确置顶）与标题过滤的函数。
+ *
+ * @param chapters 章节列表（仅需 `id`、`index`、`title`）。
+ * @param options 待过滤的下拉选项数组。
+ * @param query 原始查询词。
+ * @returns 精确话号置顶后的匹配下拉选项列表。
+ */
+export function filterChapterDropdownOptions<T extends { key: string; label: string }>(
+  chapters: readonly { id: string; index: number; title: string }[] | undefined,
+  options: readonly T[],
+  query: string,
+): T[] {
+  const byId = new Map((chapters ?? []).map((ch) => [ch.id, ch]))
+  return filterChapterItems(options, query, (opt) => {
+    const ch = byId.get(opt.key)
+    return ch ? { index: ch.index, title: ch.title } : { index: -1, title: opt.label }
+  })
+}
