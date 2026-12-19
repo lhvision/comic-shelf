@@ -121,7 +121,6 @@ const readerAutoTurn = useAutoTurn({
   pipOpen,
   pipBlocked,
   canAdvanceInPip: computed(() => total.value > 0 && !atFinalPage.value),
-  chromeVisible,
   onAdvance: () => advanceAutoTurn(),
   onScheduleChromeHide: readerChrome.scheduleChromeHide,
 })

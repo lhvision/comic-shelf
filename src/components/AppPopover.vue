@@ -153,6 +153,13 @@ function toggle() {
 function onNativeToggle(e: Event) {
   const toggleEvent = e as Event & { newState?: 'open' | 'closed' }
   const newState = toggleEvent.newState === 'open'
+  if (newState && props.disabled) {
+    hideDomPopover()
+    if (open.value) {
+      open.value = false
+    }
+    return
+  }
   if (newState !== open.value) {
     open.value = newState
   }
@@ -162,6 +169,18 @@ function onNativeToggle(e: Event) {
 watch(open, (val) => {
   syncDomPopover(val)
 })
+
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (!disabled) return
+    cancelOpen()
+    cancelClose()
+    if (open.value) {
+      closePopover()
+    }
+  },
+)
 
 // Hover 模式交互
 function onMouseEnter() {
@@ -218,7 +237,7 @@ defineExpose({
         :toggle="toggle"
         :close="closePopover"
         :target-id="popoverId"
-        :command-props="{ commandfor: popoverId, command: 'toggle-popover' }"
+        :command-props="disabled ? undefined : { commandfor: popoverId, command: 'toggle-popover' }"
       />
     </div>
 

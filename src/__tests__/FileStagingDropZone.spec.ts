@@ -25,12 +25,18 @@ describe('FileStagingDropZone.vue', () => {
       },
     })
 
-    await wrapper.find('.drop-zone').trigger('click')
+    const dropZone = wrapper.find('.drop-zone')
+    expect(dropZone.attributes('tabindex')).toBe('0')
+    expect(dropZone.attributes('aria-disabled')).toBeUndefined()
+
+    await dropZone.trigger('click')
     expect(openSpy).toHaveBeenCalledTimes(1)
 
-    // 切换到 disabled
+    // 切换到 disabled：同步从 Tab 序列与无障碍树中标记禁用
     await wrapper.setProps({ disabled: true } as Record<string, unknown>)
-    await wrapper.find('.drop-zone').trigger('click')
+    expect(dropZone.attributes('tabindex')).toBe('-1')
+    expect(dropZone.attributes('aria-disabled')).toBe('true')
+    await dropZone.trigger('click')
     expect(openSpy).toHaveBeenCalledTimes(1)
   })
 

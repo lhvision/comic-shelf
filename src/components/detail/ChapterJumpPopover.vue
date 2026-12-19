@@ -33,6 +33,7 @@ const searchExpanded = ref(false)
 const activeJumpIndex = ref(0)
 const jumpInputEl = useTemplateRef<HTMLInputElement>('jumpInputEl')
 const jumpListEl = useTemplateRef<HTMLElement>('jumpListEl')
+const jumpTriggerRef = useTemplateRef<InstanceType<typeof AppButton>>('jumpTriggerRef')
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const jumpListboxId = `chapter-jump-list-${uid}`
 const jumpOptionId = (idx: number) => `chapter-jump-opt-${uid}-${idx}`
@@ -114,6 +115,7 @@ const filteredJump = computed(() => {
 })
 
 const activeJumpOptionId = computed(() => {
+  if (!jumpOpen.value) return undefined
   const items = filteredJump.value.items
   if (items.length === 0) return undefined
   const idx = Math.min(Math.max(activeJumpIndex.value, 0), items.length - 1)
@@ -179,8 +181,19 @@ function onJumpOpen() {
   resetJumpPanel(pendingSegmentOverride ?? segmentIndexFor(Math.max(0, props.activeIndex)))
 }
 
+function focusTrigger() {
+  void nextTick(() => {
+    const raw = jumpTriggerRef.value
+    const el = raw && typeof raw === 'object' && '$el' in raw ? (raw as { $el: unknown }).$el : raw
+    if (el instanceof HTMLElement) {
+      el.focus({ preventScroll: true })
+    }
+  })
+}
+
 function onJumpClose() {
   pendingSegmentOverride = null
+  focusTrigger()
 }
 
 function selectSegment(segIdx: number) {
@@ -243,6 +256,7 @@ defineExpose({ openAt })
   >
     <template #default="{ open, commandProps }">
       <AppButton
+        ref="jumpTriggerRef"
         variant="ghost"
         size="md"
         icon="search"
@@ -271,7 +285,7 @@ defineExpose({ openAt })
           aria-label="输入话号或标题关键词"
           aria-autocomplete="list"
           :aria-expanded="jumpOpen && filteredJump.items.length > 0"
-          :aria-controls="filteredJump.items.length > 0 ? jumpListboxId : undefined"
+          :aria-controls="jumpOpen && filteredJump.items.length > 0 ? jumpListboxId : undefined"
           :aria-activedescendant="activeJumpOptionId"
           @keydown="onJumpInputKeydown"
         />
@@ -309,6 +323,7 @@ defineExpose({ openAt })
             :key="chap.id"
             type="button"
             role="option"
+            tabindex="-1"
             class="chapter-jump-item flex items-center gap-2 w-full min-h-control-sm py-1.5 px-2.5 border border-transparent rounded-1 bg-transparent text-ink-0 text-xs text-left hover:bg-paper-1 hover:border-line"
             :aria-selected="chap.id === activeId"
             :data-active="chap.id === activeId"

@@ -34,8 +34,6 @@ export interface UseAutoTurnOptions {
   pipBlocked?: MaybeRefOrGetter<boolean>
   /** 桌面悬浮阅览窗是否仍有下一页/下一话可推进（单页粒度，覆盖主窗多页分组边界） */
   canAdvanceInPip?: MaybeRefOrGetter<boolean>
-  /** 顶栏与悬浮控制栏是否处于展开可见态 */
-  chromeVisible?: MaybeRefOrGetter<boolean>
   /** 自动翻页推进回调 */
   onAdvance: () => void
   /** 顶栏唤醒隐藏调度回调 */
@@ -152,7 +150,11 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
         currentSettings.value.mode,
         currentSettings.value.autoTurnInterval,
       ] as const,
-    () => {
+    ([autoTurn, mode]) => {
+      // 关闭自动翻页或切入竖向连续模式时复位暂停态，避免重新开启后仍停留在暂停
+      if (!autoTurn || mode === 'vertical-continuous') {
+        autoTurnPaused.value = false
+      }
       resetAutoTurnCountdown()
     },
   )

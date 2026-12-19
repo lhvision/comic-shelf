@@ -1,4 +1,13 @@
-import { computed, nextTick, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  readonly,
+  ref,
+  toValue,
+  watch,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { DropdownOption } from '@/types'
 
@@ -42,6 +51,17 @@ export function useDropdownNavigation<T extends string | number>(
 
   function optionId(idx: number): string {
     return `${config.optionIdPrefix}-${idx}`
+  }
+
+  /**
+   * 受控设置当前活动项索引（用于指针悬停/聚焦同步高亮）。
+   * 越界索引、禁用项与分隔线会被忽略，与键盘导航保持同一可激活项约束。
+   */
+  function setActiveIndex(index: number) {
+    if (toValue(config.disabled)) return
+    const opt = toValue(config.visibleOptions)[index]
+    if (!opt || opt.disabled || opt.separator) return
+    activeIndex.value = index
   }
 
   const activeOptionId = computed(() => {
@@ -148,6 +168,17 @@ export function useDropdownNavigation<T extends string | number>(
     }
   }
 
+  /** 非搜索态将 DOM 焦点迁移至当前高亮选项，保证菜单/列表框的单焦点与屏幕阅读器语义 */
+  function focusActiveOption() {
+    if (toValue(config.showSearchInput)) return
+    void nextTick(() => {
+      if (!config.isOpen.value) return
+      config.panelRef.value
+        ?.querySelector<HTMLElement>('[data-active="true"]')
+        ?.focus({ preventScroll: true })
+    })
+  }
+
   function onTriggerKeydown(event: KeyboardEvent) {
     if (toValue(config.disabled)) return
     const key = event.key
@@ -155,6 +186,7 @@ export function useDropdownNavigation<T extends string | number>(
       if (['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Spacebar'].includes(key)) {
         event.preventDefault()
         config.isOpen.value = true
+        focusActiveOption()
       }
       return
     }
@@ -163,18 +195,22 @@ export function useDropdownNavigation<T extends string | number>(
       case 'ArrowDown':
         event.preventDefault()
         moveBy(1)
+        focusActiveOption()
         return
       case 'ArrowUp':
         event.preventDefault()
         moveBy(-1)
+        focusActiveOption()
         return
       case 'Home':
         event.preventDefault()
         moveToFirst()
+        focusActiveOption()
         return
       case 'End':
         event.preventDefault()
         moveToLast()
+        focusActiveOption()
         return
       case 'Enter':
       case ' ':
@@ -242,9 +278,11 @@ export function useDropdownNavigation<T extends string | number>(
   }
 
   return {
-    activeIndex,
+    /** 当前活动项索引（只读；通过键盘导航或 `setActiveIndex` 变更） */
+    activeIndex: readonly(activeIndex),
     activeOptionId,
     optionId,
+    setActiveIndex,
     onTriggerKeydown,
     onSearchKeydown,
   }

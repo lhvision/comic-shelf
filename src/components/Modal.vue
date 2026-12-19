@@ -106,21 +106,25 @@ function triggerAttention() {
 }
 
 function restoreFocus() {
-  if (previousActiveElement.value && typeof previousActiveElement.value.focus === 'function') {
-    if (typeof document !== 'undefined' && document.body.contains(previousActiveElement.value)) {
-      previousActiveElement.value.focus()
+  const target = previousActiveElement.value
+  if (!target) return
+  if (typeof document !== 'undefined' && document.body.contains(target)) {
+    if (typeof target.focus === 'function') {
+      target.focus()
     }
-    previousActiveElement.value = null
+    // 仅在焦点真正恢复后清空引用，避免离场过渡期间模态仍处于 inert 导致引用过早丢失
+    if (document.activeElement === target) {
+      previousActiveElement.value = null
+    }
+    return
   }
+  previousActiveElement.value = null
 }
 
 function requestClose() {
   if (!open.value) return
   open.value = false
   emit('cancel')
-  nextTick(() => {
-    restoreFocus()
-  })
 }
 
 function handleBackdropAction() {
@@ -179,9 +183,6 @@ watch(
       } else {
         isLocked.value = false
       }
-      nextTick(() => {
-        restoreFocus()
-      })
     }
   },
   { immediate: true },
@@ -200,19 +201,19 @@ onUnmounted(() => {
   }
 })
 
-const OPEN_AUTO_POPOVER_SELECTOR = '[popover="auto"]:popover-open, [popover=""]:popover-open'
-const OPEN_AUTO_POPOVER_FALLBACK_SELECTOR = '[popover="auto"].is-open, [popover=""].is-open'
+const OPEN_POPOVER_SELECTOR = '[popover]:popover-open'
+const OPEN_POPOVER_FALLBACK_SELECTOR = '[popover].is-open'
 
 function hasOpenPopover(root: HTMLElement | null): boolean {
   if (!root) return false
   try {
-    if (root.querySelector(OPEN_AUTO_POPOVER_SELECTOR)) return true
+    if (root.querySelector(OPEN_POPOVER_SELECTOR)) return true
   } catch {
     // jsdom 等不支持 :popover-open 伪类的测试环境忽略选择器异常
   }
   const supportsNativePopover =
     typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
-  return !supportsNativePopover && Boolean(root.querySelector(OPEN_AUTO_POPOVER_FALLBACK_SELECTOR))
+  return !supportsNativePopover && Boolean(root.querySelector(OPEN_POPOVER_FALLBACK_SELECTOR))
 }
 
 // 原生 cancel 事件（如 ESC 键触发）
@@ -275,6 +276,8 @@ const keydownTarget = computed(() => (open.value && typeof window !== 'undefined
 useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
   if (!open.value || !dialogEl.value?.isConnected) return
   if (event.key === 'Escape') {
+    // 原生 showModal() 场景由浏览器分发 dialog cancel 事件，避免手写 Esc 与 cancel 重复处理
+    if (nativeDialogActive.value) return
     if (event.defaultPrevented || hasOpenPopover(dialogEl.value)) return
     event.preventDefault()
     if (!canCloseOnEsc.value) {
@@ -314,7 +317,7 @@ useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
 
 <template>
   <Teleport to="body">
-    <Transition name="modal">
+    <Transition name="modal" @after-leave="restoreFocus">
       <dialog
         v-if="open"
         :id="dialogId"
@@ -608,7 +611,8 @@ dialog:not([open]) {
 @media (prefers-reduced-motion: reduce) {
   .modal-enter-active,
   .modal-leave-active,
-  .modal-panel {
+  .modal-panel,
+  .modal-panel.is-shaking {
     animation: none;
     transition: none;
   }

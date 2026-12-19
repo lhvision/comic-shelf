@@ -17,7 +17,7 @@ import {
  * - 纯 CSS `@container anchored(fallback: ...)` 驱动视口碰撞翻转与小三角/悬停安全桥自适应（零 JS 滚动重排）
  * - 纯 `:popover-open` + `@starting-style` + `allow-discrete` 驱动 Top Layer 进退场过渡
  * - 支持 top / right / bottom / left 与 start / center / end 对齐
- * - 通过作用域插槽 `triggerAttrs` 将 `aria-describedby`（及 Toggletip 模式的 `popovertarget` / `aria-expanded`）直接绑定到可聚焦触发元素
+ * - 通过作用域插槽 `triggerAttrs` 将 `aria-describedby`（Toggletip 模式改为 `popovertarget` / `aria-expanded`，避免描述与按钮角色混淆）直接绑定到可聚焦触发元素
  * - 零空闲开销架构：无 CSS `v-bind`（零 `useCssVars`）、惰性注册 `anchor-name`、仅展开时挂载 Escape 监听
  */
 const props = withDefaults(
@@ -39,7 +39,7 @@ const props = withDefaults(
     delay?: number
     /** 离开关闭缓冲延迟 (ms，默认 150ms) */
     hideDelay?: number
-    /** 延迟挂载：仅在首次激活时挂载 DOM（首次打开后保留以完整播放 allow-discrete 退场过渡，默认 true） */
+    /** 延迟挂载：仅在首次激活时挂载 DOM（默认 false，确保 aria-describedby 目标在首次聚焦前即存在；首次打开后保留 DOM） */
     lazy?: boolean
     /** Toggletip 模式：预挂载气泡并支持点击/触摸/Enter 触发，适用于信息图标按钮（默认 false） */
     toggletip?: boolean
@@ -54,7 +54,7 @@ const props = withDefaults(
     arrow: true,
     delay: 100,
     hideDelay: 150,
-    lazy: true,
+    lazy: false,
     toggletip: false,
   },
 )
@@ -68,9 +68,8 @@ const hasOpenedOnce = ref(false)
 const tipElement = useTemplateRef<HTMLElement>('tipElement')
 
 /**
- * 首次激活前惰性跳过 DOM 与 anchor-name 挂载；
- * 首次真正打开后保留 DOM（hasOpenedOnce）以让 Top Layer allow-discrete 退场过渡正常播放；
- * Toggletip 模式始终预挂载，确保未交互前即可通过 aria-describedby 与 popovertarget 关联。
+ * 默认预挂载 DOM，确保首次聚焦前 `aria-describedby` 目标已存在于文档；
+ * lazy=true 时首次激活前跳过 DOM 与 anchor-name 挂载，首次打开后保留 DOM 以播放 allow-discrete 退场过渡。
  */
 const isTipMounted = computed(
   () => !props.lazy || props.toggletip || hasOpenedOnce.value || isVisible.value,
@@ -84,7 +83,6 @@ const triggerAttrs = computed<Record<string, string | undefined>>(() => {
       popovertargetaction: 'show',
       'aria-expanded': String(isVisible.value),
       'aria-controls': tipId,
-      'aria-describedby': tipId,
     }
   }
   return {
@@ -144,10 +142,16 @@ function onNativeToggle(e: Event) {
     cancelShow()
     cancelHide()
     isVisible.value = false
-  } else if (toggleEvent.newState === 'open' && !props.disabled && !isVisible.value) {
-    cancelHide()
-    hasOpenedOnce.value = true
-    isVisible.value = true
+  } else if (toggleEvent.newState === 'open') {
+    if (props.disabled) {
+      executeHide()
+      return
+    }
+    if (!isVisible.value) {
+      cancelHide()
+      hasOpenedOnce.value = true
+      isVisible.value = true
+    }
   }
 }
 
@@ -189,6 +193,8 @@ watch(isVisible, (visible) => {
   if (!visible) return
   const stopEscape = useEventListener(document, 'keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
     cancelShow()
     cancelHide()
     executeHide()

@@ -211,6 +211,49 @@ describe('useAutoTurn Composable - Discrete Paged AutoTurn State Machine', () =>
     expect(auto.canAutoTurnRun()).toBe(false)
   })
 
+  it('resets paused state when autoTurn is disabled or mode switches to vertical-continuous', async () => {
+    const { useAutoTurn } = await import('@/composables/useAutoTurn')
+    const { reactive, ref, computed, nextTick } = await import('vue')
+
+    const settings = reactive<ReaderSettings>({
+      ...DEFAULT_SETTINGS,
+      mode: 'vertical-paged',
+      autoTurn: true,
+      autoTurnInterval: 10,
+    })
+
+    const auto = useAutoTurn({
+      settings,
+      currentGroupIndex: ref(0),
+      lastGroupIndex: computed(() => 5),
+      settingsOpen: ref(false),
+      onAdvance: () => {},
+    })
+
+    auto.toggleAutoTurnPause()
+    expect(auto.autoTurnPaused.value).toBe(true)
+
+    settings.autoTurn = false
+    await nextTick()
+    expect(auto.autoTurnPaused.value).toBe(false)
+
+    settings.autoTurn = true
+    await nextTick()
+    expect(auto.autoTurnPaused.value).toBe(false)
+    expect(auto.canAutoTurnRun()).toBe(true)
+
+    auto.toggleAutoTurnPause()
+    expect(auto.autoTurnPaused.value).toBe(true)
+    settings.mode = 'vertical-continuous'
+    await nextTick()
+    expect(auto.autoTurnPaused.value).toBe(false)
+
+    settings.mode = 'vertical-paged'
+    await nextTick()
+    expect(auto.autoTurnPaused.value).toBe(false)
+    expect(auto.canAutoTurnRun()).toBe(true)
+  })
+
   it('resets countdown when resetAutoTurnCountdown is called on user interaction in paged mode', async () => {
     const { useAutoTurn } = await import('@/composables/useAutoTurn')
     const { ref, reactive, computed } = await import('vue')

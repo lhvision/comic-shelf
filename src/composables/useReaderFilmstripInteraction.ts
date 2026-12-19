@@ -19,7 +19,7 @@ import {
   type MaybeRefOrGetter,
   type Ref,
 } from 'vue'
-import { useResizeObserver, useTimeoutFn } from '@vueuse/core'
+import { useEventListener, useResizeObserver, useTimeoutFn } from '@vueuse/core'
 import { useReaderHydration, type OrderedGroup } from '@/composables/useReaderHydration'
 import { binarySearchNearestIndex, clamp } from '@/utils/math'
 import { prefersReducedMotion } from '@/utils/is'
@@ -375,6 +375,9 @@ export function useReaderFilmstripInteraction(options: UseReaderFilmstripInterac
       startDragResetTimer()
     }
   }
+
+  // 鼠标在轨道外抬起时 pointerup 不会命中 rail 自身，挂到 window 确保拖拽态必定清理
+  useEventListener(['pointerup', 'pointercancel'], onRailPointerUp)
 
   function onRailWheel(e: WheelEvent) {
     const rail = railEl.value

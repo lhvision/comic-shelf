@@ -382,8 +382,7 @@ function onMouseEnterItem(index: number) {
   bottom: 0;
   width: 40%;
   background: var(--accent);
-  animation: bar-pulse if(media(prefers-reduced-motion: reduce): 3.6s; else: 1.2s)
-    cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: bar-pulse 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes bar-pulse {
@@ -392,6 +391,13 @@ function onMouseEnterItem(index: number) {
   }
   100% {
     translate: 250% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .head-loading-bar::after,
+  .loading-bar::after {
+    animation: none;
   }
 }
 

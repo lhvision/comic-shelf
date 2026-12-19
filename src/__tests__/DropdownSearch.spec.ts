@@ -135,7 +135,7 @@ describe('AppDropdown searchable & render window', () => {
     expect(wrapper.find(`#${nextActiveId}`).text()).toContain('第 4 话')
   })
 
-  it('exposes aria-activedescendant on trigger in non-search mode and hides separator from a11y tree', async () => {
+  it('moves DOM focus to active option in non-search mode, avoids invalid trigger activedescendant, and hides separator from a11y tree', async () => {
     const options: DropdownOption<string>[] = [
       { key: 'a', label: '第一项' },
       { key: 'sep', label: '', separator: true },
@@ -154,17 +154,19 @@ describe('AppDropdown searchable & render window', () => {
     await nextTick()
 
     expect(trigger.attributes('aria-expanded')).toBe('true')
-    const activeId = trigger.attributes('aria-activedescendant')
-    expect(activeId).toBeTruthy()
-    expect(wrapper.find(`#${activeId}`).text()).toContain('第一项')
+    expect(trigger.attributes('aria-activedescendant')).toBeUndefined()
     expect(wrapper.find('hr.dropdown-divider').attributes('aria-hidden')).toBe('true')
 
-    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    const firstActive = wrapper.find('[data-active="true"]')
+    expect(firstActive.text()).toContain('第一项')
+    expect(firstActive.attributes('tabindex')).toBe('-1')
+    expect(document.activeElement).toBe(firstActive.element)
+
+    await firstActive.trigger('keydown', { key: 'ArrowDown' })
     await nextTick()
-    expect(trigger.attributes('aria-activedescendant')).not.toBe(activeId)
-    expect(wrapper.find(`#${trigger.attributes('aria-activedescendant')}`).text()).toContain(
-      '第二项',
-    )
+    const secondActive = wrapper.find('[data-active="true"]')
+    expect(secondActive.text()).toContain('第二项')
+    expect(document.activeElement).toBe(secondActive.element)
 
     wrapper.unmount()
   })

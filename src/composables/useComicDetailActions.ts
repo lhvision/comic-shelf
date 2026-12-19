@@ -8,7 +8,7 @@
  */
 
 import { computed, nextTick, onBeforeUnmount, ref, triggerRef, watch, type Ref } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { useLibraryStore } from '@/stores/library'
 import { useToast } from '@/composables/useToast'
 import { MODAL_LOAD_ERROR_MESSAGE, useModalMountLatch } from '@/composables/useLazyModal'
@@ -245,12 +245,25 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
     }
   })
 
+  onBeforeRouteUpdate((to, from) => {
+    if (to.params.source !== from.params.source || to.params.sourceId !== from.params.sourceId) {
+      setDetailScrollPosition(
+        `${String(from.params.source ?? '')}/${String(from.params.sourceId ?? '')}`,
+        window.scrollY,
+      )
+    }
+  })
+
+  watch([source, sourceId], () => {
+    restoreScrollPosition()
+  })
+
   async function removeComic() {
     if (!detail.value) return
     try {
       await store.remove(source.value, sourceId.value)
       toast('已从纸间移除')
-      void router.replace('/')
+      void router.replace({ name: 'library' })
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error')
     }
@@ -313,10 +326,11 @@ export function useComicDetailActions(options: UseComicDetailActionsOptions) {
 
   function startReading(page = lastReadPage.value || 1) {
     const chapterId = chapterForPage(page)
-    const path = chapterId
-      ? `/comic/${source.value}/${sourceId.value}/read/${page}?chapter=${encodeURIComponent(chapterId)}`
-      : `/comic/${source.value}/${sourceId.value}/read/${page}`
-    void router.push(path)
+    void router.push({
+      name: 'reader',
+      params: { source: source.value, sourceId: sourceId.value, page },
+      query: chapterId ? { chapter: chapterId } : {},
+    })
   }
 
   return {

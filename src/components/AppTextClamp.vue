@@ -146,6 +146,7 @@ watch(
     class="app-text-clamp-wrapper"
     :class="{ 'is-block': block }"
     :tip="text"
+    lazy
     :width="tooltipWidth"
     :max-height="tooltipMaxHeight"
     :side="tooltipSide"

@@ -691,10 +691,12 @@ const {
   .archive-drawer-body {
     display: grid;
     grid-template-rows: 0fr;
-    transition:
-      grid-template-rows var(--duration-3) var(--ease-spring),
+    transition: if(
+      media(prefers-reduced-motion: reduce): none; else: grid-template-rows var(--duration-3)
+        var(--ease-spring),
       opacity var(--duration-2) var(--ease-out),
-      visibility var(--duration-2) var(--ease-out);
+      visibility var(--duration-2) var(--ease-out)
+    );
     height: auto;
   }
   .shelf-archive-drawer.is-open .archive-drawer-body {

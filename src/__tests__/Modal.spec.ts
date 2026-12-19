@@ -454,7 +454,7 @@ describe('Modal Component', () => {
       popoverEl.classList.remove('is-open')
       const origQuerySelector = dialog.querySelector.bind(dialog)
       const querySpy = vi.spyOn(dialog, 'querySelector').mockImplementation((selector: string) => {
-        if (selector === '[popover="auto"]:popover-open, [popover=""]:popover-open') {
+        if (selector === '[popover]:popover-open') {
           return popoverEl
         }
         return origQuerySelector(selector)
@@ -539,7 +539,7 @@ describe('Modal Component', () => {
     }
   })
 
-  it('does not block Escape closing Modal when only an inner popover="hint" is open, while still deferring to popover="auto"', () => {
+  it('defers Escape while any nested popover (including hint) is open, then closes Modal once they are dismissed', () => {
     const wrapper = mount(Modal, {
       props: {
         open: true,
@@ -578,12 +578,17 @@ describe('Modal Component', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
       expect(wrapper.emitted('cancel')).toBeFalsy()
 
-      // 3) 关闭 auto 浮层后仅剩 popover="hint" 处于打开态：原生路径与回退路径均不得拦截，Escape 正常关闭 Modal
+      // 3) 关闭 auto 浮层后仅剩 popover="hint" 处于打开态：提示气泡也属于内层浮层，Escape 不得关闭 Modal
       autoPopover.classList.remove('is-open')
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
-      expect(wrapper.emitted('cancel')).toHaveLength(1)
+      expect(wrapper.emitted('cancel')).toBeFalsy()
 
+      // 4) hint 气泡也已关闭后，Escape 正常关闭 Modal
+      const hintPopover = wrapper.find('.inner-hint').element
+      hintPopover.classList.remove('is-open')
       querySpy.mockRestore()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
     } finally {
       wrapper.unmount()
     }

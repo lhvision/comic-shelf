@@ -106,7 +106,10 @@ describe('useHierarchicalNavigation & Downward Navigation Guard', () => {
       navigateUpFromChapter(mockRouter, 'jm', '518074')
 
       expect(mockBack).not.toHaveBeenCalled()
-      expect(mockReplace).toHaveBeenCalledWith('/comic/jm/518074')
+      expect(mockReplace).toHaveBeenCalledWith({
+        name: 'comic-detail',
+        params: { source: 'jm', sourceId: '518074' },
+      })
     })
 
     it('falls back to router.replace when history.state.back points to an unrelated page', () => {
@@ -115,7 +118,10 @@ describe('useHierarchicalNavigation & Downward Navigation Guard', () => {
       navigateUpFromChapter(mockRouter, 'jm', '518074')
 
       expect(mockBack).not.toHaveBeenCalled()
-      expect(mockReplace).toHaveBeenCalledWith('/comic/jm/518074')
+      expect(mockReplace).toHaveBeenCalledWith({
+        name: 'comic-detail',
+        params: { source: 'jm', sourceId: '518074' },
+      })
     })
   })
 
@@ -123,14 +129,20 @@ describe('useHierarchicalNavigation & Downward Navigation Guard', () => {
     it('uses router.replace to switch chapters within the same viewport model', () => {
       switchChapter(mockRouter, 'jm', '518074', 'ch-2')
 
-      expect(mockReplace).toHaveBeenCalledWith('/comic/jm/518074/chapter/ch-2')
+      expect(mockReplace).toHaveBeenCalledWith({
+        name: 'comic-chapter',
+        params: { source: 'jm', sourceId: '518074', chapterId: 'ch-2' },
+      })
       expect(mockPush).not.toHaveBeenCalled()
     })
 
-    it('encodes chapter IDs with special characters', () => {
+    it('passes chapter IDs with special characters through named route params', () => {
       switchChapter(mockRouter, 'jm', '518074', 'ch 2/extra')
 
-      expect(mockReplace).toHaveBeenCalledWith('/comic/jm/518074/chapter/ch%202%2Fextra')
+      expect(mockReplace).toHaveBeenCalledWith({
+        name: 'comic-chapter',
+        params: { source: 'jm', sourceId: '518074', chapterId: 'ch 2/extra' },
+      })
     })
   })
 

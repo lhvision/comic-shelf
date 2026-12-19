@@ -3,7 +3,7 @@ import { effectScope, ref, type EffectScope } from 'vue'
 import { useChapterPageInfo } from '@/composables/useChapterPageInfo'
 import type { Chapter, ComicDetail } from '@/types'
 
-const pushMock = vi.fn<(url: string) => Promise<unknown>>()
+const pushMock = vi.fn<(to: unknown) => Promise<unknown>>()
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
   return {
@@ -139,7 +139,11 @@ describe('useChapterPageInfo.ts', () => {
 
     // 点击继续阅读，跳转至 lastReadPage 所在全局页码
     info.startReadingChapter()
-    expect(pushMock).toHaveBeenCalledWith('/comic/jm/123/read/15?chapter=ch2')
+    expect(pushMock).toHaveBeenCalledWith({
+      name: 'reader',
+      params: { source: 'jm', sourceId: '123', page: 15 },
+      query: { chapter: 'ch2' },
+    })
   })
 
   it('阅读进度不在当前话时，文案为“开始阅读本话”并定位至首页', () => {
@@ -164,7 +168,33 @@ describe('useChapterPageInfo.ts', () => {
 
     // 跳转至 ch2 起始页 11
     info.startReadingChapter()
-    expect(pushMock).toHaveBeenCalledWith('/comic/jm/123/read/11?chapter=ch2')
+    expect(pushMock).toHaveBeenCalledWith({
+      name: 'reader',
+      params: { source: 'jm', sourceId: '123', page: 11 },
+      query: { chapter: 'ch2' },
+    })
+  })
+
+  it('当前章节不存在时 prevChapter/nextChapter 为 null 且 goNext/goPrev 不跳转', () => {
+    const info = createPageInfo({
+      source: ref('jm'),
+      sourceId: ref('123'),
+      chapterId: ref('missing-chapter'),
+      chapters: ref(chaptersData),
+      detail: ref(mockDetail),
+      lastReadPage: ref(0),
+    })
+
+    expect(info.activeIndex.value).toBe(-1)
+    expect(info.activeChapter.value).toBeNull()
+    expect(info.prevChapter.value).toBeNull()
+    expect(info.nextChapter.value).toBeNull()
+
+    info.goPrev()
+    info.goNext()
+    info.startReadingChapter()
+    expect(switchActiveChapterMock).not.toHaveBeenCalled()
+    expect(pushMock).not.toHaveBeenCalled()
   })
 
   it('goPrev 和 goNext 正确调度 goToChapter', () => {

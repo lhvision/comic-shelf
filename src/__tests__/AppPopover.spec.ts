@@ -110,6 +110,32 @@ describe('AppPopover component', () => {
     expect(wrapper.emitted('update:open')).toContainEqual([false])
   })
 
+  it('withholds command props and refuses native open while disabled', async () => {
+    const wrapper = mount(AppPopover, {
+      props: {
+        open: false,
+        disabled: true,
+      },
+      slots: {
+        default:
+          '<template #default="{ commandProps }"><button class="invoker-btn" v-bind="commandProps">打开</button></template>',
+        content: '<div>Content</div>',
+      },
+    })
+
+    const invokerBtn = wrapper.find('.invoker-btn')
+    expect(invokerBtn.attributes('commandfor')).toBeUndefined()
+    expect(invokerBtn.attributes('command')).toBeUndefined()
+
+    const panel = wrapper.find('.app-popover-panel')
+    const openToggle = new Event('toggle')
+    Object.defineProperty(openToggle, 'newState', { value: 'open' })
+    panel.element.dispatchEvent(openToggle)
+    await nextTick()
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+    expect(panel.classes()).not.toContain('is-open')
+  })
+
   it('uses logical CSS Anchor positioning without JS collision reflows', async () => {
     const wrapper = mount(AppPopover, {
       props: {

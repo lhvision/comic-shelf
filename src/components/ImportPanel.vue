@@ -145,7 +145,10 @@ async function submitRemote(source: RemoteComicSource) {
     // 方案 3：提交时若已在馆内，弱拦截并直接导流前往已有详情页
     if (result.from_cache) {
       toast(`该作品已在馆内，正在为您前往《${result.meta.title}》`, 'info')
-      void router.push(`/comic/${result.meta.source}/${result.meta.source_id}`)
+      void router.push({
+        name: 'comic-detail',
+        params: { source: result.meta.source, sourceId: result.meta.source_id },
+      })
       id.value = ''
       return
     }
@@ -197,7 +200,7 @@ async function submitLocalPath() {
 }
 
 function goToWorkshop() {
-  router.push('/create')
+  router.push({ name: 'create-comic' })
 }
 
 function decConcurrency() {

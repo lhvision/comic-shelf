@@ -57,7 +57,31 @@ function parsePreferences(raw: string | null): ShelfPreferences {
   if (!raw) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as ShelfPreferences) : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const record = parsed as Record<string, unknown>
+    const prefs: ShelfPreferences = {}
+    if (
+      record.sortBy === 'recent' ||
+      record.sortBy === 'title' ||
+      record.sortBy === 'pages' ||
+      record.sortBy === 'cached'
+    ) {
+      prefs.sortBy = record.sortBy
+    }
+    if (
+      record.readingStatus === 'all' ||
+      record.readingStatus === 'reading' ||
+      record.readingStatus === 'completed'
+    ) {
+      prefs.readingStatus = record.readingStatus
+    }
+    if (typeof record.favoritesOnly === 'boolean') {
+      prefs.favoritesOnly = record.favoritesOnly
+    }
+    if (typeof record.source === 'string') {
+      prefs.source = record.source
+    }
+    return prefs
   } catch {
     return {}
   }

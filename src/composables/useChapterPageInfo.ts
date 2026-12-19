@@ -72,8 +72,12 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
 
   const activeChapter = computed(() => chapters.value.find((c) => c.id === chapterId.value) ?? null)
   const activeIndex = computed(() => chapters.value.findIndex((c) => c.id === chapterId.value))
-  const prevChapter = computed(() => chapters.value[activeIndex.value - 1] ?? null)
-  const nextChapter = computed(() => chapters.value[activeIndex.value + 1] ?? null)
+  const prevChapter = computed(() =>
+    activeIndex.value > 0 ? (chapters.value[activeIndex.value - 1] ?? null) : null,
+  )
+  const nextChapter = computed(() =>
+    activeIndex.value >= 0 ? (chapters.value[activeIndex.value + 1] ?? null) : null,
+  )
 
   if (options.lastRead) {
     const lastReadRef = options.lastRead
@@ -171,13 +175,14 @@ export function useChapterPageInfo(options: UseChapterPageInfoOptions) {
   })
 
   function startReadingChapter() {
-    if (!activeChapter.value) return
-    const targetPage = isCurrentChapterLastRead.value
-      ? lastReadPage.value
-      : activeChapter.value.start
-    void router.push(
-      `/comic/${source.value}/${sourceId.value}/read/${targetPage}?chapter=${encodeURIComponent(activeChapter.value.id)}`,
-    )
+    const chapter = activeChapter.value
+    if (!chapter) return
+    const targetPage = isCurrentChapterLastRead.value ? lastReadPage.value : chapter.start
+    void router.push({
+      name: 'reader',
+      params: { source: source.value, sourceId: sourceId.value, page: targetPage },
+      query: { chapter: chapter.id },
+    })
   }
 
   function goToChapter(id: string) {

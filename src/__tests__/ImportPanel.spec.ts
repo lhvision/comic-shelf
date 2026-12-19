@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import ImportPanel from '@/components/ImportPanel.vue'
 import type { ComicDetail } from '@/types'
 
-const mockRouterPush = vi.fn<(to: string) => void>()
+const mockRouterPush = vi.fn<(to: unknown) => void>()
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
   return {
@@ -350,7 +350,10 @@ describe('ImportPanel Component', () => {
     await flushPromises()
 
     expect(mockToast).toHaveBeenCalledWith('该作品已在馆内，正在为您前往《已存在的禁漫》', 'info')
-    expect(mockRouterPush).toHaveBeenCalledWith('/comic/jm/123456')
+    expect(mockRouterPush).toHaveBeenCalledWith({
+      name: 'comic-detail',
+      params: { source: 'jm', sourceId: '123456' },
+    })
   })
 
   it('shows localized mirror toast and does not swallow warnings', async () => {

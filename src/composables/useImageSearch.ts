@@ -1,11 +1,5 @@
 import { ref, shallowRef } from 'vue'
-import {
-  createGlobalState,
-  tryOnMounted,
-  tryOnScopeDispose,
-  useObjectUrl,
-  useTimeoutFn,
-} from '@vueuse/core'
+import { createGlobalState, tryOnMounted, useObjectUrl, useTimeoutFn } from '@vueuse/core'
 import { api, onAuthSuccess, onSessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
@@ -28,7 +22,6 @@ export const useImageSearch = createGlobalState(() => {
   let searchAbortController: AbortController | null = null
   let autoRetryCount = 0
   let inFlightCheck: Promise<boolean> | null = null
-  let isDisposed = false
   let isManualRequested = false
   let stateEpoch = 0
 
@@ -49,7 +42,7 @@ export const useImageSearch = createGlobalState(() => {
   }
 
   const scheduleRetry = () => {
-    if (isDisposed || isManualRequested) return
+    if (isManualRequested) return
     autoRetryCount++
     if (autoRetryCount < MAX_AUTO_RETRIES && typeof window !== 'undefined') {
       clearRetryTimer()
@@ -99,7 +92,7 @@ export const useImageSearch = createGlobalState(() => {
   }
 
   const scheduleProbe = () => {
-    if (isDisposed || isManualRequested || isAvailable.value) return
+    if (isManualRequested || isAvailable.value) return
     if (isDirectPass.value || (authRequired.value && !authenticated.value)) return
     clearRetryTimer()
     // 识图服务探测延后至首屏之后低优先级执行，不与首屏 /api/library 竞争连接池
@@ -107,7 +100,6 @@ export const useImageSearch = createGlobalState(() => {
       () => {
         cancelInitialProbe = null
         if (
-          !isDisposed &&
           !isManualRequested &&
           !isAvailable.value &&
           !isDirectPass.value &&
@@ -132,20 +124,6 @@ export const useImageSearch = createGlobalState(() => {
     searchResults.value = null
     error.value = ''
   }
-
-  tryOnScopeDispose(() => {
-    isDisposed = true
-    if (statusAbortController) {
-      statusAbortController.abort()
-      statusAbortController = null
-    }
-    if (searchAbortController) {
-      searchAbortController.abort()
-      searchAbortController = null
-    }
-    clearRetryTimer()
-    clearImage()
-  })
 
   const searchWithFile = async (file: File) => {
     clearImage()
@@ -222,7 +200,6 @@ export const useImageSearch = createGlobalState(() => {
     isSearching.value = false
     autoRetryCount = 0
     inFlightCheck = null
-    isDisposed = false
     isManualRequested = false
   }
 

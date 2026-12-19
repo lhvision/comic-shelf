@@ -16,6 +16,15 @@ const LAST_READ_SAVE_DEBOUNCE_MS = 800
  * 翻页更新时以 800ms 防抖静默上报服务端，杜绝跨用户进度泄漏与污染。
  */
 
+/** 单个作品待防抖上报的阅读进度快照 */
+interface PendingProgressReport {
+  source: string
+  sourceId: string
+  page: number
+  epoch: number
+  uid: string
+}
+
 export interface UseLastReadOptions {
   /** 冷启动并发对齐已接管首屏进度查询时跳过首次远端拉取，消除重复请求与 LWW 竞态 */
   skipInitialFetch?: boolean
@@ -36,7 +45,7 @@ export function useLastRead(
   const timeKey = computed(() => `${key.value}:ts`)
   const lastUpdated = useLocalStorage<number>(timeKey, 0, { writeDefaults: false, flush: 'sync' })
   let sessionEpoch = 0
-  let hasPendingReport = false
+  const pendingReports = new Map<string, PendingProgressReport>()
   let activeProgressFetch: AbortController | null = null
   let shouldSkipInitialFetch = Boolean(options.skipInitialFetch)
 
@@ -49,48 +58,52 @@ export function useLastRead(
   const isSessionValid = (capturedEpoch: number, capturedUid: string) =>
     capturedEpoch === sessionEpoch && uid.value === capturedUid && canSyncWithServer(capturedUid)
 
-  // 2. 翻页时 800ms 防抖上报到后端用户进度表，网络异常时落盘至离线事务队列
-  const reportProgress = useDebounceFn(
-    (
-      page: number,
-      capturedEpoch: number,
-      capturedUid: string,
-      capturedSource: string,
-      capturedSourceId: string,
-    ) => {
-      hasPendingReport = false
-      if (!isSessionValid(capturedEpoch, capturedUid)) return
-      if (page > 0 && capturedSource && capturedSourceId) {
-        api.saveReadingProgress(capturedSource, capturedSourceId, page).catch((err: unknown) => {
-          // 401/403 鉴权或权限拒绝不得降级写入离线队列，避免跨身份或失效凭证反复回放
-          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-            return
-          }
-          if (!isSessionValid(capturedEpoch, capturedUid)) return
-          void recordOfflineAction('reading_progress', {
-            source: capturedSource,
-            sourceId: capturedSourceId,
-            page,
-          })
-        })
+  // 2. 翻页时 800ms 防抖上报到后端用户进度表，网络异常时落盘至离线事务队列；
+  //    待上报项按作品聚合到 Map，同一防抖窗口内快速切换多部作品时不丢失先前进度
+  function sendProgressReport(report: PendingProgressReport) {
+    if (!isSessionValid(report.epoch, report.uid)) return
+    if (!(report.page > 0 && report.source && report.sourceId)) return
+    api.saveReadingProgress(report.source, report.sourceId, report.page).catch((err: unknown) => {
+      // 401/403 鉴权或权限拒绝不得降级写入离线队列，避免跨身份或失效凭证反复回放
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        return
       }
-    },
-    LAST_READ_SAVE_DEBOUNCE_MS,
-  )
+      if (!isSessionValid(report.epoch, report.uid)) return
+      void recordOfflineAction('reading_progress', {
+        source: report.source,
+        sourceId: report.sourceId,
+        page: report.page,
+      })
+    })
+  }
+
+  const flushPendingReports = useDebounceFn(() => {
+    const reports = Array.from(pendingReports.values())
+    pendingReports.clear()
+    for (const report of reports) {
+      sendProgressReport(report)
+    }
+  }, LAST_READ_SAVE_DEBOUNCE_MS)
 
   const scheduleReport = (page: number) => {
     if (!canSyncWithServer()) return
-    if (page > 0 && s.value && sid.value) {
-      hasPendingReport = true
-      void reportProgress(page, sessionEpoch, uid.value, s.value, sid.value)
+    if (!(page > 0 && s.value && sid.value)) return
+    const report: PendingProgressReport = {
+      source: s.value,
+      sourceId: sid.value,
+      page,
+      epoch: sessionEpoch,
+      uid: uid.value,
     }
+    pendingReports.set(`${report.uid}:${report.source}/${report.sourceId}`, report)
+    void flushPendingReports()
   }
 
   // 会话切换/登出/401 时立即作废并取消未落盘的防抖上报，防止卸载 flushProgress 跨身份误入队
   const stopSessionReset = onSessionReset(() => {
     sessionEpoch++
-    hasPendingReport = false
-    reportProgress.cancel()
+    pendingReports.clear()
+    flushPendingReports.cancel()
     activeProgressFetch?.abort()
     activeProgressFetch = null
   })
@@ -159,13 +172,12 @@ export function useLastRead(
 
   const flushProgress = () => {
     if (!canSyncWithServer()) {
-      hasPendingReport = false
-      reportProgress.cancel()
+      pendingReports.clear()
+      flushPendingReports.cancel()
       return
     }
-    if (hasPendingReport) {
-      hasPendingReport = false
-      reportProgress.flush()
+    if (pendingReports.size > 0) {
+      flushPendingReports.flush()
     }
   }
 
@@ -184,7 +196,7 @@ export function useLastRead(
   tryOnScopeDispose(() => {
     stopSessionReset()
     flushProgress()
-    reportProgress.cancel()
+    flushPendingReports.cancel()
   })
 
   return lastRead

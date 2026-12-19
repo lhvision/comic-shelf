@@ -306,8 +306,10 @@ describe('ChapterSwitcher', () => {
     const matchedItems = wrapper.findAll('.chapter-jump-item')
     expect(matchedItems[0]!.find('.chapter-jump-idx').text()).toBe('680')
 
+    expect(wrapper.find('.chapter-jump-item').attributes('tabindex')).toBe('-1')
     await input.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('change')?.[0]).toEqual(['chap_680'])
+    expect(wrapper.find('.chapter-jump-input').attributes('aria-activedescendant')).toBeUndefined()
 
     wrapper.unmount()
   })

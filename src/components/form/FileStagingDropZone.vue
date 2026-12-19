@@ -93,7 +93,8 @@ function handleClear() {
       <div
         class="drop-zone flex flex-col items-center justify-center gap-2 min-h-36 py-fluid-6 px-4 border-2 border-dashed border-line-strong rounded-3 cursor-pointer text-center"
         role="button"
-        tabindex="0"
+        :tabindex="disabled ? -1 : 0"
+        :aria-disabled="disabled ? 'true' : undefined"
         aria-label="点击选择画页，或将图片批量拖拽到此处"
         :class="{ 'is-dragover': isOverDropZone, 'is-disabled': disabled }"
         @click="onDropZoneClick"

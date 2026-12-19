@@ -165,7 +165,7 @@ watch(
   },
 )
 
-const { activeIndex, activeOptionId, optionId, onTriggerKeydown, onSearchKeydown } =
+const { activeIndex, activeOptionId, optionId, setActiveIndex, onTriggerKeydown, onSearchKeydown } =
   useDropdownNavigation({
     visibleOptions,
     selectedKey: () => modelValue.value,
@@ -237,8 +237,6 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
     'aria-haspopup': isSelectMode.value ? ('listbox' as const) : ('menu' as const),
     'aria-expanded': isOpen.value,
     'aria-controls': listboxId,
-    'aria-activedescendant':
-      isOpen.value && !showSearchInput.value ? activeOptionId.value : undefined,
     ...(props.ariaLabelledby ? { 'aria-labelledby': props.ariaLabelledby } : {}),
     onKeydown: onTriggerKeydown,
   }
@@ -283,7 +281,6 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
           :aria-haspopup="isSelectMode ? 'listbox' : 'menu'"
           :aria-expanded="open"
           :aria-controls="listboxId"
-          :aria-activedescendant="isOpen && !showSearchInput ? activeOptionId : undefined"
           :aria-labelledby="triggerAriaLabelledby"
           :disabled="disabled"
           :title="triggerText"
@@ -342,7 +339,7 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
               v-else
               :id="optionId(idx)"
               type="button"
-              :tabindex="showSearchInput ? -1 : undefined"
+              tabindex="-1"
               :role="isSelectMode ? 'option' : 'menuitem'"
               class="dropdown-item"
               :class="{
@@ -358,8 +355,8 @@ function buildTriggerAttrs(commandProps?: { commandfor: string; command: string 
               :disabled="disabled || option.disabled"
               :title="option.hint ? `${option.label} (${option.hint})` : option.label"
               @click="selectOption(option)"
-              @focus="!disabled && !option.disabled && (activeIndex = idx)"
-              @mouseenter="!disabled && !option.disabled && (activeIndex = idx)"
+              @focus="setActiveIndex(idx)"
+              @mouseenter="setActiveIndex(idx)"
             >
               <!-- 勾选指示器 / 图标（仅在选择模式或有图标时保留前导空间） -->
               <span v-if="isSelectMode || hasIcons" class="item-leading">

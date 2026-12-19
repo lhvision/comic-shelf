@@ -164,7 +164,10 @@ export function useChapterManagement(options: UseChapterManagementOptions) {
         chapter_id: deletedId,
         timestamp: Date.now(),
       })
-      void router.replace(`/comic/${source.value}/${sourceId.value}`)
+      void router.replace({
+        name: 'comic-detail',
+        params: { source: source.value, sourceId: sourceId.value },
+      })
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error')
     } finally {

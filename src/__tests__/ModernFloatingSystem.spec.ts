@@ -24,7 +24,7 @@ describe('Modern Floating System', () => {
   })
 
   describe('Tooltip & AppTooltip', () => {
-    it('defaults to lazy: true (zero-DOM), wires aria-describedby onto the focusable trigger via scoped slot, and keeps mounted after first open for exit transitions', async () => {
+    it('mounts tooltip and wires aria-describedby upfront by default, and keeps mounted after close for exit transitions', async () => {
       const wrapper = mount(AppTooltip, {
         props: {
           tip: '提示信息说明',
@@ -42,24 +42,21 @@ describe('Modern Floating System', () => {
       const trigger = wrapper.find('.tooltip__trigger')
       const triggerBtn = wrapper.find('.test-trigger')
       expect(trigger.exists()).toBe(true)
-      // 默认状态下 0 DOM 挂载，且非交互容器 .tooltip__trigger 绝不绑定 aria-describedby 或非法 interestfor
-      expect(wrapper.find('.tooltip__tip').exists()).toBe(false)
+      // 默认预挂载隐藏 popover 并预先关联 aria-describedby，首次聚焦即可朗读描述
+      const tip = wrapper.find('.tooltip__tip')
+      expect(tip.exists()).toBe(true)
+      expect(tip.attributes('popover')).toBe('hint')
+      expect(tip.attributes('role')).toBe('tooltip')
       expect(trigger.attributes('aria-describedby')).toBeUndefined()
-      expect(triggerBtn.attributes('aria-describedby')).toBeUndefined()
+      expect(triggerBtn.attributes('aria-describedby')).toBe(tip.attributes('id'))
       expect(trigger.attributes('interestfor')).toBeUndefined()
 
       await wrapper.find('.tooltip-wrapper').trigger('mouseenter')
       vi.advanceTimersByTime(50)
       await nextTick()
 
-      const tip = wrapper.find('.tooltip__tip')
-      expect(tip.exists()).toBe(true)
       expect(tip.element.tagName).toBe('DIV')
-      expect(tip.attributes('popover')).toBe('hint')
-      expect(tip.attributes('role')).toBe('tooltip')
       expect(tip.text()).toBe('提示信息说明')
-
-      expect(trigger.attributes('aria-describedby')).toBeUndefined()
       expect(triggerBtn.attributes('aria-describedby')).toBe(tip.attributes('id'))
       expect(tip.classes()).toContain('side-top')
       expect(tip.classes()).toContain('align-center')
@@ -72,7 +69,7 @@ describe('Modern Floating System', () => {
       expect(wrapper.find('.tooltip__tip').classes()).not.toContain('is-visible')
     })
 
-    it('supports toggletip mode with upfront aria-describedby/popovertarget on button and click activation after Escape', async () => {
+    it('supports toggletip mode with upfront popovertarget/aria-expanded on button (no aria-describedby) and click activation after Escape', async () => {
       const wrapper = mount(AppTooltip, {
         props: {
           tip: '关于此选项的详细说明',
@@ -85,14 +82,14 @@ describe('Modern Floating System', () => {
         },
       })
 
-      // 未交互前即已预挂载并把 aria-describedby / popovertarget / aria-expanded 绑定到聚焦按钮本身
+      // 未交互前即已预挂载并把 popovertarget / aria-expanded 绑定到聚焦按钮本身
       const tip = wrapper.find('.tooltip__tip')
       const btn = wrapper.find('.info-btn')
       expect(tip.exists()).toBe(true)
       const tipId = tip.attributes('id')
       expect(tipId).toBeTruthy()
       expect(wrapper.find('.tooltip__trigger').attributes('aria-describedby')).toBeUndefined()
-      expect(btn.attributes('aria-describedby')).toBe(tipId)
+      expect(btn.attributes('aria-describedby')).toBeUndefined()
       expect(btn.attributes('aria-controls')).toBe(tipId)
       expect(btn.attributes('aria-expanded')).toBe('false')
       expect(btn.attributes('popovertarget')).toBe(tipId)

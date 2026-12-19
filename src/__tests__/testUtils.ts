@@ -7,7 +7,6 @@
 import { createApp, type App, type InjectionKey } from 'vue'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
-import { resetAuthReadyState, useAuth } from '@/composables/useAuth'
 
 export interface WithSetupOptions {
   /** 自定义 Pinia 实例（若未提供且需状态管理，可自动创建或挂载） */
@@ -68,25 +67,6 @@ export function withSetup<T>(
  */
 export async function flushAsync(): Promise<void> {
   await flushPromises()
-}
-
-/**
- * 将鉴权单例重置为默认未启用鉴权状态（含 `reauthenticating` 与首次鉴权就绪 Promise）。
- * 供测试 `beforeEach` 统一复用，避免各 spec 各自手写漏项导致跨用例状态污染。
- */
-export function resetAuthState(): void {
-  const auth = useAuth()
-  auth.authRequired.value = false
-  auth.authenticated.value = true
-  auth.role.value = 'admin'
-  auth.username.value = ''
-  auth.userId.value = ''
-  auth.checking.value = false
-  auth.submitting.value = false
-  auth.reauthenticating.value = false
-  auth.errorMessage.value = ''
-  auth.resetAuthFormState()
-  resetAuthReadyState()
 }
 
 /**

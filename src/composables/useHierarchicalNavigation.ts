@@ -46,7 +46,7 @@ export function isParentAlbumRoute(albumPath: string, backState?: string | null)
  * @param sourceId 作品 ID
  */
 export function navigateUpFromChapter(router: Router, source: string, sourceId: string): void {
-  const albumPath = `/comic/${source}/${sourceId}`
+  const albumPath = `/comic/${encodeURIComponent(source)}/${encodeURIComponent(sourceId)}`
   const backState =
     typeof window !== 'undefined' && window.history.state?.back
       ? String(window.history.state.back)
@@ -55,7 +55,7 @@ export function navigateUpFromChapter(router: Router, source: string, sourceId: 
   if (isParentAlbumRoute(albumPath, backState)) {
     router.back()
   } else {
-    void router.replace(albumPath)
+    void router.replace({ name: 'comic-detail', params: { source, sourceId } })
   }
 }
 
@@ -78,7 +78,10 @@ export function switchChapter(
   sourceId: string,
   chapterId: string,
 ): void {
-  void router.replace(`/comic/${source}/${sourceId}/chapter/${encodeURIComponent(chapterId)}`)
+  void router.replace({
+    name: 'comic-chapter',
+    params: { source, sourceId, chapterId },
+  })
 }
 
 /**
@@ -152,7 +155,7 @@ export function isSafeUpstreamRoute(
  * @param sourceId 作品 ID
  */
 export function navigateUpFromDetail(router: Router, source: string, sourceId: string): void {
-  const currentDetailPath = `/comic/${source}/${sourceId}`
+  const currentDetailPath = `/comic/${encodeURIComponent(source)}/${encodeURIComponent(sourceId)}`
   const backState =
     typeof window !== 'undefined' && window.history.state?.back
       ? String(window.history.state.back)

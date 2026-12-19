@@ -366,6 +366,51 @@ describe('useLastRead LWW synchronization', () => {
     vi.useRealTimers()
   })
 
+  it('flushes pending progress for multiple comics when switching rapidly within debounce window', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'getReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 50,
+      updated_at: 0,
+    })
+    const saveSpy = vi.spyOn(api, 'saveReadingProgress').mockResolvedValue({
+      ok: true,
+      last_page: 0,
+      total_pages: 50,
+      updated_at: 6000,
+    })
+
+    const source = ref('jm')
+    const sourceId = ref('book-a')
+    const scope = effectScope()
+    let lastReadRef: { value: number } | undefined
+    scope.run(() => {
+      lastReadRef = useLastRead(source, sourceId)
+    })
+
+    await flushPromises()
+    if (lastReadRef) lastReadRef.value = 4
+    await nextTick()
+    if (lastReadRef) lastReadRef.value = 5
+    await nextTick()
+
+    sourceId.value = 'book-b'
+    await flushPromises()
+    if (lastReadRef) lastReadRef.value = 3
+    await nextTick()
+
+    await vi.advanceTimersByTimeAsync(800)
+    await flushPromises()
+
+    expect(saveSpy).toHaveBeenCalledTimes(2)
+    expect(saveSpy).toHaveBeenCalledWith('jm', 'book-a', 5)
+    expect(saveSpy).toHaveBeenCalledWith('jm', 'book-b', 3)
+
+    scope.stop()
+    vi.useRealTimers()
+  })
+
   it('keeps reading progress local-only for single-book direct: sessions without calling server progress endpoints', async () => {
     vi.useFakeTimers()
     const { authRequired, authenticated, role, userId, isDirectPass } = useAuth()

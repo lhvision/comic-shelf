@@ -301,5 +301,47 @@ describe('useShelfState composable', () => {
       expect(shelf.favoritesOnly.value).toBe(true)
       expect(shelf.persistedSource.value).toBe('picacg')
     })
+
+    it('ignores corrupted persisted preferences and falls back to defaults', () => {
+      localStorage.setItem(SHELF_PREFERENCES_KEY, '{broken-json')
+      window.dispatchEvent(new StorageEvent('storage', { key: SHELF_PREFERENCES_KEY }))
+
+      expect(shelf.sortBy.value).toBe('recent')
+      expect(shelf.readingStatus.value).toBe('all')
+      expect(shelf.favoritesOnly.value).toBe(false)
+      expect(shelf.persistedSource.value).toBe('')
+    })
+
+    it('whitelists persisted preference fields and preserves unknown non-empty string source', () => {
+      localStorage.setItem(
+        SHELF_PREFERENCES_KEY,
+        JSON.stringify({
+          sortBy: 'title',
+          readingStatus: 'completed',
+          favoritesOnly: true,
+          source: 'eh',
+        }),
+      )
+      window.dispatchEvent(new StorageEvent('storage', { key: SHELF_PREFERENCES_KEY }))
+      expect(shelf.sortBy.value).toBe('title')
+      expect(shelf.readingStatus.value).toBe('completed')
+      expect(shelf.favoritesOnly.value).toBe(true)
+      expect(shelf.persistedSource.value).toBe('eh')
+
+      localStorage.setItem(
+        SHELF_PREFERENCES_KEY,
+        JSON.stringify({
+          sortBy: 42,
+          readingStatus: 'unread',
+          favoritesOnly: 'true',
+          source: ['jm'],
+        }),
+      )
+      window.dispatchEvent(new StorageEvent('storage', { key: SHELF_PREFERENCES_KEY }))
+      expect(shelf.sortBy.value).toBe('recent')
+      expect(shelf.readingStatus.value).toBe('all')
+      expect(shelf.favoritesOnly.value).toBe(false)
+      expect(shelf.persistedSource.value).toBe('')
+    })
   })
 })
