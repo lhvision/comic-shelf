@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vite-plus/test'
-import { useIllustrationPool, DEFAULT_ILLUSTRATIONS } from '@/composables/useIllustrationPool'
+import { useIllustrationPool, DEFAULT_ILLUSTRATIONS } from '@/utils/illustrationPool'
 
 describe('useIllustrationPool', () => {
   it('returns default illustrations and valid count', () => {

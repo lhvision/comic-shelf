@@ -24,7 +24,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError, clearApiDetailCache, peekCachedDetail } from '@/api/client'
 import { useToast } from '@/composables/useToast'
 import { useLastRead } from '@/composables/useLastRead'
-import { useIllustrationPool } from '@/composables/useIllustrationPool'
+import { useIllustrationPool } from '@/utils/illustrationPool'
 import { useReadingSession } from '@/composables/useReadingSession'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
@@ -109,10 +109,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
   const backTarget = computed(() => {
     const chapter = route.query.chapter
+    const base = `/comic/${encodeURIComponent(source.value)}/${encodeURIComponent(sourceId.value)}`
     if (chapter && typeof chapter === 'string') {
-      return `/comic/${source.value}/${sourceId.value}/chapter/${encodeURIComponent(chapter)}`
+      return `${base}/chapter/${encodeURIComponent(chapter)}`
     }
-    return `/comic/${source.value}/${sourceId.value}`
+    return base
   })
 
   function backToDetail() {
@@ -162,7 +163,8 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
 
     if (pageChanged && alignedPage !== undefined) {
       void router.replace({
-        path: `/comic/${encodeURIComponent(source.value)}/${encodeURIComponent(sourceId.value)}/read/${alignedPage}`,
+        name: 'reader',
+        params: { source: source.value, sourceId: sourceId.value, page: alignedPage },
         query: matchedChapterId ? { ...route.query, chapter: matchedChapterId } : route.query,
       })
     } else if (matchedChapterId) {
@@ -293,7 +295,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         }
         detail.value = null
         toast(e.message, 'error')
-        void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
+        void router.replace(
+          resumeAlignPromise
+            ? '/'
+            : { name: 'comic-detail', params: { source: reqSource, sourceId: reqSourceId } },
+        )
         return
       }
 
@@ -334,7 +340,11 @@ export function useReaderData(options: UseReaderDataOptions = {}): UseReaderData
         loading.value = false
       }
       toast(e instanceof Error ? e.message : String(e), 'error')
-      void router.replace(resumeAlignPromise ? '/' : `/comic/${reqSource}/${reqSourceId}`)
+      void router.replace(
+        resumeAlignPromise
+          ? '/'
+          : { name: 'comic-detail', params: { source: reqSource, sourceId: reqSourceId } },
+      )
     } finally {
       sessionGuard.releaseRequest(controller)
     }

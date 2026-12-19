@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useIllustrationPool } from '@/composables/useIllustrationPool'
+import { useIllustrationPool } from '@/utils/illustrationPool'
 
 const props = withDefaults(
   defineProps<{

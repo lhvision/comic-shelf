@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useIllustrationPool } from '@/composables/useIllustrationPool'
+import { useIllustrationPool } from '@/utils/illustrationPool'
 import { scheduleBackgroundTask } from '@/composables/useIdlePrefetch'
 
 const props = withDefaults(
