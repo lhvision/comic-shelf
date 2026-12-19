@@ -224,4 +224,23 @@ describe('usePaginationFold composable', () => {
     expect(visibleCount.value).toBe(300)
     expect(remainingCount.value).toBe(0)
   })
+
+  it('expandTo updates visible count without resetting a raised brake threshold', () => {
+    const list = ref(Array.from({ length: 120 }, (_, i) => i))
+    const { visibleCount, isBraked, expandTo, releaseBrake } = usePaginationFold({
+      items: list,
+      step: 12,
+      brakeThreshold: 36,
+    })
+
+    releaseBrake(60)
+    expect(visibleCount.value).toBe(24)
+    expandTo(48)
+    expect(visibleCount.value).toBe(48)
+    // 若 reset 重置阈值（36），此处会重新触发刹车；expandTo 应保留已提高的阈值（72）
+    expect(isBraked.value).toBe(false)
+    expandTo(120)
+    expect(visibleCount.value).toBe(120)
+    expect(isBraked.value).toBe(false)
+  })
 })

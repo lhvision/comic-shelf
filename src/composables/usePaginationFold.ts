@@ -69,6 +69,8 @@ export interface UsePaginationFoldReturn<T> {
   releaseBrake: (additionalCount?: number) => void
   /** 收整回初始批次并平滑滚顶 */
   collapse: () => void
+  /** 仅调整当前已呈现数量并保留既有刹车阈值（追加分页展批等场景） */
+  expandTo: (newCount: number) => void
   /** 重置可见数量（列表刷新或筛选变更时调用） */
   reset: (newCount?: number) => void
 }
@@ -129,6 +131,11 @@ export function usePaginationFold<T>(
     loadMore()
   }
 
+  function expandTo(newCount: number) {
+    visibleCount.value = Math.max(0, Math.min(totalLength.value, Math.floor(newCount)))
+    onChange?.(visibleCount.value)
+  }
+
   function collapse() {
     visibleCount.value = getBaseCount()
     currentBrakeThreshold.value = getBrakeThreshold()
@@ -161,6 +168,7 @@ export function usePaginationFold<T>(
     loadAll,
     releaseBrake,
     collapse,
+    expandTo,
     reset,
   }
 }

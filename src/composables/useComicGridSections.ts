@@ -129,6 +129,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
     loadAll: loadAllActive,
     releaseBrake: releaseBrakeActive,
     collapse: collapseActive,
+    expandTo: expandActiveTo,
     reset: resetActive,
   } = usePaginationFold({
     items: activeComics,
@@ -175,6 +176,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
     loadAll,
     releaseBrake: releaseBrakeUnified,
     collapse,
+    expandTo: expandUnifiedTo,
     reset: resetUnified,
   } = usePaginationFold({
     items: itemsValue,
@@ -305,7 +307,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
   watch(isSplitMode, (isSplit, wasSplit) => {
     if (isSplit && !wasSplit) {
       if (activeVisibleCount.value < unifiedVisibleCount.value) {
-        resetActive(Math.min(activeComics.value.length, unifiedVisibleCount.value))
+        expandActiveTo(Math.min(activeComics.value.length, unifiedVisibleCount.value))
       }
     }
   })
@@ -344,7 +346,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
       } else {
         // 用户滚动触发新一页加载到达后，自动向外展开新拉取的整批条目
         const addedActive = Math.max(batchStep, activeComics.value.length - oldActiveCount)
-        resetActive(Math.min(activeComics.value.length, activeVisibleCount.value + addedActive))
+        expandActiveTo(Math.min(activeComics.value.length, activeVisibleCount.value + addedActive))
       }
 
       if (isExpandingAllUnified.value) {
@@ -352,7 +354,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
       } else {
         // 单网格模式下同理
         const addedUnified = Math.max(batchStep, newItems.length - oldItems.length)
-        resetUnified(Math.min(newItems.length, unifiedVisibleCount.value + addedUnified))
+        expandUnifiedTo(Math.min(newItems.length, unifiedVisibleCount.value + addedUnified))
       }
     } else {
       isExpandingAllActive.value = false
