@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { api } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
@@ -13,7 +14,7 @@ import {
 
 describe('useSystemEvents composable', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.useFakeTimers()
     const { authRequired, authenticated, role, userId } = useAuth()
     authRequired.value = false

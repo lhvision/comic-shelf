@@ -3,11 +3,11 @@
  * @description 前端单测全局环境基线（Vitest setupFiles）。
  *
  * 统一提供浏览器 API 安全桩（matchMedia / IntersectionObserver / ResizeObserver / scrollTo），
- * 并在每个用例结束后自动停止当前 Pinia EffectScope，避免 store 级模块监听器（鉴权/SSE/轮询）跨用例累积。
+ * 并在每个用例结束后自动停止本用例创建的所有 Pinia EffectScope，避免 store 级模块监听器（鉴权/SSE/轮询）跨用例累积。
  */
 
 import { afterEach, beforeEach, vi } from 'vite-plus/test'
-import { getActivePinia, setActivePinia } from 'pinia'
+import { cleanupTestPinias } from './testUtils'
 
 function createMatchMedia(query: string): MediaQueryList {
   return {
@@ -59,9 +59,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  const pinia = getActivePinia()
-  const scope = (pinia as unknown as { _e?: { stop: () => void } } | undefined)?._e
-  scope?.stop()
-  setActivePinia(undefined)
+  cleanupTestPinias()
   vi.useRealTimers()
 })

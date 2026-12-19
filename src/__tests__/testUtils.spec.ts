@@ -3,9 +3,10 @@
  * @description 单元测试验证 testUtils 工具库（withSetup 宿主生命周期包装器与 flushAsync 异步刷新）。
  */
 
-import { describe, it, expect } from 'vite-plus/test'
+import { describe, it, expect, vi } from 'vite-plus/test'
 import { ref, onMounted, onUnmounted, inject, type InjectionKey } from 'vue'
-import { withSetup, flushAsync } from './testUtils'
+import { getActivePinia } from 'pinia'
+import { withSetup, flushAsync, createTestPinia, cleanupTestPinias } from './testUtils'
 
 const TEST_KEY: InjectionKey<string> = Symbol('test-token')
 
@@ -58,5 +59,24 @@ describe('testUtils withSetup & flushAsync', () => {
     expect(resolved).toBe(false)
     await flushAsync()
     expect(resolved).toBe(true)
+  })
+
+  it('stops every tracked Pinia scope and clears activePinia on cleanupTestPinias', () => {
+    const first = createTestPinia()
+    const second = createTestPinia()
+    const firstScope = (first as unknown as { _e: { stop: () => void } })._e
+    const secondScope = (second as unknown as { _e: { stop: () => void } })._e
+    const firstStop = vi.spyOn(firstScope, 'stop')
+    const secondStop = vi.spyOn(secondScope, 'stop')
+
+    try {
+      cleanupTestPinias()
+      expect(firstStop).toHaveBeenCalledTimes(1)
+      expect(secondStop).toHaveBeenCalledTimes(1)
+      expect(getActivePinia()).toBeUndefined()
+    } finally {
+      firstStop.mockRestore()
+      secondStop.mockRestore()
+    }
   })
 })

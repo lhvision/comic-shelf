@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, nextTick, ref } from 'vue'
 import { toggleComicFavorite, useComicDetailActions } from '@/composables/useComicDetailActions'
@@ -16,7 +17,7 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
   const originalCancelRaf = globalThis.cancelAnimationFrame
 
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
   })
 
   afterEach(() => {

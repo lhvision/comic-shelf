@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { mount, flushPromises } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import ImportPanel from '@/components/ImportPanel.vue'
 import type { ComicDetail } from '@/types'
 
@@ -54,11 +55,11 @@ vi.mock('@/composables/useToast', () => ({
 describe('ImportPanel Component', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
   })
 
   it('renders JM tab by default with remote download settings', () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -87,7 +88,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('renders PicAcg tab when clicking 哔咔漫画', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -106,7 +107,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('renders CopyManga tab when clicking 拷贝漫画', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -125,7 +126,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('hides "同时存档全部画页" and "下载并发" when switching to local tab', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -150,7 +151,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('supports keyboard ArrowRight navigation across source tabs', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -164,7 +165,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('hides internal segmented tabs and locks to picacg when source="picacg" prop is provided', () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       props: {
         source: 'picacg',
@@ -184,7 +185,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('hides internal segmented tabs and locks to copymanga when source="copymanga" prop is provided', () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       props: {
         source: 'copymanga',
@@ -201,7 +202,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('hides internal segmented tabs and locks to local when source="local" prop is provided', () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       props: {
         source: 'local',
@@ -217,7 +218,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('toggles is-mobile-collapsed class when mobile collapse bar is clicked', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -250,7 +251,7 @@ describe('ImportPanel Component', () => {
       },
     } as ComicDetail)
 
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -267,7 +268,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('validates JM car number supporting 3 to 10 digits', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: {
         plugins: [pinia],
@@ -299,7 +300,7 @@ describe('ImportPanel Component', () => {
   })
 
   it('validates CopyManga pathword and web link', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       props: {
         source: 'copymanga',
@@ -340,7 +341,7 @@ describe('ImportPanel Component', () => {
       warnings: [],
     })
 
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: { plugins: [pinia] },
     })
@@ -380,7 +381,7 @@ describe('ImportPanel Component', () => {
       ],
     })
 
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     const wrapper = mount(ImportPanel, {
       global: { plugins: [pinia] },
     })

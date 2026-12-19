@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { defineLazyModal, MODAL_LOAD_ERROR_MESSAGE } from '@/composables/useLazyModal'
@@ -264,7 +265,7 @@ function clearAllToasts() {
 
 describe('useChapterManagement lazy modal latches and error recovery', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     clearAllToasts()
   })
 

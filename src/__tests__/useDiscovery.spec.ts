@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useDiscovery } from '@/composables/useDiscovery'
 import { useSystemEvents } from '@/composables/useSystemEvents'
 import { useLibraryStore } from '@/stores/library'
@@ -9,7 +10,7 @@ import type { DiscoveryFeed, DiscoveryItem } from '@/types'
 
 describe('useDiscovery', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.restoreAllMocks()
   })
 

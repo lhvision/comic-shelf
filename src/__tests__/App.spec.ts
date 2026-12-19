@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { api, DEFAULT_PROVIDERS } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
@@ -28,7 +28,7 @@ describe('App', () => {
 
     const wrapper = mount(App, {
       global: {
-        plugins: [createPinia(), router],
+        plugins: [createTestPinia(), router],
       },
     })
 
@@ -62,7 +62,7 @@ describe('App', () => {
     // Cold-start before router.push / router.isReady(): route.name is undefined
     const wrapper = mount(App, {
       global: {
-        plugins: [createPinia(), router],
+        plugins: [createTestPinia(), router],
       },
     })
 

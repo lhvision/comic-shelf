@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { defineComponent, ref } from 'vue'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   useAuth,
@@ -551,7 +552,7 @@ describe('useAuth', () => {
   })
 
   it('resets all sensitive singletons on in-tab identity switch from curator to direct-pass', async () => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const libraryStore = useLibraryStore()
     const guestPasses = useGuestPasses()
     const imageSearch = useImageSearch()
@@ -706,7 +707,7 @@ describe('useAuth', () => {
   })
 
   it('prevents useReaderSync unmount flush from writing prior user progress or session after session reset', async () => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const libraryStore = useLibraryStore()
     const readingSession = useReadingSession()
     readingSession.clearSession()
@@ -758,7 +759,7 @@ describe('useAuth', () => {
   })
 
   it('re-enables useReaderSync after transient 401 silent re-auth for the same identity, but stays blocked on identity switch', async () => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const libraryStore = useLibraryStore()
     const readingSession = useReadingSession()
     readingSession.clearSession()
@@ -848,7 +849,7 @@ describe('useAuth', () => {
   })
 
   it('drops in-flight libraryStore loadFacets and loadMore responses that settle after session reset', async () => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const libraryStore = useLibraryStore()
     libraryStore.items = [
       {
@@ -1057,7 +1058,7 @@ describe('useAuth', () => {
   })
 
   it('hydrates new user preferences & search history and emits authSuccess when checkStatus detects an identity switch', async () => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     localStorage.clear()
     const { authRequired, authenticated, role, userId, checkStatus } = useAuth()
     const shelf = useShelfState()

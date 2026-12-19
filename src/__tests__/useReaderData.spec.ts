@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { defineComponent, reactive, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useReaderData, type UseReaderDataReturn } from '@/composables/useReaderData'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { useLibraryStore } from '@/stores/library'
@@ -40,7 +41,7 @@ vi.mock('@/composables/useToast', () => ({
 
 describe('useReaderData', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.restoreAllMocks()
     mockPush.mockReset()
     mockReplace.mockReset()

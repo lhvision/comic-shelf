@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vite-plus/test'
-import { setActivePinia, createPinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { notifyAuthSuccess } from '@/api/client'
 import { useLibraryStore, createPlaceholderDetail, createSummaryFromDetail } from '@/stores/library'
 import type { ComicDetail } from '@/types'
@@ -42,7 +43,7 @@ function makeMockDetail(sourceId: string): ComicDetail {
 
 describe('useLibraryStore detailCache', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
   })
 
   it('stores and retrieves comic details by source and sourceId', () => {

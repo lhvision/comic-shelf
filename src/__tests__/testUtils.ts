@@ -45,7 +45,7 @@ export function withSetup<T>(
   })
 
   // 挂载 Pinia
-  const pinia = options.pinia || createPinia()
+  const pinia = options.pinia ? trackTestPinia(options.pinia) : createTestPinia()
   app.use(pinia)
   setActivePinia(pinia)
 
@@ -69,11 +69,33 @@ export async function flushAsync(): Promise<void> {
   await flushPromises()
 }
 
+const trackedPinias = new Set<Pinia>()
+
 /**
- * 创建并激活一个测试专用 Pinia，并在用例结束后自动停止其 EffectScope（清理 store 级监听器）。
+ * 登记一个 Pinia 实例，使其 EffectScope 在用例结束时由全局 setup 统一停止。
+ */
+export function trackTestPinia(pinia: Pinia): Pinia {
+  trackedPinias.add(pinia)
+  return pinia
+}
+
+/**
+ * 创建并激活一个测试专用 Pinia，并自动登记以便用例结束后停止其 EffectScope（清理 store 级监听器）。
  */
 export function createTestPinia(): Pinia {
-  const pinia = createPinia()
+  const pinia = trackTestPinia(createPinia())
   setActivePinia(pinia)
   return pinia
+}
+
+/**
+ * 停止当前用例中所有已登记的 Pinia EffectScope 并清空 activePinia。
+ */
+export function cleanupTestPinias(): void {
+  for (const pinia of trackedPinias) {
+    const scope = (pinia as unknown as { _e?: { stop: () => void } })._e
+    scope?.stop()
+  }
+  trackedPinias.clear()
+  setActivePinia(undefined)
 }

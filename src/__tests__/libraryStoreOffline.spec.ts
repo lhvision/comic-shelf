@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
-import { setActivePinia, createPinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useLibraryStore } from '@/stores/library'
 import { useAuth } from '@/composables/useAuth'
 import { api, ApiError, notifySessionReset } from '@/api/client'
@@ -13,7 +14,7 @@ import type {
 
 describe('useLibraryStore offline resilience', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const { authRequired, authenticated, role, userId, checking } = useAuth()
     authRequired.value = false
     authenticated.value = true

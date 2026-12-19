@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { computed, defineComponent, nextTick, reactive, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { notifyAuthSuccess, notifySessionReset } from '@/api/core/http'
 import { useAuth } from '@/composables/useAuth'
@@ -23,7 +24,7 @@ function mockNoop() {
 
 describe('useReaderInteraction - Chapter Scope Re-anchoring & Guards', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.useFakeTimers()
   })
 

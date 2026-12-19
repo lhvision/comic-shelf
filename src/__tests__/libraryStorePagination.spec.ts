@@ -1,12 +1,13 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
-import { setActivePinia, createPinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useLibraryStore } from '@/stores/library'
 import { api } from '@/api/client'
 import type { LibraryPageResponse, LibraryFacetsResponse } from '@/types'
 
 describe('useLibraryStore pagination and facets', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.restoreAllMocks()
   })
 

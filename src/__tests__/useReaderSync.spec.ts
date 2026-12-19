@@ -1,14 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { defineComponent, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { useReadingSession } from '@/composables/useReadingSession'
 import type { ComicDetail } from '@/types'
 
 describe('useReaderSync', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     useReadingSession().clearSession()
   })
 

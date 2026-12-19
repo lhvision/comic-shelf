@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vite-plus/test'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { resolveCoverMaxPage, useLocalWorkshop } from '@/composables/useLocalWorkshop'
 import { api } from '@/api/client'
@@ -32,7 +33,7 @@ describe('useLocalWorkshop upload cancellation on unmount', () => {
   })
 
   it('stops remaining chapters and skips finishImport when unmounted mid multi-chapter upload', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     setActivePinia(pinia)
 
     const auth = useAuth()
@@ -137,7 +138,7 @@ describe('useLocalWorkshop upload cancellation on unmount', () => {
   })
 
   it('prevents concurrent submit re-entry and skips router.replace when unmounted during path import', async () => {
-    const pinia = createPinia()
+    const pinia = createTestPinia()
     setActivePinia(pinia)
 
     const auth = useAuth()

@@ -17,7 +17,8 @@ import { useDiscoveryWebMCP } from '@/composables/useDiscoveryWebMCP'
 import { hasWebMCPSupport, useLazyWebMCP } from '@/composables/useLazyWebMCP'
 import { useShelfState } from '@/composables/useShelfState'
 import { useLibraryStore, createPlaceholderDetail } from '@/stores/library'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { api } from '@/api/client'
 import type { ReaderSettings } from '@/composables/useReaderSettings'
 import type { Chapter, ComicDetail } from '@/types'
@@ -25,7 +26,7 @@ import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 
 describe('WebMCP Composables', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
   })
 
   describe('useReaderWebMCP', () => {
@@ -296,7 +297,7 @@ describe('WebMCP Composables', () => {
       })
 
       try {
-        setActivePinia(createPinia())
+        setActivePinia(createTestPinia())
         const scope = effectScope()
         scope.run(() => {
           const store = useLibraryStore()

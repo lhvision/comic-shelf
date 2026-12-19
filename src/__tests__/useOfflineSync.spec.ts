@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vite-plus/test'
 import { nextTick } from 'vue'
-import { setActivePinia, createPinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useAuth } from '@/composables/useAuth'
 import { useLibraryStore } from '@/stores/library'
@@ -9,7 +10,7 @@ import * as offlineDb from '@/utils/offlineDb'
 
 describe('useOfflineSync', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     const { authRequired, authenticated, role, userId } = useAuth()
     authRequired.value = false
     authenticated.value = true

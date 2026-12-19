@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { effectScope, ref, nextTick } from 'vue'
-import { setActivePinia, createPinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { api, notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import { useLibrarySync } from '@/composables/useLibrarySync'
 import { useLibraryStore } from '@/stores/library'
@@ -9,10 +10,10 @@ import type { SortKey } from '@/composables/useLibraryFilter'
 
 describe('useLibrarySync composable', () => {
   let activeScope: ReturnType<typeof effectScope> | null = null
-  let activePinia: ReturnType<typeof createPinia> | null = null
+  let activePinia: ReturnType<typeof createTestPinia> | null = null
 
   beforeEach(() => {
-    activePinia = createPinia()
+    activePinia = createTestPinia()
     setActivePinia(activePinia)
     activeScope = effectScope()
     vi.useFakeTimers()

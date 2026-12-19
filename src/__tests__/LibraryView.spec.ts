@@ -1,7 +1,8 @@
 import { defineComponent } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import LibraryView from '@/views/LibraryView.vue'
 import { useLibraryStore } from '@/stores/library'
@@ -15,7 +16,7 @@ const RouterHost = defineComponent({
 })
 
 async function mountLibraryView(initialUrl = '/') {
-  const pinia = createPinia()
+  const pinia = createTestPinia()
   setActivePinia(pinia)
   useShelfState().resetAllShelfState()
 

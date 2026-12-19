@@ -5,7 +5,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { defineComponent, ref } from 'vue'
 import { useLibraryStore } from '@/stores/library'
 import { useComicDetail, type UseComicDetailOptions } from '@/composables/useComicDetail'
@@ -142,7 +143,7 @@ function makeRealDetail(): ComicDetail {
 
 describe('useComicDetail placeholder & error handling', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
     vi.restoreAllMocks()
     toastSpy.mockReset()
     mockAuthState.userId.value = 'curator'

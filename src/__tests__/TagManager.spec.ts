@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { setActivePinia } from 'pinia'
+import { createTestPinia } from './testUtils'
 import { useLibraryStore } from '@/stores/library'
 import TagManager from '@/components/form/TagManager.vue'
 
 describe('TagManager', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    setActivePinia(createTestPinia())
   })
 
   it('renders initial tags', () => {
