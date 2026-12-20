@@ -6,6 +6,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import type { LocationQuery } from 'vue-router'
 import { useClipboard, useEventListener, useFileDialog } from '@vueuse/core'
 import { useLibraryStore } from '@/stores/library'
 import { useLibraryFilter } from '@/composables/useLibraryFilter'
@@ -29,6 +30,19 @@ const SHELF_TITLES: Record<string, string> = {
   local: '本地自建图集',
   copymanga: '拷贝漫画藏书',
 }
+
+/** 与 `useShelfState.hydrateFromQuery` 对齐的筛选相关 query 键 */
+const SHELF_FILTER_QUERY_KEYS = [
+  'tags',
+  'tag',
+  'status',
+  'favorite',
+  'fav',
+  'q',
+  'search',
+  'sort',
+  'cmd',
+] as const
 
 export interface UseLibraryPageOptions {
   /** 搜索区域根容器引用（供检索浮层外部点击感知） */
@@ -189,12 +203,18 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
 
   let isHydratingSource = false
 
-  function restoreShelfFromQuery(query: typeof route.query, source: string) {
+  function restoreShelfFromQuery(query: LocationQuery, source: string, scrollToTop = true) {
     shelf.resetAllShelfState()
     const hasHydrated = shelf.hydrateFromQuery(query)
     shelfSearch.searchInput.value = hasHydrated ? shelf.search.value : ''
     shelf.persistedSource.value = source
-    window.scrollTo({ top: 0, behavior: 'instant' })
+    if (scrollToTop) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  }
+
+  function getShelfFilterQuerySignature(query: LocationQuery): string {
+    return JSON.stringify(SHELF_FILTER_QUERY_KEYS.map((key) => query[key] ?? null))
   }
 
   watch(activeSource, (newSource, oldSource) => {
@@ -207,7 +227,8 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     }
   })
 
-  // 同路径仅 query 变更（浏览器前进/后退切换直达筛选链接）时，按目标查询参数重新恢复书架状态
+  // 同路径筛选 query 实际变化（浏览器前进/后退切换直达筛选链接）时恢复书架状态；
+  // hash-only 或无关参数变更不重置筛选与滚动位置
   watch(
     () => route.query,
     (newQuery, oldQuery) => {
@@ -215,7 +236,8 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
       const newSource = typeof newQuery.source === 'string' ? newQuery.source : ALL_LIBRARY_SOURCES
       const oldSource = typeof oldQuery.source === 'string' ? oldQuery.source : ALL_LIBRARY_SOURCES
       if (newSource !== oldSource) return
-      restoreShelfFromQuery(newQuery, newSource)
+      if (getShelfFilterQuerySignature(newQuery) === getShelfFilterQuerySignature(oldQuery)) return
+      restoreShelfFromQuery(newQuery, newSource, false)
     },
   )
 

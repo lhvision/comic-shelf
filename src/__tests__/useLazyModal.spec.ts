@@ -299,7 +299,14 @@ describe('useChapterManagement lazy modal latches and error recovery', () => {
 
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/comic/:source/:sourceId/chapter/:chapterId', component: Host }],
+      routes: [
+        {
+          path: '/comic/:source/:sourceId/chapter/:chapterId',
+          name: 'comic-chapter',
+          component: Host,
+        },
+        { path: '/comic/:source/:sourceId', name: 'comic-detail', component: Host },
+      ],
     })
     await router.push('/comic/jm/1001/chapter/ch-1')
     await router.isReady()

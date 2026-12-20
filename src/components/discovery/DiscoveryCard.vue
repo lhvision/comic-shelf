@@ -24,6 +24,12 @@ const libraryRoute = computed(() => ({
   name: 'comic-detail',
   params: { source: props.item.source, sourceId: props.item.source_id },
 }))
+const mirrorRoute = computed(() => {
+  const source = props.item.mirror_source
+  const sourceId = props.item.mirror_source_id
+  if (!source || !sourceId) return null
+  return { name: 'comic-detail', params: { source, sourceId } }
+})
 
 // Scheme A: On-demand cover viewing (not loaded by default; purely opt-in)
 const showCover = ref(false)
@@ -197,9 +203,9 @@ function retryCover() {
       </div>
 
       <span
-        v-if="!item.in_library && item.mirror_source"
+        v-if="!item.in_library && mirrorRoute"
         class="mirror-seal"
-        :title="`馆内已收录【${getSourceShortName(item.mirror_source)}】版本`"
+        :title="`馆内已收录【${getSourceShortName(item.mirror_source || '')}】版本`"
       >
         馆内已有
       </span>
@@ -265,21 +271,15 @@ function retryCover() {
           已在书架 · 详情
         </AppButton>
 
-        <div v-else-if="item.mirror_source" class="mirror-action-split">
+        <div v-else-if="mirrorRoute" class="mirror-action-split">
           <AppButton
-            :to="{
-              name: 'comic-detail',
-              params: {
-                source: item.mirror_source,
-                sourceId: item.mirror_source_id ?? '',
-              },
-            }"
+            :to="mirrorRoute"
             variant="secondary"
             size="sm"
             class="mirror-btn"
-            :title="`前往查看馆内已有版本（${getSourceShortName(item.mirror_source)}）`"
+            :title="`前往查看馆内已有版本（${getSourceShortName(item.mirror_source || '')}）`"
           >
-            馆内已有 · {{ getSourceShortName(item.mirror_source) }}
+            馆内已有 · {{ getSourceShortName(item.mirror_source || '') }}
           </AppButton>
           <AppButton
             variant="soft"

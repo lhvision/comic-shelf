@@ -100,6 +100,7 @@ describe('LibraryView', () => {
   })
 
   it('rehydrates shelf filters when same-path query changes via history navigation', async () => {
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     const { wrapper, router } = await mountLibraryView('/?source=jm&tags=Action')
     const shelf = useShelfState()
     expect(shelf.activeTags.value).toEqual(['Action'])
@@ -120,6 +121,28 @@ describe('LibraryView', () => {
     expect(shelf.favoritesOnly.value).toBe(false)
     expect(shelf.sortBy.value).toBe('recent')
     expect(shelf.readingStatus.value).toBe('all')
+    expect(scrollSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('ignores hash-only and unrelated query changes without resetting shelf filters', async () => {
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const { wrapper, router } = await mountLibraryView('/?source=jm&tags=Action')
+    const shelf = useShelfState()
+    shelf.search.value = 'kept'
+    expect(shelf.activeTags.value).toEqual(['Action'])
+
+    await router.push('/?source=jm&tags=Action#section')
+    await flushPromises()
+    expect(shelf.activeTags.value).toEqual(['Action'])
+    expect(shelf.search.value).toBe('kept')
+
+    await router.push('/?source=jm&tags=Action&utm_source=share')
+    await flushPromises()
+    expect(shelf.activeTags.value).toEqual(['Action'])
+    expect(shelf.search.value).toBe('kept')
+    expect(scrollSpy).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })

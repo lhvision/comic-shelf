@@ -285,8 +285,9 @@ const keydownTarget = computed(() => (open.value && typeof window !== 'undefined
 useEventListener(keydownTarget, 'keydown', (event: KeyboardEvent) => {
   if (!open.value || !dialogEl.value?.isConnected) return
   if (event.key === 'Escape') {
-    // 原生 showModal() 场景由浏览器分发 dialog cancel 事件，避免手写 Esc 与 cancel 重复处理
-    if (nativeDialogActive.value) return
+    // 原生 showModal() 在允许 Esc 关闭时由浏览器分发 dialog cancel 事件；但 closedby="none"
+    // 会禁用浏览器 close watcher（preventClose 或 closeOnEsc=false），此时仍需手动触发抖动提醒
+    if (nativeDialogActive.value && canCloseOnEsc.value) return
     if (event.defaultPrevented || hasOpenPopover(dialogEl.value)) return
     event.preventDefault()
     if (!canCloseOnEsc.value) {

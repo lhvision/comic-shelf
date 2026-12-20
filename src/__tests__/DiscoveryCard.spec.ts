@@ -152,4 +152,22 @@ describe('DiscoveryCard on-demand cover viewing (Scheme A)', () => {
     expect(split.exists()).toBe(true)
     expect(split.text()).toContain('馆内已有 · 哔咔')
   })
+
+  it('falls back to default ingest action when mirror_source lacks mirror_source_id', () => {
+    const mirrorItem: DiscoveryItem = {
+      ...jmItemWithoutCover,
+      in_library: false,
+      mirror_source: 'picacg',
+    }
+    const wrapper = mount(DiscoveryCard, {
+      props: {
+        item: mirrorItem,
+        rank: 4,
+      },
+    })
+
+    expect(wrapper.find('.mirror-seal').exists()).toBe(false)
+    expect(wrapper.find('.mirror-action-split').exists()).toBe(false)
+    expect(wrapper.find('.card-action-bar').text()).toContain('一键收录')
+  })
 })

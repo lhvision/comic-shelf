@@ -108,6 +108,9 @@ describe('useShelfState composable', () => {
 
       expect(shelf.hydrateFromQuery({ status: 'reading' })).toBe(true)
       expect(shelf.readingStatus.value).toBe('reading')
+
+      expect(shelf.hydrateFromQuery({ status: 'unread' })).toBe(true)
+      expect(shelf.readingStatus.value).toBe('unread')
     })
 
     it('hydrates favorites with true or 1', () => {
@@ -332,7 +335,7 @@ describe('useShelfState composable', () => {
         SHELF_PREFERENCES_KEY,
         JSON.stringify({
           sortBy: 42,
-          readingStatus: 'unread',
+          readingStatus: 'paused',
           favoritesOnly: 'true',
           source: ['jm'],
         }),
@@ -342,6 +345,17 @@ describe('useShelfState composable', () => {
       expect(shelf.readingStatus.value).toBe('all')
       expect(shelf.favoritesOnly.value).toBe(false)
       expect(shelf.persistedSource.value).toBe('')
+    })
+
+    it('restores persisted unread reading status', () => {
+      localStorage.setItem(
+        SHELF_PREFERENCES_KEY,
+        JSON.stringify({
+          readingStatus: 'unread',
+        }),
+      )
+      window.dispatchEvent(new StorageEvent('storage', { key: SHELF_PREFERENCES_KEY }))
+      expect(shelf.readingStatus.value).toBe('unread')
     })
   })
 })

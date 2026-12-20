@@ -199,6 +199,41 @@ describe('Modal Component', () => {
     }
   })
 
+  it('triggers attention on Escape in native mode when closing is prevented', async () => {
+    const showModalSpy = vi.fn<HTMLDialogElement['showModal']>(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    })
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value: showModalSpy,
+    })
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '原生防关闭测试',
+        preventClose: true,
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      await nextTick()
+      expect(showModalSpy).toHaveBeenCalled()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      await nextTick()
+      expect(wrapper.emitted('cancel')).toBeFalsy()
+      expect(wrapper.find('.modal-panel').classes()).toContain('is-shaking')
+    } finally {
+      wrapper.unmount()
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    }
+  })
+
   it('renders native <dialog> with closedby="any" and syncs toggle events', async () => {
     const wrapper = mount(Modal, {
       props: {

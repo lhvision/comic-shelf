@@ -71,7 +71,8 @@ function parsePreferences(raw: string | null): ShelfPreferences {
     if (
       record.readingStatus === 'all' ||
       record.readingStatus === 'reading' ||
-      record.readingStatus === 'completed'
+      record.readingStatus === 'completed' ||
+      record.readingStatus === 'unread'
     ) {
       prefs.readingStatus = record.readingStatus
     }
@@ -311,8 +312,13 @@ export const useShelfState = createGlobalState(() => {
       }
     }
 
-    // 2. 恢复阅读状态 (status: all | reading | completed)
-    if (query.status === 'all' || query.status === 'reading' || query.status === 'completed') {
+    // 2. 恢复阅读状态 (status: all | reading | completed | unread)
+    if (
+      query.status === 'all' ||
+      query.status === 'reading' ||
+      query.status === 'completed' ||
+      query.status === 'unread'
+    ) {
       readingStatus.value = query.status
       hydrated = true
     }

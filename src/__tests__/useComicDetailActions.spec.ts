@@ -66,7 +66,10 @@ describe('useComicDetailActions entry animation rAF cleanup and modal error reco
 
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/comic/:source/:sourceId', component: Host }],
+      routes: [
+        { path: '/', name: 'library', component: { template: '<div />' } },
+        { path: '/comic/:source/:sourceId', name: 'comic-detail', component: Host },
+      ],
     })
     await router.push('/comic/jm/1001')
     await router.isReady()
