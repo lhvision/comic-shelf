@@ -140,6 +140,8 @@ export function useReaderSync(options: UseReaderSyncOptions) {
       if (!sessionReset && !sessionDeactivated) {
         rawDeactivateSession()
       }
+      sessionDeactivated = false
+      lastSessionComicKey = ''
     }
     clearActiveComic()
   })

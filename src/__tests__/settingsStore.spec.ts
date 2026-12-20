@@ -48,4 +48,16 @@ describe('useAppSettings store', () => {
     expect(store.concurrency).toBe(5)
     expect(store.updating).toBe(false)
   })
+
+  it('rejects non-finite concurrency values without mutating state or localStorage', async () => {
+    const spy = vi.spyOn(api, 'setDownloadConcurrency')
+    const store = useAppSettings()
+    const before = store.concurrency
+
+    expect(await store.set(Number.NaN)).toBe(false)
+    expect(await store.set(Number.POSITIVE_INFINITY)).toBe(false)
+    expect(spy).not.toHaveBeenCalled()
+    expect(store.concurrency).toBe(before)
+    expect(localStorage.getItem('comic-shelf:download-concurrency:v1')).not.toBe('NaN')
+  })
 })

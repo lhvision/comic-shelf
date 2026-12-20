@@ -33,6 +33,7 @@ const searchExpanded = ref(false)
 const activeJumpIndex = ref(0)
 const jumpInputEl = useTemplateRef<HTMLInputElement>('jumpInputEl')
 const jumpListEl = useTemplateRef<HTMLElement>('jumpListEl')
+const jumpPanelEl = useTemplateRef<HTMLElement>('jumpPanelEl')
 const jumpTriggerRef = useTemplateRef<InstanceType<typeof AppButton>>('jumpTriggerRef')
 const uid = useId().replace(/[^a-zA-Z0-9_-]+/g, '')
 const jumpListboxId = `chapter-jump-list-${uid}`
@@ -193,7 +194,14 @@ function focusTrigger() {
 
 function onJumpClose() {
   pendingSegmentOverride = null
-  focusTrigger()
+  const active = typeof document !== 'undefined' ? document.activeElement : null
+  const shouldRestore =
+    !active ||
+    active === document.body ||
+    Boolean(jumpPanelEl.value && jumpPanelEl.value.contains(active))
+  if (shouldRestore) {
+    focusTrigger()
+  }
 }
 
 function selectSegment(segIdx: number) {
@@ -274,7 +282,7 @@ defineExpose({ openAt })
     </template>
 
     <template #content>
-      <div class="grid gap-2.5 p-3">
+      <div ref="jumpPanelEl" class="grid gap-2.5 p-3">
         <input
           ref="jumpInputEl"
           v-model="jumpQuery"

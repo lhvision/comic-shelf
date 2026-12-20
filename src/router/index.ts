@@ -144,9 +144,6 @@ router.beforeEach(async (to, from) => {
   const { ensureAuthReady, isDirectPass, directPassComic, logout } = useAuth()
   await ensureAuthReady()
 
-  if (to.name === 'reader' && typeof window !== 'undefined') {
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  }
   // 仅在真正冷启动直达无参根路径 `/` 时同步拦截并直切上次活跃阅读会话，彻底消除首页空态闪烁；
   // 站内导航（from.matched.length > 0）或带查询参数的 Deep-Link 绝不劫持。
   if (from.matched.length === 0 && to.path === '/' && Object.keys(to.query).length === 0) {
@@ -175,6 +172,9 @@ router.beforeEach(async (to, from) => {
     if (!isTargetComic) {
       return { name: 'comic-detail', params: { source, sourceId } }
     }
+  }
+  if (to.name === 'reader' && typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 })
 

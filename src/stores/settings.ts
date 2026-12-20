@@ -72,7 +72,7 @@ export const useAppSettings = defineStore('appSettings', () => {
   }
 
   async function set(value: number) {
-    if (envControlled.value || updating.value) return false
+    if (envControlled.value || updating.value || !Number.isFinite(value)) return false
     const prevConcurrency = concurrency.value
     const prevSavedConcurrency = savedConcurrency.value
     const next = clamp(Math.round(value), MIN, MAX)

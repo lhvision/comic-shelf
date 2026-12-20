@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vite-plus/test'
+import { describe, it, expect, beforeEach, vi } from 'vite-plus/test'
 import { notifyAuthSuccess, notifySessionReset } from '@/api/client'
 import { useAuth } from '@/composables/useAuth'
 import {
@@ -6,6 +6,7 @@ import {
   SEARCH_HISTORY_KEY,
   MAX_SEARCH_HISTORY,
   getSearchHistoryStorageKey,
+  type SearchHistoryItem,
 } from '@/composables/useSearchHistory'
 
 describe('useSearchHistory', () => {
@@ -239,5 +240,20 @@ describe('useSearchHistory', () => {
     userId.value = 'curator'
     expect(getSearchHistoryStorageKey('curator', 'admin', false)).toBe(SEARCH_HISTORY_KEY)
     expect(history.value.map((i) => i.query)).toEqual(['单人模式历史词'])
+  })
+
+  it('never persists invalid history items to localStorage before sanitization', () => {
+    const { history } = useSearchHistory()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+
+    history.value = [
+      { id: 'ok', query: '合法词', timestamp: 1 },
+      { id: 'bad', query: '', timestamp: 'oops' } as unknown as SearchHistoryItem,
+    ]
+
+    expect(history.value).toEqual([{ id: 'ok', query: '合法词', timestamp: 1 }])
+    for (const [, rawValue] of setItemSpy.mock.calls) {
+      expect(rawValue).not.toContain('oops')
+    }
   })
 })

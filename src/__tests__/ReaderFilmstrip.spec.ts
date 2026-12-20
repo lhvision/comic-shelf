@@ -597,4 +597,55 @@ describe('ReaderFilmstrip - Filmstrip Scrubber Component', () => {
       vi.useRealTimers()
     }
   })
+
+  it('clamps hover preview anchorX monotonically inside very narrow containers (<160px)', async () => {
+    const wrapper = mount(ReaderFilmstrip, {
+      props: {
+        ...defaultProps,
+        orderedGroups: [{ pages: [1], index: 0 }],
+        currentGroupIndex: 0,
+        currentPage: 1,
+        total: 1,
+        pagesPerView: 1,
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      const container = wrapper.find('.reader-filmstrip').element as HTMLElement
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 120,
+        width: 100,
+        height: 120,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      const tile = wrapper.find('.filmstrip-tile')
+      vi.spyOn(tile.element, 'getBoundingClientRect').mockReturnValue({
+        left: 10,
+        top: 10,
+        right: 40,
+        bottom: 60,
+        width: 30,
+        height: 50,
+        x: 10,
+        y: 10,
+        toJSON: () => ({}),
+      })
+
+      await tile.trigger('mouseenter')
+      await wrapper.vm.$nextTick()
+
+      const preview = wrapper.find('.reader-hover-preview')
+      expect(preview.exists()).toBe(true)
+      // 宽度 100px 时 edgePad 退化为 50px，anchorX 稳定居中于 50px（不因 min=80 > max=20 错位）
+      expect((preview.element as HTMLElement).style.left).toBe('50px')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

@@ -10,15 +10,10 @@
  */
 
 import { computed, ref, watch } from 'vue'
-import {
-  createGlobalState,
-  useEventListener,
-  useStorage,
-  type Serializer,
-  type StorageLike,
-} from '@vueuse/core'
+import { createGlobalState, useEventListener } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
+import { useNamespacedStorage } from '@/composables/useNamespacedStorage'
 import { MAX_LIBRARY_FILTER_TAGS } from '@/utils/libraryFilterCore'
 import type { SortKey } from '@/composables/useLibraryFilter'
 import type { ReadingStatus } from '@/types'
@@ -88,11 +83,6 @@ function parsePreferences(raw: string | null): ShelfPreferences {
   }
 }
 
-const preferencesSerializer: Serializer<ShelfPreferences> = {
-  read: (raw) => parsePreferences(raw),
-  write: (prefs) => JSON.stringify(prefs),
-}
-
 export const useShelfState = createGlobalState(() => {
   const { userId, role, authenticated, authRequired } = useAuth()
   const storageKey = computed<string | null>(() => {
@@ -101,42 +91,12 @@ export const useShelfState = createGlobalState(() => {
   })
   let suppressPersist = false
 
-  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
-  const storageProxy: StorageLike = {
-    getItem(key) {
-      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
-      return window.localStorage.getItem(key)
-    },
-    setItem(key, value) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      try {
-        window.localStorage.setItem(key, value)
-      } catch {
-        // 忽略私密模式或存储配额异常
-      }
-    },
-    removeItem(key) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      window.localStorage.removeItem(key)
-    },
-  }
-
-  const persistedPreferences = useStorage<ShelfPreferences>(
-    computed(() => storageKey.value ?? ''),
-    {},
-    storageProxy,
-    {
-      serializer: preferencesSerializer,
-      writeDefaults: false,
-      flush: 'sync',
-      listenToStorageChanges: false,
-      onError: () => {},
-    },
-  )
+  const { data: persistedPreferences, reload: reloadPersistedPreferences } =
+    useNamespacedStorage<ShelfPreferences>({
+      key: storageKey,
+      defaultValue: () => ({}),
+      parse: parsePreferences,
+    })
   const initialPrefs = persistedPreferences.value ?? {}
 
   /** 离开书架时的垂直滚动偏移量（px） */
@@ -167,10 +127,7 @@ export const useShelfState = createGlobalState(() => {
   /** 持久化记录的漫画源分区（供冷启动恢复） */
   const persistedSource = ref<string>(initialPrefs.source || ALL_LIBRARY_SOURCES)
 
-  function loadPreferencesFromActiveKey(): void {
-    const key = storageKey.value
-    const prefs =
-      key && typeof window !== 'undefined' ? parsePreferences(window.localStorage.getItem(key)) : {}
+  function applyPreferencesToRefs(prefs: ShelfPreferences): void {
     suppressPersist = true
     try {
       favoritesOnly.value = Boolean(prefs.favoritesOnly)
@@ -180,6 +137,10 @@ export const useShelfState = createGlobalState(() => {
     } finally {
       suppressPersist = false
     }
+  }
+
+  function loadPreferencesFromActiveKey(): void {
+    applyPreferencesToRefs(reloadPersistedPreferences())
   }
 
   function persistCurrentPreferences(): void {
@@ -192,8 +153,14 @@ export const useShelfState = createGlobalState(() => {
     }
   }
 
-  // 用户身份或认证态切换时重载目标命名空间偏好，绝不把前一用户内存态覆盖写入新键
-  watch(storageKey, loadPreferencesFromActiveKey, { flush: 'sync' })
+  // storageKey 变更时 useNamespacedStorage 已同步完成单次读盘并更新 persistedPreferences，此处仅回填内存 Ref
+  watch(
+    storageKey,
+    () => {
+      applyPreferencesToRefs(persistedPreferences.value ?? {})
+    },
+    { flush: 'sync' },
+  )
 
   // 监听持久化偏好并在用户操作后自动同步落盘（flush: 'sync' 确保 suppressPersist 护栏确定性生效）
   watch(

@@ -159,6 +159,12 @@ async function openDialog() {
     } else {
       dialog.setAttribute('open', '')
     }
+  } else {
+    try {
+      usedNativeShowModal = dialog.matches(':modal')
+    } catch {
+      usedNativeShowModal = false
+    }
   }
   nativeDialogActive.value = usedNativeShowModal
   // 真实浏览器由 showModal() 原生完成初始焦点与焦点圈闭，避免重复查询布局；回退环境保留手动首焦

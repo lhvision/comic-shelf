@@ -75,4 +75,27 @@ describe('router auth-ready gate and navigation failure handling', () => {
     expect(logoutSpy).toHaveBeenCalledTimes(1)
     expect(router.currentRoute.value.fullPath).toBe('/')
   })
+
+  it('does not call window.scrollTo before redirecting a direct-pass guest away from another comic reader', async () => {
+    vi.resetModules()
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const { api } = await import('@/api/client')
+    vi.spyOn(api, 'authStatus').mockResolvedValue({
+      auth_required: false,
+      authenticated: true,
+      can_write: false,
+      role: 'guest',
+      user_id: 'direct:jm:42',
+      username: '临时读者',
+    })
+    const { default: router } = await import('@/router/index')
+
+    await router.push('/comic/jm/42')
+    await router.isReady()
+    scrollSpy.mockClear()
+
+    await router.push('/comic/jm/999/read/1')
+    expect(router.currentRoute.value.fullPath).toBe('/comic/jm/42')
+    expect(scrollSpy).not.toHaveBeenCalledWith({ top: 0, behavior: 'instant' })
+  })
 })

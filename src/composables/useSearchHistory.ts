@@ -11,15 +11,10 @@
  */
 
 import { computed, watch, type Ref } from 'vue'
-import {
-  createGlobalState,
-  useEventListener,
-  useStorage,
-  type Serializer,
-  type StorageLike,
-} from '@vueuse/core'
+import { createGlobalState, useEventListener } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
+import { useNamespacedStorage } from '@/composables/useNamespacedStorage'
 import type { SearchCommandType } from '@/composables/useSearchCommands'
 
 export const SEARCH_HISTORY_KEY = 'comic-shelf:search-history:v1'
@@ -94,9 +89,9 @@ function parseHistory(raw: string | null): SearchHistoryItem[] {
   }
 }
 
-const historySerializer: Serializer<SearchHistoryItem[]> = {
-  read: (raw) => parseHistory(raw),
-  write: (value) => JSON.stringify(value),
+function sanitizeHistory(value: unknown): SearchHistoryItem[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isValidHistoryItem).slice(0, MAX_SEARCH_HISTORY)
 }
 
 export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => {
@@ -105,77 +100,30 @@ export const useSearchHistory = createGlobalState((): UseSearchHistoryReturn => 
     if (!authenticated.value || role.value === 'unauthorized') return null
     return getSearchHistoryStorageKey(userId.value, role.value, authRequired.value)
   })
-  let suppressPersist = false
 
-  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
-  const storageProxy: StorageLike = {
-    getItem(key) {
-      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
-      return window.localStorage.getItem(key)
-    },
-    setItem(key, value) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      try {
-        window.localStorage.setItem(key, value)
-      } catch {
-        // 忽略私密模式或存储配额异常
-      }
-    },
-    removeItem(key) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      window.localStorage.removeItem(key)
-    },
-  }
-
-  const history = useStorage<SearchHistoryItem[]>(
-    computed(() => storageKey.value ?? ''),
-    [],
-    storageProxy,
-    {
-      serializer: historySerializer,
-      writeDefaults: false,
-      flush: 'sync',
-      listenToStorageChanges: false,
-      onError: () => {},
-    },
-  )
-
-  function loadFromActiveKey(): void {
-    const key = storageKey.value
-    suppressPersist = true
-    try {
-      history.value =
-        key && typeof window !== 'undefined' ? parseHistory(window.localStorage.getItem(key)) : []
-    } finally {
-      suppressPersist = false
-    }
-  }
-
-  // 用户身份或认证态切换时同步切换命名空间，绝不把前一用户的内存态写回新键
-  watch(storageKey, loadFromActiveKey, { flush: 'sync' })
-
-  // 登出、401 或同标签页身份切换时立刻清空内存态（不破坏原用户已持久化记录）
-  onSessionReset(() => {
-    suppressPersist = true
-    try {
-      history.value = []
-    } finally {
-      suppressPersist = false
-    }
+  const {
+    data: history,
+    reload: loadFromActiveKey,
+    clearMemory,
+  } = useNamespacedStorage<SearchHistoryItem[]>({
+    key: storageKey,
+    defaultValue: () => [],
+    parse: parseHistory,
+    serialize: (value) => JSON.stringify(sanitizeHistory(value)),
   })
 
-  // 登录/重认证成功后按当前命名空间重新载入本人历史
-  onAuthSuccess(loadFromActiveKey)
+  // 登出、401 或同标签页身份切换时立刻清空内存态（不破坏原用户已持久化记录）
+  onSessionReset(clearMemory)
 
-  // 运行时防脏监听：清洗外部非法写入
+  // 登录/重认证成功后按当前命名空间重新载入本人历史
+  onAuthSuccess(() => {
+    loadFromActiveKey()
+  })
+
+  // 运行时防脏监听：清洗外部非法内存写入（序列化阶段已同步清洗，确保持久化永不落入脏项）
   watch(
     history,
     (val) => {
-      if (suppressPersist) return
       if (!Array.isArray(val)) {
         history.value = []
         return

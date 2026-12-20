@@ -12,10 +12,11 @@
  * 4. 提供 WebGPU `shader-f16` 能力探针、实时运行态（`aiUpscaleStatus`）与单本低清宽度阈值（`<= 900px`）判定工具。
  */
 
-import { computed, ref, watch } from 'vue'
-import { createGlobalState, useStorage, type Serializer, type StorageLike } from '@vueuse/core'
+import { computed, ref } from 'vue'
+import { createGlobalState } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/core/http'
 import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
+import { useNamespacedStorage } from '@/composables/useNamespacedStorage'
 import { supportsWebGpuF16 } from '@/utils/rcasLifecycle'
 
 /** 画页清晰度增强统一四档：关 / 柔和（默认开启档）/ 清晰 / 高清修复（仅 WebGPU + shader-f16 设备可见） */
@@ -144,11 +145,6 @@ function logClarityStorageError(error: unknown): void {
   console.error('USE_STORAGE_CLARITY_ERROR:', error)
 }
 
-const clarityMapSerializer: Serializer<Record<string, ActiveClarityLevel>> = {
-  read: (raw) => parseClarityMap(raw),
-  write: (map) => JSON.stringify(map),
-}
-
 /**
  * 全局单例的四档统一画页清晰度增强状态机（VueUse `createGlobalState`）。
  *
@@ -168,85 +164,34 @@ export const useZoomClarity = createGlobalState(() => {
     if (!authenticated.value || role.value === 'unauthorized' || isDirectPass.value) return null
     return getClarityStorageKey(userId.value, role.value, authRequired.value)
   })
-  let suppressPersist = false
-
-  // VueUse useStorage 动态键绑定；storage 代理负责在无命名空间键或抑制落盘期间阻断读写
-  const storageProxy: StorageLike = {
-    getItem(key) {
-      if (!key || typeof window === 'undefined' || key !== storageKey.value) return null
-      return window.localStorage.getItem(key)
-    },
-    setItem(key, value) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      try {
-        window.localStorage.setItem(key, value)
-      } catch (e) {
-        logClarityStorageError(e)
-      }
-    },
-    removeItem(key) {
-      if (!key || suppressPersist || typeof window === 'undefined' || key !== storageKey.value) {
-        return
-      }
-      window.localStorage.removeItem(key)
-    },
-  }
-
-  const clarityMap = useStorage<Record<string, ActiveClarityLevel>>(
-    computed(() => storageKey.value ?? ''),
-    {},
-    storageProxy,
-    {
-      serializer: clarityMapSerializer,
-      writeDefaults: false,
-      flush: 'sync',
-      listenToStorageChanges: false,
-      onError: logClarityStorageError,
-    },
-  )
+  const {
+    data: clarityMap,
+    reload: hydrateFromActiveKey,
+    clearMemory,
+  } = useNamespacedStorage<Record<string, ActiveClarityLevel>>({
+    key: storageKey,
+    defaultValue: () => ({}),
+    parse: parseClarityMap,
+    onError: logClarityStorageError,
+  })
 
   const activeComicKey = ref<string | null>(null)
   const transientLevel = ref<ClarityLevel>('off')
   const aiUpscaleSupported = ref(false)
   const aiUpscaleStatus = ref<AiUpscaleStatus>('idle')
 
-  function hydrateFromActiveKey(): void {
-    const key = storageKey.value
-    suppressPersist = true
-    try {
-      clarityMap.value =
-        key && typeof window !== 'undefined'
-          ? parseClarityMap(window.localStorage.getItem(key))
-          : {}
-    } finally {
-      suppressPersist = false
-    }
-  }
-
-  function persistClarityMap(next: Record<string, ActiveClarityLevel>): void {
-    clarityMap.value = next
-  }
-
-  // 用户身份或认证态切换时立即切换命名空间，杜绝将前序用户的内存清晰度表写回新用户键
-  watch(storageKey, hydrateFromActiveKey, { flush: 'sync' })
-
   // 登出、401 或身份切换时同步清空内存态（不破坏原用户已持久化记录）
   onSessionReset(() => {
-    suppressPersist = true
-    try {
-      clarityMap.value = {}
-    } finally {
-      suppressPersist = false
-    }
+    clearMemory()
     activeComicKey.value = null
     transientLevel.value = 'off'
     aiUpscaleStatus.value = 'idle'
   })
 
   // 重认证成功后按当前用户命名空间恢复本人按本清晰度偏好
-  onAuthSuccess(hydrateFromActiveKey)
+  onAuthSuccess(() => {
+    hydrateFromActiveKey()
+  })
 
   const clarityLevel = computed<ClarityLevel>(() => {
     const key = activeComicKey.value
@@ -283,7 +228,7 @@ export const useZoomClarity = createGlobalState(() => {
       }
     }
 
-    persistClarityMap(current)
+    clarityMap.value = current
   }
 
   /**
@@ -326,7 +271,7 @@ export const useZoomClarity = createGlobalState(() => {
     if (Object.hasOwn(map, targetKey)) {
       const next = { ...map }
       delete next[targetKey]
-      persistClarityMap(next)
+      clarityMap.value = next
     }
     if (!key || targetKey === activeComicKey.value) {
       transientLevel.value = 'off'

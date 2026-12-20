@@ -217,7 +217,12 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
     return JSON.stringify(SHELF_FILTER_QUERY_KEYS.map((key) => query[key] ?? null))
   }
 
+  function isOnLibraryRoute(): boolean {
+    return route.name ? route.name === 'library' : route.path === '/'
+  }
+
   watch(activeSource, (newSource, oldSource) => {
+    if (!isOnLibraryRoute()) return
     if (isHydratingSource) {
       isHydratingSource = false
       return
@@ -232,6 +237,7 @@ export function useLibraryPage(options: UseLibraryPageOptions) {
   watch(
     () => route.query,
     (newQuery, oldQuery) => {
+      if (!isOnLibraryRoute()) return
       if (isHydratingSource) return
       const newSource = typeof newQuery.source === 'string' ? newQuery.source : ALL_LIBRARY_SOURCES
       const oldSource = typeof oldQuery.source === 'string' ? oldQuery.source : ALL_LIBRARY_SOURCES

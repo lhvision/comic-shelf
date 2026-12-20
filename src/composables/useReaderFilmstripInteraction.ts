@@ -276,12 +276,9 @@ export function useReaderFilmstripInteraction(options: UseReaderFilmstripInterac
     const tileRect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const centerX = tileRect.left + tileRect.width / 2 - containerRect.left
 
-    // 边界钳位：保证画中画中心不超出胶片轨左右 80px 边缘
-    const clampedX = clamp(
-      centerX,
-      HOVER_EDGE_PADDING_PX,
-      containerRect.width - HOVER_EDGE_PADDING_PX,
-    )
+    // 边界钳位：保证画中画中心不超出胶片轨左右 80px 边缘（超窄容器退化为居中，避免 min > max）
+    const edgePad = Math.min(HOVER_EDGE_PADDING_PX, containerRect.width / 2)
+    const clampedX = clamp(centerX, edgePad, containerRect.width - edgePad)
 
     const toLocalPage = options.getToLocalPage()
     let tip: string | undefined

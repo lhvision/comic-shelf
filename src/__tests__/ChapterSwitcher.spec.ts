@@ -573,4 +573,52 @@ describe('ChapterSwitcher', () => {
 
     wrapper.unmount()
   })
+
+  it('does not steal focus back to trigger when popover closes via clicking an external control', async () => {
+    const externalBtn = document.createElement('button')
+    externalBtn.textContent = '外部控件'
+    document.body.appendChild(externalBtn)
+
+    const wrapper = mount(ChapterSwitcher, {
+      props: {
+        chapters: makeChapters(50),
+        activeId: 'chap_1',
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      const trigger = wrapper.find<HTMLButtonElement>('.chapter-jump-trigger')
+      await trigger.trigger('click')
+      await nextTick()
+      const input = wrapper.find<HTMLInputElement>('.chapter-jump-input')
+      expect(document.activeElement).toBe(input.element)
+
+      // 模拟点击外部可聚焦按钮导致轻关闭：焦点已经落到外部控件，不应抢回触发按钮
+      externalBtn.focus()
+      const popover = wrapper.find('.app-popover-panel')
+      const closeEvent = new Event('toggle')
+      Object.defineProperty(closeEvent, 'newState', { value: 'closed' })
+      popover.element.dispatchEvent(closeEvent)
+      await nextTick()
+      await nextTick()
+
+      expect(document.activeElement).toBe(externalBtn)
+
+      // 若关闭时焦点仍在面板内（如按 Esc / 选话），应归还给触发按钮
+      await trigger.trigger('click')
+      await nextTick()
+      input.element.focus()
+      const closeEvent2 = new Event('toggle')
+      Object.defineProperty(closeEvent2, 'newState', { value: 'closed' })
+      popover.element.dispatchEvent(closeEvent2)
+      await nextTick()
+      await nextTick()
+
+      expect(document.activeElement).toBe(trigger.element)
+    } finally {
+      wrapper.unmount()
+      document.body.removeChild(externalBtn)
+    }
+  })
 })

@@ -7,16 +7,8 @@
  * 让网格组件只负责 DOM 编排、模板引用与样式呈现。
  */
 
-import {
-  computed,
-  onBeforeUnmount,
-  ref,
-  toValue,
-  watch,
-  type MaybeRefOrGetter,
-  type Ref,
-} from 'vue'
-import { useIntersectionObserver } from '@vueuse/core'
+import { computed, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
+import { tryOnScopeDispose, useIntersectionObserver } from '@vueuse/core'
 import type { LibrarySummary } from '@/types'
 import { isCompletedComic } from '@/utils/is'
 import { usePaginationFold, DEFAULT_LOAD_ALL_CAP } from '@/composables/usePaginationFold'
@@ -122,7 +114,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
   const {
     visibleItems: visibleActiveItems,
     remainingCount: remainingActiveCount,
-    canCollapse: canCollapseActiveRaw,
+    canCollapse: canCollapseActive,
     visibleCount: activeVisibleCount,
     isBraked: isBrakedActive,
     loadMore: loadMoreActive,
@@ -142,7 +134,6 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
       activeCount.value = count
     },
   })
-  const canCollapseActive = computed(() => canCollapseActiveRaw.value)
 
   // 2. 卷末归档专匣状态
   const {
@@ -167,9 +158,9 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
 
   // 3. 全局单网格（非 splitMode 时：如全已读、全未读、非最近收录）
   const {
-    visibleItems: rawVisibleItems,
+    visibleItems,
     remainingCount,
-    canCollapse: canCollapseRaw,
+    canCollapse,
     visibleCount: unifiedVisibleCount,
     isBraked: isBrakedUnified,
     loadMore,
@@ -285,9 +276,6 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
     loadAllArchive(DEFAULT_LOAD_ALL_CAP)
   }
 
-  const visibleItems = computed(() => rawVisibleItems.value)
-  const canCollapse = computed(() => canCollapseRaw.value)
-
   watch(activeCount, (count) => {
     if (count !== undefined && count !== activeVisibleCount.value) {
       resetActive(count)
@@ -386,7 +374,7 @@ export function useComicGridSections(options: UseComicGridSectionsOptions) {
     }
   }
 
-  onBeforeUnmount(cancelSentinelRecheck)
+  tryOnScopeDispose(cancelSentinelRecheck)
 
   watch(
     () => toValue(options.loadingMore),

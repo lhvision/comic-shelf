@@ -13,7 +13,8 @@
  * 4. 组件卸载时自动退订全局事件并中止在途请求。
  */
 
-import { onBeforeUnmount, watch, type Ref } from 'vue'
+import { watch, type Ref } from 'vue'
+import { tryOnScopeDispose } from '@vueuse/core'
 import { onAuthSuccess, onSessionReset } from '@/api/client'
 import { normalizeSessionIdentity, useAuth } from '@/composables/useAuth'
 
@@ -152,7 +153,7 @@ export function useSessionReloadGuard(
     loading.value = true
   }
 
-  onBeforeUnmount(() => {
+  tryOnScopeDispose(() => {
     stopSessionReset()
     stopAuthSuccess()
     pendingReauthReload = false

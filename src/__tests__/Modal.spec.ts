@@ -234,6 +234,59 @@ describe('Modal Component', () => {
     }
   })
 
+  it('preserves native dialog mode when reopened while dialog.open is still true', async () => {
+    const showModalSpy = vi.fn<HTMLDialogElement['showModal']>(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    })
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value: showModalSpy,
+    })
+    const origMatches = Element.prototype.matches.bind(document.documentElement)
+    const matchesSpy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      if (selector === ':modal') return this.hasAttribute('open')
+      return Reflect.apply(origMatches, this, [selector]) as boolean
+    })
+    const wrapper = mount(Modal, {
+      props: {
+        open: true,
+        title: '重开模态测试',
+      },
+      slots: {
+        default: '<button class="inner-btn">内部按钮</button>',
+      },
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+      attachTo: document.body,
+    })
+
+    try {
+      await nextTick()
+      expect(showModalSpy).toHaveBeenCalledTimes(1)
+      // 模拟离场过渡尚未销毁节点时快速重开（open false -> true）
+      await wrapper.setProps({ open: false } as Record<string, unknown>)
+      await wrapper.setProps({ open: true } as Record<string, unknown>)
+      await nextTick()
+
+      const closeBtn = wrapper.find<HTMLButtonElement>('.modal-close').element
+      const innerBtn = wrapper.find<HTMLButtonElement>('.inner-btn').element
+      innerBtn.focus()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+      expect(document.activeElement).toBe(innerBtn)
+      expect(document.activeElement).not.toBe(closeBtn)
+    } finally {
+      matchesSpy.mockRestore()
+      wrapper.unmount()
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    }
+  })
+
   it('renders native <dialog> with closedby="any" and syncs toggle events', async () => {
     const wrapper = mount(Modal, {
       props: {
