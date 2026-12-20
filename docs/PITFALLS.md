@@ -1067,11 +1067,11 @@
   1. `SPAStaticFiles.get_response` 必须先归一化路径分隔符并将 `"."` 纳入防缓存集合（`clean_path in ("", ".", "index.html", "sw.js", "registerSW.js", "manifest.webmanifest")`），并在 `backend/tests/test_spa_fallback.py` 显式断言 `GET /` 与 `/index.html` 携带 `no-cache` / `no-store`。
   2. 前端启动期通过 `src/utils/chunkRecovery.ts` 注册 `vite:preloadError`（校验 `event.payload` 仅放行分片/样式加载错误，且不调用 `preventDefault()` 以保留 `import()` 拒绝契约）与 `router.onError` 自愈，在线状态下经内存防重入锁、15s `sessionStorage` 冷却窗（受限环境 fail-closed、兼容时钟回拨）并在存在活跃/等待态 SW 时先做有界 `reg.update()` 探测与 `SKIP_WAITING` 交接后再重载，离线或冷却期内保留原始异常不死循环。
 
-### 201. VueUse 15 定时器/轮询原语的生命周期与并发误区（`useDebounceFn` 不随作用域取消、`useTimeoutPoll` 无法替代重入锁）
+### 201. VueUse 15 定时器/轮询/存储/滚动原语的源码实证误区（`useDebounceFn`、`useTimeoutPoll`、`useStorage`、`useWindowScroll`）
 
-- **症状**：将手写防抖迁移为 `useDebounceFn` 后，组件卸载或切页仍会在后台触发残留回调；将 `useIntervalFn` 替换为 `useTimeoutPoll` 并删除在途互斥锁后，频繁 `pause()`/`resume()` 或开启 `immediateCallback` 仍发生并发重入请求。
-- **根因**：实证 `@vueuse/shared@15.1.0` 的 `debounceFilter` 仅用裸 `setTimeout` 且未注册 `tryOnScopeDispose`；`@vueuse/core@15.1.0` 的 `useTimeoutPoll.pause()` 仅置 `isActive = false` 未停止挂起定时器，且 `await fn()` 结束后无条件 `start()`。
-- **红线**：作用域销毁需取消的防抖/延时优先用自动清理的 `useTimeoutFn`，使用 `useDebounceFn` 时必须显式 `tryOnScopeDispose(() => fn.cancel())`；异步轮询严禁借 `useTimeoutPoll` 移除重入互斥锁与 `AbortController`（保持 `useIntervalFn` + 单源在途互斥锁 + `AbortController`，见 #31；见 `docs/agents/frontend.md` §10）。
+- **症状**：① 将手写防抖迁移为 `useDebounceFn` 后，组件卸载或切页仍会在后台触发残留回调；② 将 `useIntervalFn` 替换为 `useTimeoutPoll` 并删除在途互斥锁后，频繁 `pause()`/`resume()` 或开启 `immediateCallback` 仍发生并发重入请求；③ 动态键 `useStorage` 切到无记录命名空间时若先前对默认数组/对象做过原地变更，会把旧用户数据带入新命名空间；④ `useWindowScroll({ throttle })` 在键盘 `End` 或程序化 `window.scrollTo` 仅触发单次 `scroll` 事件时不更新 `y`，导致回到顶部按钮不显现。
+- **根因**：实证 `@vueuse/shared@15.1.0` 的 `debounceFilter` 仅用裸 `setTimeout` 且未注册 `tryOnScopeDispose`；`@vueuse/core@15.1.0` 的 `useTimeoutPoll.pause()` 仅置 `isActive = false` 未停止挂起定时器且 `await fn()` 结束后无条件 `start()`；`useStorage` 仅在初始化求值一次 `rawInit = toValue(defaults)` 并在 `getItem() === null` 时复用该引用；`useWindowScroll({ throttle })` 内部以 `leading = false` 包装监听会吞掉单次滚动事件。
+- **红线**：作用域销毁需取消的防抖/延时优先用自动清理的 `useTimeoutFn`，使用 `useDebounceFn` 时必须显式 `tryOnScopeDispose(() => fn.cancel())`；异步轮询保持 `useIntervalFn` + 单源在途互斥锁 + `AbortController`（见 #31）；多用户命名空间 `localStorage` 统一走 `useNamespacedStorage`（代理无值返回 `''` 触发 `serializer.read` 返回全新 `defaultValue()` 且全链路 `try/catch`）；需响应单次滚动时使用 `useEventListener(window, 'scroll', useThrottleFn(..., ms), { passive: true })`（详见 `docs/agents/frontend.md` §10）。
 
 ### 202. 单块 GZip `Content-Length` 与 CacheStorage 解压落盘体积错位及异步估算并发回写陷阱
 
