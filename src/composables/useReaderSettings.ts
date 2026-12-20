@@ -19,13 +19,19 @@ import { isFiniteNumber, isArray, isString } from '@/utils/is'
 
 export type ReaderMode = 'vertical-continuous' | 'vertical-paged' | 'horizontal'
 export type FitMode = 'width' | 'height'
+export type PagesPerView = 1 | 2 | 4
 export type SpreadDirection = 'ltr' | 'rtl'
 export type AutoTurnInterval = number
+
+/** 判断未知值是否为合法的单屏页数枚举（1 / 2 / 4） */
+export function isPagesPerView(value: unknown): value is PagesPerView {
+  return value === 1 || value === 2 || value === 4
+}
 
 export interface ReaderSettings {
   mode: ReaderMode
   fit: FitMode
-  pagesPerView: 1 | 2 | 4
+  pagesPerView: PagesPerView
   direction: SpreadDirection
   autoTurn: boolean
   autoTurnInterval: AutoTurnInterval
@@ -150,12 +156,11 @@ export function clampSettings(
 
   const pagesPerView = value.pagesPerView
   const allowedPages = wideViewport ? ([1, 2, 4] as const) : ([1, 2] as const)
-  const normalizedPages: 1 | 2 | 4 =
-    pagesPerView === 1 || pagesPerView === 2 || pagesPerView === 4
-      ? allowedPages.some((entry) => entry === pagesPerView)
-        ? pagesPerView
-        : 1
-      : DEFAULT_SETTINGS.pagesPerView
+  const normalizedPages: PagesPerView = isPagesPerView(pagesPerView)
+    ? allowedPages.some((entry) => entry === pagesPerView)
+      ? pagesPerView
+      : 1
+    : DEFAULT_SETTINGS.pagesPerView
 
   const finalFit = isContinuousSeamless
     ? 'width'
@@ -257,18 +262,15 @@ export const useReaderSettings = createGlobalState(() => {
     ),
   )
 
-  function normalizeStoredPagesPerView(raw: unknown): 1 | 2 | 4 {
-    return raw === 1 || raw === 2 || raw === 4 ? raw : DEFAULT_SETTINGS.pagesPerView
+  function normalizeStoredPagesPerView(raw: unknown): PagesPerView {
+    return isPagesPerView(raw) ? raw : DEFAULT_SETTINGS.pagesPerView
   }
 
-  function getRawActivePagesPerView(): 1 | 2 | 4 {
+  function getRawActivePagesPerView(): PagesPerView {
     const key = activeComicKey.value
     if (key && Object.hasOwn(overrides.value, key)) {
       const custom = overrides.value[key]
-      if (
-        custom &&
-        (custom.pagesPerView === 1 || custom.pagesPerView === 2 || custom.pagesPerView === 4)
-      ) {
+      if (custom && isPagesPerView(custom.pagesPerView)) {
         return custom.pagesPerView
       }
     }
@@ -279,7 +281,7 @@ export const useReaderSettings = createGlobalState(() => {
   function resolvePagesPerViewToPersist(
     value: ReaderSettings,
     target: 'settings' | 'global',
-  ): 1 | 2 | 4 {
+  ): PagesPerView {
     if (!isWideViewport.value && value.pagesPerView === 1) {
       const isSeamless = value.mode === 'vertical-continuous' && value.seamless
       if (!isSeamless) {
@@ -448,7 +450,7 @@ export const useReaderSettings = createGlobalState(() => {
     { deep: true, flush: 'sync' },
   )
 
-  const pagesPerViewOptions = computed((): Array<1 | 2 | 4> =>
+  const pagesPerViewOptions = computed((): PagesPerView[] =>
     isWideViewport.value ? [1, 2, 4] : [1, 2],
   )
 

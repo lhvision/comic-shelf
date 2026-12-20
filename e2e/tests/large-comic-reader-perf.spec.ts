@@ -38,7 +38,7 @@ test.describe.skipIf(!liveLibraryEnabled)('900+ 页超大画卷阅读器性能�
     await expect(readerView).toBeVisible({ timeout: 15000 })
 
     const scrollEl = page.locator('.reader-scroll')
-    await expect(scrollEl).toBeVisible()
+    await expect(scrollEl).toBeVisible({ timeout: 15000 })
 
     // 等待首屏图片就绪
     const firstImg = page.locator('#page-1 .comic-page-image[data-state="ready"]')
@@ -204,6 +204,7 @@ test.describe.skipIf(!liveLibraryEnabled)('900+ 页超大画卷阅读器性能�
       })
       await page.reload()
 
+      await expect(scrollEl).toBeVisible({ timeout: 15000 })
       await expect(scrollEl).toHaveAttribute('data-mode', 'horizontal')
       const horizontalMetrics = await page.evaluate(() => {
         const el = document.querySelector('.reader-scroll')

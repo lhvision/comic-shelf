@@ -17,11 +17,14 @@ import { useWebMCP } from '@vueuse/core'
 import { useAuth } from '@/composables/useAuth'
 import { serializeBubbleBox } from '@/composables/useReaderBubble'
 import {
+  isPagesPerView,
   MAX_AUTO_TURN_INTERVAL_SECONDS,
   MIN_AUTO_TURN_INTERVAL_SECONDS,
   type FitMode,
+  type PagesPerView,
   type ReaderMode,
   type ReaderSettings,
+  type SpreadDirection,
 } from '@/composables/useReaderSettings'
 
 const MAX_PAGE_TURN_STEPS = 50
@@ -208,8 +211,8 @@ export function useReaderWebMCP(options: UseReaderWebMCPOptions): UseReaderWebMC
     async execute(args) {
       const { mode, pagesPerView, direction, seamless } = (args ?? {}) as {
         mode?: ReaderMode
-        pagesPerView?: 1 | 2 | 4
-        direction?: 'ltr' | 'rtl'
+        pagesPerView?: PagesPerView
+        direction?: SpreadDirection
         seamless?: boolean
       }
 
@@ -228,7 +231,7 @@ export function useReaderWebMCP(options: UseReaderWebMCPOptions): UseReaderWebMC
       }
 
       if (pagesPerView !== undefined) {
-        if (pagesPerView === 1 || pagesPerView === 2 || pagesPerView === 4) {
+        if (isPagesPerView(pagesPerView)) {
           settings.pagesPerView = pagesPerView
         } else {
           throw new Error(`不支持的单屏页数：${String(pagesPerView)}（仅支持 1、2、4）`)
