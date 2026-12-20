@@ -20,25 +20,49 @@ export const liveLibraryEnabled = process.env.E2E_LIVE_LIBRARY === '1'
 /**
  * 拦截阅读进度 PUT 写入并返回成功响应，用于不验证服务端进度落库的阅读器用例，
  * 避免 E2E 阅读行为污染开发书库中的用户阅读进度。
+ *
+ * 必须在页面首次导航前调用：内部通过 `addInitScript` 改写页面 `fetch`，而非依赖
+ * `page.route`。页面关闭时 `pagehide` 会以 `keepalive: true` 发出进度回写，此时
+ * Playwright 路由拦截已随页面卸载失效，请求会直接穿透到开发书库。
  */
 export async function blockReadingProgressWrites(page: Page): Promise<void> {
-  await page.route('**/api/library/*/*/progress', async (route) => {
-    const request = route.request()
-    if (request.method() !== 'PUT') {
-      await route.continue()
-      return
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window)
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const rawUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : input instanceof URL
+              ? input.href
+              : String(input)
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      ).toUpperCase()
+      const pathname = new URL(rawUrl, window.location.href).pathname
+      if (method !== 'PUT' || !/^\/api\/library\/[^/]+\/[^/]+\/progress$/.test(pathname)) {
+        return originalFetch(input, init)
+      }
+
+      let payload: { page?: number; total_pages?: number } | null = null
+      if (typeof init?.body === 'string') {
+        try {
+          payload = JSON.parse(init.body) as { page?: number; total_pages?: number }
+        } catch {
+          payload = null
+        }
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          last_page: Number(payload?.page) || 0,
+          total_pages: Number(payload?.total_pages) || 0,
+          updated_at: Math.floor(Date.now() / 1000),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     }
-    const payload = request.postDataJSON() as { page?: number; total_pages?: number } | null
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        last_page: Number(payload?.page) || 0,
-        total_pages: Number(payload?.total_pages) || 0,
-        updated_at: Math.floor(Date.now() / 1000),
-      }),
-    })
   })
 }
 

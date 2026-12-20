@@ -93,6 +93,8 @@ test.describe.skipIf(!liveLibraryEnabled)('阅读器胶片预览轨与交互安�
 
     const tile60 = page.locator('.filmstrip-tile[data-page="60"]')
     await expect(tile60).toBeAttached()
+    // 先将远程胶卷格滚入视口，隔离 Playwright 点击前自动滚动对轨迹探针的干扰
+    await tile60.scrollIntoViewIfNeeded()
 
     // 3. 监控轨道 scrollLeft 轨迹，验证单向平滑无震荡（reversals === 0）
     const trajectoryPromise = page.evaluate(() => {
@@ -140,6 +142,7 @@ test.describe.skipIf(!liveLibraryEnabled)('阅读器胶片预览轨与交互安�
     // 1. 直达漫画第 4 页并唤起胶片轨
     await gotoRoute('/comic/local/tiya-frames/read/4')
     await expect(page.locator('.reader-view')).toBeVisible({ timeout: 15000 })
+    await expect(page.locator('#page-4')).toBeAttached({ timeout: 15000 })
     await page.keyboard.press('t')
     const filmstrip = page.locator('.reader-filmstrip')
     await expect(filmstrip).toBeVisible({ timeout: 5000 })

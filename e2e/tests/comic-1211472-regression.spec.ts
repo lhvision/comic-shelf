@@ -54,7 +54,8 @@ test.describe.skipIf(!liveLibraryEnabled)('JM1211472 全流程与近期架构改
     await gotoRoute('/')
     await expect(page.locator('.site-header')).toBeVisible()
 
-    // 2. 定位 JM1211472 卡片
+    // 2. 通过书架检索定位 JM1211472 卡片（默认分页排序下该条目位于后续分页）
+    await page.locator('.search-field input[type="search"]').fill('JM1211472')
     const card = page.locator('.comic-card').filter({
       has: page.locator('.id-stamp', { hasText: 'JM1211472' }),
     })
@@ -104,11 +105,11 @@ test.describe.skipIf(!liveLibraryEnabled)('JM1211472 全流程与近期架构改
   })
 
   test('3. 阅读器沉浸阅读、翻页与阅读进度跨页联动回归', async ({ gotoRoute, page }) => {
+    // 1. 先直达详情页确保页面已加载应用同源上下文，再读取服务端进度快照
+    await gotoRoute('/comic/jm/1211472')
     const snapshot = await readProgressSnapshot(page, SOURCE, SOURCE_ID)
     const totalPages = snapshot.total_pages || 42
     try {
-      // 1. 从详情页点击开始阅读进入阅读器
-      await gotoRoute('/comic/jm/1211472')
       const readBtn = page.locator('.btn-read')
       await expect(readBtn).toBeVisible({ timeout: 10000 })
 
@@ -155,6 +156,7 @@ test.describe.skipIf(!liveLibraryEnabled)('JM1211472 全流程与近期架构改
 
       // 5. 回到首页书架，验证进度徽印
       await gotoRoute('/')
+      await page.locator('.search-field input[type="search"]').fill('JM1211472')
       const card = page.locator('.comic-card').filter({
         has: page.locator('.id-stamp', { hasText: 'JM1211472' }),
       })
