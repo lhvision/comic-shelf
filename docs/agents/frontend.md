@@ -159,7 +159,7 @@
 - **杜绝高频 `router.replace`**：
   严禁在用户日常筛选、输入搜索词或切页过程中高频调用 `router.replace`。这彻底根除了 Vue Router 导航抢占抛出 `NavigationCancelled` 导致顶栏导航与页面跳转被意外中断的问题，保持低延迟交互响应。
 - **单向只读水合（`hydrateFromQuery`）**：
-  当用户通过外部直达链接、浏览器书签或在新标签页打开带参数的 URL（如 `/?tags=同人,全彩&status=reading`）时，`LibraryView` 仅在 `onMounted` 与 `activeSource` 切换时调用 `shelf.hydrateFromQuery(route.query)` 执行单向状态恢复，不反向回写路由历史栈。
+  当用户通过外部直达链接、浏览器书签或在新标签页打开带参数的 URL（如 `/?tags=同人,全彩&status=reading`）时，`LibraryView` 在 `onMounted`、`activeSource` 切换及同路径筛选相关 query 实际变化时调用 `shelf.hydrateFromQuery(route.query)` 执行单向状态恢复，不反向回写路由历史栈；hash-only 或无关 query 参数变化不重置书架筛选，也不强制滚顶（保持 `scrollBehavior` 同路径视口坐标）。
 - **按需深层直达分享（`buildShareUrl` + `useClipboard`）**：
   当存在激活的筛选条件时，`TagFilterBar` 工具条底部渲染筛选提示与「复制筛选链接」按钮。点击后由 `shelf.buildShareUrl()` 动态拼装非默认参数，通过 VueUse `useClipboard({ legacy: true })` 写入剪贴板并提示 Toast，实现便捷无缝的视图分享。
 
