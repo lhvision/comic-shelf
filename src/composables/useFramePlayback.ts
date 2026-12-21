@@ -168,6 +168,7 @@ export function useFramePlayback(options: UseFramePlaybackOptions) {
     pageCacheVersion,
     currentIndex,
     loop,
+    fps,
     maxCachedPixels,
     frameLoader,
     isScrubbing: () => scrubbing,

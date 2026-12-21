@@ -76,6 +76,7 @@ const {
   currentFrameError,
   activeFrame,
   hasUncachedRemotePages,
+  play,
   pause,
   togglePlay,
   scrubToIndex,
@@ -105,6 +106,7 @@ function handleClose() {
 const {
   controlsHovered,
   chromeVisible,
+  chromeTranslucent,
   fpsPanelOpen,
   customFpsText,
   reducedMotionHintVisible,
@@ -131,6 +133,8 @@ const {
   currentFrameError,
   fps,
   initialReducedMotion: Boolean(props.reducedMotion),
+  onPlay: play,
+  onPause: pause,
   onTogglePlay: togglePlay,
   onStepFrame: stepFrame,
   onSetFps: setFps,
@@ -196,6 +200,7 @@ const statusAnnouncement = computed(() => {
     <header
       class="frame-player-topbar reader-glass reader-hideable"
       :data-hidden="!chromeVisible"
+      :data-translucent="chromeTranslucent"
       :inert="!chromeVisible"
       @mouseenter="controlsHovered = true"
       @mouseleave="controlsHovered = false"
@@ -279,6 +284,7 @@ const statusAnnouncement = computed(() => {
     <footer
       class="frame-player-dock reader-glass reader-hideable"
       :data-hidden="!chromeVisible"
+      :data-translucent="chromeTranslucent"
       :inert="!chromeVisible"
       @mouseenter="controlsHovered = true"
       @mouseleave="controlsHovered = false"
@@ -287,49 +293,53 @@ const statusAnnouncement = computed(() => {
       @click.stop
     >
       <div
-        v-if="fpsPanelOpen"
         id="frame-fps-panel"
         class="frame-fps-panel"
+        :data-open="fpsPanelOpen"
+        :aria-hidden="!fpsPanelOpen"
+        :inert="!fpsPanelOpen"
         role="region"
         aria-label="帧率与快捷键"
       >
-        <div class="frame-fps-panel-row">
-          <span class="frame-fps-label">预设帧率</span>
-          <div class="frame-fps-chips" role="group" aria-label="预设帧率档位">
-            <button
-              v-for="preset in FRAME_PLAYBACK_FPS_PRESETS"
-              :key="preset"
-              type="button"
-              class="frame-fps-btn"
-              :aria-pressed="fps === preset"
-              @click="selectFpsPreset(preset)"
-            >
-              {{ preset }}
-            </button>
+        <div class="frame-fps-panel-inner">
+          <div class="frame-fps-panel-row">
+            <span class="frame-fps-label">预设帧率</span>
+            <div class="frame-fps-chips" role="group" aria-label="预设帧率档位">
+              <button
+                v-for="preset in FRAME_PLAYBACK_FPS_PRESETS"
+                :key="preset"
+                type="button"
+                class="frame-fps-btn"
+                :aria-pressed="fps === preset"
+                @click="selectFpsPreset(preset)"
+              >
+                {{ preset }}
+              </button>
+            </div>
+            <div class="frame-fps-custom-field">
+              <label class="frame-fps-custom-label" for="frame-custom-fps-input">自定义</label>
+              <input
+                id="frame-custom-fps-input"
+                ref="customFpsInputRef"
+                :value="customFpsText"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                class="frame-fps-input"
+                :aria-label="`自定义帧率（${MIN_FRAME_PLAYBACK_FPS} 至 ${MAX_FRAME_PLAYBACK_FPS} fps）`"
+                @focus="onCustomFpsFocus"
+                @input="onCustomFpsInput"
+                @blur="commitCustomFps(false)"
+              />
+              <span class="frame-fps-range">
+                {{ MIN_FRAME_PLAYBACK_FPS }}–{{ MAX_FRAME_PLAYBACK_FPS }} fps
+              </span>
+            </div>
           </div>
-          <div class="frame-fps-custom-field">
-            <label class="frame-fps-custom-label" for="frame-custom-fps-input">自定义</label>
-            <input
-              id="frame-custom-fps-input"
-              ref="customFpsInputRef"
-              :value="customFpsText"
-              type="text"
-              inputmode="numeric"
-              pattern="[0-9]*"
-              class="frame-fps-input"
-              :aria-label="`自定义帧率（${MIN_FRAME_PLAYBACK_FPS} 至 ${MAX_FRAME_PLAYBACK_FPS} fps）`"
-              @focus="onCustomFpsFocus"
-              @input="onCustomFpsInput"
-              @blur="commitCustomFps(false)"
-            />
-            <span class="frame-fps-range">
-              {{ MIN_FRAME_PLAYBACK_FPS }}–{{ MAX_FRAME_PLAYBACK_FPS }} fps
-            </span>
-          </div>
+          <p class="frame-shortcuts-hint">
+            快捷键：Space 播停 · ←/→ 逐帧 · ↑/↓ 调速 · L 循环 · Esc 退出
+          </p>
         </div>
-        <p class="frame-shortcuts-hint">
-          快捷键：Space 播停 · ←/→ 逐帧 · ↑/↓ 调速 · L 循环 · Esc 退出
-        </p>
       </div>
 
       <div class="frame-player-timeline">
@@ -457,6 +467,16 @@ const statusAnnouncement = computed(() => {
   padding: calc(env(safe-area-inset-top, 0px) + var(--space-1-5)) var(--page-pad) var(--space-1-5);
   border: 0;
   border-bottom: 1px solid var(--reader-line-soft);
+  transition:
+    background-color var(--duration-2) var(--ease-out),
+    border-color var(--duration-2) var(--ease-out),
+    opacity var(--duration-2) var(--ease-out),
+    transform var(--duration-2) var(--ease-out);
+}
+
+.frame-player-topbar[data-translucent='true'] {
+  --_glass-bg: --mix(var(--reader-bg), 52%);
+  --_glass-blur: 10px;
 }
 
 .frame-player-heading {
@@ -607,7 +627,7 @@ const statusAnnouncement = computed(() => {
 }
 
 .frame-player-dock {
-  --_glass-bg: --mix(var(--reader-bg), 90%);
+  --_glass-bg: --mix(var(--reader-bg), 88%);
   --_glass-border: var(--reader-line-strong);
   --_glass-blur: 12px;
   --_hide-y: var(--space-3);
@@ -624,14 +644,70 @@ const statusAnnouncement = computed(() => {
   border-radius: var(--radius-3);
   box-shadow: 0 8px 28px var(--reader-scrim-strong);
   box-sizing: border-box;
+  transition:
+    background-color var(--duration-2) var(--ease-out),
+    border-color var(--duration-2) var(--ease-out),
+    box-shadow var(--duration-2) var(--ease-out),
+    opacity var(--duration-2) var(--ease-out),
+    transform var(--duration-2) var(--ease-out);
+}
+
+.frame-player-dock[data-translucent='true'] {
+  --_glass-bg: --mix(var(--reader-bg), 52%);
+  --_glass-border: var(--reader-line);
+  --_glass-blur: 10px;
+  box-shadow: 0 4px 16px var(--reader-scrim-soft);
 }
 
 .frame-fps-panel {
+  interpolate-size: allow-keywords;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  margin-bottom: calc(var(--space-2) * -1);
+  border-bottom: 1px solid transparent;
+  transition:
+    height var(--duration-2) var(--ease-out),
+    opacity var(--duration-2) var(--ease-out),
+    margin-bottom var(--duration-2) var(--ease-out),
+    border-color var(--duration-2) var(--ease-out);
+}
+
+.frame-fps-panel[data-open='true'] {
+  height: auto;
+  opacity: 1;
+  margin-bottom: 0;
+  border-bottom-color: var(--reader-line-soft);
+}
+
+.frame-fps-panel-inner {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding-bottom: var(--space-2-5);
-  border-bottom: 1px solid var(--reader-line-soft);
+}
+
+/* Safari 27.3 尚未支持 interpolate-size：回退至 Grid 轨道 0fr ⇄ 1fr 平滑展开 */
+@supports not (interpolate-size: allow-keywords) {
+  .frame-fps-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    height: auto;
+    transition:
+      grid-template-rows var(--duration-2) var(--ease-out),
+      opacity var(--duration-2) var(--ease-out),
+      margin-bottom var(--duration-2) var(--ease-out),
+      border-color var(--duration-2) var(--ease-out);
+  }
+
+  .frame-fps-panel[data-open='true'] {
+    grid-template-rows: 1fr;
+  }
+
+  .frame-fps-panel-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
 }
 
 .frame-fps-panel-row {

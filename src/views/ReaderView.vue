@@ -249,12 +249,10 @@ onUnmounted(() => {
       :hidden="!chromeVisible || framePlaybackOpen"
       :pip-supported="isPipSupported"
       :pip-open="pipOpen"
-      :can-frame-play="!loading && total > 1 && !pipOpen"
       @back="backToDetail"
       @open-settings="settingsOpen = true"
       @toggle-fullscreen="toggleFullscreen"
       @toggle-pip="togglePip"
-      @open-frame-player="openFramePlayer"
     />
 
     <div v-if="loading" class="reader-loading">
@@ -360,8 +358,10 @@ onUnmounted(() => {
       "
       :hidden="isZoomed || (!chromeVisible && !isAutoTurnActive)"
       :filmstrip-open="filmstripOpen"
+      :can-frame-play="total > 1"
       @toggle-auto-turn-pause="toggleAutoTurnPause"
       @toggle-filmstrip="toggleFilmstrip()"
+      @open-frame-player="openFramePlayer"
       @prev="prevGroup"
       @next="nextGroup"
     />

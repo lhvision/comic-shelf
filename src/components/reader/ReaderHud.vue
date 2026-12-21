@@ -32,6 +32,8 @@ const props = defineProps<{
   hidden: boolean
   /** 胶片预览轨是否已展开 */
   filmstripOpen?: boolean
+  /** 是否显示逐帧播放入口（需当前作用域至少 2 页） */
+  canFramePlay?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -39,6 +41,7 @@ const emit = defineEmits<{
   prev: []
   next: []
   toggleFilmstrip: []
+  openFramePlayer: []
 }>()
 
 const autoTurnCountdownAriaLabel = () => {
@@ -104,6 +107,18 @@ const autoTurnActionLabel = () => (props.autoTurnPaused || props.settingsOpen ? 
         @click="emit('next')"
       />
     </div>
+
+    <button
+      v-if="canFramePlay"
+      type="button"
+      class="filmstrip-toggle-btn frame-play-toggle-btn reader-glass"
+      aria-label="逐帧播放"
+      title="逐帧播放（适合游戏拆帧与连续差分画集）"
+      @click="emit('openFramePlayer')"
+    >
+      <AppIcon name="play" size="xs" />
+      <span class="filmstrip-toggle-tip">逐帧</span>
+    </button>
 
     <button
       type="button"

@@ -79,17 +79,17 @@ describe('ReaderFramePlayer.vue', () => {
     await nextTick()
     expect(loopButton.attributes('aria-pressed')).toBe('true')
 
-    // ArrowUp increases FPS from default 12 -> 15 and updates the FPS trigger button
+    // ArrowUp increases FPS from default 1 -> 2 and updates the FPS trigger button
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true }))
     await nextTick()
-    expect(wrapper.find('.frame-fps-trigger').text()).toContain('15 fps')
+    expect(wrapper.find('.frame-fps-trigger').text()).toContain('2 fps')
 
     // Escape closes expanded FPS panel first, then closes dialog on second Escape
     await wrapper.find('.frame-fps-trigger').trigger('click')
-    expect(wrapper.find('#frame-fps-panel').exists()).toBe(true)
+    expect(wrapper.find('#frame-fps-panel').attributes('data-open')).toBe('true')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     await nextTick()
-    expect(wrapper.find('#frame-fps-panel').exists()).toBe(false)
+    expect(wrapper.find('#frame-fps-panel').attributes('data-open')).toBe('false')
     expect(wrapper.emitted('close')).toBeUndefined()
 
     // Escape closes and emits current page
@@ -129,12 +129,12 @@ describe('ReaderFramePlayer.vue', () => {
     const input = wrapper.find('.frame-fps-input')
     expect(input.exists()).toBe(true)
 
-    // Empty submit rolls back to origin FPS (12) instead of silently writing 1 fps
+    // Empty submit rolls back to origin FPS (1)
     await input.trigger('focus')
     await input.setValue('')
     await input.trigger('blur')
-    expect((input.element as HTMLInputElement).value).toBe('12')
-    expect(wrapper.find('.frame-fps-trigger').text()).toContain('12 fps')
+    expect((input.element as HTMLInputElement).value).toBe('1')
+    expect(wrapper.find('.frame-fps-trigger').text()).toContain('1 fps')
 
     // Escape cancels edit without changing FPS
     await input.trigger('focus')
@@ -143,8 +143,8 @@ describe('ReaderFramePlayer.vue', () => {
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     )
     await nextTick()
-    expect((input.element as HTMLInputElement).value).toBe('12')
-    expect(wrapper.find('.frame-fps-trigger').text()).toContain('12 fps')
+    expect((input.element as HTMLInputElement).value).toBe('1')
+    expect(wrapper.find('.frame-fps-trigger').text()).toContain('1 fps')
 
     // Out-of-range value clamps to 60 on Enter and blurs input
     await input.trigger('focus')
@@ -225,10 +225,19 @@ describe('ReaderFramePlayer.vue', () => {
       })
 
       await flushAsync()
-      // Click stage during active playback to hide chrome immediately
-      await wrapper.find('.frame-player-stage').trigger('click')
+      // During active playback without hover/focus, topbar & dock use translucent glass mode
+      expect(wrapper.find('.frame-player-topbar').attributes('data-translucent')).toBe('true')
+      expect(wrapper.find('.frame-player-dock').attributes('data-translucent')).toBe('true')
+
+      // Pointer-clicking a control button (non-keyboard focus) must NOT lock translucent or auto-hide
+      await wrapper.find('.frame-loop-btn').trigger('focusin')
+      await wrapper.find('.frame-fps-trigger').trigger('click')
+      expect(wrapper.find('#frame-fps-panel').attributes('data-open')).toBe('true')
+      expect(wrapper.find('.frame-player-dock').attributes('data-translucent')).toBe('true')
+      vi.advanceTimersByTime(1700)
       await nextTick()
       expect(wrapper.find('.frame-player-topbar').attributes('data-hidden')).toBe('true')
+      expect(wrapper.find('#frame-fps-panel').attributes('data-open')).toBe('false')
 
       // Single Tab while chrome is hidden should reveal chrome and focus first focusable control after nextTick
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
@@ -239,8 +248,10 @@ describe('ReaderFramePlayer.vue', () => {
 
       // Enable loop, step to failing last frame (page 3) -> skip action is visible and wraps back to frame 1
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', cancelable: true }))
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      while (!wrapper.text().includes('3 / 3')) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+        await nextTick()
+      }
       await flushAsync()
       expect(wrapper.find('.frame-player-error').exists()).toBe(true)
       const skipBtn = wrapper
@@ -259,6 +270,16 @@ describe('ReaderFramePlayer.vue', () => {
         new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
       )
       await nextTick()
+      expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('暂停')
+
+      // Focusing custom FPS input while playing auto-pauses, and committing/blurring resumes playback
+      await wrapper.find('.frame-fps-trigger').trigger('click')
+      const fpsInput = wrapper.find('.frame-fps-input')
+      await fpsInput.trigger('focus')
+      expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('播放')
+      await fpsInput.setValue('8')
+      await fpsInput.trigger('blur')
+      expect(wrapper.find('.frame-fps-trigger').text()).toContain('8 fps')
       expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('暂停')
 
       wrapper.unmount()

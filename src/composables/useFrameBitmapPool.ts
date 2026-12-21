@@ -22,7 +22,9 @@ const CURATOR_SESSION_TOKEN_PREFIX = 'cs_curator_'
 const FRAME_FETCH_TIMEOUT_MS = 20_000
 const FORWARD_BUFFER_FRAMES = 20
 const BACKWARD_BUFFER_FRAMES = 4
-const WARMUP_FRAMES = 6
+const LOW_FPS_WARMUP_THRESHOLD = 4
+const WARMUP_FRAMES_LOW_FPS = 2
+const WARMUP_FRAMES_HIGH_FPS = 6
 const MAX_CONCURRENT_CACHED_LOADS = 5
 const MAX_CONCURRENT_UNCACHED_LOADS = 2
 const HIGH_DPR_THRESHOLD = 2.5
@@ -55,6 +57,7 @@ export interface UseFrameBitmapPoolOptions {
   pageCacheVersion?: MaybeRefOrGetter<string | undefined>
   currentIndex: Ref<number>
   loop: Ref<boolean>
+  fps: Ref<number>
   maxCachedPixels?: MaybeRefOrGetter<number | undefined>
   frameLoader?: FrameLoader
   isScrubbing: () => boolean
@@ -221,6 +224,7 @@ export function useFrameBitmapPool(options: UseFrameBitmapPoolOptions) {
     pageCacheVersion,
     currentIndex,
     loop,
+    fps,
     maxCachedPixels,
     frameLoader = defaultFrameLoader,
     isScrubbing,
@@ -376,9 +380,11 @@ export function useFrameBitmapPool(options: UseFrameBitmapPoolOptions) {
     const count = scopedPages.value.length
     if (count === 0) return false
     const essential = getEssentialIndices()
+    const warmupFrames =
+      fps.value <= LOW_FPS_WARMUP_THRESHOLD ? WARMUP_FRAMES_LOW_FPS : WARMUP_FRAMES_HIGH_FPS
     const targetWarmup = loop.value
-      ? Math.min(WARMUP_FRAMES, count)
-      : Math.min(WARMUP_FRAMES, count - currentIndex.value)
+      ? Math.min(warmupFrames, count)
+      : Math.min(warmupFrames, count - currentIndex.value)
     let checkIndex = currentIndex.value
     for (let step = 0; step < targetWarmup; step += 1) {
       if (failedIndices.has(checkIndex)) {

@@ -15,9 +15,9 @@ import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { useNamespacedStorage } from '@/composables/useNamespacedStorage'
 
 /** 预设帧率档位（fps） */
-export const FRAME_PLAYBACK_FPS_PRESETS = [4, 8, 12, 15, 24, 30] as const
+export const FRAME_PLAYBACK_FPS_PRESETS = [1, 2, 4, 8, 12, 24] as const
 /** 默认帧率（fps） */
-export const DEFAULT_FRAME_PLAYBACK_FPS = 12
+export const DEFAULT_FRAME_PLAYBACK_FPS = 1
 /** 允许的最低自定义帧率（fps） */
 export const MIN_FRAME_PLAYBACK_FPS = 1
 /** 允许的最高自定义帧率（fps） */
@@ -28,7 +28,7 @@ export const FRAME_PLAYBACK_FPS_STORAGE_KEY = 'comic-shelf:frame-playback-fps:v1
 export const MAX_FRAME_PLAYBACK_PREF_ENTRIES = 100
 
 /**
- * 归一化帧率数值：仅信任有限数值并四舍五入钳位至 `1..60`，其余回落默认 `12 fps`。
+ * 归一化帧率数值：仅信任有限数值并四舍五入钳位至 `1..60`，其余回落默认 `1 fps`。
  *
  * @param value 外部或存储中的原始值
  * @returns 合法整数帧率
@@ -51,7 +51,7 @@ export function stepFramePlaybackFpsPreset(currentFps: number, direction: 1 | -1
   const safeFps = clampFramePlaybackFps(currentFps)
   if (direction > 0) {
     const higher = FRAME_PLAYBACK_FPS_PRESETS.find((preset) => preset > safeFps)
-    return higher ?? FRAME_PLAYBACK_FPS_PRESETS[FRAME_PLAYBACK_FPS_PRESETS.length - 1] ?? 30
+    return higher ?? FRAME_PLAYBACK_FPS_PRESETS[FRAME_PLAYBACK_FPS_PRESETS.length - 1] ?? 24
   }
   for (let idx = FRAME_PLAYBACK_FPS_PRESETS.length - 1; idx >= 0; idx -= 1) {
     const preset = FRAME_PLAYBACK_FPS_PRESETS[idx]
@@ -59,7 +59,7 @@ export function stepFramePlaybackFpsPreset(currentFps: number, direction: 1 | -1
       return preset
     }
   }
-  return FRAME_PLAYBACK_FPS_PRESETS[0] ?? 4
+  return FRAME_PLAYBACK_FPS_PRESETS[0] ?? 1
 }
 
 /**

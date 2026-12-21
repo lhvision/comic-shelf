@@ -67,10 +67,12 @@ describe('useFramePlayback pure helpers', () => {
   })
 
   it('steps across FPS presets upward and downward cleanly', () => {
-    expect(stepFramePlaybackFpsPreset(12, 1)).toBe(15)
-    expect(stepFramePlaybackFpsPreset(30, 1)).toBe(30)
+    expect(stepFramePlaybackFpsPreset(1, 1)).toBe(2)
+    expect(stepFramePlaybackFpsPreset(2, 1)).toBe(4)
+    expect(stepFramePlaybackFpsPreset(12, 1)).toBe(24)
+    expect(stepFramePlaybackFpsPreset(24, 1)).toBe(24)
     expect(stepFramePlaybackFpsPreset(12, -1)).toBe(8)
-    expect(stepFramePlaybackFpsPreset(4, -1)).toBe(4)
+    expect(stepFramePlaybackFpsPreset(1, -1)).toBe(1)
     expect(stepFramePlaybackFpsPreset(10, 1)).toBe(12)
     expect(stepFramePlaybackFpsPreset(10, -1)).toBe(8)
   })
@@ -568,6 +570,11 @@ describe('useFramePlayback engine', () => {
       }),
     )
 
+    await flushAsync()
+    // Switch to high FPS (12 > 4) so warmup target is 6 frames while budget caps cache at 5 frames
+    state.setFps(12)
+    state.pause(false)
+    state.play()
     await flushAsync()
     expect(loadedPages).toEqual([1, 2, 3, 4, 5])
     expect(state.playing.value).toBe(true)

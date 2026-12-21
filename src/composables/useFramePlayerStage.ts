@@ -23,7 +23,7 @@ import {
   type DecodedFrame,
 } from '@/composables/useFramePlayback'
 
-const CHROME_AUTO_HIDE_MS = 2400
+const CHROME_AUTO_HIDE_MS = 1600
 const POINTER_REVEAL_THROTTLE_MS = 180
 const MAX_CANVAS_DPR = 3
 const FOCUSABLE_SELECTOR =
@@ -41,6 +41,8 @@ export interface UseFramePlayerStageOptions {
   currentFrameError: Ref<boolean>
   fps: Ref<number>
   initialReducedMotion: boolean
+  onPlay: () => void
+  onPause: (commit?: boolean) => void
   onTogglePlay: () => void
   onStepFrame: (delta: 1 | -1) => void
   onSetFps: (fps: number) => void
@@ -68,6 +70,8 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     currentFrameError,
     fps,
     initialReducedMotion,
+    onPlay,
+    onPause,
     onTogglePlay,
     onStepFrame,
     onSetFps,
@@ -89,6 +93,7 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
 
   let editingOriginFps = fps.value
   let cancelPendingBlurCommit = false
+  let pausedByFpsEdit = false
 
   const chromeVisible = computed(
     () =>
@@ -97,18 +102,23 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
       buffering.value ||
       currentFrameError.value ||
       controlsHovered.value ||
-      controlsFocused.value ||
-      fpsPanelOpen.value,
+      controlsFocused.value,
+  )
+
+  /** 播放态未悬停/未聚焦/未展开设置时的轻磨砂半透明态，减少顶底栏对画面的遮挡 */
+  const chromeTranslucent = computed(
+    () =>
+      playing.value &&
+      !buffering.value &&
+      !currentFrameError.value &&
+      !controlsHovered.value &&
+      !controlsFocused.value,
   )
 
   const { start: scheduleChromeHide, stop: cancelChromeHide } = useTimeoutFn(
     () => {
-      if (
-        playing.value &&
-        !controlsHovered.value &&
-        !controlsFocused.value &&
-        !fpsPanelOpen.value
-      ) {
+      if (playing.value && !controlsHovered.value && !controlsFocused.value) {
+        fpsPanelOpen.value = false
         chromeRevealed.value = false
       }
     },
@@ -134,6 +144,10 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
   function handleStageClick() {
     if (fpsPanelOpen.value) {
       fpsPanelOpen.value = false
+      controlsFocused.value = false
+      if (playing.value) {
+        scheduleChromeHide()
+      }
       return
     }
     if (!playing.value) {
@@ -144,13 +158,35 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     if (chromeRevealed.value) {
       scheduleChromeHide()
     } else {
+      controlsFocused.value = false
+      if (document.activeElement !== dialogRef.value) {
+        dialogRef.value?.focus({ preventScroll: true })
+      }
       cancelChromeHide()
     }
   }
 
-  function onControlsFocusIn() {
-    controlsFocused.value = true
-    cancelChromeHide()
+  function isKeyboardFocus(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false
+    if (target === customFpsInputRef.value) return true
+    try {
+      return target.matches(':focus-visible')
+    } catch {
+      return false
+    }
+  }
+
+  function onControlsFocusIn(event: FocusEvent) {
+    // 仅键盘聚焦或文本输入框聚焦时锁住控条，避免鼠标/触控点击按钮后残留焦点导致永远不透明、不隐藏
+    if (isKeyboardFocus(event.target)) {
+      controlsFocused.value = true
+      cancelChromeHide()
+      return
+    }
+    controlsFocused.value = false
+    if (playing.value) {
+      scheduleChromeHide()
+    }
   }
 
   function onControlsFocusOut(event: FocusEvent) {
@@ -158,7 +194,7 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     const nextFocus = event.relatedTarget as Node | null
     if (container && nextFocus && container.contains(nextFocus)) return
     controlsFocused.value = false
-    if (playing.value && !fpsPanelOpen.value) {
+    if (playing.value) {
       scheduleChromeHide()
     }
   }
@@ -226,8 +262,8 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     fpsPanelOpen.value = !fpsPanelOpen.value
     if (fpsPanelOpen.value) {
       customFpsText.value = String(fps.value)
-      cancelChromeHide()
-    } else if (playing.value) {
+    }
+    if (playing.value) {
       scheduleChromeHide()
     }
   }
@@ -236,6 +272,7 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     onSetFps(preset)
     customFpsText.value = String(preset)
     fpsPanelOpen.value = false
+    controlsFocused.value = false
     revealChromeTemporarily()
   }
 
@@ -243,6 +280,12 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     editingOriginFps = fps.value
     cancelPendingBlurCommit = false
     customFpsText.value = String(fps.value)
+    if (playing.value) {
+      pausedByFpsEdit = true
+      onPause(false)
+    } else {
+      pausedByFpsEdit = false
+    }
   }
 
   function onCustomFpsInput(event: Event) {
@@ -265,6 +308,10 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
       editingOriginFps = clamped
       customFpsText.value = String(clamped)
     }
+    if (pausedByFpsEdit) {
+      pausedByFpsEdit = false
+      onPlay()
+    }
     if (blurAfter) {
       customFpsInputRef.value?.blur()
     }
@@ -273,6 +320,10 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
   function cancelCustomFps() {
     cancelPendingBlurCommit = true
     customFpsText.value = String(editingOriginFps)
+    if (pausedByFpsEdit) {
+      pausedByFpsEdit = false
+      onPlay()
+    }
     customFpsInputRef.value?.blur()
   }
 
@@ -454,6 +505,7 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
   return {
     controlsHovered,
     chromeVisible,
+    chromeTranslucent,
     fpsPanelOpen,
     customFpsText,
     reducedMotionHintVisible,
