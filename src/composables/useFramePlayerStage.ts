@@ -345,6 +345,10 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     onTogglePlay()
   }
 
+  function cancelFpsEditAutoResume() {
+    pausedByFpsEdit = false
+  }
+
   function isElementInertOrHidden(element: HTMLElement): boolean {
     let cursor: HTMLElement | null = element
     while (cursor) {
@@ -521,5 +525,6 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
     onScrubInput,
     handleStepFrame,
     handleTogglePlay,
+    cancelFpsEditAutoResume,
   }
 }

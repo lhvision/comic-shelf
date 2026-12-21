@@ -339,7 +339,7 @@ onUnmounted(() => {
     />
 
     <ReaderHud
-      v-if="!loading && !pipOpen && !framePlaybackOpen"
+      v-if="!loading && !pipOpen"
       :auto-turn="isAutoTurnActive"
       :at-last-group="atLastGroup && !nextChapter"
       :auto-turn-paused="autoTurnPaused"
@@ -356,7 +356,7 @@ onUnmounted(() => {
         currentGroupIndex < lastGroupIndex ||
         (settings.mode !== 'vertical-continuous' && Boolean(nextChapter))
       "
-      :hidden="isZoomed || (!chromeVisible && !isAutoTurnActive)"
+      :hidden="isZoomed || framePlaybackOpen || (!chromeVisible && !isAutoTurnActive)"
       :filmstrip-open="filmstripOpen"
       :can-frame-play="total > 1"
       @toggle-auto-turn-pause="toggleAutoTurnPause"

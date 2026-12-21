@@ -282,6 +282,14 @@ describe('ReaderFramePlayer.vue', () => {
       expect(wrapper.find('.frame-fps-trigger').text()).toContain('8 fps')
       expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('暂停')
 
+      // Clicking play button directly while custom FPS input is focused resumes once without double-toggling
+      await fpsInput.trigger('focus')
+      expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('播放')
+      await wrapper.find('.frame-play-btn').trigger('pointerdown')
+      await fpsInput.trigger('blur')
+      await wrapper.find('.frame-play-btn').trigger('click')
+      expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('暂停')
+
       wrapper.unmount()
     } finally {
       vi.useRealTimers()

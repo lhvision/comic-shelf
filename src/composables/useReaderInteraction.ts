@@ -462,7 +462,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
 
   function openFramePlayer() {
     if (!framePlaybackOpen || scopedPages.value.length <= 1) return
-    // 在 ReaderTopBar 因 framePlaybackOpen 挂上 inert 之前同步记录触发焦点，供退出后精准归还
+    // 在 ReaderHud 因 framePlaybackOpen 挂上 inert 之前同步记录触发焦点，供退出后精准归还
     framePlayerReturnFocusEl =
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement

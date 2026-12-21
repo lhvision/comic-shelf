@@ -122,6 +122,7 @@ const {
   onScrubInput,
   handleStepFrame,
   handleTogglePlay,
+  cancelFpsEditAutoResume,
 } = useFramePlayerStage({
   dialogRef,
   stageRef,
@@ -384,6 +385,7 @@ const statusAnnouncement = computed(() => {
             :disabled="totalFrames <= 1"
             :aria-label="playActionLabel"
             :title="`${playActionLabel} (Space)`"
+            @pointerdown="cancelFpsEditAutoResume"
             @click="handleTogglePlay"
           >
             {{ playActionLabel }}
