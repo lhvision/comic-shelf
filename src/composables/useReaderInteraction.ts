@@ -10,6 +10,7 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router'
 import { tryOnScopeDispose, useTimeoutFn } from '@vueuse/core'
+import { onSessionReset } from '@/api/core/http'
 import { useReaderKeyboard } from '@/composables/useReaderKeyboard'
 import { useReaderSync } from '@/composables/useReaderSync'
 import { usePageZoom } from '@/composables/usePageZoom'
@@ -42,6 +43,7 @@ export interface UseReaderInteractionOptions {
   toggleFilmstrip?: () => void
   pipOpen?: Ref<boolean>
   pipBlocked?: Ref<boolean>
+  framePlaybackOpen?: Ref<boolean>
   reducedMotion: Ref<boolean>
   route: RouteLocationNormalizedLoaded
   router?: Router
@@ -66,6 +68,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     settingsOpen,
     filmstripOpen,
     toggleFilmstrip,
+    framePlaybackOpen,
     reducedMotion,
     route,
     settings: { settings, clearActiveComic, applyComicPreferences },
@@ -211,6 +214,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   })
 
   function togglePip() {
+    if (framePlaybackOpen?.value) {
+      framePlaybackOpen.value = false
+    }
     void rawTogglePip(detail.value?.meta.title)
   }
 
@@ -236,6 +242,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
       resetZoom()
       pipEndOpen.value = false
       pipDrawerOpen.value = false
+      if (framePlaybackOpen) {
+        framePlaybackOpen.value = false
+      }
     },
   )
 
@@ -430,6 +439,43 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 
+  function openFramePlayer() {
+    if (!framePlaybackOpen || scopedPages.value.length <= 1) return
+    if (isZoomed.value) resetZoom()
+    if (settingsOpen.value) settingsOpen.value = false
+    if (filmstripOpen?.value) filmstripOpen.value = false
+    if (isPipOpen.value) closePip()
+    framePlaybackOpen.value = true
+  }
+
+  function onFramePlayerCommitPage(page: number) {
+    const clamped = clampToScope(page)
+    if (clamped === currentPage.value) return
+    currentPage.value = clamped
+    currentGroupIndex.value = groupIndexForPage(clamped)
+  }
+
+  function closeFramePlayer(finalPage?: number) {
+    if (typeof finalPage === 'number' && Number.isFinite(finalPage)) {
+      onFramePlayerCommitPage(finalPage)
+    }
+    showChromeTemporarily()
+    if (framePlaybackOpen) {
+      framePlaybackOpen.value = false
+    }
+    void nextTick().then(() => {
+      scrollToGroup(currentGroupIndex.value, 'instant')
+      resetAutoTurnCountdown()
+    })
+  }
+
+  function onFramePlayerError() {
+    if (framePlaybackOpen) {
+      framePlaybackOpen.value = false
+    }
+    toast('逐帧播放模块加载失败，请检查网络或刷新后重试', 'error')
+  }
+
   const { start: startClickDebounce, stop: stopClickDebounce } = useTimeoutFn(
     () => {
       if (!isZoomed.value && !wasRecentlyToggled()) {
@@ -440,7 +486,14 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     { immediate: false },
   )
 
+  const stopFrameSessionReset = onSessionReset(() => {
+    if (framePlaybackOpen?.value) {
+      framePlaybackOpen.value = false
+    }
+  })
+
   tryOnScopeDispose(() => {
+    stopFrameSessionReset()
     cancelDeferredCapabilityProbe()
     setClarityComic(null)
     scheduleIdleZoomRuntimeCleanup()
@@ -499,6 +552,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     toggleFilmstrip,
     pipOpen: isPipOpen,
     onClosePip: closePip,
+    framePlaybackOpen,
     settings,
     total,
     goToPage,
@@ -544,6 +598,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     () => scopeId.value,
     async () => {
       pipEndOpen.value = false
+      if (framePlaybackOpen?.value) {
+        framePlaybackOpen.value = false
+      }
       if (!detail.value) return
       const handledBySetScope = isSwitchingChapter.value
       if (isZoomed.value) resetZoom()
@@ -637,6 +694,10 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     onPipDrawerChange,
     syncPipPage,
     openPipEnd,
+    openFramePlayer,
+    closeFramePlayer,
+    onFramePlayerCommitPage,
+    onFramePlayerError,
     deactivateSession,
   }
 }

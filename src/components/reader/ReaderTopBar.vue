@@ -16,6 +16,8 @@ defineProps<{
   pipSupported?: boolean
   /** 桌面悬浮阅览窗是否处于打开状态 */
   pipOpen?: boolean
+  /** 是否显示逐帧播放入口（需当前作用域至少 2 页且未打开悬浮窗） */
+  canFramePlay?: boolean
 }>()
 
 defineEmits<{
@@ -23,6 +25,7 @@ defineEmits<{
   openSettings: []
   toggleFullscreen: []
   togglePip: []
+  openFramePlayer: []
 }>()
 </script>
 
@@ -40,6 +43,19 @@ defineEmits<{
         }}</span>
       </div>
       <div class="reader-tools">
+        <AppButton
+          v-if="canFramePlay"
+          theme="reader"
+          variant="ghost"
+          size="sm"
+          icon="play"
+          class="reader-tool-frame-play"
+          aria-label="逐帧播放"
+          title="逐帧播放（适合游戏拆帧与连续差分画集）"
+          @click="$emit('openFramePlayer')"
+        >
+          <span class="reader-tool-label">逐帧</span>
+        </AppButton>
         <AppButton
           v-if="pipSupported"
           theme="reader"
@@ -118,5 +134,11 @@ defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   text-fit: if(supports(text-fit: shrink): shrink consistent; else: none);
+}
+
+@media (width <= 680px) {
+  .reader-tool-frame-play .reader-tool-label {
+    display: none;
+  }
 }
 </style>

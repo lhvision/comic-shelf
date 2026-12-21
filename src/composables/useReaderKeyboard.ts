@@ -33,6 +33,8 @@ export interface UseReaderKeyboardOptions {
   pipOpen?: Ref<boolean>
   /** 还原（关闭）桌面悬浮阅览窗回调 */
   onClosePip?: () => void
+  /** 逐帧播放舞台是否处于打开状态 Ref（打开时完全让渡键盘控制权） */
+  framePlaybackOpen?: Ref<boolean>
   /** 阅读器设置（用于判断横纵向与 RTL 翻页方向） */
   settings: ReaderSettings
   /** 当前作用域总页数 */
@@ -120,6 +122,7 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
     toggleFilmstrip,
     pipOpen,
     onClosePip,
+    framePlaybackOpen,
     settings,
     total,
     goToPage,
@@ -154,6 +157,11 @@ export function useReaderKeyboard(options: UseReaderKeyboardOptions) {
 
     // 忽略带修饰键的组合键（Ctrl / Cmd / Alt），避免劫持浏览器原生快捷键（如 Ctrl+S / Ctrl+T / Ctrl+F 等）
     if (event.ctrlKey || event.metaKey || event.altKey) {
+      return
+    }
+
+    // 0. 逐帧播放舞台打开时完全让渡键盘控制权给播帧舞台
+    if (framePlaybackOpen?.value) {
       return
     }
 

@@ -7,6 +7,7 @@ export interface UseReaderChromeOptions {
   settingsOpen: Ref<boolean>
   filmstripOpen?: Ref<boolean>
   pipOpen?: Ref<boolean>
+  framePlaybackOpen?: Ref<boolean>
   hideDelay?: number
 }
 
@@ -15,12 +16,17 @@ export interface UseReaderChromeOptions {
  * 负责自动排程隐藏、临时唤醒和手动显隐切换。
  */
 export function useReaderChrome(options: UseReaderChromeOptions) {
-  const { settingsOpen, filmstripOpen, pipOpen, hideDelay = 2600 } = options
+  const { settingsOpen, filmstripOpen, pipOpen, framePlaybackOpen, hideDelay = 2600 } = options
   const chromeVisible = ref(true)
 
   const { start: startChromeHide, stop: stopChromeHide } = useTimeoutFn(
     () => {
-      if (!settingsOpen.value && !filmstripOpen?.value && !pipOpen?.value) {
+      if (
+        !settingsOpen.value &&
+        !filmstripOpen?.value &&
+        !pipOpen?.value &&
+        !framePlaybackOpen?.value
+      ) {
         chromeVisible.value = false
       }
     },
@@ -44,6 +50,18 @@ export function useReaderChrome(options: UseReaderChromeOptions) {
         chromeVisible.value = true
         stopChromeHide()
       } else {
+        scheduleChromeHide()
+      }
+    })
+  }
+
+  if (framePlaybackOpen) {
+    watch(framePlaybackOpen, (open) => {
+      if (open) {
+        chromeVisible.value = true
+        stopChromeHide()
+      } else {
+        chromeVisible.value = true
         scheduleChromeHide()
       }
     })

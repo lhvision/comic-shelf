@@ -46,6 +46,7 @@ const settingsOpen = ref(false)
 const [filmstripOpen, toggleFilmstrip] = useToggle(false)
 const pipOpen = ref(false)
 const pipBlocked = ref(false)
+const framePlaybackOpen = ref(false)
 const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY)
 const viewportRef = useTemplateRef<{ scrollEl: HTMLElement | null }>('viewportRef')
 const scrollEl = computed(() => viewportRef.value?.scrollEl ?? null)
@@ -85,7 +86,7 @@ const {
   atFinalPage,
 } = readerPaging
 
-const readerChrome = useReaderChrome({ settingsOpen, filmstripOpen, pipOpen })
+const readerChrome = useReaderChrome({ settingsOpen, filmstripOpen, pipOpen, framePlaybackOpen })
 const { chromeVisible, showChromeTemporarily, showChromeOnMouseMove } = readerChrome
 
 const readerNavigation = useReaderNavigation({
@@ -120,6 +121,7 @@ const readerAutoTurn = useAutoTurn({
   filmstripOpen,
   pipOpen,
   pipBlocked,
+  framePlaybackOpen,
   canAdvanceInPip: computed(() => total.value > 0 && !atFinalPage.value),
   onAdvance: () => advanceAutoTurn(),
   onScheduleChromeHide: readerChrome.scheduleChromeHide,
@@ -172,6 +174,10 @@ const {
   onPipDrawerChange,
   syncPipPage,
   openPipEnd,
+  openFramePlayer,
+  closeFramePlayer,
+  onFramePlayerCommitPage,
+  onFramePlayerError,
   deactivateSession,
 } = useReaderInteraction({
   userInteracted,
@@ -182,6 +188,7 @@ const {
   toggleFilmstrip,
   pipOpen,
   pipBlocked,
+  framePlaybackOpen,
   reducedMotion,
   route,
   router,
@@ -197,6 +204,11 @@ const {
 const ReaderSettingsPanel = defineLazyModal(
   () => import('@/components/reader/ReaderSettingsPanel.vue'),
   onSettingsPanelError,
+)
+
+const ReaderFramePlayer = defineLazyModal(
+  () => import('@/components/reader/ReaderFramePlayer.vue'),
+  onFramePlayerError,
 )
 
 const shouldPrepareCompletion = computed(
@@ -234,13 +246,15 @@ onUnmounted(() => {
       :title="detail?.meta.title ?? '载入中…'"
       :display-id="detail?.meta.display_id ?? ''"
       :chapter="chapterLabel"
-      :hidden="!chromeVisible"
+      :hidden="!chromeVisible || framePlaybackOpen"
       :pip-supported="isPipSupported"
       :pip-open="pipOpen"
+      :can-frame-play="!loading && total > 1 && !pipOpen"
       @back="backToDetail"
       @open-settings="settingsOpen = true"
       @toggle-fullscreen="toggleFullscreen"
       @toggle-pip="togglePip"
+      @open-frame-player="openFramePlayer"
     />
 
     <div v-if="loading" class="reader-loading">
@@ -262,9 +276,9 @@ onUnmounted(() => {
       </section>
 
       <ReaderViewport
-        v-show="!pipOpen"
+        v-show="!pipOpen && !framePlaybackOpen"
         ref="viewportRef"
-        :inert="pipOpen"
+        :inert="pipOpen || framePlaybackOpen"
         :settings="settings"
         :source="source"
         :source-id="sourceId"
@@ -311,10 +325,10 @@ onUnmounted(() => {
       />
     </template>
 
-    <ReaderProgress :progress="progressValue" :invert="rtlHorizontal" />
+    <ReaderProgress v-if="!framePlaybackOpen" :progress="progressValue" :invert="rtlHorizontal" />
 
     <ReaderChapterBanners
-      v-if="!loading && !isZoomed && !pipOpen"
+      v-if="!loading && !isZoomed && !pipOpen && !framePlaybackOpen"
       :prev-chapter="prevChapter"
       :next-chapter="nextChapter"
       :at-chapter-start="atChapterStart"
@@ -327,7 +341,7 @@ onUnmounted(() => {
     />
 
     <ReaderHud
-      v-if="!loading && !pipOpen"
+      v-if="!loading && !pipOpen && !framePlaybackOpen"
       :auto-turn="isAutoTurnActive"
       :at-last-group="atLastGroup && !nextChapter"
       :auto-turn-paused="autoTurnPaused"
@@ -353,7 +367,7 @@ onUnmounted(() => {
     />
 
     <ReaderFilmstrip
-      v-if="!loading && !pipOpen"
+      v-if="!loading && !pipOpen && !framePlaybackOpen"
       :open="filmstripOpen"
       :source="source"
       :source-id="sourceId"
@@ -374,7 +388,12 @@ onUnmounted(() => {
     />
 
     <ReaderFloatingPill
-      v-if="!loading && settings.mode === 'vertical-continuous' && settings.seamless"
+      v-if="
+        !loading &&
+        !framePlaybackOpen &&
+        settings.mode === 'vertical-continuous' &&
+        settings.seamless
+      "
       :current="toLocalPage(currentPage)"
       :total="total"
       :active="pillActive"
@@ -449,6 +468,22 @@ onUnmounted(() => {
       v-if="settingsEverOpened || settingsOpen"
       :open="settingsOpen"
       @close="settingsOpen = false"
+    />
+
+    <ReaderFramePlayer
+      v-if="framePlaybackOpen && !loading"
+      :source="source"
+      :source-id="sourceId"
+      :title="detail?.meta.title ?? ''"
+      :chapter="chapterLabel"
+      :pages="scopedPages"
+      :initial-page="currentPage"
+      :to-local-page="toLocalPage"
+      :page-records="pageRecordsMap"
+      :page-cache-version="pageCacheVersion"
+      :reduced-motion="reducedMotion"
+      @commit-page="onFramePlayerCommitPage"
+      @close="closeFramePlayer"
     />
   </div>
 </template>

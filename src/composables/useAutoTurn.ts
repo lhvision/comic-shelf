@@ -32,6 +32,8 @@ export interface UseAutoTurnOptions {
   pipOpen?: MaybeRefOrGetter<boolean>
   /** 桌面悬浮阅览窗内部阻塞态（打开选话/换书面板或停留在完读页时暂停倒计时） */
   pipBlocked?: MaybeRefOrGetter<boolean>
+  /** 逐帧播放舞台是否处于打开态（打开时与自动切换互斥并挂起倒计时） */
+  framePlaybackOpen?: MaybeRefOrGetter<boolean>
   /** 桌面悬浮阅览窗是否仍有下一页/下一话可推进（单页粒度，覆盖主窗多页分组边界） */
   canAdvanceInPip?: MaybeRefOrGetter<boolean>
   /** 自动翻页推进回调 */
@@ -54,6 +56,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     filmstripOpen,
     pipOpen,
     pipBlocked,
+    framePlaybackOpen,
     canAdvanceInPip,
     onAdvance,
     onScheduleChromeHide,
@@ -64,6 +67,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
   const isFilmstripOpen = () => Boolean(toValue(filmstripOpen))
   const isPipOpen = () => Boolean(toValue(pipOpen))
   const isPipBlocked = () => Boolean(toValue(pipBlocked))
+  const isFramePlaybackOpen = () => Boolean(toValue(framePlaybackOpen))
   const autoTurnPaused = ref(false)
   const documentVisibility = useDocumentVisibility()
 
@@ -85,6 +89,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
       !autoTurnPaused.value &&
       !isSettingsOpen() &&
       !isFilmstripOpen() &&
+      !isFramePlaybackOpen() &&
       !(isPipOpen() && isPipBlocked()) &&
       (documentVisibility.value === 'visible' || isPipOpen()) &&
       hasRemainingAdvance()
@@ -129,6 +134,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
       currentSettings.value.mode === 'vertical-continuous' ||
       isSettingsOpen() ||
       isFilmstripOpen() ||
+      isFramePlaybackOpen() ||
       (isPipOpen() && isPipBlocked()) ||
       !hasRemainingAdvance()
     ) {
@@ -173,7 +179,7 @@ export function useAutoTurn(options: UseAutoTurnOptions) {
     },
   )
 
-  for (const overlayOpen of [filmstripOpen, pipBlocked]) {
+  for (const overlayOpen of [filmstripOpen, pipBlocked, framePlaybackOpen]) {
     if (overlayOpen === undefined) continue
     watch(
       () => Boolean(toValue(overlayOpen)),
