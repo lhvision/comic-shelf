@@ -199,4 +199,71 @@ describe('ReaderFramePlayer.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('allows skipping a failed last frame when loop is enabled and focuses chrome on first Tab while hidden', async () => {
+    vi.useFakeTimers()
+    try {
+      const loader: FrameLoader = async (url) => {
+        if (url.includes('/pages/3/')) {
+          throw new Error('last frame corrupt')
+        }
+        return makeMockFrame(1)
+      }
+
+      const wrapper = mount(ReaderFramePlayer, {
+        attachTo: document.body,
+        props: {
+          source: 'local',
+          sourceId: 'loop-skip',
+          pages: [1, 2, 3],
+          title: '循环跳过测试',
+          initialPage: 1,
+          toLocalPage: (page: number) => page,
+          reducedMotion: false,
+          frameLoader: loader,
+        },
+      })
+
+      await flushAsync()
+      // Click stage during active playback to hide chrome immediately
+      await wrapper.find('.frame-player-stage').trigger('click')
+      await nextTick()
+      expect(wrapper.find('.frame-player-topbar').attributes('data-hidden')).toBe('true')
+
+      // Single Tab while chrome is hidden should reveal chrome and focus first focusable control after nextTick
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
+      await flushAsync()
+      expect(wrapper.find('.frame-player-topbar').attributes('data-hidden')).toBe('false')
+      expect(wrapper.element.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).not.toBe(wrapper.element)
+
+      // Enable loop, step to failing last frame (page 3) -> skip action is visible and wraps back to frame 1
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      await flushAsync()
+      expect(wrapper.find('.frame-player-error').exists()).toBe(true)
+      const skipBtn = wrapper
+        .findAll('.frame-player-error button')
+        .find((btn) => btn.text().includes('跳过此帧'))
+      expect(skipBtn).toBeDefined()
+
+      await skipBtn!.trigger('click')
+      await flushAsync()
+      expect(wrapper.text()).toContain('1 / 3')
+      expect(wrapper.find('.frame-player-error').exists()).toBe(false)
+
+      // Space still toggles playback while focus stays on range scrubber
+      const scrubber = wrapper.find('.frame-player-scrubber')
+      scrubber.element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+      )
+      await nextTick()
+      expect(wrapper.find('.frame-play-btn').attributes('aria-label')).toBe('暂停')
+
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

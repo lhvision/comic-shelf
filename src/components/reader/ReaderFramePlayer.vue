@@ -12,14 +12,7 @@
  * 4. 严格遵循 MWG `motion` 无障碍规范（播停/重播按钮切换文案且不叠加 `aria-pressed`、减弱动效可见提示）。
  */
 
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import {
-  useDevicePixelRatio,
-  useElementSize,
-  useEventListener,
-  useThrottleFn,
-  useTimeoutFn,
-} from '@vueuse/core'
+import { computed, useTemplateRef } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import {
@@ -29,13 +22,8 @@ import {
   useFramePlayback,
   type FrameLoader,
 } from '@/composables/useFramePlayback'
+import { useFramePlayerStage } from '@/composables/useFramePlayerStage'
 import type { PageRecord } from '@/types'
-
-const CHROME_AUTO_HIDE_MS = 2400
-const POINTER_REVEAL_THROTTLE_MS = 180
-const MAX_CANVAS_DPR = 3
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
 
 /** `ReaderFramePlayer` 组件 Props 契约 */
 export interface ReaderFramePlayerProps {
@@ -77,9 +65,6 @@ const stageRef = useTemplateRef<HTMLElement>('stageRef')
 const canvasRef = useTemplateRef<HTMLCanvasElement>('canvasRef')
 const customFpsInputRef = useTemplateRef<HTMLInputElement>('customFpsInputRef')
 
-const { width: stageWidth, height: stageHeight } = useElementSize(stageRef)
-const { pixelRatio } = useDevicePixelRatio()
-
 const {
   currentIndex,
   currentPage,
@@ -112,16 +97,48 @@ const {
   frameLoader: props.frameLoader,
 })
 
-const chromeRevealed = ref(true)
-const controlsHovered = ref(false)
-const controlsFocused = ref(false)
-const fpsPanelOpen = ref(false)
-const customFpsText = ref(String(fps.value))
-const reducedMotionHintVisible = ref(Boolean(props.reducedMotion))
+function handleClose() {
+  pause(false)
+  emit('close', currentPage.value)
+}
 
-let editingOriginFps = fps.value
-let cancelPendingBlurCommit = false
-let previousFocusedElement: HTMLElement | null = null
+const {
+  controlsHovered,
+  chromeVisible,
+  fpsPanelOpen,
+  customFpsText,
+  reducedMotionHintVisible,
+  onStagePointerMove,
+  handleStageClick,
+  onControlsFocusIn,
+  onControlsFocusOut,
+  toggleFpsPanel,
+  selectFpsPreset,
+  onCustomFpsFocus,
+  onCustomFpsInput,
+  commitCustomFps,
+  onScrubInput,
+  handleStepFrame,
+  handleTogglePlay,
+} = useFramePlayerStage({
+  dialogRef,
+  stageRef,
+  canvasRef,
+  customFpsInputRef,
+  activeFrame,
+  playing,
+  buffering,
+  currentFrameError,
+  fps,
+  initialReducedMotion: Boolean(props.reducedMotion),
+  onTogglePlay: togglePlay,
+  onStepFrame: stepFrame,
+  onSetFps: setFps,
+  onStepFpsPreset: stepFpsPreset,
+  onToggleLoop: toggleLoop,
+  onScrubToIndex: scrubToIndex,
+  onClose: handleClose,
+})
 
 const displayFrameNumber = computed(() => {
   if (totalFrames.value === 0) return 0
@@ -149,18 +166,7 @@ const playActionIcon = computed(() => {
 })
 
 const canSkipFailedFrame = computed(
-  () => totalFrames.value > 1 && currentIndex.value < totalFrames.value - 1,
-)
-
-const chromeVisible = computed(
-  () =>
-    chromeRevealed.value ||
-    !playing.value ||
-    buffering.value ||
-    currentFrameError.value ||
-    controlsHovered.value ||
-    controlsFocused.value ||
-    fpsPanelOpen.value,
+  () => totalFrames.value > 1 && (loop.value || currentIndex.value < totalFrames.value - 1),
 )
 
 const statusAnnouncement = computed(() => {
@@ -174,331 +180,6 @@ const statusAnnouncement = computed(() => {
     return '已播放至末帧'
   }
   return ''
-})
-
-const { start: scheduleChromeHide, stop: cancelChromeHide } = useTimeoutFn(
-  () => {
-    if (playing.value && !controlsHovered.value && !controlsFocused.value && !fpsPanelOpen.value) {
-      chromeRevealed.value = false
-    }
-  },
-  CHROME_AUTO_HIDE_MS,
-  { immediate: false },
-)
-
-function revealChromeTemporarily() {
-  chromeRevealed.value = true
-  cancelChromeHide()
-  if (playing.value) {
-    scheduleChromeHide()
-  }
-}
-
-const revealChromeOnMouseMove = useThrottleFn(revealChromeTemporarily, POINTER_REVEAL_THROTTLE_MS)
-
-function onStagePointerMove(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return
-  revealChromeOnMouseMove()
-}
-
-function handleStageClick() {
-  if (fpsPanelOpen.value) {
-    fpsPanelOpen.value = false
-    return
-  }
-  if (!playing.value) {
-    chromeRevealed.value = true
-    return
-  }
-  chromeRevealed.value = !chromeRevealed.value
-  if (chromeRevealed.value) {
-    scheduleChromeHide()
-  } else {
-    cancelChromeHide()
-  }
-}
-
-function onControlsFocusIn() {
-  controlsFocused.value = true
-  cancelChromeHide()
-}
-
-function onControlsFocusOut(event: FocusEvent) {
-  const container = event.currentTarget as HTMLElement | null
-  const nextFocus = event.relatedTarget as Node | null
-  if (container && nextFocus && container.contains(nextFocus)) return
-  controlsFocused.value = false
-  if (playing.value && !fpsPanelOpen.value) {
-    scheduleChromeHide()
-  }
-}
-
-watch(
-  playing,
-  (isPlaying) => {
-    if (isPlaying) {
-      reducedMotionHintVisible.value = false
-      scheduleChromeHide()
-    } else {
-      cancelChromeHide()
-      chromeRevealed.value = true
-    }
-  },
-  { immediate: true },
-)
-
-watch(fps, (value) => {
-  customFpsText.value = String(value)
-})
-
-function drawActiveFrame() {
-  const canvas = canvasRef.value
-  if (!canvas) return
-  const cssWidth = Math.max(1, Math.floor(stageWidth.value || canvas.clientWidth || 0))
-  const cssHeight = Math.max(1, Math.floor(stageHeight.value || canvas.clientHeight || 0))
-  if (cssWidth <= 1 || cssHeight <= 1) return
-
-  const dpr = Math.min(Math.max(pixelRatio.value || 1, 1), MAX_CANVAS_DPR)
-  const backingWidth = Math.max(1, Math.round(cssWidth * dpr))
-  const backingHeight = Math.max(1, Math.round(cssHeight * dpr))
-  if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
-    canvas.width = backingWidth
-    canvas.height = backingHeight
-  }
-
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, backingWidth, backingHeight)
-
-  const frame = activeFrame.value
-  if (!frame || frame.width <= 0 || frame.height <= 0) return
-
-  const scale = Math.min(backingWidth / frame.width, backingHeight / frame.height)
-  const drawWidth = Math.round(frame.width * scale)
-  const drawHeight = Math.round(frame.height * scale)
-  const drawX = Math.floor((backingWidth - drawWidth) / 2)
-  const drawY = Math.floor((backingHeight - drawHeight) / 2)
-
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  try {
-    ctx.drawImage(frame.source, drawX, drawY, drawWidth, drawHeight)
-  } catch {
-    // 兜底：若底层 ImageBitmap 在极端竞态下已被提前回收，静默清屏避免抛出未捕获异常
-    ctx.clearRect(0, 0, backingWidth, backingHeight)
-  }
-}
-
-watch([activeFrame, stageWidth, stageHeight, pixelRatio], drawActiveFrame, { flush: 'post' })
-
-function toggleFpsPanel() {
-  fpsPanelOpen.value = !fpsPanelOpen.value
-  if (fpsPanelOpen.value) {
-    customFpsText.value = String(fps.value)
-    cancelChromeHide()
-  } else if (playing.value) {
-    scheduleChromeHide()
-  }
-}
-
-function selectFpsPreset(preset: number) {
-  setFps(preset)
-  customFpsText.value = String(preset)
-  fpsPanelOpen.value = false
-  revealChromeTemporarily()
-}
-
-function onCustomFpsFocus() {
-  editingOriginFps = fps.value
-  cancelPendingBlurCommit = false
-  customFpsText.value = String(fps.value)
-}
-
-function onCustomFpsInput(event: Event) {
-  const target = event.target as HTMLInputElement
-  customFpsText.value = target.value
-}
-
-function commitCustomFps(blurAfter = false) {
-  if (cancelPendingBlurCommit) {
-    cancelPendingBlurCommit = false
-    return
-  }
-  const trimmed = customFpsText.value.trim()
-  const parsed = trimmed === '' ? Number.NaN : Number.parseInt(trimmed, 10)
-  if (Number.isNaN(parsed)) {
-    customFpsText.value = String(editingOriginFps)
-  } else {
-    const clamped = Math.min(MAX_FRAME_PLAYBACK_FPS, Math.max(MIN_FRAME_PLAYBACK_FPS, parsed))
-    setFps(clamped)
-    editingOriginFps = clamped
-    customFpsText.value = String(clamped)
-  }
-  if (blurAfter) {
-    customFpsInputRef.value?.blur()
-  }
-}
-
-function cancelCustomFps() {
-  cancelPendingBlurCommit = true
-  customFpsText.value = String(editingOriginFps)
-  customFpsInputRef.value?.blur()
-}
-
-function onScrubInput(event: Event) {
-  const target = event.target as HTMLInputElement
-  const nextIndex = Number.parseInt(target.value, 10)
-  if (Number.isNaN(nextIndex)) return
-  reducedMotionHintVisible.value = false
-  scrubToIndex(nextIndex)
-}
-
-function onScrubChange() {
-  endScrub()
-}
-
-function handleStepFrame(delta: 1 | -1) {
-  reducedMotionHintVisible.value = false
-  stepFrame(delta)
-}
-
-function handleTogglePlay() {
-  reducedMotionHintVisible.value = false
-  togglePlay()
-}
-
-function handleClose() {
-  pause(false)
-  emit('close', currentPage.value)
-}
-
-function trapDialogTab(event: KeyboardEvent) {
-  const root = dialogRef.value
-  if (!root) return
-  const candidates = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => !element.closest('[inert]') && element.offsetParent !== null,
-  )
-  if (candidates.length === 0) {
-    event.preventDefault()
-    root.focus({ preventScroll: true })
-    return
-  }
-  const first = candidates[0]!
-  const last = candidates[candidates.length - 1]!
-  const active = document.activeElement as HTMLElement | null
-
-  if (event.shiftKey) {
-    if (!active || active === root || active === first || !root.contains(active)) {
-      event.preventDefault()
-      last.focus({ preventScroll: true })
-    }
-  } else if (!active || active === last || !root.contains(active)) {
-    event.preventDefault()
-    first.focus({ preventScroll: true })
-  }
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey) return
-
-  if (event.key === 'Tab') {
-    if (!chromeVisible.value) {
-      revealChromeTemporarily()
-    }
-    trapDialogTab(event)
-    return
-  }
-
-  const isEditableTarget =
-    event.target instanceof HTMLInputElement ||
-    event.target instanceof HTMLTextAreaElement ||
-    event.target instanceof HTMLSelectElement
-
-  if (isEditableTarget) {
-    if (event.target === customFpsInputRef.value) {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        cancelCustomFps()
-      } else if (event.key === 'Enter') {
-        event.preventDefault()
-        commitCustomFps(true)
-      }
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      handleClose()
-    }
-    return
-  }
-
-  switch (event.key) {
-    case 'Escape':
-      event.preventDefault()
-      if (fpsPanelOpen.value) {
-        fpsPanelOpen.value = false
-      } else {
-        handleClose()
-      }
-      break
-    case ' ':
-      event.preventDefault()
-      handleTogglePlay()
-      revealChromeTemporarily()
-      break
-    case 'ArrowLeft':
-      event.preventDefault()
-      handleStepFrame(-1)
-      revealChromeTemporarily()
-      break
-    case 'ArrowRight':
-      event.preventDefault()
-      handleStepFrame(1)
-      revealChromeTemporarily()
-      break
-    case 'ArrowUp':
-      event.preventDefault()
-      stepFpsPreset(1)
-      revealChromeTemporarily()
-      break
-    case 'ArrowDown':
-      event.preventDefault()
-      stepFpsPreset(-1)
-      revealChromeTemporarily()
-      break
-    case 'l':
-    case 'L':
-      event.preventDefault()
-      toggleLoop()
-      revealChromeTemporarily()
-      break
-    default:
-      break
-  }
-}
-
-useEventListener(typeof window !== 'undefined' ? window : null, 'keydown', onKeydown)
-
-onMounted(() => {
-  previousFocusedElement =
-    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null
-  drawActiveFrame()
-  void nextTick(() => {
-    dialogRef.value?.focus({ preventScroll: true })
-  })
-})
-
-onUnmounted(() => {
-  cancelChromeHide()
-  const restoreTarget = previousFocusedElement
-  void nextTick().then(() => {
-    if (restoreTarget && restoreTarget.isConnected && !restoreTarget.closest('[inert]')) {
-      restoreTarget.focus({ preventScroll: true })
-    }
-  })
 })
 </script>
 
@@ -564,7 +245,6 @@ onUnmounted(() => {
             variant="primary"
             size="sm"
             icon="refresh"
-            class="frame-primary-btn"
             @click="retryCurrentFrame"
           >
             重试当前帧
@@ -663,7 +343,7 @@ onUnmounted(() => {
           aria-label="播放帧进度"
           :aria-valuetext="`第 ${displayFrameNumber} 帧，共 ${totalFrames} 帧`"
           @input="onScrubInput"
-          @change="onScrubChange"
+          @change="endScrub"
         />
         <span class="frame-player-counter">
           {{ displayFrameNumber }} / {{ totalFrames }}
@@ -690,7 +370,7 @@ onUnmounted(() => {
             variant="primary"
             size="sm"
             :icon="playActionIcon"
-            class="frame-play-btn frame-primary-btn"
+            class="frame-play-btn"
             :disabled="totalFrames <= 1"
             :aria-label="playActionLabel"
             :title="`${playActionLabel} (Space)`"
@@ -1104,13 +784,6 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-}
-
-/* 暗室实底朱砂主按钮：使用压暗印章底色保证亮/暗系统下白字对比度稳定 ≥ 4.5:1 */
-.frame-primary-btn {
-  --_btn-bg: var(--stamp-accent-bg);
-  --_btn-border: var(--stamp-accent-bg);
-  --_btn-fg: var(--accent-contrast);
 }
 
 .frame-loop-btn[aria-pressed='true'] {

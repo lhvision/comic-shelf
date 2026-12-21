@@ -439,8 +439,34 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     toast(MODAL_LOAD_ERROR_MESSAGE, 'error')
   }
 
+  let framePlayerReturnFocusEl: HTMLElement | null = null
+
+  function isElementInert(element: HTMLElement): boolean {
+    let cursor: HTMLElement | null = element
+    while (cursor) {
+      if (cursor.inert === true) return true
+      const inertAttr = cursor.getAttribute('inert')
+      if (inertAttr !== null && inertAttr !== 'false') return true
+      cursor = cursor.parentElement
+    }
+    return false
+  }
+
+  function restoreFramePlayerFocus() {
+    const target = framePlayerReturnFocusEl
+    framePlayerReturnFocusEl = null
+    if (target && target.isConnected && !isElementInert(target)) {
+      target.focus({ preventScroll: true })
+    }
+  }
+
   function openFramePlayer() {
     if (!framePlaybackOpen || scopedPages.value.length <= 1) return
+    // 在 ReaderTopBar 因 framePlaybackOpen 挂上 inert 之前同步记录触发焦点，供退出后精准归还
+    framePlayerReturnFocusEl =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
     if (isZoomed.value) resetZoom()
     if (settingsOpen.value) settingsOpen.value = false
     if (filmstripOpen?.value) filmstripOpen.value = false
@@ -466,6 +492,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     void nextTick().then(() => {
       scrollToGroup(currentGroupIndex.value, 'instant')
       resetAutoTurnCountdown()
+      restoreFramePlayerFocus()
     })
   }
 
@@ -473,6 +500,9 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
     if (framePlaybackOpen) {
       framePlaybackOpen.value = false
     }
+    void nextTick().then(() => {
+      restoreFramePlayerFocus()
+    })
     toast('逐帧播放模块加载失败，请检查网络或刷新后重试', 'error')
   }
 
@@ -487,6 +517,7 @@ export function useReaderInteraction(options: UseReaderInteractionOptions) {
   )
 
   const stopFrameSessionReset = onSessionReset(() => {
+    framePlayerReturnFocusEl = null
     if (framePlaybackOpen?.value) {
       framePlaybackOpen.value = false
     }

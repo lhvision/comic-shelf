@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { nextTick, ref } from 'vue'
-import { notifySessionReset } from '@/api/core/http'
+import { notifySessionReset, onUnauthorized } from '@/api/core/http'
 import {
   clampFramePlaybackFps,
+  defaultFrameLoader,
   DEFAULT_FRAME_PLAYBACK_FPS,
   FRAME_PLAYBACK_FPS_STORAGE_KEY,
   getFramePlaybackFpsStorageKey,
@@ -530,6 +531,227 @@ describe('useFramePlayback engine', () => {
 
     app.unmount()
     expect(onCommitPage).toHaveBeenCalledWith(2)
+  })
+
+  it('does not deadlock warmup on 4K frames when cached pixels are below budget but next warmup frame would exceed budget', async () => {
+    const raf = createFakeRaf()
+    const pages = [1, 2, 3, 4, 5, 6, 7, 8]
+    // 3840x2160 = 8,294,400 px per frame -> 5 frames = 41.47M (< 48M), 6th frame would be 49.77M (> 48M)
+    const pageRecords = new Map<number, PageRecord>(
+      pages.map((page) => [
+        page,
+        { index: page, file: `${page}.jpg`, ext: '.jpg', cached: true, w: 3840, h: 2160 },
+      ]),
+    )
+    const loadedPages: number[] = []
+    const loader: FrameLoader = async (url) => {
+      const match = /\/pages\/(\d+)\//.exec(url)
+      const pageNum = match ? Number(match[1]) : 0
+      loadedPages.push(pageNum)
+      return {
+        source: { id: pageNum } as unknown as CanvasImageSource,
+        width: 3840,
+        height: 2160,
+      }
+    }
+
+    const [state, app] = withSetup(() =>
+      useFramePlayback({
+        source: 'local',
+        sourceId: '4k-frames',
+        pages,
+        pageRecords,
+        initialPage: 1,
+        reducedMotion: false,
+        maxCachedPixels: 48_000_000,
+        frameLoader: loader,
+      }),
+    )
+
+    await flushAsync()
+    expect(loadedPages).toEqual([1, 2, 3, 4, 5])
+    expect(state.playing.value).toBe(true)
+    expect(state.buffering.value).toBe(false)
+
+    state.setFps(10)
+    raf.step(16)
+    raf.step(110)
+    expect(state.currentPage.value).toBe(2)
+
+    app.unmount()
+  })
+
+  it('preserves active inflight entry when an older aborted request settles later for the same frame', async () => {
+    createFakeRaf()
+    const deferred: Array<{
+      page: number
+      signal: AbortSignal
+      resolve: (frame: DecodedFrame) => void
+      reject: (err: unknown) => void
+    }> = []
+    const page2Requests: AbortSignal[] = []
+
+    const loader: FrameLoader = (url, signal) => {
+      const match = /\/pages\/(\d+)\//.exec(url)
+      const page = match ? Number(match[1]) : 0
+      if (page === 2) {
+        page2Requests.push(signal)
+      }
+      return new Promise<DecodedFrame>((resolve, reject) => {
+        deferred.push({ page, signal, resolve, reject })
+      })
+    }
+
+    const [state, app] = withSetup(() =>
+      useFramePlayback({
+        source: 'local',
+        sourceId: 'race-clip',
+        pages: [1, 2, 3, 4],
+        initialPage: 1,
+        reducedMotion: true,
+        frameLoader: loader,
+      }),
+    )
+
+    // Scrub to 2 -> launches request A for page 2
+    state.scrubToIndex(1)
+    expect(page2Requests).toHaveLength(1)
+    const reqA = deferred.find((item) => item.page === 2 && item.signal === page2Requests[0])!
+
+    // Scrub to 3 (aborts A, removes A from inflightMap) then immediately back to 2 (launches request B)
+    state.scrubToIndex(2)
+    expect(reqA.signal.aborted).toBe(true)
+    state.scrubToIndex(1)
+    expect(page2Requests).toHaveLength(2)
+
+    // Late rejection of aborted request A MUST NOT remove active request B or trigger a duplicate request C
+    reqA.reject(new DOMException('Aborted', 'AbortError'))
+    await flushAsync()
+    state.scrubToIndex(1)
+    expect(page2Requests).toHaveLength(2)
+
+    app.unmount()
+  })
+
+  it('does not reset playback position when pages array reference refreshes with identical scope, and reloads on pageCacheVersion change', async () => {
+    const raf = createFakeRaf()
+    const pagesRef = ref([1, 2, 3, 4])
+    const versionRef = ref('v1')
+    const loadedUrls: string[] = []
+    const loader: FrameLoader = async (url) => {
+      loadedUrls.push(url)
+      return makeFakeFrame(loadedUrls.length)
+    }
+
+    const [state, app] = withSetup(() =>
+      useFramePlayback({
+        source: 'local',
+        sourceId: 'stable-scope',
+        pages: pagesRef,
+        initialPage: 1,
+        pageCacheVersion: versionRef,
+        reducedMotion: false,
+        frameLoader: loader,
+      }),
+    )
+
+    await flushAsync()
+    state.setFps(10)
+    raf.step(16)
+    raf.step(110)
+    expect(state.currentPage.value).toBe(2)
+
+    // Unrelated detail refresh returns a new array instance with the same pages -> must keep currentPage & playing
+    loadedUrls.length = 0
+    pagesRef.value = [1, 2, 3, 4]
+    await flushAsync()
+    expect(state.currentPage.value).toBe(2)
+    expect(state.playing.value).toBe(true)
+    expect(loadedUrls).toHaveLength(0)
+
+    // Cache version bump clears buffers and reloads while keeping current frame 2
+    versionRef.value = 'v2'
+    await flushAsync()
+    expect(state.currentPage.value).toBe(2)
+    expect(loadedUrls.some((url) => url.includes('v=v2'))).toBe(true)
+
+    app.unmount()
+  })
+
+  it('triggers global unauthorized hook on HTTP 401 and reuses downloaded blob via ObjectURL on createImageBitmap failure', async () => {
+    const unauthorizedSpy = vi.fn<() => void>()
+    const stopUnauth = onUnauthorized(unauthorizedSpy)
+    const originalCreateImageBitmap = globalThis.createImageBitmap
+    const originalFetch = globalThis.fetch
+
+    try {
+      const failingCreateImageBitmap = vi.fn<() => Promise<ImageBitmap>>(async () => {
+        throw new Error('decode unsupported')
+      })
+      globalThis.createImageBitmap = failingCreateImageBitmap as unknown as typeof createImageBitmap
+      const fetchSpy = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(
+          new Response(new Blob(['img'], { type: 'image/webp' }), { status: 200 }),
+        )
+      globalThis.fetch = fetchSpy
+
+      // 1. HTTP 401 notifies global unauthorized listeners (which trigger onSessionReset)
+      const controller1 = new AbortController()
+      await expect(
+        defaultFrameLoader('/api/library/local/s/pages/1/file.webp', controller1.signal),
+      ).rejects.toThrow('HTTP 401')
+      expect(unauthorizedSpy).toHaveBeenCalledTimes(1)
+
+      // 2. createImageBitmap failure falls back to HTMLImageElement with ObjectURL (no second fetch)
+      const createObjectUrlSpy = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockReturnValue('blob:mock-frame-1')
+      const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      const originalImage = globalThis.Image
+      class MockImage {
+        decoding = 'async'
+        naturalWidth = 800
+        naturalHeight = 600
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        private _src = ''
+        get src() {
+          return this._src
+        }
+        set src(value: string) {
+          this._src = value
+          if (value) {
+            queueMicrotask(() => this.onload?.())
+          }
+        }
+        decode() {
+          return Promise.resolve()
+        }
+      }
+      globalThis.Image = MockImage as unknown as typeof Image
+
+      try {
+        const controller2 = new AbortController()
+        const decoded = await defaultFrameLoader(
+          '/api/library/local/s/pages/2/file.webp',
+          controller2.signal,
+        )
+        expect(fetchSpy).toHaveBeenCalledTimes(2)
+        expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+        expect((decoded.source as unknown as { src: string }).src).toBe('blob:mock-frame-1')
+        expect(decoded.width).toBe(800)
+        decoded.close?.()
+        expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-frame-1')
+      } finally {
+        globalThis.Image = originalImage
+      }
+    } finally {
+      stopUnauth()
+      globalThis.createImageBitmap = originalCreateImageBitmap
+      globalThis.fetch = originalFetch
+    }
   })
 })
 

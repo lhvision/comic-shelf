@@ -360,13 +360,15 @@ if (import.meta.env.DEV) {
 }
 
 .btn.is-reader.btn-primary {
-  --_btn-bg: var(--accent);
+  --_btn-bg: var(--stamp-accent-bg);
+  --_btn-border: var(--stamp-accent-bg);
   --_btn-fg: var(--accent-contrast);
 }
 
 @media (hover: hover) {
   .btn.is-reader.btn-primary:hover:not(.is-disabled):not(:disabled) {
-    --_btn-bg: var(--accent-strong);
+    --_btn-bg: --mix(var(--stamp-accent-bg), 84%, black);
+    --_btn-border: --mix(var(--stamp-accent-bg), 84%, black);
   }
 }
 
