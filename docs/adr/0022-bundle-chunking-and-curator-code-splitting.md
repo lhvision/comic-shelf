@@ -122,3 +122,18 @@ function handleOpenGuestModal() {
 
 - 主包拆出 `vue-core`（`priority: 20`，覆盖 `vue` / `@vue` / `vue-router` / `pinia` / `@vueuse`）与 `parallax-runtime`（`priority: 10`，覆盖 `img-auto-parallax` / `onnxruntime-web`）；
 - Worker 侧拆出 `ort-webgpu-worker`（`onnxruntime-web`），保持零废弃告警与跨平台稳定分包。
+
+### `codeSplitting.inlineChunks`（Rolldown 1.5 / Vite 8.4.4）评估与暂缓决策
+
+2026-12-22 针对 Rolldown 1.5 稳定的 `output.codeSplitting.inlineChunks`（参考 `rolldown.rs/in-depth/inline-chunks`）完成了多档实测（排除样式文件 `exclude: /\.(css|scss|sass|less|styl|stylus|pcss|postcss|sss)(\?|$)/`）：
+
+| 方案                                   | 总 JS 文件数 |    总 JS 体积 | 首屏 JS 请求数 | 首屏 JS 体积 |                 PWA precache |
+| :------------------------------------- | -----------: | ------------: | -------------: | -----------: | ---------------------------: |
+| **当前配置（仅 `groups`）**            |           52 | **1477.0 KB** |              9 | **344.6 KB** | **50 entries (1031.05 KiB)** |
+| 保留 `groups` + `inlineChunks (5K)`    |           47 |     1550.3 KB |              8 |     382.9 KB |     46 entries (1088.23 KiB) |
+| 保留 `groups` + `inlineChunks (10K)`   |           44 |     1558.2 KB |              8 |     383.9 KB |     43 entries (1094.03 KiB) |
+| 去掉 `vue-core`                        |           60 |     1511.5 KB |             17 |     375.1 KB |     59 entries (1065.36 KiB) |
+| 去掉 `vue-core` + `inlineChunks (10K)` |           45 |     1561.2 KB |              9 |     386.6 KB |     44 entries (1096.96 KiB) |
+
+- **暂缓原因**：开启 `inlineChunks` 会强制启用 `strictExecutionOrder`，产生固定 `__esmMin` 包裹与入口 facade 开销（仅 `vue-core` 即增加 +12.3 KB gzip），在当前首屏仅 9 个 JS 请求、且走 PWA 本地预缓存的规模下属于负优化。
+- **未来重评估触发条件**：当项目继续演进导致**首屏或高频路由切换 JS 请求数显著膨胀（如 ≥ 25~30 个）且存在大量 < 5 KiB 微型共享块**时，可重新实测 `inlineChunks`（务必保留样式 `exclude` 防止 `cssCodeSplit` 规则顺序回归，并继续保留 `vue-core` / `parallax-runtime` 分组）。
