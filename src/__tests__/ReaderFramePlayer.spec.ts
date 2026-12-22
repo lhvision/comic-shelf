@@ -79,10 +79,10 @@ describe('ReaderFramePlayer.vue', () => {
     await nextTick()
     expect(loopButton.attributes('aria-pressed')).toBe('true')
 
-    // ArrowUp increases FPS from default 1 -> 2 and updates the FPS trigger button
+    // ArrowUp increases FPS from default 1 -> 1.5 and updates the FPS trigger button
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true }))
     await nextTick()
-    expect(wrapper.find('.frame-fps-trigger').text()).toContain('2 fps')
+    expect(wrapper.find('.frame-fps-trigger').text()).toContain('1.5 fps')
 
     // Escape closes expanded FPS panel first, then closes dialog on second Escape
     await wrapper.find('.frame-fps-trigger').trigger('click')
@@ -146,15 +146,15 @@ describe('ReaderFramePlayer.vue', () => {
     expect((input.element as HTMLInputElement).value).toBe('1')
     expect(wrapper.find('.frame-fps-trigger').text()).toContain('1 fps')
 
-    // Out-of-range value clamps to 60 on Enter and blurs input
+    // Out-of-range value clamps to 8 on Enter and blurs input
     await input.trigger('focus')
     await input.setValue('99')
     input.element.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     )
     await nextTick()
-    expect((input.element as HTMLInputElement).value).toBe('60')
-    expect(wrapper.find('.frame-fps-trigger').text()).toContain('60 fps')
+    expect((input.element as HTMLInputElement).value).toBe('8')
+    expect(wrapper.find('.frame-fps-trigger').text()).toContain('8 fps')
     expect(document.activeElement).not.toBe(input.element)
 
     wrapper.unmount()

@@ -17,11 +17,7 @@ import {
   useThrottleFn,
   useTimeoutFn,
 } from '@vueuse/core'
-import {
-  MAX_FRAME_PLAYBACK_FPS,
-  MIN_FRAME_PLAYBACK_FPS,
-  type DecodedFrame,
-} from '@/composables/useFramePlayback'
+import { clampFramePlaybackFps, type DecodedFrame } from '@/composables/useFramePlayback'
 
 const CHROME_AUTO_HIDE_MS = 1600
 const POINTER_REVEAL_THROTTLE_MS = 180
@@ -299,11 +295,11 @@ export function useFramePlayerStage(options: UseFramePlayerStageOptions) {
       return
     }
     const trimmed = customFpsText.value.trim()
-    const parsed = trimmed === '' ? Number.NaN : Number.parseInt(trimmed, 10)
-    if (Number.isNaN(parsed)) {
+    const parsed = trimmed === '' ? Number.NaN : Number(trimmed)
+    if (!Number.isFinite(parsed)) {
       customFpsText.value = String(editingOriginFps)
     } else {
-      const clamped = Math.min(MAX_FRAME_PLAYBACK_FPS, Math.max(MIN_FRAME_PLAYBACK_FPS, parsed))
+      const clamped = clampFramePlaybackFps(parsed)
       onSetFps(clamped)
       editingOriginFps = clamped
       customFpsText.value = String(clamped)

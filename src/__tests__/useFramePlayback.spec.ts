@@ -56,25 +56,25 @@ function makeFakeFrame(id: number, onClose?: () => void): DecodedFrame {
 }
 
 describe('useFramePlayback pure helpers', () => {
-  it('clamps FPS to 1..60 and falls back to default on invalid inputs', () => {
-    expect(clampFramePlaybackFps(24)).toBe(24)
-    expect(clampFramePlaybackFps(0)).toBe(1)
-    expect(clampFramePlaybackFps(-5)).toBe(1)
-    expect(clampFramePlaybackFps(120)).toBe(60)
-    expect(clampFramePlaybackFps(14.6)).toBe(15)
+  it('clamps FPS to 0.5..8 with 1 decimal place and falls back to default on invalid inputs', () => {
+    expect(clampFramePlaybackFps(2.5)).toBe(2.5)
+    expect(clampFramePlaybackFps(0)).toBe(0.5)
+    expect(clampFramePlaybackFps(-5)).toBe(0.5)
+    expect(clampFramePlaybackFps(24)).toBe(8)
+    expect(clampFramePlaybackFps(1.46)).toBe(1.5)
     expect(clampFramePlaybackFps(Number.NaN)).toBe(DEFAULT_FRAME_PLAYBACK_FPS)
     expect(clampFramePlaybackFps('24')).toBe(DEFAULT_FRAME_PLAYBACK_FPS)
   })
 
   it('steps across FPS presets upward and downward cleanly', () => {
-    expect(stepFramePlaybackFpsPreset(1, 1)).toBe(2)
-    expect(stepFramePlaybackFpsPreset(2, 1)).toBe(4)
-    expect(stepFramePlaybackFpsPreset(12, 1)).toBe(24)
-    expect(stepFramePlaybackFpsPreset(24, 1)).toBe(24)
-    expect(stepFramePlaybackFpsPreset(12, -1)).toBe(8)
-    expect(stepFramePlaybackFpsPreset(1, -1)).toBe(1)
-    expect(stepFramePlaybackFpsPreset(10, 1)).toBe(12)
-    expect(stepFramePlaybackFpsPreset(10, -1)).toBe(8)
+    expect(stepFramePlaybackFpsPreset(1, 1)).toBe(1.5)
+    expect(stepFramePlaybackFpsPreset(2, 1)).toBe(3)
+    expect(stepFramePlaybackFpsPreset(4, 1)).toBe(4)
+    expect(stepFramePlaybackFpsPreset(8, 1)).toBe(8)
+    expect(stepFramePlaybackFpsPreset(4, -1)).toBe(3)
+    expect(stepFramePlaybackFpsPreset(0.5, -1)).toBe(0.5)
+    expect(stepFramePlaybackFpsPreset(2.5, 1)).toBe(3)
+    expect(stepFramePlaybackFpsPreset(2.5, -1)).toBe(2)
   })
 
   it('isolates FPS storage keys by user identity and blocks direct-pass sandbox persistence', () => {
@@ -147,7 +147,7 @@ describe('useFramePlayback engine', () => {
     )
 
     await flushAsync()
-    state.setFps(10) // 100ms per frame
+    state.setFps(8) // 125ms per frame
     expect(state.playing.value).toBe(true)
     expect(state.currentPage.value).toBe(1)
 
@@ -156,16 +156,16 @@ describe('useFramePlayback engine', () => {
     raf.step(50)
     expect(state.currentPage.value).toBe(1)
 
-    raf.step(60)
+    raf.step(80)
     expect(state.currentPage.value).toBe(2)
     expect(onCommitPage).not.toHaveBeenCalled()
 
-    raf.step(100)
+    raf.step(125)
     expect(state.currentPage.value).toBe(3)
     expect(onCommitPage).not.toHaveBeenCalled()
 
     // Next interval hits end of scope -> stops and commits final page once
-    raf.step(100)
+    raf.step(125)
     expect(state.playing.value).toBe(false)
     expect(state.currentPage.value).toBe(3)
     expect(onCommitPage).toHaveBeenCalledTimes(1)
@@ -190,14 +190,14 @@ describe('useFramePlayback engine', () => {
     )
 
     await flushAsync()
-    state.setFps(10)
+    state.setFps(8)
     state.toggleLoop()
 
     raf.step(16)
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(11)
 
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(10)
     expect(state.playing.value).toBe(true)
 
@@ -234,7 +234,7 @@ describe('useFramePlayback engine', () => {
     expect(state.activeFrame.value).toStrictEqual(frame1)
 
     // Start playback while frame 2 is still in flight
-    state.setFps(10)
+    state.setFps(8)
     state.play()
     raf.step(16)
     raf.step(150)
@@ -252,7 +252,7 @@ describe('useFramePlayback engine', () => {
     await flushAsync()
 
     expect(state.buffering.value).toBe(false)
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(2)
     expect(state.activeFrame.value).toStrictEqual(frame2)
 
@@ -525,9 +525,9 @@ describe('useFramePlayback engine', () => {
     )
 
     await flushAsync()
-    state.setFps(10)
+    state.setFps(8)
     raf.step(16)
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(2)
     expect(onCommitPage).not.toHaveBeenCalled()
 
@@ -571,8 +571,8 @@ describe('useFramePlayback engine', () => {
     )
 
     await flushAsync()
-    // Switch to high FPS (12 > 4) so warmup target is 6 frames while budget caps cache at 5 frames
-    state.setFps(12)
+    // Switch to high FPS (8 > 4) so warmup target is 6 frames while budget caps cache at 5 frames
+    state.setFps(8)
     state.pause(false)
     state.play()
     await flushAsync()
@@ -580,9 +580,8 @@ describe('useFramePlayback engine', () => {
     expect(state.playing.value).toBe(true)
     expect(state.buffering.value).toBe(false)
 
-    state.setFps(10)
     raf.step(16)
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(2)
 
     app.unmount()
@@ -663,9 +662,9 @@ describe('useFramePlayback engine', () => {
     )
 
     await flushAsync()
-    state.setFps(10)
+    state.setFps(8)
     raf.step(16)
-    raf.step(110)
+    raf.step(130)
     expect(state.currentPage.value).toBe(2)
 
     // Unrelated detail refresh returns a new array instance with the same pages -> must keep currentPage & playing

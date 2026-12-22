@@ -15,29 +15,30 @@ import { normalizeStorageUserKey, useAuth } from '@/composables/useAuth'
 import { useNamespacedStorage } from '@/composables/useNamespacedStorage'
 
 /** 预设帧率档位（fps） */
-export const FRAME_PLAYBACK_FPS_PRESETS = [1, 2, 4, 8, 12, 24] as const
+export const FRAME_PLAYBACK_FPS_PRESETS = [0.5, 1, 1.5, 2, 3, 4] as const
 /** 默认帧率（fps） */
 export const DEFAULT_FRAME_PLAYBACK_FPS = 1
 /** 允许的最低自定义帧率（fps） */
-export const MIN_FRAME_PLAYBACK_FPS = 1
+export const MIN_FRAME_PLAYBACK_FPS = 0.5
 /** 允许的最高自定义帧率（fps） */
-export const MAX_FRAME_PLAYBACK_FPS = 60
+export const MAX_FRAME_PLAYBACK_FPS = 8
 /** 按本隔离的帧率偏好 localStorage 键名 */
 export const FRAME_PLAYBACK_FPS_STORAGE_KEY = 'comic-shelf:frame-playback-fps:v1'
 /** 按本帧率偏好有界 LRU 缓存上限 */
 export const MAX_FRAME_PLAYBACK_PREF_ENTRIES = 100
 
 /**
- * 归一化帧率数值：仅信任有限数值并四舍五入钳位至 `1..60`，其余回落默认 `1 fps`。
+ * 归一化帧率数值：仅信任有限数值，保留 1 位小数并钳位至 `0.5..8`，其余回落默认 `1 fps`。
  *
  * @param value 外部或存储中的原始值
- * @returns 合法整数帧率
+ * @returns 合法帧率（最多 1 位小数）
  */
 export function clampFramePlaybackFps(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return DEFAULT_FRAME_PLAYBACK_FPS
   }
-  return Math.min(MAX_FRAME_PLAYBACK_FPS, Math.max(MIN_FRAME_PLAYBACK_FPS, Math.round(value)))
+  const rounded = Math.round(value * 10) / 10
+  return Math.min(MAX_FRAME_PLAYBACK_FPS, Math.max(MIN_FRAME_PLAYBACK_FPS, rounded))
 }
 
 /**
@@ -51,7 +52,8 @@ export function stepFramePlaybackFpsPreset(currentFps: number, direction: 1 | -1
   const safeFps = clampFramePlaybackFps(currentFps)
   if (direction > 0) {
     const higher = FRAME_PLAYBACK_FPS_PRESETS.find((preset) => preset > safeFps)
-    return higher ?? FRAME_PLAYBACK_FPS_PRESETS[FRAME_PLAYBACK_FPS_PRESETS.length - 1] ?? 24
+    const maxPreset = FRAME_PLAYBACK_FPS_PRESETS[FRAME_PLAYBACK_FPS_PRESETS.length - 1] ?? 4
+    return higher ?? Math.max(safeFps, maxPreset)
   }
   for (let idx = FRAME_PLAYBACK_FPS_PRESETS.length - 1; idx >= 0; idx -= 1) {
     const preset = FRAME_PLAYBACK_FPS_PRESETS[idx]
@@ -59,7 +61,7 @@ export function stepFramePlaybackFpsPreset(currentFps: number, direction: 1 | -1
       return preset
     }
   }
-  return FRAME_PLAYBACK_FPS_PRESETS[0] ?? 1
+  return FRAME_PLAYBACK_FPS_PRESETS[0] ?? 0.5
 }
 
 /**
